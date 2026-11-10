@@ -1,10 +1,6 @@
 import 'server-only';
 
-import {
-  type SmsSendAvailability,
-  decideSmsSendAvailability,
-  smsConnectionNotice,
-} from '@/lib/sms/send-availability';
+import { smsConnectionNotice } from '@/lib/sms/send-availability';
 
 import { type SmsGateway, SmsGatewayError } from '../domain/sms-gateway';
 import { fakeSmsGateway } from './gateway-fake';
@@ -13,7 +9,7 @@ import { fakeSmsGateway } from './gateway-fake';
  * 문자 게이트웨이 고르기 — 어느 구현으로 보내는가를 한 곳이 정한다.
  *
  * 실제 구현(솔라피)은 아직 없다. `getRealSmsGateway` 가 null 을 돌려주는 동안 「연결 전」이고,
- * 발송 가능 판정(`lib/sms/send-availability`)이 가짜 발송 또는 막음으로 가른다. 솔라피 구현은
+ * 발송 가능 판정(`services/send-availability` → `lib/sms/send-availability`)이 가짜 발송 또는 막음으로 가른다. 솔라피 구현은
  * 이 함수 한 곳에 건다 — env 넷(SOLAPI_API_KEY · SOLAPI_API_SECRET · SOLAPI_SENDER_NUMBER ·
  * SOLAPI_WEBHOOK_SECRET)이 다 있을 때만 구현을 돌려주고, 하나라도 빠지면 null 이다.
  */
@@ -32,15 +28,6 @@ export function isSmsGatewayConnected(): boolean {
  */
 export function isSmsProductionDeploy(): boolean {
   return process.env['VERCEL_ENV'] === 'production';
-}
-
-/** 이 파티션의 회차를 지금 보낼 수 있는가 — 회차 만들기 · 화면이 같이 쓴다. */
-export function resolveSmsSendAvailability(isTest: boolean): SmsSendAvailability {
-  return decideSmsSendAvailability({
-    connected: isSmsGatewayConnected(),
-    isProduction: isSmsProductionDeploy(),
-    isTest,
-  });
 }
 
 /** 문자 탭 머리 안내 — 연결 전에만 글자가 있다. */

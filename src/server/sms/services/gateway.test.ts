@@ -10,7 +10,6 @@ import {
   getSmsGatewayFor,
   isSmsGatewayConnected,
   isSmsProductionDeploy,
-  resolveSmsSendAvailability,
 } from './gateway';
 
 describe('문자 게이트웨이 고르기', () => {
@@ -29,17 +28,13 @@ describe('문자 게이트웨이 고르기', () => {
     expect(isSmsProductionDeploy()).toBe(false);
   });
 
-  it('연결 전 운영: 실 파티션은 막히고 테스트 파티션은 가짜다', () => {
+  it('연결 전 운영의 탭 머리 안내 — 테스트 모드에서만 가짜 발송이 된다', () => {
     vi.stubEnv('VERCEL_ENV', 'production');
-    expect(resolveSmsSendAvailability(false)).toEqual({ kind: 'blocked', reason: 'not_configured' });
-    expect(resolveSmsSendAvailability(true)).toEqual({ kind: 'simulated' });
     expect(getSmsConnectionNotice()).toBe('솔라피 연결 전 — 테스트 모드에서 가짜 발송만 됩니다');
   });
 
-  it('연결 전 로컬 · staging: 양쪽 파티션 다 가짜다', () => {
+  it('연결 전 로컬 · staging 의 탭 머리 안내 — 가짜 발송만 된다', () => {
     vi.stubEnv('VERCEL_ENV', 'preview');
-    expect(resolveSmsSendAvailability(false)).toEqual({ kind: 'simulated' });
-    expect(resolveSmsSendAvailability(true)).toEqual({ kind: 'simulated' });
     expect(getSmsConnectionNotice()).toContain('가짜 발송만');
   });
 

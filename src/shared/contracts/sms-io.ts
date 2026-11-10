@@ -149,6 +149,47 @@ export const preflightSmsCampaignInputSchema = z.object({
 });
 export type PreflightSmsCampaignInput = z.infer<typeof preflightSmsCampaignInputSchema>;
 
+/**
+ * 발송을 막는 이유 — 순서와 문구는 `lib/sms/send-availability`.
+ * - not_configured 문자 발송 서비스 연결 전 · retention_expired 개인정보 보관기한 지남
+ * - night 밤 9시 ~ 아침 8시 · gateway_unavailable 한도 · 잔액을 조회하지 못함
+ * - quota_exceeded 인원이 오늘 남은 한도를 넘음 · insufficient_balance 예상 비용이 잔액을 넘음
+ */
+export const smsSendBlockReasonValues = [
+  'not_configured',
+  'retention_expired',
+  'night',
+  'gateway_unavailable',
+  'quota_exceeded',
+  'insufficient_balance',
+] as const;
+export type SmsSendBlockReason = (typeof smsSendBlockReasonValues)[number];
+
+/** 이번 발송의 계산 — 인원 × 단가와, 문자 발송 서비스에서 읽은 잔액 · 오늘 남은 한도. 금액은 원. */
+export const smsSendQuoteSchema = z.object({
+  recipientCount: z.number(),
+  unitPrice: z.number(),
+  /** 예상 비용 = 인원 × 단가 */
+  estimatedCost: z.number(),
+  balance: z.number(),
+  quotaRemaining: z.number(),
+  quotaLimit: z.number(),
+});
+export type SmsSendQuote = z.infer<typeof smsSendQuoteSchema>;
+
+/**
+ * 지금 보내면 어떻게 되는가 — 발송 확인 창이 그대로 그린다.
+ * real 실제로 나감 · simulated 가짜 발송 · blocked 막힘(이유와 문구가 같이 온다).
+ * `quote` 는 한도 · 잔액을 읽었을 때만 있다(가짜 발송 · 야간에는 없다).
+ */
+export const smsSendCheckSchema = z.object({
+  kind: z.enum(['real', 'simulated', 'blocked']),
+  blockReason: z.enum(smsSendBlockReasonValues).nullable(),
+  blockMessage: z.string().nullable(),
+  quote: smsSendQuoteSchema.nullable(),
+});
+export type SmsSendCheck = z.infer<typeof smsSendCheckSchema>;
+
 export const preflightSmsCampaignResultSchema = z.object({
   /** 고른 대상 수(중복 제거) */
   selectedCount: z.number(),
@@ -156,8 +197,22 @@ export const preflightSmsCampaignResultSchema = z.object({
   sendCount: z.number(),
   /** 빠지는 인원 — 이유별 */
   excluded: smsExclusionCountsSchema,
+  /** 테스트 파티션의 회차가 되는가 — 실제로 나가면 확인 창이 「요금이 나갑니다」를 붙인다 */
+  isTest: z.boolean(),
+  /** 발송 가능 판정 — 야간 · 한도 · 잔액과 예상 비용 */
+  send: smsSendCheckSchema,
 });
 export type PreflightSmsCampaignResult = z.infer<typeof preflightSmsCampaignResultSchema>;
+
+/** 접수 실패한 회차의 「같은 대상으로 다시 보내기」 입력 — 결과는 회차 만들기와 같다. */
+export const resendSmsCampaignInputSchema = z.object({
+  surveyId: z.string().uuid(),
+  /** 접수 실패한 단체 문자 회차 */
+  campaignId: z.string().uuid(),
+  /** 만들기 요청의 식별자 — 확인 창을 열 때 만든다(연타 · 재시도에도 새 회차는 하나) */
+  requestId: z.string().uuid(),
+});
+export type ResendSmsCampaignInput = z.infer<typeof resendSmsCampaignInputSchema>;
 
 /** 마법사 「필터 결과 전체 선택」 입력 · 결과. */
 export const fetchSmsCandidateIdsInputSchema = z.object({

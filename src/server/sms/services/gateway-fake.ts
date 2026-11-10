@@ -32,6 +32,48 @@ import {
  * (`tests/helpers/in-memory-sms-gateway`)을 쓴다.
  */
 
+/**
+ * 연습 값 — 문자 발송 서비스가 연결되기 전에 발송 확인 창의 네 경우(정상 · 한도 초과 · 잔액 부족 ·
+ * 야간)를 눌러 보기 위한 env. 하나라도 주면 가짜 발송에도 야간 · 한도 · 잔액 판정이 걸리고
+ * (`services/send-availability`), 가짜 발송기가 이 숫자를 돌려준다. 회차는 여전히 가짜 발송이고
+ * 비용을 적지 않는다. **운영 배포에서는 읽는 쪽이 이 값을 보지 않는다.**
+ *
+ *   SMS_FAKE_QUOTA_REMAINING  오늘 남은 한도(건) — 기본 1,000
+ *   SMS_FAKE_BALANCE          잔액(원) — 기본 1,000,000
+ *   SMS_FAKE_UNIT_PRICE       한 통 단가(원) — 기본 45
+ *   SMS_FAKE_NIGHT            1 이면 지금을 야간으로 본다
+ */
+export interface FakeSmsPractice {
+  quotaRemaining: number;
+  balance: number;
+  unitPrice: number;
+  night: boolean;
+}
+
+const FAKE_PRACTICE_QUOTA_LIMIT = 1000;
+
+function readPracticeNumber(name: string): number | null {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
+}
+
+/** 연습 값이 하나라도 있으면 그 묶음(빠진 것은 기본값), 없으면 null. */
+export function readFakeSmsPractice(): FakeSmsPractice | null {
+  const quotaRemaining = readPracticeNumber('SMS_FAKE_QUOTA_REMAINING');
+  const balance = readPracticeNumber('SMS_FAKE_BALANCE');
+  const unitPrice = readPracticeNumber('SMS_FAKE_UNIT_PRICE');
+  const night = process.env['SMS_FAKE_NIGHT'] === '1';
+  if (quotaRemaining === null && balance === null && unitPrice === null && !night) return null;
+  return {
+    quotaRemaining: quotaRemaining ?? FAKE_PRACTICE_QUOTA_LIMIT,
+    balance: balance ?? 1_000_000,
+    unitPrice: unitPrice ?? 45,
+    night,
+  };
+}
+
 const GROUP_PREFIX = 'fake-group-';
 const MESSAGE_PREFIX = 'fake-msg-';
 
@@ -139,16 +181,21 @@ export const fakeSmsGateway: SmsGateway = {
   },
 
   // 가짜 발송은 한도 · 잔액 · 비용을 보지 않는다 — 막히지 않을 만큼 넉넉한 값만 돌려준다.
+  // 연습 값(`readFakeSmsPractice`)을 준 동안에는 그 값을 돌려준다(발송 확인 창의 네 경우를 눌러 보는 용도).
   async getDailyQuota() {
+    const practice = readFakeSmsPractice();
+    if (practice) return { remaining: practice.quotaRemaining, limit: FAKE_PRACTICE_QUOTA_LIMIT };
     return { remaining: 1_000_000, limit: 1_000_000 };
   },
 
   async getBalance() {
-    return { balance: 1_000_000_000 };
+    const practice = readFakeSmsPractice();
+    return { balance: practice ? practice.balance : 1_000_000_000 };
   },
 
   async getUnitPrice() {
-    return { lms: 0, rcsLms: null };
+    const practice = readFakeSmsPractice();
+    return { lms: practice ? practice.unitPrice : 0, rcsLms: null };
   },
 
   async listOptoutNumbers() {
