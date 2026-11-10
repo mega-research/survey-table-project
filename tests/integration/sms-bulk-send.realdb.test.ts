@@ -50,6 +50,8 @@ import {
   getSmsCampaignDetail,
   listSmsCampaignRecipients,
   listSmsCampaigns,
+  listSmsCandidateIds,
+  listSmsCandidates,
 } from '@/server/sms/services/campaigns-read';
 import { applySmsRecipientResult } from '@/server/sms/services/recipient-transition';
 import {
@@ -60,6 +62,7 @@ import {
 } from '@/server/workflows/jobs/sms-campaign-dispatcher';
 
 import { createInMemorySmsGateway } from '../helpers/in-memory-sms-gateway';
+import { resolvedFilterForTest } from '../helpers/resolved-contact-filter';
 
 const dbUrl = process.env['DATABASE_URL'] ?? '';
 const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
@@ -191,6 +194,12 @@ run('단체 문자 가짜 발송 (real local DB)', () => {
       .orderBy(asc(contactTargets.resid));
   }
 
+  async function loadOnlyRecipient(campaignId: string) {
+    const rows = await loadRecipients(campaignId);
+    expect(rows).toHaveLength(1);
+    return rows[0]!.recipient;
+  }
+
   function createInput(surveyId: string, smsTemplateId: string, contactTargetIds: string[]) {
     return { surveyId, smsTemplateId, contactTargetIds, requestId: randomUUID() };
   }
@@ -198,7 +207,7 @@ run('단체 문자 가짜 발송 (real local DB)', () => {
   /** 회차 만들기가 낸 큐 이벤트의 payload */
   function queuedEvents(): SmsCampaignBatchEventData[] {
     return sendSpy.mock.calls.map(
-      (call) => (call[0] as { data: SmsCampaignBatchEventData }).data,
+      (call: unknown[]) => (call[0] as { data: SmsCampaignBatchEventData }).data,
     );
   }
 
@@ -332,9 +341,7 @@ run('단체 문자 가짜 발송 (real local DB)', () => {
     );
 
     const created = await createSmsCampaign(createInput(surveyId, templateId, [target.id]), USER_ID);
-    const [{ recipient }] = (await loadRecipients(created.campaignId)) as [
-      { recipient: typeof smsRecipients.$inferSelect },
-    ];
+    const recipient = await loadOnlyRecipient(created.campaignId);
 
     expect(recipient.phoneMask).toBe('010-****-5678');
     expect(recipient.phoneColumnKey).toBe('휴대폰');
@@ -399,9 +406,7 @@ run('단체 문자 가짜 발송 (real local DB)', () => {
     const templateId = await newTemplate(surveyId);
     const target = await newTarget(surveyId, 1, { 휴대폰: '010-0000-0001' });
     const created = await createSmsCampaign(createInput(surveyId, templateId, [target.id]), USER_ID);
-    const [{ recipient }] = (await loadRecipients(created.campaignId)) as [
-      { recipient: typeof smsRecipients.$inferSelect },
-    ];
+    const recipient = await loadOnlyRecipient(created.campaignId);
 
     await expect(
       db.insert(smsRecipients).values({
@@ -851,6 +856,45 @@ run('단체 문자 가짜 발송 (real local DB)', () => {
     await expect(
       createSmsCampaign(createInput(surveyId, templateId, [target.id]), USER_ID),
     ).rejects.toThrow('선택한 문자 템플릿을 찾을 수 없습니다');
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // 마법사 — 대상 후보
+  // ───────────────────────────────────────────────────────────────────────────
+
+  it('마법사의 대상 표는 콘솔 파티션의 조사 대상을 시스템ID 순으로, 번호는 마스킹 힌트로만 준다', async () => {
+    const surveyId = await newSurvey();
+    const withPhone = await newTarget(surveyId, 2, { 휴대폰: '010-0000-0001' });
+    const noPhone = await newTarget(surveyId, 1, {});
+    const responded = await newTarget(surveyId, 3, { 휴대폰: '010-0000-0002' });
+    await newTarget(surveyId, 1, { 휴대폰: '010-0000-0009' }, { isTest: true });
+    await db
+      .update(contactTargets)
+      .set({ respondedAt: new Date() })
+      .where(eq(contactTargets.id, responded.id));
+    const base = { surveyId, scope: 'real' as const, filter: resolvedFilterForTest() };
+
+    const all = await listSmsCandidates({ ...base, unrespondedOnly: false, page: 1, pageSize: 20 });
+    expect(all.total).toBe(3);
+    expect(all.rows.map((r) => [r.id, r.resid, r.phoneMasked])).toEqual([
+      [noPhone.id, 1, ''],
+      [withPhone.id, 2, '010-00...'],
+      [responded.id, 3, '010-00...'],
+    ]);
+    // 번호 평문은 어느 행에도 없다
+    expect(JSON.stringify(all.rows)).not.toContain('0000-0001');
+    expect(JSON.stringify(all.rows)).not.toContain('01000000001');
+
+    const unresponded = await listSmsCandidates({ ...base, unrespondedOnly: true, page: 1, pageSize: 20 });
+    expect(unresponded.rows.map((r) => r.id)).toEqual([noPhone.id, withPhone.id]);
+    expect(await listSmsCandidateIds({ ...base, unrespondedOnly: true, limit: 10 })).toEqual([
+      noPhone.id,
+      withPhone.id,
+    ]);
+    // 쪽 번호가 범위를 넘으면 마지막 쪽으로 맞춘다
+    const clamped = await listSmsCandidates({ ...base, unrespondedOnly: false, page: 9, pageSize: 2 });
+    expect(clamped.page).toBe(2);
+    expect(clamped.rows.map((r) => r.id)).toEqual([responded.id]);
   });
 
   // ───────────────────────────────────────────────────────────────────────────

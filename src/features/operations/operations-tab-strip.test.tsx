@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('next/navigation', () => ({
@@ -13,6 +14,18 @@ describe('OperationsTabStrip — 문자 탭', () => {
     const tabs = screen.getAllByRole('button').map((el) => el.textContent?.trim());
     expect(tabs).toContain('문자');
     expect(tabs.indexOf('문자')).toBe(tabs.indexOf('메일') + 1);
+  });
+
+  it('「문자」 메뉴에 템플릿과 단체 발송이 있다', async () => {
+    const user = userEvent.setup();
+    render(<OperationsTabStrip surveyId="sv-1" isGuest={false} />);
+    await user.click(screen.getByRole('button', { name: '문자' }));
+    expect((await screen.findByRole('link', { name: '템플릿' })).getAttribute('href')).toBe(
+      '/admin/surveys/sv-1/operations/sms/templates',
+    );
+    expect(screen.getByRole('link', { name: '단체 발송' }).getAttribute('href')).toBe(
+      '/admin/surveys/sv-1/operations/sms/campaigns',
+    );
   });
 
   it('게스트에게는 「문자」 탭이 없다', () => {

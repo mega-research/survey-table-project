@@ -1,0 +1,517 @@
+'use client';
+
+import { useMemo, useRef, useState, useTransition } from 'react';
+
+import { useRouter, useSearchParams } from 'next/navigation';
+
+import { toast } from 'sonner';
+
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { ContactsFilterBar } from '@/features/operations/contacts/contacts-filter-bar';
+import { FilterResetButton } from '@/features/operations/filters/filter-reset-button';
+import {
+  PAGER_ELLIPSIS_CLASS,
+  PAGER_ITEM_CLASS,
+  PAGER_ITEM_CURRENT_CLASS,
+  PAGER_STATUS_CLASS,
+} from '@/features/operations/pager-classes';
+import { PagerJump } from '@/features/operations/pager-jump';
+import { StatusPill } from '@/features/operations/profiles/status-pill';
+import {
+  useCreateSmsCampaign,
+  useFetchSmsCandidateIds,
+} from '@/features/operations/queries/use-sms-campaigns';
+import { SmsPreviewPanel } from '@/features/operations/sms-template/sms-preview-panel';
+import { buildPageItems, pageBlockNavTargets } from '@/features/operations/table-primitives';
+import type { MailDisplayColumn } from '@/lib/contacts/mail-display-columns';
+import { getErrorMessage } from '@/lib/get-error-message';
+import { RESID_DEFAULT_LABEL } from '@/lib/operations/contacts-format';
+import type { ColumnCandidate } from '@/lib/operations/filter-shared';
+import { mapStatusPill, type StatusPillResult } from '@/lib/operations/profiles-format';
+import { FAKE_SMS_RESULT_GUIDE } from '@/lib/sms/fake-result';
+import { SMS_SIMULATED_CONFIRM_NOTICE } from '@/lib/sms/send-availability';
+import type { ContactResultCode } from '@/shared/contracts/contacts';
+import type { ContactAssignmentOption } from '@/shared/contracts/contacts-io';
+import type { SmsCampaignFilterSnapshot } from '@/shared/contracts/sms';
+import type { SmsCandidateRow, SmsPreviewSample, SmsTemplateRow } from '@/shared/contracts/sms-io';
+
+/** 지금 이 화면에서 보내면 어떻게 되는가 — 서버의 발송 가능 판정 결과. */
+export type SmsWizardSendMode =
+  | { kind: 'real' }
+  | { kind: 'simulated' }
+  | { kind: 'blocked'; message: string };
+
+interface Props {
+  surveyId: string;
+  templates: SmsTemplateRow[];
+  initialTemplateId: string;
+  candidates: {
+    rows: SmsCandidateRow[];
+    total: number;
+    page: number;
+    pageSize: number;
+  };
+  currentFilter: SmsCampaignFilterSnapshot;
+  initialClauses: { op: 'AND' | 'OR' | null; source: string; value: string }[];
+  columnCandidates: ColumnCandidate[];
+  resultCodeOptions: ContactResultCode[];
+  assignmentOptions: ContactAssignmentOption[];
+  /** 주소에 실렸지만 지금 해석되지 않아 빠진 조건 수 — 0 보다 크면 명단이 원래 조건보다 넓다 */
+  unresolvedClauseCount: number;
+  /** 대상 표에 보일 명단 열(컬럼 설정의 표시 스위치를 켠 일반 명단 열) */
+  displayColumns: MailDisplayColumn[];
+  showResid: boolean;
+  sendMode: SmsWizardSendMode;
+  /** 미리보기 샘플 대상 — 조사 대상이 없으면 null */
+  previewSample: SmsPreviewSample | null;
+  linkPlaceholder: string;
+}
+
+const fmt = (n: number) => n.toLocaleString('ko-KR');
+
+/** 빈 필드를 걷은 조건 — 회차 스냅샷과 「전체 선택」이 같은 모양을 보낸다. */
+function compactFilter(current: SmsCampaignFilterSnapshot): SmsCampaignFilterSnapshot {
+  const out: SmsCampaignFilterSnapshot = {};
+  if (current.clauses && current.clauses.length > 0) out.clauses = current.clauses;
+  if (current.headerClauses && current.headerClauses.length > 0) {
+    out.headerClauses = current.headerClauses;
+  }
+  if (current.unrespondedOnly) out.unrespondedOnly = true;
+  return out;
+}
+
+export function SmsCampaignWizard({
+  surveyId,
+  templates,
+  initialTemplateId,
+  candidates,
+  currentFilter,
+  initialClauses,
+  columnCandidates,
+  resultCodeOptions,
+  assignmentOptions,
+  unresolvedClauseCount,
+  displayColumns,
+  showResid,
+  sendMode,
+  previewSample,
+  linkPlaceholder,
+}: Props) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const [isPending, startTransition] = useTransition();
+
+  const fetchCandidateIds = useFetchSmsCandidateIds();
+  const createCampaign = useCreateSmsCampaign();
+
+  const [templateId, setTemplateId] = useState(initialTemplateId);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  // 만들기 요청의 식별자 — 확인 창을 열 때 정한다. 창이 열려 있는 동안 몇 번을 눌러도, 응답이 끊겨
+  // 다시 눌러도 같은 값이 가서 회차는 하나만 생긴다.
+  const requestIdRef = useRef<string | null>(null);
+
+  const template = templates.find((t) => t.id === templateId) ?? templates[0] ?? null;
+  const unrespondedOnly = currentFilter.unrespondedOnly === true;
+  const totalPages = Math.max(1, Math.ceil(candidates.total / candidates.pageSize));
+  const nav = pageBlockNavTargets(candidates.page, totalPages);
+  const selectedCount = selectedIds.size;
+  const visibleIds = useMemo(() => candidates.rows.map((r) => r.id), [candidates.rows]);
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.has(id));
+  const blocked = sendMode.kind === 'blocked';
+  const columnCount = 4 + (showResid ? 1 : 0) + displayColumns.length;
+
+  function pushParams(mutate: (next: URLSearchParams) => void) {
+    const next = new URLSearchParams(searchParams?.toString() ?? '');
+    mutate(next);
+    router.push(`?${next.toString()}`);
+  }
+
+  function changeTemplate(id: string) {
+    setTemplateId(id);
+    pushParams((next) => next.set('templateId', id));
+  }
+
+  function toggleUnresponded(checked: boolean) {
+    pushParams((next) => {
+      if (checked) next.set('unresponded', '1');
+      else next.delete('unresponded');
+      next.delete('page');
+    });
+  }
+
+  function changePage(page: number) {
+    pushParams((next) => next.set('page', String(page)));
+  }
+
+  function toggleRow(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function togglePage() {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const id of visibleIds) {
+        if (allVisibleSelected) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
+  }
+
+  function selectAllInFilter() {
+    startTransition(async () => {
+      try {
+        const result = await fetchCandidateIds.mutateAsync({
+          surveyId,
+          filter: compactFilter(currentFilter),
+        });
+        setSelectedIds(new Set(result.ids));
+      } catch (err) {
+        toast.error(getErrorMessage(err, '전체 선택에 실패했습니다.'));
+      }
+    });
+  }
+
+  function openConfirm() {
+    if (selectedCount === 0) {
+      toast.error('수신자를 선택하세요.');
+      return;
+    }
+    requestIdRef.current = crypto.randomUUID();
+    setConfirmOpen(true);
+  }
+
+  function submitSend() {
+    const requestId = requestIdRef.current;
+    if (!template || !requestId) return;
+    startTransition(async () => {
+      try {
+        const result = await createCampaign.mutateAsync({
+          surveyId,
+          smsTemplateId: template.id,
+          contactTargetIds: Array.from(selectedIds),
+          filterSnapshot: compactFilter(currentFilter),
+          requestId,
+        });
+        if (result.excludedCount > 0) {
+          toast.message(
+            `보낼 번호가 없는 ${fmt(result.excludedCount)}명은 빠졌습니다. ${fmt(result.recipientCount)}명에게 보냅니다.`,
+          );
+        }
+        router.push(`/admin/surveys/${surveyId}/operations/sms/campaigns/${result.campaignId}`);
+      } catch (err) {
+        // 창과 요청 식별자를 그대로 둔다 — 다시 누르면 같은 요청으로 이어진다.
+        toast.error(getErrorMessage(err, '문자 회차를 만들지 못했습니다.'));
+      }
+    });
+  }
+
+  return (
+    <div className="space-y-6">
+      {blocked ? (
+        <p
+          role="alert"
+          className="rounded-md border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+        >
+          {sendMode.message} — 이 화면에서는 보낼 수 없습니다. 테스트 모드에서는 가짜 발송으로 흐름을
+          눌러 볼 수 있습니다.
+        </p>
+      ) : null}
+
+      {/* ── 1. 템플릿 ── */}
+      <Card className="p-6">
+        <h2 className="text-base font-semibold text-slate-900">문자 템플릿</h2>
+        <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="space-y-2">
+            <Label htmlFor="sms-template">보낼 템플릿</Label>
+            <Select value={templateId} onValueChange={changeTemplate}>
+              <SelectTrigger id="sms-template" className="max-w-md">
+                <SelectValue placeholder="템플릿 선택" />
+              </SelectTrigger>
+              <SelectContent>
+                {templates.map((t) => (
+                  <SelectItem key={t.id} value={t.id}>
+                    {t.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-slate-500">
+              개인 링크 줄과 수신거부 문구는 대상마다 자동으로 붙습니다. 오른쪽은 첫 조사 대상의
+              값으로 바꾼 모습입니다.
+            </p>
+          </div>
+          {template ? (
+            <SmsPreviewPanel
+              title={template.title}
+              body={template.body}
+              buttonLabel={template.buttonLabel}
+              sample={previewSample}
+              linkPlaceholder={linkPlaceholder}
+            />
+          ) : null}
+        </div>
+      </Card>
+
+      {/* ── 2. 필터 ── */}
+      <Card className="space-y-4 p-6">
+        <h2 className="text-base font-semibold text-slate-900">수신자 필터</h2>
+        <ContactsFilterBar
+          surveyId={surveyId}
+          initialClauses={initialClauses}
+          columnCandidates={columnCandidates}
+          resultCodeOptions={resultCodeOptions}
+          assignmentOptions={assignmentOptions}
+          ariaLabel="수신자 필터"
+          resetExtraParams={['unresponded']}
+        />
+        {unresolvedClauseCount > 0 ? (
+          <p
+            role="alert"
+            className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800"
+          >
+            적용할 수 없는 조건 {unresolvedClauseCount}개가 빠져 아래 명단이 원래 조건보다 넓습니다
+            (지워진 컨택원·열 등). 조건을 다시 걸어 주세요.
+          </p>
+        ) : null}
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id="sms-unresponded"
+            checked={unrespondedOnly}
+            onCheckedChange={(v) => toggleUnresponded(v === true)}
+          />
+          <Label htmlFor="sms-unresponded" className="cursor-pointer">
+            미응답자만
+          </Label>
+        </div>
+      </Card>
+
+      {/* ── 3. 대상 선택 ── */}
+      <Card className="space-y-3 p-6">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">대상 선택</h2>
+            <p className="mt-1 text-sm text-slate-500">
+              필터 결과 {fmt(candidates.total)}명 — 선택{' '}
+              <span className="font-semibold text-blue-600">{fmt(selectedCount)}명</span>
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <FilterResetButton
+              size="sm"
+              label="필터 초기화"
+              clearParams={['col', 'q', 'op', 'hcol', 'hm', 'hv', 'unresponded', 'page']}
+              activeParams={['col', 'q', 'op', 'hcol', 'hm', 'hv', 'unresponded']}
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={selectAllInFilter}
+              disabled={isPending || candidates.total === 0}
+            >
+              필터 결과 전체 선택 ({fmt(candidates.total)}명)
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setSelectedIds(new Set())}
+              disabled={isPending || selectedCount === 0}
+            >
+              선택 해제
+            </Button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px]">
+            <thead>
+              <tr className="border-b border-gray-100 bg-gray-50/50 text-left text-xs font-medium tracking-wide text-gray-500">
+                <th className="w-10 px-3 py-2">
+                  <Checkbox
+                    checked={allVisibleSelected}
+                    onCheckedChange={togglePage}
+                    aria-label="현재 페이지 전체 선택"
+                  />
+                </th>
+                {showResid ? <th className="px-3 py-2">{RESID_DEFAULT_LABEL}</th> : null}
+                {displayColumns.map((c) => (
+                  <th key={c.key} className="px-3 py-2">
+                    {c.label}
+                  </th>
+                ))}
+                <th className="px-3 py-2">휴대폰</th>
+                <th className="px-3 py-2">응답</th>
+                <th className="px-3 py-2">최근 결과코드</th>
+              </tr>
+            </thead>
+            <tbody>
+              {candidates.rows.length === 0 ? (
+                <tr>
+                  <td colSpan={columnCount} className="px-3 py-10 text-center text-sm text-slate-500">
+                    필터에 해당하는 조사 대상이 없습니다.
+                  </td>
+                </tr>
+              ) : (
+                candidates.rows.map((r) => (
+                  <tr
+                    key={r.id}
+                    className="border-b border-gray-100 text-sm last:border-b-0 hover:bg-gray-50/50"
+                  >
+                    <td className="px-3 py-2">
+                      <Checkbox
+                        checked={selectedIds.has(r.id)}
+                        onCheckedChange={() => toggleRow(r.id)}
+                        aria-label={`${RESID_DEFAULT_LABEL} ${r.resid} 선택`}
+                      />
+                    </td>
+                    {showResid ? (
+                      <td className="px-3 py-2 font-mono text-xs text-slate-600">#{r.resid}</td>
+                    ) : null}
+                    {displayColumns.map((c) => (
+                      <td key={c.key} className="px-3 py-2 text-slate-600">
+                        {r.attrs[c.key] || '—'}
+                      </td>
+                    ))}
+                    <td className="px-3 py-2 text-slate-900">
+                      {r.phoneMasked || <span className="text-slate-400">번호 없음</span>}
+                    </td>
+                    <td className="px-3 py-2 text-xs">
+                      <ResponseCell status={r.responseStatus} progressPct={r.progressPct} />
+                    </td>
+                    <td className="px-3 py-2 text-xs text-slate-600">{r.latestResultCode ?? '—'}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {totalPages > 1 ? (
+          <div className="flex items-center justify-end gap-1 text-sm">
+            <span className={PAGER_STATUS_CLASS}>
+              {candidates.page} / {totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={() => nav.prev !== null && changePage(nav.prev)}
+              disabled={nav.prev === null}
+              className={PAGER_ITEM_CLASS}
+            >
+              이전
+            </button>
+            {buildPageItems(candidates.page, totalPages).map((item, i) =>
+              item === 'ellipsis' ? (
+                <span key={`ellipsis-${i}`} className={PAGER_ELLIPSIS_CLASS}>
+                  …
+                </span>
+              ) : item === candidates.page ? (
+                <span key={item} aria-current="page" className={PAGER_ITEM_CURRENT_CLASS}>
+                  {item}
+                </span>
+              ) : (
+                <button
+                  key={item}
+                  type="button"
+                  onClick={() => changePage(item)}
+                  className={PAGER_ITEM_CLASS}
+                >
+                  {item}
+                </button>
+              ),
+            )}
+            <button
+              type="button"
+              onClick={() => nav.next !== null && changePage(nav.next)}
+              disabled={nav.next === null}
+              className={PAGER_ITEM_CLASS}
+            >
+              다음
+            </button>
+            <PagerJump totalPages={totalPages} onJump={changePage} />
+          </div>
+        ) : null}
+      </Card>
+
+      {/* ── 4. 발송 ── */}
+      <div className="sticky bottom-0 -mx-6 border-t border-slate-200 bg-white/80 px-6 py-4 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4">
+          <div className="text-sm text-slate-600">
+            <span className="font-semibold text-blue-600">{fmt(selectedCount)}명</span> 발송 예정
+          </div>
+          <Button onClick={openConfirm} disabled={isPending || blocked || selectedCount === 0 || !template}>
+            발송 시작
+          </Button>
+        </div>
+      </div>
+
+      <Dialog open={confirmOpen} onOpenChange={(open) => !isPending && setConfirmOpen(open)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>발송 확인</DialogTitle>
+            <DialogDescription>
+              선택한 {fmt(selectedCount)}명에게 「{template?.name ?? ''}」 문자를 보냅니다.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-2 text-sm text-slate-700">
+            <p>보낼 휴대폰 번호가 없는 대상은 자동으로 빠집니다.</p>
+            {sendMode.kind === 'simulated' ? (
+              <div
+                role="status"
+                className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900"
+              >
+                <p className="font-medium">{SMS_SIMULATED_CONFIRM_NOTICE}</p>
+                <p className="mt-1 text-xs text-amber-800">{FAKE_SMS_RESULT_GUIDE}</p>
+              </div>
+            ) : null}
+          </div>
+
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setConfirmOpen(false)} disabled={isPending}>
+              취소
+            </Button>
+            <Button onClick={submitSend} disabled={isPending || blocked}>
+              {isPending ? '발송 중…' : '발송 시작'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+/** 「응답」 칸 — 조사 대상 목록과 같은 상태 어휘를 쓴다. */
+function ResponseCell({ status, progressPct }: { status: string | null; progressPct: number | null }) {
+  if (status == null) return <span className="text-slate-400">미응답</span>;
+  const base = mapStatusPill({ status });
+  const pill: StatusPillResult = {
+    label: base.label,
+    tone: base.tone,
+    ...(status !== 'completed' && progressPct != null ? { sub: `${progressPct}%` } : {}),
+  };
+  return <StatusPill pill={pill} />;
+}

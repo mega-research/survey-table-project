@@ -1,0 +1,153 @@
+import Link from 'next/link';
+
+import { Card } from '@/components/ui/card';
+import { LocalDateTime } from '@/components/ui/local-date-time';
+import {
+  PAGER_ELLIPSIS_CLASS,
+  PAGER_ITEM_CLASS,
+  PAGER_ITEM_CURRENT_CLASS,
+  PAGER_ITEM_DISABLED_CLASS,
+  PAGER_STATUS_CLASS,
+} from '@/features/operations/pager-classes';
+import { buildPageItems, pageBlockNavTargets } from '@/features/operations/table-primitives';
+import type { MailDisplayColumn } from '@/lib/contacts/mail-display-columns';
+import { RESID_DEFAULT_LABEL } from '@/lib/operations/contacts-format';
+import type { SmsRecipientRow } from '@/shared/contracts/sms-io';
+
+import { smsRecipientDetailText, smsRecipientStatusMeta } from './sms-status';
+
+interface Props {
+  /** 페이지 링크의 바탕 주소(쿼리 없이) */
+  basePath: string;
+  rows: SmsRecipientRow[];
+  total: number;
+  page: number;
+  pageSize: number;
+  /** 수신자 표에 보일 명단 열(컬럼 설정의 표시 스위치를 켠 일반 명단 열) */
+  displayColumns: MailDisplayColumn[];
+  showResid: boolean;
+}
+
+/**
+ * 문자 회차 상세의 수신자 표 — 서버가 페이지를 나눠 준다. 번호는 가린 표시와 열 이름만 보인다.
+ * 좁은 폭에서는 표가 가로로 스크롤된다(메일 회차 상세와 같은 처리).
+ */
+export function SmsRecipientsTable({
+  basePath,
+  rows,
+  total,
+  page,
+  pageSize,
+  displayColumns,
+  showResid,
+}: Props) {
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const nav = pageBlockNavTargets(page, totalPages);
+  const hrefFor = (p: number) => `${basePath}?page=${p}`;
+  const columnCount = 5 + (showResid ? 1 : 0) + displayColumns.length;
+
+  return (
+    <div className="space-y-3">
+      <Card className="overflow-x-auto">
+        <table className="w-full min-w-[760px]">
+          <thead>
+            <tr className="border-b border-gray-100 bg-gray-50/50 text-left text-xs font-medium tracking-wide text-gray-500">
+              {showResid ? <th className="px-3 py-3">{RESID_DEFAULT_LABEL}</th> : null}
+              {displayColumns.map((c) => (
+                <th key={c.key} className="px-3 py-3">
+                  {c.label}
+                </th>
+              ))}
+              <th className="px-3 py-3">번호</th>
+              <th className="px-3 py-3">번호 열</th>
+              <th className="px-3 py-3">상태</th>
+              <th className="px-3 py-3">자세히</th>
+              <th className="px-3 py-3">결과 일시</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length === 0 ? (
+              <tr>
+                <td colSpan={columnCount} className="px-3 py-10 text-center text-sm text-slate-500">
+                  수신자가 없습니다.
+                </td>
+              </tr>
+            ) : (
+              rows.map((r) => {
+                const status = smsRecipientStatusMeta(r.status);
+                const detail = smsRecipientDetailText(r);
+                return (
+                  <tr
+                    key={r.id}
+                    className="border-b border-gray-100 text-sm last:border-b-0 hover:bg-gray-50/50"
+                  >
+                    {showResid ? (
+                      <td className="px-3 py-2.5 font-mono text-xs text-slate-600">
+                        {r.resid !== null ? `#${r.resid}` : <span className="text-slate-400">삭제됨</span>}
+                      </td>
+                    ) : null}
+                    {displayColumns.map((c) => (
+                      <td key={c.key} className="px-3 py-2.5 text-slate-600">
+                        {r.attrs[c.key] || '—'}
+                      </td>
+                    ))}
+                    <td className="px-3 py-2.5 text-slate-900 tabular-nums">{r.phoneMask || '—'}</td>
+                    <td className="px-3 py-2.5 text-slate-600">{r.phoneColumnKey}</td>
+                    <td className="px-3 py-2.5">
+                      <span
+                        className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${status.tone}`}
+                      >
+                        {status.label}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 text-slate-700">{detail || '—'}</td>
+                    <td className="px-3 py-2.5 text-xs text-slate-600">
+                      <LocalDateTime value={r.deliveredAt ?? r.failedAt ?? r.sentAt} />
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </Card>
+
+      {totalPages > 1 ? (
+        <nav aria-label="수신자 페이지" className="flex items-center justify-end gap-1 text-sm">
+          <span className={PAGER_STATUS_CLASS}>
+            {page} / {totalPages}
+          </span>
+          {nav.prev !== null ? (
+            <Link href={hrefFor(nav.prev)} className={PAGER_ITEM_CLASS}>
+              이전
+            </Link>
+          ) : (
+            <span className={PAGER_ITEM_DISABLED_CLASS}>이전</span>
+          )}
+          {buildPageItems(page, totalPages).map((item, i) =>
+            item === 'ellipsis' ? (
+              <span key={`ellipsis-${i}`} className={PAGER_ELLIPSIS_CLASS}>
+                …
+              </span>
+            ) : item === page ? (
+              <span key={item} aria-current="page" className={PAGER_ITEM_CURRENT_CLASS}>
+                {item}
+              </span>
+            ) : (
+              <Link key={item} href={hrefFor(item)} className={PAGER_ITEM_CLASS}>
+                {item}
+              </Link>
+            ),
+          )}
+          {nav.next !== null ? (
+            <Link href={hrefFor(nav.next)} className={PAGER_ITEM_CLASS}>
+              다음
+            </Link>
+          ) : (
+            <span className={PAGER_ITEM_DISABLED_CLASS}>다음</span>
+          )}
+        </nav>
+      ) : null}
+    </div>
+  );
+}
