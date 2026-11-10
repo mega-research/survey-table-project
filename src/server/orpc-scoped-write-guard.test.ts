@@ -22,6 +22,7 @@ const READ_ONLY = new Set([
   'mail/preview:sample',
   'sms/campaigns:fetchCandidateIds',
   'sms/campaigns:preflight',
+  'sms/single:options',
   'survey-document/documents:list',
   'survey-document/anchors:list',
 ]);
