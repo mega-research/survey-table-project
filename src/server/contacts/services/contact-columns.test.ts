@@ -98,4 +98,52 @@ describe('updateContactColumns 현재 스코프', () => {
     );
     expect(capturedSets).toEqual([]);
   });
+
+  it('문자 발송 순서(smsOrder)는 휴대폰으로 암호화된 열에 저장된다 — 파티션의 스킴에만', async () => {
+    const scheme = {
+      version: 1,
+      headerRow: 1,
+      columns: [
+        { key: '대표 휴대폰', label: '대표 휴대폰', source: 'pii.대표 휴대폰' as const, order: 1, piiType: 'mobile' as const, smsOrder: 2 },
+        { key: '담당 휴대폰', label: '담당 휴대폰', source: 'pii.담당 휴대폰' as const, order: 2, piiType: 'mobile' as const, smsOrder: 1 },
+        { key: '대표 전화', label: '대표 전화', source: 'pii.대표 전화' as const, order: 3, piiType: 'phone' as const },
+      ],
+    };
+
+    await updateContactColumns({ surveyId: 'sv-1', scheme });
+
+    // 이 브라우저는 테스트 파티션을 본다 — 실 파티션의 순서(contactColumns)는 건드리지 않는다.
+    expect(capturedSets).toEqual([{ testContactColumns: scheme }]);
+  });
+
+  it('문자 발송 순서를 일반 전화 열에 걸면 거부한다', async () => {
+    const scheme = {
+      version: 1,
+      headerRow: 1,
+      columns: [
+        { key: '대표 전화', label: '대표 전화', source: 'pii.대표 전화' as const, order: 1, piiType: 'phone' as const, smsOrder: 1 },
+      ],
+    };
+
+    await expect(updateContactColumns({ surveyId: 'sv-1', scheme })).rejects.toThrow(
+      '문자 발송 순서는 휴대폰으로 암호화된 열에만 지정할 수 있습니다.',
+    );
+    expect(capturedSets).toEqual([]);
+  });
+
+  it('같은 문자 발송 순서를 두 열에 주면 거부한다', async () => {
+    const scheme = {
+      version: 1,
+      headerRow: 1,
+      columns: [
+        { key: 'a', label: 'a', source: 'pii.a' as const, order: 1, piiType: 'mobile' as const, smsOrder: 1 },
+        { key: 'b', label: 'b', source: 'pii.b' as const, order: 2, piiType: 'mobile' as const, smsOrder: 1 },
+      ],
+    };
+
+    await expect(updateContactColumns({ surveyId: 'sv-1', scheme })).rejects.toThrow(
+      '같은 문자 발송 순서를 여러 열에 지정할 수 없습니다.',
+    );
+    expect(capturedSets).toEqual([]);
+  });
 });
