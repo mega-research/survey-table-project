@@ -100,7 +100,7 @@ function dispatchOps(gateway: InMemorySmsGateway): SmsDispatchOps {
     // 실제 회차는 야간에 발송을 미룬다 — 밤에 돌려도 같은 결과가 나오게 낮으로 못박는다.
     prepare: (batchId) => prepareSmsBatchDispatch(batchId, { now: NOON }),
     ensureGroup: (batchId) => ensureSmsBatchGroup(batchId, { gateway }),
-    addMessages: (batchId) => addSmsBatchMessages(batchId, { gateway }),
+    addMessages: (batchId) => addSmsBatchMessages(batchId, { gateway, now: NOON }),
     send: (batchId) => sendSmsBatch(batchId, { gateway }),
     reconcile: (batchId) => reconcileSmsBatch(batchId, { gateway }),
   };
@@ -1112,12 +1112,20 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
     const batch = await loadBatch(created.campaignId);
     await prepareSmsBatchDispatch(batch.id, { now: kst('20:59') });
     await ensureSmsBatchGroup(batch.id, { gateway });
-    await addSmsBatchMessages(batch.id, { gateway });
+    await addSmsBatchMessages(batch.id, { gateway, now: kst('20:59') });
 
     const prepared = await prepareSmsBatchDispatch(batch.id, { now: kst('21:00') });
 
     expect(prepared).toMatchObject({ pending: 1 });
     expect(prepared?.deferred).toBeUndefined();
+    // 메시지를 넣는 단계가 밤에 다시 불려도 미루지 않는다 — 이미 넣은 수신자는 다시 넣지 않을 뿐이다.
+    await expect(
+      addSmsBatchMessages(batch.id, { gateway, now: kst('21:00') }),
+    ).resolves.toEqual({ added: 0, adopted: 0, failed: 0 });
+    await expect(sendSmsBatch(batch.id, { gateway })).resolves.toMatchObject({
+      outcome: 'sent',
+      sent: 1,
+    });
   });
 
   // ───────────────────────────────────────────────────────────────────────────

@@ -42,6 +42,19 @@ const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
 const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe.skip;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+/**
+ * 가장 가까운 지난 낮 12시(KST). 이 스위트의 회차는 실제 회차(가짜 아님)라 발송 단계가 야간에는 미룬다 —
+ * 밤에 돌려도 같은 결과가 나오게 발송 단계의 시각을 낮으로 못박는다. 보관기한은 지금 기준 ±하루라
+ * 「오늘」의 낮이어야 기한 판정이 어긋나지 않는다.
+ */
+function lastNoonKst(): Date {
+  const now = Date.now();
+  const kstDay = Math.floor((now + KST_OFFSET_MS) / DAY_MS);
+  const noon = kstDay * DAY_MS - KST_OFFSET_MS + 12 * 60 * 60 * 1000;
+  return new Date(noon > now ? noon - DAY_MS : noon);
+}
 
 run('보관기한이 지난 문자 수신자 번호 파기 (real local DB)', () => {
   const createdSurveyIds: string[] = [];
@@ -469,8 +482,8 @@ run('보관기한이 지난 문자 수신자 번호 파기 (real local DB)', () 
     await setRetention(surveyId, 'future');
 
     const gateway = createInMemorySmsGateway();
-    const deps = { gateway };
-    await prepareSmsBatchDispatch(ids.batchId);
+    const deps = { gateway, now: lastNoonKst() };
+    await prepareSmsBatchDispatch(ids.batchId, deps);
     await ensureSmsBatchGroup(ids.batchId, deps);
     expect(await addSmsBatchMessages(ids.batchId, deps)).toEqual({ added: 0, adopted: 0, failed: 2 });
     expect(await sendSmsBatch(ids.batchId, deps)).toEqual({ outcome: 'skipped', sent: 0 });
@@ -503,8 +516,8 @@ run('보관기한이 지난 문자 수신자 번호 파기 (real local DB)', () 
       .set({ recipientCount: 1 })
       .where(eq(smsCampaigns.id, ids.campaignId));
     const gateway = createInMemorySmsGateway();
-    const deps = { gateway };
-    await prepareSmsBatchDispatch(ids.batchId);
+    const deps = { gateway, now: lastNoonKst() };
+    await prepareSmsBatchDispatch(ids.batchId, deps);
     await ensureSmsBatchGroup(ids.batchId, deps);
     await addSmsBatchMessages(ids.batchId, deps);
     await sendSmsBatch(ids.batchId, deps);
