@@ -213,6 +213,8 @@ export function guestPathRedirect(
         'quota',
         // 척도 평균 — 내부 담당자용 집계(발주처 공개는 별도 결정, CONTEXT.md 「척도 평균」).
         'scale-mean',
+        // 문자 발송 — 게스트에게 열지 않는다(procedure 는 assertSmsNotGuest 가 거부한다).
+        'sms',
       ];
       for (const sub of blockedSubpaths) {
         const full = `${allowedPrefix}/${sub}`;

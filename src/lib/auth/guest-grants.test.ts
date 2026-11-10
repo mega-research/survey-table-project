@@ -150,6 +150,11 @@ describe('guestPathRedirect', () => {
       expect(guestPathRedirect(`${base}/contacts/assignments/abc`, grants)).toBe(dest);
       expect(guestPathRedirect(`${base}/quota`, grants)).toBe(dest);
       expect(guestPathRedirect(`${base}/scale-mean`, grants)).toBe(dest);
+      // 문자 발송은 게스트에게 열지 않는다 — 탭도 없고 procedure 도 거부한다
+      expect(guestPathRedirect(`${base}/sms`, grants)).toBe(dest);
+      expect(guestPathRedirect(`${base}/sms/templates`, grants)).toBe(dest);
+      expect(guestPathRedirect(`${base}/sms/templates/new`, grants)).toBe(dest);
+      expect(guestPathRedirect(`${base}/sms/templates/abc/edit`, grants)).toBe(dest);
       // 허용 유지 — 컨택 목록·상세·수동 추가는 게스트 허용 procedure 와 짝
       expect(guestPathRedirect(`${base}/contacts`, grants)).toBeNull();
       expect(guestPathRedirect(`${base}/contacts/new`, grants)).toBeNull();

@@ -1,0 +1,28 @@
+import { render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/admin/surveys/sv-1/operations/sms/templates',
+}));
+
+import { OperationsTabStrip } from './operations-tab-strip';
+
+describe('OperationsTabStrip — 문자 탭', () => {
+  it('담당자에게는 메일 다음에 「문자」 탭이 있다', () => {
+    render(<OperationsTabStrip surveyId="sv-1" isGuest={false} />);
+    const tabs = screen.getAllByRole('button').map((el) => el.textContent?.trim());
+    expect(tabs).toContain('문자');
+    expect(tabs.indexOf('문자')).toBe(tabs.indexOf('메일') + 1);
+  });
+
+  it('게스트에게는 「문자」 탭이 없다', () => {
+    render(<OperationsTabStrip surveyId="sv-1" isGuest />);
+    expect(screen.getByRole('button', { name: '메일' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '문자' })).toBeNull();
+  });
+
+  it('보기 전용 게스트에게는 「문자」 탭이 없다', () => {
+    render(<OperationsTabStrip surveyId="sv-1" isGuest viewOnly />);
+    expect(screen.queryByRole('button', { name: '문자' })).toBeNull();
+  });
+});
