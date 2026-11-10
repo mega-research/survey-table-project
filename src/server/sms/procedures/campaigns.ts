@@ -1,0 +1,58 @@
+import { ORPCError } from '@orpc/server';
+
+import { assertSurveyAccess, assertSurveyWriteAccess, scoped } from '@/server/orpc';
+
+import {
+  createSmsCampaignInputSchema,
+  createSmsCampaignResultSchema,
+  fetchSmsCandidateIdsInputSchema,
+  fetchSmsCandidateIdsResultSchema,
+} from '../domain/sms-campaign';
+import * as svc from '../services/campaigns';
+import { assertSmsNotGuest } from './guest-guard';
+
+/**
+ * service throw 를 사용자 문구가 실린 ORPCError 로 바꾼다.
+ * - SmsSendBlockedError: 발송 가능 판정이 막음(「문자 발송이 설정되지 않았습니다」) → FORBIDDEN
+ * - SmsCampaignInputError: 고쳐서 다시 할 수 있는 입력 문제 → BAD_REQUEST
+ * - SmsCampaignQueueError: 저장은 됐으나 발송 큐에 올리지 못함 → SERVICE_UNAVAILABLE(같은 요청으로 다시)
+ */
+function mapServiceError(err: unknown): never {
+  if (err instanceof svc.SmsSendBlockedError) {
+    throw new ORPCError('FORBIDDEN', { message: err.message, data: { reason: err.reason } });
+  }
+  if (err instanceof svc.SmsCampaignInputError) {
+    throw new ORPCError('BAD_REQUEST', { message: err.message });
+  }
+  if (err instanceof svc.SmsCampaignQueueError) {
+    throw new ORPCError('SERVICE_UNAVAILABLE', { message: err.message });
+  }
+  throw err;
+}
+
+const create = scoped
+  .input(createSmsCampaignInputSchema)
+  .output(createSmsCampaignResultSchema)
+  .handler(async ({ context, input }) => {
+    assertSurveyWriteAccess(context.user.id, input.surveyId);
+    assertSmsNotGuest(context.user.id);
+    try {
+      return await svc.createSmsCampaign(input, context.user.id);
+    } catch (err) {
+      mapServiceError(err);
+    }
+  });
+
+const fetchCandidateIds = scoped
+  .input(fetchSmsCandidateIdsInputSchema)
+  .output(fetchSmsCandidateIdsResultSchema)
+  .handler(({ context, input }) => {
+    assertSurveyAccess(context.user.id, input.surveyId);
+    assertSmsNotGuest(context.user.id);
+    return svc.fetchSmsCandidateIds(input);
+  });
+
+export const campaigns = {
+  create,
+  fetchCandidateIds,
+};
