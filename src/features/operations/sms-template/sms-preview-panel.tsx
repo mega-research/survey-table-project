@@ -16,6 +16,11 @@ interface Props {
   buttonLabel: string;
   sample: SmsPreviewSample | null;
   linkPlaceholder: string;
+  /**
+   * 샘플이 누구인지 알리는 한 줄을 바꾼다 — 기본은 「첫 번째 조사 대상」(템플릿 편집 · 단체 발송).
+   * 단건 발송 창은 받는 사람 본인의 값으로 그리므로 그 글자를 넘긴다.
+   */
+  sampleNote?: string;
 }
 
 const formatBytes = (n: number) => n.toLocaleString('ko-KR');
@@ -55,7 +60,14 @@ function Segments({ segments }: { segments: SmsPreviewSegment[] }) {
 }
 
 /** 샘플 대상으로 치환한 최종 모습 — 제목 + 본문 + 링크 줄 + 수신거부 문구. */
-export function SmsPreviewPanel({ title, body, buttonLabel, sample, linkPlaceholder }: Props) {
+export function SmsPreviewPanel({
+  title,
+  body,
+  buttonLabel,
+  sample,
+  linkPlaceholder,
+  sampleNote,
+}: Props) {
   const rendered = renderSmsPreview({ title, body, buttonLabel, sample, linkPlaceholder });
   const hasBlankTokens = [...rendered.title, ...rendered.body].some(
     (s) => s.kind === 'missing' || s.kind === 'empty',
@@ -72,7 +84,7 @@ export function SmsPreviewPanel({ title, body, buttonLabel, sample, linkPlacehol
         </h2>
         <p className="mt-1 text-xs text-gray-500">
           {sample
-            ? `첫 번째 조사 대상(resid #${sample.resid})의 명단 값으로 바꿔 보였습니다.`
+            ? (sampleNote ?? `첫 번째 조사 대상(resid #${sample.resid})의 명단 값으로 바꿔 보였습니다.`)
             : '조사 대상이 없어 명단 토큰이 그대로 보입니다. 링크는 자리만 잡아 둔 주소입니다.'}
         </p>
       </div>

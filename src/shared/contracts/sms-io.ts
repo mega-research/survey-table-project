@@ -1,5 +1,5 @@
 // 문자 경계 계약 — 템플릿 입력 · 목록 행 · 미리보기 샘플 · 문자 회차(만들기 입력 · 목록 · 상세 · 수신자) ·
-// 문자 수신거부 번호(목록 · 들여오기 결과).
+// 단건 문자(번호 선택지 · 발송 입력 · 문자 기록) · 문자 수신거부 번호(목록 · 들여오기 결과).
 // 서버와 UI 사이 경계를 건너는 모양만 둔다. client-safe — zod 밖 런타임 의존 없음.
 import * as z from 'zod';
 
@@ -293,6 +293,101 @@ export interface SmsRecipientRow {
   sentAt: Date | null;
   deliveredAt: Date | null;
   failedAt: Date | null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 단건 문자 — 조사 대상 상세의 단건 발송 창과 문자 기록
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * 단건 창 번호 선택지의 상태 — 규칙과 글자는 `lib/sms/single-send`.
+ * ok 보낼 수 있다 · dead 이 설문에서 없는 번호(고를 수는 있다) · opted_out 문자 수신거부 번호(고를 수
+ * 없다) · not_mobile 휴대폰 번호 모양이 아니다(고를 수 없다)
+ */
+export const singleSmsNumberStateValues = ['ok', 'dead', 'opted_out', 'not_mobile'] as const;
+export type SingleSmsNumberState = (typeof singleSmsNumberStateValues)[number];
+
+/** 단건 창을 열 때 읽는 것 — 이 대상의 번호 선택지 · 미리보기 재료 · 지금 보내면 어떻게 되는가. */
+export const singleSmsOptionsInputSchema = z.object({
+  surveyId: z.string().uuid(),
+  contactTargetId: z.string().uuid(),
+});
+export type SingleSmsOptionsInput = z.infer<typeof singleSmsOptionsInputSchema>;
+
+/** 번호 선택지 하나 — **열 이름과 가린 번호뿐이다.** 번호 평문은 경계를 건너지 않는다. */
+export const singleSmsNumberOptionSchema = z.object({
+  /** 명단 휴대폰 열(contact_pii.column_key) — 발송 요청에 그대로 돌려보낸다 */
+  columnKey: z.string(),
+  /** 컬럼 설정의 열 이름 */
+  label: z.string(),
+  /** `010-****-5678`. 휴대폰 번호 모양이 아닌 칸은 빈 글자 */
+  phoneMask: z.string(),
+  state: z.enum(singleSmsNumberStateValues),
+  selectable: z.boolean(),
+});
+export type SingleSmsNumberOptionRow = z.infer<typeof singleSmsNumberOptionSchema>;
+
+export const singleSmsOptionsResultSchema = z.object({
+  /** 문자 발송 순서대로 */
+  numbers: z.array(singleSmsNumberOptionSchema),
+  /** 번호 판정이 고른 열 — 보낼 번호가 없으면 null(담당자가 직접 고른다) */
+  defaultColumnKey: z.string().nullable(),
+  /** 이 대상의 일반 명단 값과 개인 링크 — 미리보기 치환 재료 */
+  sample: SmsPreviewSampleSchema,
+  /** 테스트 파티션의 대상인가 — 제목 머리 `[TEST]` 와 「실제로 발송됩니다」 안내 */
+  isTest: z.boolean(),
+  /** 지금 보내면 어떻게 되는가 — 단체 발송과 같은 발송 가능 판정 */
+  sendMode: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('real') }),
+    z.object({ kind: z.literal('simulated') }),
+    z.object({ kind: z.literal('blocked'), message: z.string() }),
+  ]),
+});
+export type SingleSmsOptionsResult = z.infer<typeof singleSmsOptionsResultSchema>;
+
+/** 단건 문자 발송 입력 — 번호는 값이 아니라 **열**로 고른다(평문이 경계를 건너지 않는다). */
+export const sendSingleSmsInputSchema = z.object({
+  surveyId: z.string().uuid(),
+  contactTargetId: z.string().uuid(),
+  smsTemplateId: z.string().uuid(),
+  columnKey: z.string().min(1).max(200),
+  /** 다음 순위로 보내기 — 빠지면 켜짐 */
+  fallbackEnabled: z.boolean().optional(),
+  /** 발송 요청의 식별자 — 창을 열 때 만든다. 같은 값으로 다시 오면 새 회차를 만들지 않는다 */
+  requestId: z.string().uuid(),
+});
+export type SendSingleSmsInput = z.infer<typeof sendSingleSmsInputSchema>;
+
+export const sendSingleSmsResultSchema = z.object({
+  campaignId: z.string(),
+  /** 가짜 발송으로 만들어졌는가 */
+  simulated: z.boolean(),
+});
+export type SendSingleSmsResult = z.infer<typeof sendSingleSmsResultSchema>;
+
+/** 조사 대상 상세 「문자 발송 현황」의 한 줄 — 이 대상에게 나간 문자 한 통과 그 결과. */
+export interface SmsHistoryRow {
+  /** sms_recipients.id */
+  id: string;
+  campaignId: string;
+  kind: SmsCampaignKind;
+  runNumber: number;
+  /** 이 대상에게 나간 제목(치환 뒤) */
+  title: string;
+  /** 가짜 발송 회차인가 — 실제로 나가지 않았다 */
+  simulated: boolean;
+  /** 가린 표시. 보관기한이 지나 파기된 번호면 파기 표식 — 화면은 `smsPhoneDisplay` 로 푼다 */
+  phoneMask: string;
+  /** 번호를 꺼낸 명단 휴대폰 열 */
+  phoneColumnKey: string;
+  status: SmsRecipientStatus;
+  failureCategory: SmsFailureCategory | null;
+  deliveryChannel: SmsDeliveryChannel | null;
+  errorReason: string | null;
+  sentAt: Date | null;
+  deliveredAt: Date | null;
+  failedAt: Date | null;
+  createdAt: Date;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
