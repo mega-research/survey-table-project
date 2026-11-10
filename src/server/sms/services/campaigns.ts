@@ -1,10 +1,9 @@
 import 'server-only';
 
 import { ORPCError } from '@orpc/server';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 
 import { type DbOrTx, db } from '@/db';
-import { contactTargets } from '@/db/schema/contacts';
 import { smsCampaigns, smsRecipients, smsSendBatches, smsTemplates } from '@/db/schema/sms';
 import { encryptPii } from '@/lib/crypto/aes';
 import { blindIndex } from '@/lib/crypto/blind';
@@ -12,12 +11,11 @@ import { inngest } from '@/lib/inngest/client';
 import { isUniqueViolation } from '@/lib/pg-error';
 import { SMS_SEND_BLOCK_MESSAGE, type SmsSendBlockReason } from '@/lib/sms/send-availability';
 import { maskPhoneNumber } from '@/lib/sms/send-number';
-import { loadOperationsDataScope, lockWriteScope } from '@/server/data-scope';
+import { loadOperationsDataScope, lockWriteScope, testFlagForScope } from '@/server/data-scope';
 import {
   loadContactFilterContext,
   resolveContactFilter,
 } from '@/server/read-models/contact-filter-resolution';
-import { loadSendNumberMaterials, resolveSendNumbers } from '@/server/read-models/sms-send-number';
 import type { SmsCampaignFilterSnapshot } from '@/shared/contracts/sms';
 import { SMS_CAMPAIGN_MAX_TARGETS } from '@/shared/contracts/sms-io';
 
@@ -26,12 +24,14 @@ import {
   type CreateSmsCampaignResult,
   type FetchSmsCandidateIdsInput,
   type FetchSmsCandidateIdsResult,
+  type PreflightSmsCampaignInput,
+  type PreflightSmsCampaignResult,
   SMS_CAMPAIGN_QUEUED_EVENT,
   type SmsCampaignBatchEventData,
 } from '../domain/sms-campaign';
 import { resolveSmsSendAvailability } from './gateway';
 import { requireSmsLinkBaseUrl } from './link-base';
-import { buildSmsRecipientMessage } from './recipient-message';
+import { planSmsRecipients } from './recipient-plan';
 
 /** 발송 가능 판정이 막았다 — 이유마다 문구가 정해져 있다. */
 export class SmsSendBlockedError extends Error {
@@ -129,6 +129,32 @@ async function assertFilterResolves(
   await resolveContactFilter(ctx, filterSnapshot, { mode: 'write' });
 }
 
+const SCOPE_CHANGED_MESSAGE = '운영 모드가 변경되었습니다. 화면을 새로고침한 뒤 다시 시도하세요.';
+const NO_RECIPIENT_MESSAGE =
+  '발송할 수 있는 수신자가 없습니다. 고른 대상의 휴대폰 번호와 컨택 결과를 확인하세요.';
+
+/** 보낼 템플릿 — 이 설문의 것이고 지워지지 않은 것만. */
+async function loadSendTemplate(executor: DbOrTx, surveyId: string, smsTemplateId: string) {
+  const [template] = await executor
+    .select({
+      id: smsTemplates.id,
+      title: smsTemplates.title,
+      body: smsTemplates.body,
+      buttonLabel: smsTemplates.buttonLabel,
+    })
+    .from(smsTemplates)
+    .where(
+      and(
+        eq(smsTemplates.id, smsTemplateId),
+        eq(smsTemplates.surveyId, surveyId),
+        isNull(smsTemplates.deletedAt),
+      ),
+    )
+    .limit(1);
+  if (!template) throw new SmsCampaignInputError('선택한 문자 템플릿을 찾을 수 없습니다.');
+  return template;
+}
+
 async function insertCampaign(
   input: CreateSmsCampaignInput,
   userId: string,
@@ -166,66 +192,23 @@ async function insertCampaign(
     );
     if (existing) return existing;
 
-    // e. 고른 대상이 이 설문 · 이 파티션의 것인가 — 화면을 연 뒤 모드가 바뀌었으면 강등하지 않는다.
-    const targets = await tx
-      .select({
-        id: contactTargets.id,
-        attrs: contactTargets.attrs,
-        inviteCode: contactTargets.inviteCode,
-        inviteToken: contactTargets.inviteToken,
-      })
-      .from(contactTargets)
-      .where(
-        and(
-          eq(contactTargets.surveyId, input.surveyId),
-          eq(contactTargets.isTest, isTest),
-          inArray(contactTargets.id, uniqueTargetIds),
-        ),
-      );
-    if (targets.length !== uniqueTargetIds.length) {
-      throw new SmsCampaignInputError(
-        '운영 모드가 변경되었습니다. 화면을 새로고침한 뒤 다시 시도하세요.',
-      );
-    }
+    // e. 템플릿 — 실제 · 테스트 회차가 같은 템플릿을 쓴다.
+    const template = await loadSendTemplate(tx, input.surveyId, input.smsTemplateId);
 
-    // f. 템플릿 — 실제 · 테스트 회차가 같은 템플릿을 쓴다.
-    const [template] = await tx
-      .select({
-        id: smsTemplates.id,
-        title: smsTemplates.title,
-        body: smsTemplates.body,
-        buttonLabel: smsTemplates.buttonLabel,
-      })
-      .from(smsTemplates)
-      .where(
-        and(
-          eq(smsTemplates.id, input.smsTemplateId),
-          eq(smsTemplates.surveyId, input.surveyId),
-          isNull(smsTemplates.deletedAt),
-        ),
-      )
-      .limit(1);
-    if (!template) throw new SmsCampaignInputError('선택한 문자 템플릿을 찾을 수 없습니다.');
-
-    // g. 번호 판정 — 대상마다 어느 번호로 보낼지. 사전 점검과 같은 모듈을 쓴다.
-    const materials = await loadSendNumberMaterials(tx, input.surveyId, isTest);
-    const resolutions = await resolveSendNumbers(tx, uniqueTargetIds, materials);
-
-    const sendable: {
-      target: (typeof targets)[number];
-      number: string;
-      columnKey: string;
-    }[] = [];
-    for (const target of targets) {
-      const resolved = resolutions.get(target.id);
-      if (resolved?.kind !== 'send') continue;
-      sendable.push({ target, number: resolved.number, columnKey: resolved.columnKey });
-    }
-    if (sendable.length === 0) {
-      throw new SmsCampaignInputError(
-        '발송할 수 있는 수신자가 없습니다. 고른 대상에게 휴대폰 번호가 있는지 확인하세요.',
-      );
-    }
+    // f. 수신자 계획 — 누가 들어가고 누가 왜 빠지는가(컨택 결과 · 번호 판정 · 길이 한도). 발송 확인
+    //    창의 사전 점검과 같은 함수다. 스코프 잠금을 쥔 트랜잭션으로 읽어 컬럼 설정(문자 발송 순서)이
+    //    도중에 바뀌지 않는다.
+    const plan = await planSmsRecipients(tx, {
+      surveyId: input.surveyId,
+      isTest,
+      contactTargetIds: uniqueTargetIds,
+      template,
+      linkBaseUrl,
+    });
+    // g. 고른 대상이 이 설문 · 이 파티션의 것인가 — 화면을 연 뒤 모드가 바뀌었으면 강등하지 않는다.
+    if (plan.notFoundCount > 0) throw new SmsCampaignInputError(SCOPE_CHANGED_MESSAGE);
+    const sendable = plan.recipients;
+    if (sendable.length === 0) throw new SmsCampaignInputError(NO_RECIPIENT_MESSAGE);
 
     // h. 회차 · 묶음 · 수신자 — 한 트랜잭션. 스냅샷은 필드를 하나씩 적는다(spread 금지).
     const [campaign] = await tx
@@ -257,29 +240,19 @@ async function insertCampaign(
       .returning({ id: smsSendBatches.id });
     if (!batch) throw new Error('발송 묶음 생성에 실패했습니다.');
 
-    const recipientRows = sendable.map(({ target, number, columnKey }) => {
-      const message = buildSmsRecipientMessage({
-        titleSnapshot: template.title,
-        bodySnapshot: template.body,
-        buttonLabelSnapshot: template.buttonLabel,
-        attrs: target.attrs,
-        inviteCode: target.inviteCode,
-        linkBaseUrl,
-      });
-      return {
-        campaignId: campaign.id,
-        batchId: batch.id,
-        contactTargetId: target.id,
-        inviteTokenSnapshot: target.inviteToken,
-        phoneCipher: encryptPii(number),
-        phoneBlindIndex: blindIndex('mobile', number) || null,
-        phoneMask: maskPhoneNumber(number),
-        phoneColumnKey: columnKey,
-        sentTitle: message.title,
-        sentBody: message.body,
-        status: 'queued' as const,
-      };
-    });
+    const recipientRows = sendable.map((recipient) => ({
+      campaignId: campaign.id,
+      batchId: batch.id,
+      contactTargetId: recipient.contactTargetId,
+      inviteTokenSnapshot: recipient.inviteToken,
+      phoneCipher: encryptPii(recipient.number),
+      phoneBlindIndex: blindIndex('mobile', recipient.number) || null,
+      phoneMask: maskPhoneNumber(recipient.number),
+      phoneColumnKey: recipient.columnKey,
+      sentTitle: recipient.title,
+      sentBody: recipient.body,
+      status: 'queued' as const,
+    }));
     for (let i = 0; i < recipientRows.length; i += RECIPIENT_INSERT_CHUNK) {
       await tx.insert(smsRecipients).values(recipientRows.slice(i, i + RECIPIENT_INSERT_CHUNK));
     }
@@ -298,8 +271,8 @@ async function insertCampaign(
 /**
  * 단체 문자 회차 만들기 + 발송 큐에 올리기.
  *
- * 한 트랜잭션에서 발송 가능 판정 → 번호 판정 → 회차 · 발송 묶음 · 수신자(번호 암호문 · 보낸 본문
- * 고정)를 쓰고, 커밋된 뒤 `sms/campaign.queued` 를 낸다. 같은 `requestId` 로 다시 오면 새 회차를
+ * 한 트랜잭션에서 발송 가능 판정 → 수신자 계획(컨택 결과 · 번호 판정 · 길이 한도) → 회차 · 발송
+ * 묶음 · 수신자(번호 암호문 · 보낸 본문 고정)를 쓰고, 커밋된 뒤 `sms/campaign.queued` 를 낸다. 같은 `requestId` 로 다시 오면 새 회차를
  * 만들지 않는다 — 앱의 확인(번호 잠금 아래)과 DB 유일 제약이 둘 다 막는다. 큐에 올리지 못한 회차는
  * 「대기」로 남고, 같은 요청으로 다시 하면 이어서 올린다(발송 잡은 다시 불려도 한 번만 보낸다).
  */
@@ -344,6 +317,34 @@ export async function createSmsCampaign(
     recipientCount: created.recipientCount,
     excludedCount: created.excludedCount,
     simulated: created.simulated,
+  };
+}
+
+/**
+ * 발송 확인 창의 사전 점검 — 지금 보내면 몇 명에게 나가고 몇 명이 왜 빠지는가. 아무것도 쓰지 않는다.
+ *
+ * 회차 만들기와 **같은 수신자 계획**(`planSmsRecipients`)을 부른다. 파티션은 콘솔이 보는 쪽이다 —
+ * 문자 표면은 게스트에게 닫혀 있어 회차 만들기의 쓰기 파티션과 같다.
+ */
+export async function preflightSmsCampaign(
+  input: PreflightSmsCampaignInput,
+): Promise<PreflightSmsCampaignResult> {
+  const uniqueTargetIds = Array.from(new Set(input.contactTargetIds));
+  const linkBaseUrl = requireSmsLinkBaseUrl();
+  const scope = await loadOperationsDataScope(input.surveyId);
+  const template = await loadSendTemplate(db, input.surveyId, input.smsTemplateId);
+  const plan = await planSmsRecipients(db, {
+    surveyId: input.surveyId,
+    isTest: testFlagForScope(scope),
+    contactTargetIds: uniqueTargetIds,
+    template,
+    linkBaseUrl,
+  });
+  if (plan.notFoundCount > 0) throw new SmsCampaignInputError(SCOPE_CHANGED_MESSAGE);
+  return {
+    selectedCount: uniqueTargetIds.length,
+    sendCount: plan.recipients.length,
+    excluded: plan.excluded,
   };
 }
 

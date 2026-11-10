@@ -1,17 +1,20 @@
 import 'server-only';
 
-import { type SQL, and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { type SQL, and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 
 import { db } from '@/db';
-import { contactPii, contactTargets } from '@/db/schema/contacts';
+import { contactTargets } from '@/db/schema/contacts';
 import { smsCampaigns, smsRecipients } from '@/db/schema/sms';
 import {
   buildContactsFilterSql,
   latestResultCodeExpr,
+  latestResultUnsubscribedSql,
   matchedResponseSubquery,
 } from '@/lib/operations/contacts-filter-sql.server';
 import { type OperationsDataScope, targetScopeCondition, testFlagForScope } from '@/server/data-scope';
 import type { ResolvedContactFilter } from '@/server/read-models/contact-filter-resolution';
+import { buildNegativeCodeExists, getResultCodeStatuses } from '@/server/read-models/result-code-statuses';
+import { loadMobileMaskHints, loadSmsMobileOrder } from '@/server/read-models/sms-send-number';
 import type {
   SmsCampaignDetail,
   SmsCampaignListRow,
@@ -22,7 +25,8 @@ import type {
 /**
  * 문자 회차 읽기 — 마법사의 대상 표, 회차 목록, 회차 상세와 수신자 표.
  *
- * 번호는 어느 읽기도 평문으로 내지 않는다. 마법사는 명단의 마스킹 힌트(contact_pii.mask_hint)를,
+ * 번호는 어느 읽기도 평문으로 내지 않는다. 마법사는 명단의 마스킹 힌트(contact_pii.mask_hint — 번호
+ * 판정 모듈 `server/read-models/sms-send-number` 가 문자 발송 순서대로 읽는다)를,
  * 수신자 표는 수신자 기록의 가린 표시(phone_mask)를 싣는다 — 복호화하는 읽기는 없다.
  * 파티션은 호출부가 넘긴 스코프로 가른다(콘솔이 보는 파티션, `loadOperationsDataScope`).
  */
@@ -42,52 +46,60 @@ interface CandidateArgs {
   unrespondedOnly: boolean;
 }
 
-/**
- * 후보 WHERE — 조사 대상 목록과 같은 조건 해석 + 「미응답자만」.
- * 번호가 없는 대상도 목록에는 남긴다(가린 번호 칸이 비어 보인다) — 발송 때 번호 판정이 뺀다.
- */
-function candidateWhere(args: CandidateArgs): SQL {
+/** 필터 base — 조사 대상 목록과 같은 조건 해석 + 「미응답자만」. 자동 제외는 아직 걸지 않는다. */
+function candidateBaseParts(args: CandidateArgs): SQL[] {
   const parts: SQL[] = [
     eq(contactTargets.surveyId, args.surveyId),
     targetScopeCondition(args.scope),
     buildContactsFilterSql(args.filter.clauses),
   ];
   if (args.unrespondedOnly) parts.push(isNull(contactTargets.respondedAt));
-  return and(...parts)!;
+  return parts;
 }
 
-/** 대상마다 첫 휴대폰 열(열 키 오름차순)의 마스킹 힌트. */
-async function loadPhoneMaskHints(targetIds: readonly string[]): Promise<Map<string, string>> {
-  const hints = new Map<string, string>();
-  if (targetIds.length === 0) return hints;
-  const rows = await db
-    .select({
-      contactTargetId: contactPii.contactTargetId,
-      maskHint: contactPii.maskHint,
-    })
-    .from(contactPii)
-    .where(and(inArray(contactPii.contactTargetId, [...targetIds]), eq(contactPii.fieldType, 'mobile')))
-    .orderBy(asc(contactPii.contactTargetId), asc(contactPii.columnKey));
-  for (const row of rows) {
-    if (!hints.has(row.contactTargetId)) hints.set(row.contactTargetId, row.maskHint ?? '');
-  }
-  return hints;
+/**
+ * 컨택 결과로 문자 대상에서 빠지는가 — 메일 발송과 같은 조건이다. 최근 결과코드가 「수신거부」이거나
+ * (코드의 상태와 무관) 부정적 결과코드를 한 번이라도 받은 대상. 메일 수신거부(`unsubscribed_at`)는
+ * 보지 않는다 — 메일을 거부한 대상에게도 문자는 갈 수 있다.
+ */
+function excludedByContactResultSql(negativeCodes: string[]): SQL {
+  return sql`(${latestResultUnsubscribedSql} OR ${buildNegativeCodeExists(
+    negativeCodes,
+    sql`"contact_targets"."id"`,
+  )})`;
+}
+
+/**
+ * 후보 WHERE — 필터 base + 컨택 결과 자동 제외.
+ * 번호가 없는 대상은 목록에 남긴다(휴대폰 칸이 「번호 없음」으로 보인다) — 번호 사정으로 빠지는
+ * 대상은 발송 확인 창의 사전 점검이 이유별로 센다.
+ */
+function candidateWhere(args: CandidateArgs, negativeCodes: string[]): SQL {
+  return and(...candidateBaseParts(args), sql`NOT ${excludedByContactResultSql(negativeCodes)}`)!;
 }
 
 export interface SmsCandidatesResult {
   rows: SmsCandidateRow[];
   total: number;
   page: number;
+  /** 필터에는 걸리지만 컨택 결과(수신거부 · 부정적 결과)로 목록에서 빠진 인원 */
+  excludedByContactResult: number;
 }
 
 export async function listSmsCandidates(
   args: CandidateArgs & { page: number; pageSize: number },
 ): Promise<SmsCandidatesResult> {
-  const where = candidateWhere(args);
+  const { negative: negativeCodes } = await getResultCodeStatuses(args.surveyId);
+  const where = candidateWhere(args, negativeCodes);
+  const excludedCond = excludedByContactResultSql(negativeCodes);
+  // 한 번에 센다 — 목록에 남는 인원과 컨택 결과로 빠진 인원.
   const [countRow] = await db
-    .select({ total: sql<number>`count(*)::int` })
+    .select({
+      total: sql<number>`count(*) FILTER (WHERE NOT ${excludedCond})::int`,
+      excluded: sql<number>`count(*) FILTER (WHERE ${excludedCond})::int`,
+    })
     .from(contactTargets)
-    .where(where);
+    .where(and(...candidateBaseParts(args))!);
   const total = countRow?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / args.pageSize));
   const page = Math.min(Math.max(1, args.page), totalPages);
@@ -109,7 +121,13 @@ export async function listSmsCandidates(
     .limit(args.pageSize)
     .offset((page - 1) * args.pageSize);
 
-  const hints = await loadPhoneMaskHints(rows.map((r) => r.id));
+  // 휴대폰 칸은 문자 발송 순서상 첫 열의 가린 값이다 — 번호 판정 모듈이 순서를 읽는다.
+  const order = await loadSmsMobileOrder(db, args.surveyId, testFlagForScope(args.scope));
+  const hints = await loadMobileMaskHints(
+    db,
+    rows.map((r) => r.id),
+    order,
+  );
   return {
     rows: rows.map((r) => ({
       id: r.id,
@@ -123,17 +141,22 @@ export async function listSmsCandidates(
     })),
     total,
     page,
+    excludedByContactResult: countRow?.excluded ?? 0,
   };
 }
 
-/** 조건에 해당하는 조사 대상 id — 「필터 결과 전체 선택」. limit 보다 많으면 limit 건까지만 준다. */
+/**
+ * 조건에 해당하는 조사 대상 id — 「필터 결과 전체 선택」. 목록과 같은 자동 제외를 건다.
+ * limit 보다 많으면 limit 건까지만 준다.
+ */
 export async function listSmsCandidateIds(
   args: CandidateArgs & { limit: number },
 ): Promise<string[]> {
+  const { negative: negativeCodes } = await getResultCodeStatuses(args.surveyId);
   const rows = await db
     .select({ id: contactTargets.id })
     .from(contactTargets)
-    .where(candidateWhere(args))
+    .where(candidateWhere(args, negativeCodes))
     .orderBy(asc(contactTargets.resid), asc(contactTargets.id))
     .limit(args.limit);
   return rows.map((r) => r.id);

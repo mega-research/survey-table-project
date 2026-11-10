@@ -109,12 +109,53 @@ export const createSmsCampaignResultSchema = z.object({
   campaignId: z.string(),
   /** 수신자로 들어간 인원 */
   recipientCount: z.number(),
-  /** 고른 대상 중 보낼 번호가 없어 빠진 인원 */
+  /** 고른 대상 중 수신자로 들어가지 못하고 빠진 인원(번호 사정 · 컨택 결과 · 길이 초과) */
   excludedCount: z.number(),
   /** 가짜 발송으로 만들어졌는가 */
   simulated: z.boolean(),
 });
 export type CreateSmsCampaignResult = z.infer<typeof createSmsCampaignResultSchema>;
+
+// ── 사전 점검 — 발송 확인 창 ──
+
+/**
+ * 고른 대상이 수신자에서 빠지는 이유. 하나만 붙는다 — 순서와 글자는 `lib/sms/send-exclusion`.
+ * - contact_refused 컨택 결과 수신거부 · negative_code 부정적 컨택 결과
+ * - missing 번호 없음 · not_mobile 휴대폰 번호 아님 · opted_out 수신거부 번호 · dead 없는 번호뿐
+ * - too_long 치환 뒤 길이 초과
+ */
+export const smsExclusionCountsSchema = z.object({
+  contact_refused: z.number(),
+  negative_code: z.number(),
+  missing: z.number(),
+  not_mobile: z.number(),
+  opted_out: z.number(),
+  dead: z.number(),
+  too_long: z.number(),
+});
+export type SmsExclusionCounts = z.infer<typeof smsExclusionCountsSchema>;
+export type SmsExclusionReason = keyof SmsExclusionCounts;
+
+/** 사전 점검 입력 — 회차 만들기와 같은 대상 · 같은 템플릿을 넘긴다. */
+export const preflightSmsCampaignInputSchema = z.object({
+  surveyId: z.string().uuid(),
+  smsTemplateId: z.string().uuid(),
+  contactTargetIds: z
+    .array(z.string().uuid())
+    .min(1, '수신자를 1명 이상 선택하세요.')
+    .max(SMS_CAMPAIGN_MAX_TARGETS, '한 번에 최대 10,000명까지 발송할 수 있습니다.'),
+});
+export type PreflightSmsCampaignInput = z.infer<typeof preflightSmsCampaignInputSchema>;
+
+export const preflightSmsCampaignResultSchema = z.object({
+  /** 고른 대상 수(중복 제거) */
+  selectedCount: z.number(),
+  /** 지금 보내면 수신자로 들어갈 인원 */
+  sendCount: z.number(),
+  /** 빠지는 인원 — 이유별 */
+  excluded: smsExclusionCountsSchema,
+});
+export type PreflightSmsCampaignResult = z.infer<typeof preflightSmsCampaignResultSchema>;
 
 /** 마법사 「필터 결과 전체 선택」 입력 · 결과. */
 export const fetchSmsCandidateIdsInputSchema = z.object({
@@ -134,7 +175,7 @@ export interface SmsCandidateRow {
   id: string;
   resid: number;
   attrs: Record<string, string>;
-  /** 첫 휴대폰 열의 마스킹 힌트. 휴대폰 열에 값이 없으면 빈 글자 */
+  /** 문자 발송 순서상 첫 휴대폰 열의 마스킹 힌트. 후보 열에 값이 없으면 빈 글자 */
   phoneMasked: string;
   respondedAt: Date | null;
   responseStatus: string | null;
