@@ -85,6 +85,29 @@ describe('contacts.targets procedures', () => {
     expect(result).toEqual({ createdCount: 3 });
   });
 
+  it('generateTest는 받는 휴대폰 번호를 service 에 그대로 넘기고, 휴대폰 번호 모양이 아니면 service 를 부르지 않는다', async () => {
+    vi.mocked(generateTestContacts).mockClear();
+    vi.mocked(generateTestContacts).mockResolvedValue({ createdCount: 1 });
+    const client = createRouterClient({ targets }, { context: authedContext() });
+    const base = {
+      surveyId: '11111111-1111-4111-8111-111111111111',
+      count: 1,
+      recipientEmail: 'qa@example.com',
+    };
+
+    await client.targets.generateTest({ ...base, recipientMobile: '010-0000-0001' });
+    expect(generateTestContacts).toHaveBeenCalledWith(
+      { ...base, recipientMobile: '010-0000-0001' },
+      false,
+    );
+
+    vi.mocked(generateTestContacts).mockClear();
+    await expect(
+      client.targets.generateTest({ ...base, recipientMobile: '02-000-0001' }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect(generateTestContacts).not.toHaveBeenCalled();
+  });
+
   it('인증 없으면 add가 UNAUTHORIZED로 막힌다', async () => {
     const client = createRouterClient(
       { targets },

@@ -1,6 +1,7 @@
 import * as z from 'zod';
 
 import { type PiiFieldType } from '@/lib/crypto/pii-fields';
+import { isMobileNumber } from '@/lib/sms/send-number';
 import type { ContactMethod } from '@/shared/contracts/contacts';
 import { type PiiUpdate, PiiUpdateSchema } from '@/shared/contracts/contacts-io';
 
@@ -48,6 +49,17 @@ export const GenerateTestContactsInput = z.object({
   surveyId: z.string().uuid(),
   count: z.number().int().min(1).max(20),
   recipientEmail: z.string().email(),
+  /**
+   * 테스트 문자 회차를 받을 휴대폰 번호(선택). 문자 번호 판정과 같은 모양 검사를 쓴다 — 여기서
+   * 받은 값이 발송 때 「휴대폰 번호 아님」으로 빠지는 일이 없다. 없으면 테스트 대상의 휴대폰 열은
+   * 빈 채로 남아 문자에서 「번호 없음」으로 빠진다.
+   */
+  recipientMobile: z
+    .string()
+    .trim()
+    .max(20)
+    .refine(isMobileNumber, '휴대폰 번호를 입력하세요.')
+    .optional(),
 });
 export type GenerateTestContactsInput = z.infer<typeof GenerateTestContactsInput>;
 

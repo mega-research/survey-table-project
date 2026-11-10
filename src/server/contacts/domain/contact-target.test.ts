@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   AddContactTargetInput,
+  GenerateTestContactsInput,
   PiiUpdateSchema,
   UpdateContactTargetInput,
 } from './contact-target';
@@ -66,5 +67,31 @@ describe('AddContactTargetInput / UpdateContactTargetInput piiUpdates 검증', (
       piiUpdates: [{ columnKey: 'email', fieldType: 'email', plain: 'real@new.com' }],
     });
     expect(res.success).toBe(true);
+  });
+});
+
+describe('GenerateTestContactsInput — 받는 휴대폰 번호', () => {
+  const base = {
+    surveyId: '11111111-1111-4111-8111-111111111111',
+    count: 1,
+    recipientEmail: 'qa@example.com',
+  };
+
+  it('받는 휴대폰 번호는 선택이다 — 없어도 통과한다', () => {
+    const res = GenerateTestContactsInput.safeParse(base);
+    expect(res.success).toBe(true);
+    expect(res.success && 'recipientMobile' in res.data).toBe(false);
+  });
+
+  it('휴대폰 번호 모양이면 통과한다 — 붙임표가 있든 없든', () => {
+    for (const recipientMobile of ['010-0000-0001', '01000000001', '011-000-0001']) {
+      expect(GenerateTestContactsInput.safeParse({ ...base, recipientMobile }).success).toBe(true);
+    }
+  });
+
+  it('휴대폰 번호 모양이 아니면 거부한다 — 일반 전화 · 가짜 전화번호 · 빈 글자 · 자릿수 부족', () => {
+    for (const recipientMobile of ['02-000-0001', '000-0000-0001', '', '   ', '010-0000-001', 'abc']) {
+      expect(GenerateTestContactsInput.safeParse({ ...base, recipientMobile }).success).toBe(false);
+    }
   });
 });
