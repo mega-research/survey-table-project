@@ -59,7 +59,7 @@ function candidateBaseParts(args: CandidateArgs): SQL[] {
 
 /**
  * 컨택 결과로 문자 대상에서 빠지는가 — 메일 발송과 같은 조건이다. 최근 결과코드가 「수신거부」이거나
- * (코드의 상태와 무관) 부정적 결과코드를 한 번이라도 받은 대상. 메일 수신거부(`unsubscribed_at`)는
+ * (코드의 상태와 무관) 부정적 결과코드를 한 번이라도 받은 대상. 메일 수신거부(조사 대상 단위)는
  * 보지 않는다 — 메일을 거부한 대상에게도 문자는 갈 수 있다.
  */
 function excludedByContactResultSql(negativeCodes: string[]): SQL {

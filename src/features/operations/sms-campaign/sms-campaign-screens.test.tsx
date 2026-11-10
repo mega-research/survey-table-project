@@ -133,6 +133,35 @@ describe('문자 회차 상세 — 수신자 표', () => {
     expect(body[3]).toContain('시간초과');
   });
 
+  it('수신거부 · 우리 쪽 문제 · 결과 미확인도 실패 이유를 글자로 보이고, 아직 결과가 없으면 「발송 중」이다', () => {
+    const failed = { status: 'failed' as const, deliveryChannel: null, deliveredAt: null };
+    render(
+      <SmsRecipientsTable
+        {...props}
+        rows={[
+          recipient({ id: 'r-1', ...failed, statusCode: '3061', failureCategory: 'optout' }),
+          recipient({ id: 'r-2', resid: 2, ...failed, statusCode: '3059', failureCategory: 'platform' }),
+          recipient({ id: 'r-3', resid: 3, ...failed, statusCode: null, failureCategory: 'unknown' }),
+          recipient({
+            id: 'r-4',
+            resid: 4,
+            status: 'sent',
+            statusCode: null,
+            deliveryChannel: null,
+            deliveredAt: null,
+          }),
+        ]}
+      />,
+    );
+    const body = screen.getAllByRole('row').slice(1).map((row) => row.textContent ?? '');
+    expect(body[0]).toContain('실패');
+    expect(body[0]).toContain('수신거부');
+    expect(body[1]).toContain('우리 쪽 문제 — 코드 3059');
+    expect(body[2]).toContain('결과 미확인');
+    expect(body[3]).toContain('발송 중');
+    expect(body[3]).not.toContain('실패');
+  });
+
   it('조사 대상이 지워진 수신자도 깨지지 않고 「삭제됨」으로 남는다', () => {
     render(
       <SmsRecipientsTable
