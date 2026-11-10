@@ -1,0 +1,172 @@
+import { render, screen, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+
+import type { SmsCampaignListRow, SmsRecipientRow } from '@/shared/contracts/sms-io';
+
+import { SmsCampaignsList } from './sms-campaigns-list';
+import { SmsRecipientsTable } from './sms-recipients-table';
+import { SmsSimulatedBanner } from './sms-simulated-banner';
+
+function campaign(overrides: Partial<SmsCampaignListRow>): SmsCampaignListRow {
+  return {
+    id: 'c-1',
+    runNumber: 1,
+    title: '설문 안내',
+    status: 'completed',
+    simulated: false,
+    isTest: false,
+    recipientCount: 4,
+    sentCount: 4,
+    deliveredCount: 2,
+    failedCount: 1,
+    skippedUnsubscribedCount: 0,
+    estimatedCost: null,
+    actualCost: null,
+    costConfirmedAt: null,
+    createdAt: new Date('2026-11-10T01:00:00Z'),
+    completedAt: null,
+    ...overrides,
+  };
+}
+
+function recipient(overrides: Partial<SmsRecipientRow>): SmsRecipientRow {
+  return {
+    id: 'r-1',
+    contactTargetId: 'ct-1',
+    resid: 1,
+    attrs: { 업체명: '가나상사' },
+    phoneMask: '010-****-0001',
+    phoneColumnKey: '담당자 휴대폰',
+    status: 'delivered',
+    statusCode: '4000',
+    failureCategory: null,
+    deliveryChannel: 'rcs',
+    errorReason: null,
+    sentAt: new Date('2026-11-10T01:00:00Z'),
+    deliveredAt: new Date('2026-11-10T01:00:05Z'),
+    failedAt: null,
+    ...overrides,
+  };
+}
+
+describe('문자 회차 목록', () => {
+  it('가짜 회차에는 「가짜 발송」 표식이 붙고 실제 회차에는 없다', () => {
+    render(
+      <SmsCampaignsList
+        surveyId="sv-1"
+        rows={[
+          campaign({ id: 'c-1', runNumber: 2, simulated: true }),
+          campaign({ id: 'c-2', runNumber: 1, simulated: false }),
+        ]}
+      />,
+    );
+    const [, fakeRow, realRow] = screen.getAllByRole('row');
+    expect(within(fakeRow!).getByText('가짜 발송')).toBeTruthy();
+    expect(within(realRow!).queryByText('가짜 발송')).toBeNull();
+  });
+
+  it('대상 · 받음 · 실패와 아직 결과가 없는 인원을 보이고 회차 상세로 잇는다', () => {
+    render(<SmsCampaignsList surveyId="sv-1" rows={[campaign({ status: 'sending' })]} />);
+    const row = screen.getAllByRole('row')[1]!;
+    expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual(
+      expect.arrayContaining(['#1', '4', '2', '1', '발송 중']),
+    );
+    expect(within(row).getByRole('link', { name: '#1' }).getAttribute('href')).toBe(
+      '/admin/surveys/sv-1/operations/sms/campaigns/c-1',
+    );
+  });
+
+  it('회차가 없으면 첫 발송으로 잇는다', () => {
+    render(<SmsCampaignsList surveyId="sv-1" rows={[]} />);
+    expect(screen.getByRole('link', { name: /첫 단체 문자 보내기/ }).getAttribute('href')).toBe(
+      '/admin/surveys/sv-1/operations/sms/campaigns/new',
+    );
+  });
+});
+
+describe('문자 회차 상세 — 수신자 표', () => {
+  const props = {
+    basePath: '/admin/surveys/sv-1/operations/sms/campaigns/c-1',
+    total: 4,
+    page: 1,
+    pageSize: 25,
+    displayColumns: [{ key: '업체명', label: '업체명', kind: 'attrs' as const }],
+    showResid: true,
+  };
+
+  it('수신자마다 가린 번호 · 번호 열 · 상태와 받은 방식 · 실패 이유를 글자로 보인다', () => {
+    render(
+      <SmsRecipientsTable
+        {...props}
+        rows={[
+          recipient({ id: 'r-1', resid: 1, deliveryChannel: 'rcs' }),
+          recipient({ id: 'r-2', resid: 2, phoneMask: '010-****-0002', deliveryChannel: 'lms' }),
+          recipient({
+            id: 'r-3',
+            resid: 3,
+            phoneMask: '010-****-0003',
+            status: 'failed',
+            statusCode: '3032',
+            failureCategory: 'dead_number',
+            deliveryChannel: null,
+          }),
+          recipient({
+            id: 'r-4',
+            resid: 4,
+            phoneMask: '010-****-0004',
+            status: 'failed',
+            statusCode: '3040',
+            failureCategory: 'timeout',
+            deliveryChannel: null,
+          }),
+        ]}
+      />,
+    );
+    const body = screen.getAllByRole('row').slice(1).map((row) => row.textContent ?? '');
+    expect(body[0]).toContain('010-****-0001');
+    expect(body[0]).toContain('담당자 휴대폰');
+    expect(body[0]).toContain('받음');
+    expect(body[0]).toContain('RCS 로 받음');
+    expect(body[1]).toContain('LMS 로 받음');
+    expect(body[2]).toContain('실패');
+    expect(body[2]).toContain('없는 번호');
+    expect(body[3]).toContain('시간초과');
+  });
+
+  it('조사 대상이 지워진 수신자도 깨지지 않고 「삭제됨」으로 남는다', () => {
+    render(
+      <SmsRecipientsTable
+        {...props}
+        rows={[
+          recipient({
+            contactTargetId: null,
+            resid: null,
+            attrs: {},
+            status: 'skipped_unsubscribed',
+            deliveryChannel: null,
+            errorReason: '조사 대상이 삭제됨',
+          }),
+        ]}
+      />,
+    );
+    const row = screen.getAllByRole('row')[1]!;
+    expect(within(row).getByText('삭제됨')).toBeTruthy();
+    expect(within(row).getByText('건너뜀')).toBeTruthy();
+    expect(within(row).getByText('조사 대상이 삭제됨')).toBeTruthy();
+  });
+
+  it('수신자가 한 쪽을 넘으면 쪽 링크가 나온다', () => {
+    render(<SmsRecipientsTable {...props} total={60} rows={[recipient({})]} />);
+    const pager = screen.getByRole('navigation', { name: '수신자 페이지' });
+    expect(within(pager).getByRole('link', { name: '2' }).getAttribute('href')).toBe(
+      `${props.basePath}?page=2`,
+    );
+  });
+});
+
+describe('가짜 발송 배너', () => {
+  it('「가짜 발송 — 실제로 나가지 않았습니다」를 글자로 알린다', () => {
+    render(<SmsSimulatedBanner />);
+    expect(screen.getByRole('status').textContent).toContain('가짜 발송 — 실제로 나가지 않았습니다');
+  });
+});

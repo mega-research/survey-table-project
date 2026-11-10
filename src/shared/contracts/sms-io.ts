@@ -1,6 +1,14 @@
-// 문자 경계 계약 — 템플릿 입력 · 목록 행 · 미리보기 샘플.
+// 문자 경계 계약 — 템플릿 입력 · 목록 행 · 미리보기 샘플 · 문자 회차(만들기 입력 · 목록 · 상세 · 수신자).
 // 서버와 UI 사이 경계를 건너는 모양만 둔다. client-safe — zod 밖 런타임 의존 없음.
 import * as z from 'zod';
+
+import type {
+  SmsCampaignKind,
+  SmsCampaignStatus,
+  SmsDeliveryChannel,
+  SmsFailureCategory,
+  SmsRecipientStatus,
+} from './sms';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 문자 템플릿
@@ -42,3 +50,148 @@ export const SmsPreviewSampleSchema = z.object({
   resid: z.number(),
 });
 export type SmsPreviewSample = z.infer<typeof SmsPreviewSampleSchema>;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 문자 회차 — 단체 발송 마법사 · 회차 목록 · 회차 상세
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** 마법사에서 대상을 고른 조건 — 조사 대상 목록 주소와 같은 직렬화. 회차에 스냅샷으로 남는다. */
+export const smsCampaignFilterSnapshotSchema = z
+  .object({
+    clauses: z
+      .array(
+        z.object({
+          source: z.string().max(200),
+          // 붙여넣기 ID 목록 인라인 상한(2,000개 ≈ 10KB)이 통과해야 한다.
+          value: z.string().max(16_384),
+          op: z.enum(['AND', 'OR']).nullable(),
+        }),
+      )
+      .max(20)
+      .optional(),
+    headerClauses: z
+      .array(
+        z.object({
+          source: z.string().max(200),
+          mode: z.enum(['in', 'text', 'exact']),
+          hv: z.string().max(2000),
+        }),
+      )
+      .max(20)
+      .optional(),
+    unrespondedOnly: z.boolean().optional(),
+  })
+  .strict();
+
+/** 한 문자 회차의 대상 상한 — 메시지 넣기 한 호출(10,000건) 안에 든다. */
+export const SMS_CAMPAIGN_MAX_TARGETS = 10_000;
+
+/** 단체 문자 회차 만들기 입력. */
+export const createSmsCampaignInputSchema = z.object({
+  surveyId: z.string().uuid(),
+  smsTemplateId: z.string().uuid(),
+  contactTargetIds: z
+    .array(z.string().uuid())
+    .min(1, '수신자를 1명 이상 선택하세요.')
+    .max(SMS_CAMPAIGN_MAX_TARGETS, '한 번에 최대 10,000명까지 발송할 수 있습니다.'),
+  filterSnapshot: smsCampaignFilterSnapshotSchema.optional(),
+  /** 다음 순위로 보내기 — 빠지면 켜짐 */
+  fallbackEnabled: z.boolean().optional(),
+  /**
+   * 만들기 요청의 식별자 — 화면이 발송 확인 창을 열 때 만든다. 같은 값으로 다시 오면(버튼 연타 ·
+   * 끊긴 통신 뒤 재시도) 새 회차를 만들지 않고 먼저 만든 회차를 돌려준다.
+   */
+  requestId: z.string().uuid(),
+});
+export type CreateSmsCampaignInput = z.infer<typeof createSmsCampaignInputSchema>;
+
+export const createSmsCampaignResultSchema = z.object({
+  campaignId: z.string(),
+  /** 수신자로 들어간 인원 */
+  recipientCount: z.number(),
+  /** 고른 대상 중 보낼 번호가 없어 빠진 인원 */
+  excludedCount: z.number(),
+  /** 가짜 발송으로 만들어졌는가 */
+  simulated: z.boolean(),
+});
+export type CreateSmsCampaignResult = z.infer<typeof createSmsCampaignResultSchema>;
+
+/** 마법사 「필터 결과 전체 선택」 입력 · 결과. */
+export const fetchSmsCandidateIdsInputSchema = z.object({
+  surveyId: z.string().uuid(),
+  filter: smsCampaignFilterSnapshotSchema,
+});
+export type FetchSmsCandidateIdsInput = z.infer<typeof fetchSmsCandidateIdsInputSchema>;
+
+export const fetchSmsCandidateIdsResultSchema = z.object({
+  ids: z.array(z.string()),
+  total: z.number(),
+});
+export type FetchSmsCandidateIdsResult = z.infer<typeof fetchSmsCandidateIdsResultSchema>;
+
+/** 마법사 대상 표의 한 줄 — 번호는 가린 표시(명단의 마스킹 힌트)만 싣는다. */
+export interface SmsCandidateRow {
+  id: string;
+  resid: number;
+  attrs: Record<string, string>;
+  /** 첫 휴대폰 열의 마스킹 힌트. 휴대폰 열에 값이 없으면 빈 글자 */
+  phoneMasked: string;
+  respondedAt: Date | null;
+  responseStatus: string | null;
+  progressPct: number | null;
+  latestResultCode: string | null;
+}
+
+/** 문자 회차 목록의 한 줄. */
+export interface SmsCampaignListRow {
+  id: string;
+  runNumber: number;
+  /** 발송 시점 제목 스냅샷(템플릿 글자 그대로 — 토큰은 치환 전) */
+  title: string;
+  status: SmsCampaignStatus;
+  simulated: boolean;
+  isTest: boolean;
+  recipientCount: number;
+  sentCount: number;
+  deliveredCount: number;
+  failedCount: number;
+  skippedUnsubscribedCount: number;
+  estimatedCost: number | null;
+  actualCost: number | null;
+  costConfirmedAt: Date | null;
+  createdAt: Date;
+  completedAt: Date | null;
+}
+
+/** 문자 회차 상세 머리. */
+export interface SmsCampaignDetail extends SmsCampaignListRow {
+  kind: SmsCampaignKind;
+  parentCampaignId: string | null;
+  titleSnapshot: string;
+  bodySnapshot: string;
+  buttonLabelSnapshot: string;
+  fallbackEnabled: boolean;
+  rejectReason: string | null;
+  deliveredRcsCount: number;
+  deliveredLmsCount: number;
+  startedAt: Date | null;
+}
+
+/** 회차 상세 수신자 표의 한 줄 — 번호는 가린 표시와 열 이름만. */
+export interface SmsRecipientRow {
+  id: string;
+  /** 조사 대상이 지워졌으면 null */
+  contactTargetId: string | null;
+  resid: number | null;
+  attrs: Record<string, string>;
+  phoneMask: string;
+  phoneColumnKey: string;
+  status: SmsRecipientStatus;
+  statusCode: string | null;
+  failureCategory: SmsFailureCategory | null;
+  deliveryChannel: SmsDeliveryChannel | null;
+  errorReason: string | null;
+  sentAt: Date | null;
+  deliveredAt: Date | null;
+  failedAt: Date | null;
+}

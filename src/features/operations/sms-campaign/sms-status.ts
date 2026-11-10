@@ -1,0 +1,68 @@
+import { SMS_FAILURE_CATEGORY_LABEL } from '@/lib/sms/result-classification';
+import type {
+  SmsCampaignStatus,
+  SmsDeliveryChannel,
+  SmsFailureCategory,
+  SmsRecipientStatus,
+} from '@/shared/contracts/sms';
+
+/** 화면 글자와 배지 색 — 문자 회차 목록 · 상세가 같이 쓴다. 색만으로 뜻을 가르지 않는다(글자가 늘 있다). */
+export interface StatusMeta {
+  label: string;
+  tone: string;
+}
+
+export const SMS_CAMPAIGN_STATUS_META: Record<SmsCampaignStatus, StatusMeta> = {
+  queued: { label: '대기', tone: 'bg-amber-100 text-amber-700' },
+  sending: { label: '발송 중', tone: 'bg-blue-100 text-blue-700' },
+  completed: { label: '완료', tone: 'bg-emerald-100 text-emerald-700' },
+  rejected: { label: '접수 실패', tone: 'bg-rose-100 text-rose-700' },
+  cancelled: { label: '취소됨', tone: 'bg-slate-100 text-slate-700' },
+};
+
+const RECIPIENT_STATUS_META: Record<SmsRecipientStatus, StatusMeta> = {
+  queued: { label: '대기', tone: 'bg-amber-100 text-amber-700' },
+  sending: { label: '발송 중', tone: 'bg-blue-100 text-blue-700' },
+  // 접수됐으나 결과가 아직 없다 — 담당자에게는 여전히 「발송 중」이다(최대 사흘).
+  sent: { label: '발송 중', tone: 'bg-blue-100 text-blue-700' },
+  delivered: { label: '받음', tone: 'bg-emerald-100 text-emerald-700' },
+  failed: { label: '실패', tone: 'bg-rose-100 text-rose-700' },
+  skipped_unsubscribed: { label: '건너뜀', tone: 'bg-slate-100 text-slate-600' },
+};
+
+export function smsRecipientStatusMeta(status: SmsRecipientStatus): StatusMeta {
+  return RECIPIENT_STATUS_META[status];
+}
+
+const DELIVERY_CHANNEL_LABEL: Record<SmsDeliveryChannel, string> = {
+  rcs: 'RCS 로 받음',
+  lms: 'LMS 로 받음',
+};
+
+/**
+ * 수신자 한 줄의 「자세히」 칸 — 받음이면 받은 방식, 실패면 이유, 건너뜀이면 건너뛴 이유.
+ * 글자가 없으면 빈 글자(표가 대시로 그린다).
+ */
+export function smsRecipientDetailText(recipient: {
+  status: SmsRecipientStatus;
+  failureCategory: SmsFailureCategory | null;
+  deliveryChannel: SmsDeliveryChannel | null;
+  errorReason: string | null;
+}): string {
+  if (recipient.status === 'delivered') {
+    return recipient.deliveryChannel ? DELIVERY_CHANNEL_LABEL[recipient.deliveryChannel] : '';
+  }
+  if (recipient.status === 'failed') {
+    const category = recipient.failureCategory
+      ? SMS_FAILURE_CATEGORY_LABEL[recipient.failureCategory]
+      : '';
+    return [category, recipient.errorReason].filter(Boolean).join(' — ');
+  }
+  if (recipient.status === 'skipped_unsubscribed') return recipient.errorReason ?? '';
+  return '';
+}
+
+/** 아직 결과를 기다리는 회차인가 — 화면이 「새로 고침」을 보인다. */
+export function isSmsCampaignInFlight(status: SmsCampaignStatus): boolean {
+  return status === 'queued' || status === 'sending';
+}

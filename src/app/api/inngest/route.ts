@@ -7,6 +7,7 @@ import {
   mailFallbackSweeper,
   r2DeletionExecutor,
   r2KeyRefAudit,
+  smsCampaignDispatcher,
 } from '@/server/workflows/jobs';
 
 export const { GET, POST, PUT } = serve({
@@ -17,5 +18,6 @@ export const { GET, POST, PUT } = serve({
     mailFallbackSweeper,
     r2DeletionExecutor,
     r2KeyRefAudit,
+    smsCampaignDispatcher,
   ],
 });

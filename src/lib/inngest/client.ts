@@ -60,6 +60,9 @@ export function ctxLogger(ctx: object): Logger {
  * 이벤트 카탈로그 (수동 관리):
  *   - mail/campaign.queued    — { campaignId: string; surveyId: string }
  *   - mail/campaign.dispatched — { campaignId: string; surveyId: string }
+ *   - sms/campaign.queued      — { campaignId: string; surveyId: string; batchId: string }
+ *   - sms/campaign.dispatched  — { campaignId: string; surveyId: string; batchId: string }
+ *     (payload 타입은 server/sms/domain/sms-campaign 의 SmsCampaignBatchEventData)
  */
 export const inngest = new Inngest({
   id: 'survey-table-project',

@@ -38,6 +38,7 @@ import { profileColumns } from '@/server/operations/procedures/profile-columns';
 import { progress } from '@/server/operations/procedures/progress';
 import { scaleMean } from '@/server/operations/procedures/scale-mean';
 import { quota } from '@/server/quota/procedures/quota';
+import { campaigns as smsCampaigns } from '@/server/sms/procedures/campaigns';
 import { templates as smsTemplates } from '@/server/sms/procedures/templates';
 import { duplicate } from '@/server/survey-response/procedures/duplicate';
 import { edit } from '@/server/survey-response/procedures/edit';
@@ -98,6 +99,7 @@ export const router = {
   },
   sms: {
     templates: smsTemplates,
+    campaigns: smsCampaigns,
   },
   surveyResponse: {
     response,

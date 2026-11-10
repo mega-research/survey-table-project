@@ -1,0 +1,72 @@
+// 문자 어휘 계약 — sms_campaigns · sms_send_batches · sms_recipients 의 CHECK 어휘.
+// DB 스키마($type<>)·서버·UI 가 공유한다. 런타임 의존 없음(리터럴 상수 제외).
+//
+// 어휘마다 사본이 셋이다 — 이 배열 · 스키마 `check()`(src/db/schema/sms.ts) · 마이그레이션(0158).
+// 값을 늘리면 셋을 함께 고친다(루트 AGENTS.md 주의사항 1). `sms-vocabulary.test.ts` 가
+// 이 배열과 마이그레이션 · 스키마의 목록이 같은지 대조한다.
+
+// sms_campaigns.kind — 문자 회차 종류. bulk = 단체(1~) · single = 단건(1000001~) ·
+// fallback = 대체(2000001~, 부모 회차 아래 하나). 번호 대역은 메일과 따로 센다.
+export const smsCampaignKindValues = ['bulk', 'single', 'fallback'] as const;
+export type SmsCampaignKind = (typeof smsCampaignKindValues)[number];
+
+// sms_campaigns.status — 대기 → 발송 중 → 완료. 접수 실패(rejected)는 문자 발송 서비스가 묶음을
+// 통째로 받지 않은 것(잔액 · 하루 한도)이고, 취소(cancelled)는 발송 전에 담당자가 거둔 것이다.
+export const smsCampaignStatusValues = [
+  'queued',
+  'sending',
+  'completed',
+  'rejected',
+  'cancelled',
+] as const;
+export type SmsCampaignStatus = (typeof smsCampaignStatusValues)[number];
+
+// sms_send_batches.stage — 발송 묶음(솔라피 그룹 하나)의 단계.
+// 만듦 → 메시지 넣음 → 발송함. 접수 실패(rejected)는 발송 요청을 서비스가 거부한 것.
+export const smsSendBatchStageValues = ['created', 'messages_added', 'sent', 'rejected'] as const;
+export type SmsSendBatchStage = (typeof smsSendBatchStageValues)[number];
+
+// sms_recipients.status — 메일 수신자와 같은 이름 여섯.
+// queued(대기) → sending(묶음에 넣음) → sent(접수됨) → delivered(받음) | failed(실패).
+// skipped_unsubscribed 는 발송 직전 재확인에서 건너뛴 것(수신거부 번호 · 대상 삭제 · 응답 완료).
+export const smsRecipientStatusValues = [
+  'queued',
+  'sending',
+  'sent',
+  'delivered',
+  'failed',
+  'skipped_unsubscribed',
+] as const;
+export type SmsRecipientStatus = (typeof smsRecipientStatusValues)[number];
+
+// sms_recipients.failure_category — 실패 이유. 상태를 늘리지 않고 따로 적는다(솔라피 상태코드
+// 원본은 status_code 열에 그대로 남는다 — 분류 규칙을 고치면 지난 기록도 다시 분류할 수 있다).
+//   dead_number 없는 번호 · timeout 시간초과 · 일시 실패 · optout 080 수신거부 ·
+//   platform 우리 쪽 문제 · unknown 결과 미확인
+export const smsFailureCategoryValues = [
+  'dead_number',
+  'timeout',
+  'optout',
+  'platform',
+  'unknown',
+] as const;
+export type SmsFailureCategory = (typeof smsFailureCategoryValues)[number];
+
+// sms_recipients.delivery_channel — 받은 방식. 한 통이 RCS 로 갔는지 LMS 로 갔는지.
+export const smsDeliveryChannelValues = ['rcs', 'lms'] as const;
+export type SmsDeliveryChannel = (typeof smsDeliveryChannelValues)[number];
+
+/** 끝난 수신자 상태 — 더 기다릴 결과가 없다. */
+export function isSettledSmsRecipientStatus(status: SmsRecipientStatus): boolean {
+  return status === 'delivered' || status === 'failed' || status === 'skipped_unsubscribed';
+}
+
+/**
+ * sms_campaigns.filter_snapshot — 마법사에서 대상을 고른 조건. 조사 대상 목록 주소와 같은 직렬화다.
+ * 메일의 `CampaignFilterSnapshot` 에서 채널과 무관한 부분만 같은 이름으로 둔다.
+ */
+export interface SmsCampaignFilterSnapshot {
+  clauses?: { source: string; value: string; op: 'AND' | 'OR' | null }[];
+  headerClauses?: { source: string; mode: 'in' | 'text' | 'exact'; hv: string }[];
+  unrespondedOnly?: boolean;
+}

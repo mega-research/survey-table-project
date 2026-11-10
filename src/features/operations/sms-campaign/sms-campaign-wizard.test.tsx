@@ -1,0 +1,217 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { SmsCandidateRow, SmsTemplateRow } from '@/shared/contracts/sms-io';
+
+const { fetchIdsMock, createMock, pushMock } = vi.hoisted(() => ({
+  fetchIdsMock: vi.fn(),
+  createMock: vi.fn(),
+  pushMock: vi.fn(),
+}));
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: pushMock, replace: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => '/admin/surveys/sv-1/operations/sms/campaigns/new',
+  useSearchParams: () => new URLSearchParams(),
+}));
+
+vi.mock('@/features/operations/queries/use-sms-campaigns', () => ({
+  useFetchSmsCandidateIds: () => ({ mutateAsync: fetchIdsMock, isPending: false }),
+  useCreateSmsCampaign: () => ({ mutateAsync: createMock, isPending: false }),
+}));
+
+vi.mock('@/shared/lib/rpc', () => ({
+  client: { contacts: { attrValues: { list: vi.fn() } } },
+}));
+
+import { SmsCampaignWizard, type SmsWizardSendMode } from './sms-campaign-wizard';
+
+const rows: SmsCandidateRow[] = [
+  {
+    id: 'ct-1',
+    resid: 1,
+    attrs: { 업체명: '가나상사' },
+    phoneMasked: '010-00...',
+    respondedAt: null,
+    responseStatus: null,
+    progressPct: null,
+    latestResultCode: null,
+  },
+  {
+    id: 'ct-2',
+    resid: 2,
+    attrs: { 업체명: '다라상사' },
+    phoneMasked: '',
+    respondedAt: null,
+    responseStatus: null,
+    progressPct: null,
+    latestResultCode: null,
+  },
+];
+
+const template: SmsTemplateRow = {
+  id: 'tpl-1',
+  name: '1차 안내',
+  title: '{{업체명}} 설문 안내',
+  body: '안녕하세요. <b>메가리서치</b>입니다.',
+  buttonLabel: '설문하러 가기',
+  updatedAt: new Date('2026-11-10T00:00:00Z'),
+};
+
+function renderWizard(sendMode: SmsWizardSendMode = { kind: 'simulated' }) {
+  return render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SmsCampaignWizard
+        surveyId="sv-1"
+        templates={[template]}
+        initialTemplateId="tpl-1"
+        candidates={{ rows, total: 2, page: 1, pageSize: 20 }}
+        currentFilter={{ unrespondedOnly: true }}
+        initialClauses={[]}
+        columnCandidates={[]}
+        resultCodeOptions={[]}
+        assignmentOptions={[]}
+        unresolvedClauseCount={0}
+        displayColumns={[{ key: '업체명', label: '업체명', kind: 'attrs' }]}
+        showResid
+        sendMode={sendMode}
+        previewSample={{ attrs: { 업체명: '가나상사' }, inviteUrl: 'https://s.example.kr/i/AbCdEfGhIj', resid: 1 }}
+        linkPlaceholder="https://s.example.kr/i/0000000000"
+      />
+    </QueryClientProvider>,
+  );
+}
+
+const sendButton = () => screen.getByRole('button', { name: '발송 시작' });
+const selectFirst = (user: ReturnType<typeof userEvent.setup>) =>
+  user.click(screen.getByRole('checkbox', { name: '시스템ID 1 선택' }));
+
+describe('SmsCampaignWizard', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('대상 표는 가린 번호만 보이고, 번호가 없는 대상은 「번호 없음」으로 알린다', () => {
+    renderWizard();
+    expect(screen.getByText('010-00...')).toBeTruthy();
+    expect(screen.getByText('번호 없음')).toBeTruthy();
+    expect(screen.getByText('가나상사', { selector: 'td' })).toBeTruthy();
+  });
+
+  it('미리보기는 평문으로 그린다 — 본문의 태그를 요소로 만들지 않는다', () => {
+    renderWizard();
+    const preview = screen.getByRole('region', { name: '미리보기' });
+    expect(within(preview).getByText(/<b>메가리서치<\/b>/)).toBeTruthy();
+    expect(preview.querySelector('b')).toBeNull();
+  });
+
+  it('고르기 전에는 발송을 시작할 수 없다', () => {
+    renderWizard();
+    expect((sendButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('가짜로 나갈 발송은 확인 창에서 「가짜 발송 — 실제로 나가지 않습니다」를 보인다', async () => {
+    const user = userEvent.setup();
+    renderWizard({ kind: 'simulated' });
+    await selectFirst(user);
+    await user.click(sendButton());
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('가짜 발송 — 실제로 나가지 않습니다')).toBeTruthy();
+    expect(within(dialog).getByText(/번호 끝자리로 결과를 정합니다/)).toBeTruthy();
+  });
+
+  it('실제 발송이면 확인 창에 가짜 발송 안내가 없다', async () => {
+    const user = userEvent.setup();
+    renderWizard({ kind: 'real' });
+    await selectFirst(user);
+    await user.click(sendButton());
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByText(/가짜 발송/)).toBeNull();
+  });
+
+  it('발송이 막힌 화면은 이유를 글자로 보이고 발송을 시작할 수 없다', async () => {
+    const user = userEvent.setup();
+    renderWizard({ kind: 'blocked', message: '문자 발송이 설정되지 않았습니다' });
+    expect(screen.getByRole('alert').textContent).toContain('문자 발송이 설정되지 않았습니다');
+    await selectFirst(user);
+    expect((sendButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('발송하면 고른 대상 · 템플릿 · 조건 · 요청 식별자를 보내고 회차 상세로 간다', async () => {
+    const user = userEvent.setup();
+    createMock.mockResolvedValue({ campaignId: 'c-1', recipientCount: 1, excludedCount: 0, simulated: true });
+    renderWizard();
+    await selectFirst(user);
+    await user.click(sendButton());
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: '발송 시작' }));
+
+    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1));
+    expect(createMock).toHaveBeenCalledWith({
+      surveyId: 'sv-1',
+      smsTemplateId: 'tpl-1',
+      contactTargetIds: ['ct-1'],
+      filterSnapshot: { unrespondedOnly: true },
+      requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    });
+    await waitFor(() =>
+      expect(pushMock).toHaveBeenCalledWith('/admin/surveys/sv-1/operations/sms/campaigns/c-1'),
+    );
+  });
+
+  it('발송이 실패해 다시 눌러도 같은 요청 식별자가 간다 — 회차가 둘 생기지 않는다', async () => {
+    const user = userEvent.setup();
+    createMock
+      .mockRejectedValueOnce(new Error('네트워크 오류'))
+      .mockResolvedValueOnce({ campaignId: 'c-1', recipientCount: 1, excludedCount: 0, simulated: true });
+    renderWizard();
+    await selectFirst(user);
+    await user.click(sendButton());
+    const dialog = await screen.findByRole('dialog');
+    const confirm = within(dialog).getByRole('button', { name: '발송 시작' });
+
+    await user.click(confirm);
+    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1));
+    // 실패해도 창과 선택이 그대로 남는다
+    await waitFor(() => expect((confirm as HTMLButtonElement).disabled).toBe(false));
+    await user.click(confirm);
+    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(2));
+
+    const [first, second] = createMock.mock.calls.map((call) => call[0].requestId);
+    expect(first).toBeTruthy();
+    expect(second).toBe(first);
+  });
+
+  it('발송 요청이 가는 동안에는 확인 버튼이 꺼져 연타가 한 번만 간다', async () => {
+    const user = userEvent.setup();
+    let resolveCreate: (value: unknown) => void = () => {};
+    createMock.mockReturnValue(new Promise((resolve) => (resolveCreate = resolve)));
+    renderWizard();
+    await selectFirst(user);
+    await user.click(sendButton());
+    const dialog = await screen.findByRole('dialog');
+    const confirm = within(dialog).getByRole('button', { name: '발송 시작' });
+
+    await user.click(confirm);
+    const pending = await within(dialog).findByRole('button', { name: '발송 중…' });
+    expect((pending as HTMLButtonElement).disabled).toBe(true);
+    await user.click(pending);
+    expect(createMock).toHaveBeenCalledTimes(1);
+    resolveCreate({ campaignId: 'c-1', recipientCount: 1, excludedCount: 0, simulated: true });
+    await waitFor(() => expect(pushMock).toHaveBeenCalled());
+  });
+
+  it('「필터 결과 전체 선택」은 지금 조건으로 대상 id 를 받아 고른다', async () => {
+    const user = userEvent.setup();
+    fetchIdsMock.mockResolvedValue({ ids: ['ct-1', 'ct-2', 'ct-3'], total: 3 });
+    renderWizard();
+    await user.click(screen.getByRole('button', { name: /필터 결과 전체 선택/ }));
+    await waitFor(() =>
+      expect(fetchIdsMock).toHaveBeenCalledWith({ surveyId: 'sv-1', filter: { unrespondedOnly: true } }),
+    );
+    // 고른 인원은 대상 표 머리와 아래 발송 줄 두 곳에 보인다
+    expect(await screen.findAllByText('3명', { selector: 'span.font-semibold' })).toHaveLength(2);
+  });
+});

@@ -155,6 +155,9 @@ describe('guestPathRedirect', () => {
       expect(guestPathRedirect(`${base}/sms/templates`, grants)).toBe(dest);
       expect(guestPathRedirect(`${base}/sms/templates/new`, grants)).toBe(dest);
       expect(guestPathRedirect(`${base}/sms/templates/abc/edit`, grants)).toBe(dest);
+      expect(guestPathRedirect(`${base}/sms/campaigns`, grants)).toBe(dest);
+      expect(guestPathRedirect(`${base}/sms/campaigns/new`, grants)).toBe(dest);
+      expect(guestPathRedirect(`${base}/sms/campaigns/abc`, grants)).toBe(dest);
       // 허용 유지 — 컨택 목록·상세·수동 추가는 게스트 허용 procedure 와 짝
       expect(guestPathRedirect(`${base}/contacts`, grants)).toBeNull();
       expect(guestPathRedirect(`${base}/contacts/new`, grants)).toBeNull();

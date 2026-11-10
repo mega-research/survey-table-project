@@ -86,6 +86,8 @@ export function OperationsTabStrip({
 
   const smsTemplatesHref = `${operationsBase}/sms/templates`;
   const isSmsTemplatesActive = pathname.startsWith(smsTemplatesHref);
+  const smsCampaignsHref = `${operationsBase}/sms/campaigns`;
+  const isSmsCampaignsActive = pathname.startsWith(smsCampaignsHref);
   const isSmsActive = pathname.startsWith(`${operationsBase}/sms`);
 
   const reportHref = `${operationsBase}/report`;
@@ -218,6 +220,9 @@ export function OperationsTabStrip({
                   <NavigationMenuContent className="min-w-[180px] p-1">
                     <SubLink href={smsTemplatesHref} active={isSmsTemplatesActive}>
                       템플릿
+                    </SubLink>
+                    <SubLink href={smsCampaignsHref} active={isSmsCampaignsActive}>
+                      단체 발송
                     </SubLink>
                   </NavigationMenuContent>
                 </NavigationMenuItem>
