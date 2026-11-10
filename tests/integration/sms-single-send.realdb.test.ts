@@ -498,10 +498,10 @@ run('단건 문자 발송과 문자 기록 (real local DB)', () => {
       failureCategory: 'dead_number',
     });
 
-    // 이 설문에서 없는 번호가 된 뒤에도 선택지에 남고 고를 수 있다
+    // 이 설문에서 없는 번호가 된 뒤에도 선택지에 남고 고를 수 있다 — 「없는 번호」 표식이 붙는다
     const options = await getSingleSmsOptions({ surveyId, contactTargetId: target.id });
     expect(options.numbers).toHaveLength(1);
-    expect(options.numbers[0]).toMatchObject({ columnKey: '휴대폰', selectable: true });
+    expect(options.numbers[0]).toMatchObject({ columnKey: '휴대폰', state: 'dead', selectable: true });
 
     const second = await sendSingleSms(sendInput(surveyId, templateId, target.id, '휴대폰'), USER_ID);
     expect(second.campaignId).not.toBe(first.campaignId);

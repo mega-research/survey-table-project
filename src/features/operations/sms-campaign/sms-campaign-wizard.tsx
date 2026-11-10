@@ -54,6 +54,7 @@ import type { ContactAssignmentOption } from '@/shared/contracts/contacts-io';
 import type { SmsCampaignFilterSnapshot } from '@/shared/contracts/sms';
 import type { SmsCandidateRow, SmsPreviewSample, SmsTemplateRow } from '@/shared/contracts/sms-io';
 
+import { SmsFallbackEnabledCheckbox } from './sms-fallback-enabled-checkbox';
 import {
   SmsPreflightSummary,
   type SmsPreflightState,
@@ -141,6 +142,8 @@ export function SmsCampaignWizard({
   // 사전 점검 — 확인 창을 열 때마다 새로 받는다. 늦게 온 앞 응답은 번호가 달라 버린다.
   const [preflight, setPreflight] = useState<SmsPreflightState | null>(null);
   const preflightSeqRef = useRef(0);
+  // 다음 순위로 보내기 — 기본 켜짐. 확인 창을 열 때마다 켜진 채로 시작한다(회차마다 정하는 값이다).
+  const [fallbackEnabled, setFallbackEnabled] = useState(true);
 
   const template = templates.find((t) => t.id === templateId) ?? templates[0] ?? null;
   const unrespondedOnly = currentFilter.unrespondedOnly === true;
@@ -238,6 +241,7 @@ export function SmsCampaignWizard({
       return;
     }
     requestIdRef.current = crypto.randomUUID();
+    setFallbackEnabled(true);
     setConfirmOpen(true);
     runPreflight();
   }
@@ -262,6 +266,7 @@ export function SmsCampaignWizard({
           smsTemplateId: template.id,
           contactTargetIds: Array.from(selectedIds),
           filterSnapshot: compactFilter(currentFilter),
+          fallbackEnabled,
           requestId,
         });
         if (result.excludedCount > 0) {
@@ -531,6 +536,12 @@ export function SmsCampaignWizard({
           </DialogHeader>
 
           {preflight ? <SmsPreflightSummary state={preflight} onRetry={runPreflight} /> : null}
+
+          <SmsFallbackEnabledCheckbox
+            checked={fallbackEnabled}
+            onCheckedChange={setFallbackEnabled}
+            disabled={isPending}
+          />
 
           <div className="space-y-2 text-sm text-slate-700">
             {sendMode.kind === 'simulated' ? (

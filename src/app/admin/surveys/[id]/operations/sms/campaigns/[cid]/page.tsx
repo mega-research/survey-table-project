@@ -5,6 +5,10 @@ import { notFound } from 'next/navigation';
 import { Card } from '@/components/ui/card';
 import { LocalDateTime } from '@/components/ui/local-date-time';
 import { SmsCampaignRefreshButton } from '@/features/operations/sms-campaign/sms-campaign-refresh-button';
+import {
+  SmsFallbackChainNotice,
+  smsCampaignHeading,
+} from '@/features/operations/sms-campaign/sms-fallback-chain-notice';
 import { SmsRecipientsTable } from '@/features/operations/sms-campaign/sms-recipients-table';
 import { SmsSimulatedBanner } from '@/features/operations/sms-campaign/sms-simulated-banner';
 import {
@@ -79,7 +83,7 @@ export default async function SmsCampaignDetailPage({ params, searchParams }: Pr
         <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-2xl font-semibold tracking-tight text-gray-900">
-              문자 {campaign.runNumber}회차
+              {smsCampaignHeading(campaign)}
             </h1>
             <span
               className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${status.tone}`}
@@ -105,6 +109,7 @@ export default async function SmsCampaignDetailPage({ params, searchParams }: Pr
         </p>
       </div>
 
+      <SmsFallbackChainNotice base={base} campaign={campaign} />
       {campaign.simulated ? <SmsSimulatedBanner detail={FAKE_SMS_RESULT_GUIDE} /> : null}
       {campaign.status === 'rejected' && campaign.rejectReason ? (
         <p role="alert" className="rounded-md border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-800">
@@ -161,6 +166,9 @@ export default async function SmsCampaignDetailPage({ params, searchParams }: Pr
           pageSize={PAGE_SIZE}
           displayColumns={resolveMailDisplayColumns(scheme).filter((c) => c.kind === 'attrs')}
           showResid={resolveMailShowsResid(scheme)}
+          {...(campaign.fallbackCampaign
+            ? { fallbackCampaignHref: `${base}/${campaign.fallbackCampaign.id}` }
+            : {})}
         />
       </section>
     </main>

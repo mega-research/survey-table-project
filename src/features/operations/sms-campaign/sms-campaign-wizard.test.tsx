@@ -186,11 +186,51 @@ describe('SmsCampaignWizard', () => {
       smsTemplateId: 'tpl-1',
       contactTargetIds: ['ct-1'],
       filterSnapshot: { unrespondedOnly: true },
+      // 다음 순위로 보내기 — 건드리지 않으면 켜진 채로 간다
+      fallbackEnabled: true,
       requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
     });
     await waitFor(() =>
       expect(pushMock).toHaveBeenCalledWith('/admin/surveys/sv-1/operations/sms/campaigns/c-1'),
     );
+  });
+
+  it('확인 창의 「1순위 실패 시 다음 순위로 보내기」는 기본 켜짐이고, 끄면 꺼진 값으로 회차를 만든다', async () => {
+    const user = userEvent.setup();
+    createMock.mockResolvedValue({ campaignId: 'c-1', recipientCount: 1, excludedCount: 0, simulated: true });
+    renderWizard();
+    await selectFirst(user);
+    await user.click(sendButton());
+    const dialog = await screen.findByRole('dialog');
+    const fallback = within(dialog).getByRole('checkbox', { name: '1순위 실패 시 다음 순위로 보내기' });
+    expect(fallback.getAttribute('aria-checked')).toBe('true');
+    expect(within(dialog).getByText(/없는 번호로 확정되면/)).toBeTruthy();
+
+    await user.click(fallback);
+    expect(fallback.getAttribute('aria-checked')).toBe('false');
+    await user.click(within(dialog).getByRole('button', { name: '발송 시작' }));
+
+    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1));
+    expect(createMock.mock.calls[0]![0]).toMatchObject({ fallbackEnabled: false });
+  });
+
+  it('창을 닫았다 다시 열면 「다음 순위로 보내기」는 다시 켜져 있다', async () => {
+    const user = userEvent.setup();
+    renderWizard();
+    await selectFirst(user);
+    await user.click(sendButton());
+    const first = await screen.findByRole('dialog');
+    await user.click(within(first).getByRole('checkbox', { name: '1순위 실패 시 다음 순위로 보내기' }));
+    await user.click(within(first).getByRole('button', { name: '취소' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await user.click(sendButton());
+    const second = await screen.findByRole('dialog');
+    expect(
+      within(second)
+        .getByRole('checkbox', { name: '1순위 실패 시 다음 순위로 보내기' })
+        .getAttribute('aria-checked'),
+    ).toBe('true');
   });
 
   it('발송이 실패해 다시 눌러도 같은 요청 식별자가 간다 — 회차가 둘 생기지 않는다', async () => {
