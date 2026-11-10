@@ -136,6 +136,7 @@ export default async function NewSmsCampaignPage({ params, searchParams }: Props
           total: candidates.total,
           page: candidates.page,
           pageSize: PAGE_SIZE,
+          excludedByContactResult: candidates.excludedByContactResult,
         }}
         currentFilter={currentFilter}
         initialClauses={filter.builderClauses.map((c) => ({
