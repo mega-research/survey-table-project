@@ -4,9 +4,11 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 
 import { db } from '@/db';
 import { smsCampaigns, smsRecipients, smsSendBatches } from '@/db/schema/sms';
+import { logger } from '@/lib/logger';
 import { classifySmsStatusCode } from '@/lib/sms/result-classification';
 
 import type { SmsGateway, SmsGatewayMessageState } from '../domain/sms-gateway';
+import { requestSmsRecipientFallbacks } from './campaign-fallback';
 import { getSmsGatewayFor } from './gateway';
 import { applySmsRecipientResult, isSmsRecipientId } from './recipient-transition';
 
@@ -24,6 +26,11 @@ import { applySmsRecipientResult, isSmsRecipientId } from './recipient-transitio
  * 그룹의 메시지를 전부 훑는다(이미 끝난 수신자 포함 — 덮을 것이 있는지 봐야 한다). 한 번이라도
  * 「그룹의 모든 메시지가 종결이고 우리 쪽에도 기다리는 수신자가 없다」가 되면 그 묶음은 조회로 확인이
  * 끝난 것이라, 잡은 남은 회차를 돌지 않는다(`pending === 0 && remaining === 0`).
+ *
+ * **다음 순위로 보내기는 여기서 나간다.** 조회가 「없는 번호」라고 한 수신자 — 이번 조회로 정해졌든,
+ * 웹훅이 먼저 적어 둔 것을 조회가 같다고 확인했든 — 를 모아 대체 발송을 요청한다
+ * (`requestSmsRecipientFallbacks` — 처리 대기 표식이 남은 수신자만 처리한다). 웹훅만으로는 문자가
+ * 나가지 않는다. 요청이 실패해도 재조정 결과는 그대로이고, 표식이 남아 스위퍼가 다시 본다.
  */
 
 export interface SmsBatchReconcileResult {
@@ -64,6 +71,11 @@ export async function loadSmsBatchReconcileTarget(
     .limit(1);
   if (!batch || batch.stage !== 'sent' || !batch.solapiGroupId) return null;
   return { campaignId: batch.campaignId, simulated: batch.simulated };
+}
+
+function isDeadNumberCode(statusCode: string): boolean {
+  const classification = classifySmsStatusCode(statusCode);
+  return classification.kind === 'failed' && classification.category === 'dead_number';
 }
 
 async function countAwaitingRecipients(batchId: string): Promise<number> {
@@ -134,6 +146,8 @@ export async function reconcileSmsBatch(
 
   const gateway = deps.gateway ?? getSmsGatewayFor({ simulated: batch.simulated });
   const result: SmsBatchReconcileResult = { ...EMPTY };
+  /** 조회가 「없는 번호」라고 확인해 준 수신자 */
+  const confirmedDead: string[] = [];
   let startKey: string | undefined;
   for (;;) {
     const page = await gateway.listGroupMessages(
@@ -147,7 +161,14 @@ export async function reconcileSmsBatch(
     result.pending += page.messages.length - settled.length;
     const alreadyApplied = await loadAlreadyAppliedMessageIds(settled);
     for (const message of settled) {
-      if (message.recipientId === null || alreadyApplied.has(message.messageId)) continue;
+      if (!isSmsRecipientId(message.recipientId)) continue;
+      const recipientId = message.recipientId.toLowerCase();
+      const dead = isDeadNumberCode(message.statusCode);
+      if (alreadyApplied.has(message.messageId)) {
+        // 웹훅(또는 앞 조회)이 적어 둔 결과와 조회가 같다 — 없는 번호면 이것으로 확인이 끝난다.
+        if (dead) confirmedDead.push(recipientId);
+        continue;
+      }
       const transition = await applySmsRecipientResult({
         recipientId: message.recipientId,
         messageId: message.messageId,
@@ -159,11 +180,24 @@ export async function reconcileSmsBatch(
         result.updated += 1;
         if (transition.overrode) result.corrected += 1;
       }
-      // 다음 순위로 보내기 요청은 여기서 — 전이가 커밋된 뒤 `changed && failureCategory === 'dead_number'`.
+      // 조회로 정해졌거나(changed) 이미 같은 결과로 끝나 있던(settled) 없는 번호. 짝이 맞지 않는
+      // 줄(mismatch)은 확인이 아니다.
+      if (dead && (transition.changed || transition.reason === 'settled')) {
+        confirmedDead.push(recipientId);
+      }
     }
     if (!page.nextKey) break;
     startKey = page.nextKey;
   }
   result.remaining = await countAwaitingRecipients(batchId);
+
+  // 전이가 전부 커밋된 뒤 — 조회로 확인된 없는 번호에 다음 순위 번호로 한 통 더.
+  if (confirmedDead.length > 0) {
+    try {
+      await requestSmsRecipientFallbacks(confirmedDead);
+    } catch (err) {
+      logger.error({ err, batchId }, '[sms-fallback] 대체 발송 요청 실패 — 표식이 남아 스위퍼가 다시 본다');
+    }
+  }
   return result;
 }

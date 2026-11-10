@@ -218,6 +218,17 @@ export interface SmsCampaignDetail extends SmsCampaignListRow {
   deliveredRcsCount: number;
   deliveredLmsCount: number;
   startedAt: Date | null;
+  /** 대체 회차면 원래(부모) 회차 — 부모가 지워졌으면 null */
+  parent: { id: string; runNumber: number; kind: SmsCampaignKind } | null;
+  /** 이 회차 아래 붙은 대체 회차(없는 번호 → 다음 순위 번호) — 아직 없으면 null */
+  fallbackCampaign: { id: string; recipientCount: number } | null;
+}
+
+/** 수신자 줄에 붙는 다른 수신자의 번호 — 가린 표시와 열 이름만. */
+export interface SmsRecipientNumberRef {
+  /** 가린 표시(파기됐으면 파기 표식 — 화면은 `smsPhoneDisplay` 로 푼다) */
+  phoneMask: string;
+  phoneColumnKey: string;
 }
 
 /** 회차 상세 수신자 표의 한 줄 — 번호는 가린 표시와 열 이름만. */
@@ -238,6 +249,10 @@ export interface SmsRecipientRow {
   sentAt: Date | null;
   deliveredAt: Date | null;
   failedAt: Date | null;
+  /** 대체 회차의 수신자면 원래 수신자(없는 번호로 확정된 줄)의 번호 */
+  source?: SmsRecipientNumberRef | null;
+  /** 이 수신자가 없는 번호라 다음 순위로 한 통 더 나갔으면 그 번호 */
+  fallback?: SmsRecipientNumberRef | null;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

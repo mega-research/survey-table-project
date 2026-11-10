@@ -164,7 +164,9 @@ export async function processSolapiSingleReports(
       });
       if (transition.changed) {
         result.applied += 1;
-        // 다음 순위로 보내기 요청은 여기서 — 전이가 커밋된 뒤 `failureCategory === 'dead_number'`.
+        // 「없는 번호」여도 여기서는 다음 순위로 보내지 않는다 — 전이가 처리 대기 표식만 남기고,
+        // 재조정(또는 스위퍼)의 조회가 같은 결과를 확인한 뒤에 나간다. 웹훅은 본문 서명이 없어
+        // 위조된 결과 한 줄로 문자가 나가면 되돌릴 수 없다.
       } else if (transition.reason === 'pending') {
         result.pending += 1;
       } else if (transition.reason === 'settled') {

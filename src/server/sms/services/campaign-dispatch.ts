@@ -39,6 +39,7 @@ export interface SmsDispatchDeps {
 /** 건너뛴 수신자에 남기는 이유 */
 export const SMS_SKIP_REASON_TARGET_DELETED = '조사 대상이 삭제됨';
 export const SMS_SKIP_REASON_OPTED_OUT = '수신거부 번호';
+export const SMS_SKIP_REASON_RESPONDED = '응답 완료로 대체 발송 생략';
 const SMS_FAIL_REASON_NUMBER_UNREADABLE = '번호를 읽지 못함';
 
 interface BatchContext {
@@ -105,8 +106,8 @@ export interface SmsBatchPrepareResult {
  * 수신거부 번호가 된 수신자**(엑셀 들여오기 · 080 목록 · 다른 회차의 발송 결과)를 건너뛴다.
  * 수신거부 대조는 수신자의 blind index 와 목록의 blind index 다(평문 없음). 다음 순위 번호로
  * 바꿔 보내지는 않는다 — 번호를 고르는 일은 회차를 만들 때의 번호 판정이 이미 했다.
- * 대체 회차에서 응답을 끝낸 대상도 이 자리에서 같은 식으로(`skipped_unsubscribed` + 이유 + 건수)
- * 건너뛴다.
+ * **대체 회차**는 하나를 더 본다 — 대체 수신자를 넣은 뒤 응답을 끝낸 대상(`skipped_unsubscribed` +
+ * 이유 + 건수). 단체 · 단건은 응답자에게 일부러 보내는 경우가 있어 응답 완료를 거르지 않는다.
  */
 export async function prepareSmsBatchDispatch(
   batchId: string,
@@ -125,6 +126,7 @@ export async function prepareSmsBatchDispatch(
         surveyId: smsCampaigns.surveyId,
         simulated: smsCampaigns.simulated,
         status: smsCampaigns.status,
+        kind: smsCampaigns.kind,
       })
       .from(smsCampaigns)
       .where(eq(smsCampaigns.id, batch.campaignId))
@@ -168,7 +170,32 @@ export async function prepareSmsBatchDispatch(
         ),
       )
       .returning({ id: smsRecipients.id });
-    const skipped = skippedRows.length + optedOutRows.length;
+
+    // 대체 발송은 응답을 받으려는 재시도다 — 대체 수신자를 넣은 뒤 발송 전에 응답을 마친 대상에게는
+    // 보내지 않는다. 단체 · 단건은 응답자에게 일부러 보내는 경우가 있어 거르지 않는다.
+    const respondedRows =
+      campaign.kind === 'fallback'
+        ? await tx
+            .update(smsRecipients)
+            .set({
+              status: 'skipped_unsubscribed',
+              errorReason: SMS_SKIP_REASON_RESPONDED,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(smsRecipients.batchId, batchId),
+                eq(smsRecipients.status, 'queued'),
+                sql`EXISTS (
+                  SELECT 1 FROM contact_targets AS t
+                   WHERE t.id = ${smsRecipients.contactTargetId}
+                     AND t.responded_at IS NOT NULL
+                )`,
+              ),
+            )
+            .returning({ id: smsRecipients.id })
+        : [];
+    const skipped = skippedRows.length + optedOutRows.length + respondedRows.length;
 
     await tx
       .update(smsCampaigns)

@@ -44,8 +44,9 @@ import { addSmsOptoutFromRecipient } from './optout-numbers';
  *    잠금 순서의 끝이다(회차 → 수신자 → 목록 삽입). 그 번호는 다음 번호 판정 · 발송 직전 재확인부터 빠진다.
  *    조회가 「수신거부」로 덮을 때도 넣는다. 반대로 조회가 「수신거부」를 다른 결과로 덮어도 목록에서
  *    빼지는 않는다 — 한 번 들어간 번호를 거두는 것은 관리자 페이지의 지우기뿐이다.
- *  대체 발송 요청 자체는 이 트랜잭션이 **커밋된 뒤** 호출부가 따로 한다
- *  (`changed && failureCategory === 'dead_number'`).
+ *  대체 발송 요청 자체는 이 트랜잭션이 **커밋된 뒤** 따로 한다(`campaign-fallback`). 요청은 **조회로
+ *  확인된** 없는 번호에만 낸다 — 웹훅만으로 정해진 없는 번호는 표식만 남고, 재조정(또는 스위퍼)의
+ *  조회가 같은 결과를 확인한 뒤에 나간다(웹훅은 본문 서명이 없어 위조된 결과로 문자가 나가지 않게).
  */
 
 const RECIPIENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -139,6 +140,8 @@ interface SettleArgs {
   arrivedBeforeSent: boolean;
   /** 조회가 덮는 경우의 앞 결과. 처음 정해지는 것이면 null */
   previous: SmsRecipientPreviousResult | null;
+  /** 회차의 「다음 순위로 보내기」 — 회차 잠금 아래에서 읽은 값 */
+  fallbackEnabled: boolean;
 }
 
 /**
@@ -148,6 +151,11 @@ interface SettleArgs {
 async function settle(tx: DbOrTx, args: SettleArgs): Promise<void> {
   const now = new Date();
   const { delivered, channel, previous } = args;
+  // 다음 순위로 보내기 처리 대기 표식 — 없는 번호로 **바뀔 때** 찍고(회차의 스위치가 켜져 있을 때만),
+  // 없는 번호가 다른 결과로 덮이면 거둔다. 없는 번호 → 없는 번호(상태코드만 다름)는 그대로 둔다 —
+  // 이미 대체 발송을 처리해 지운 표식을 다시 세우지 않는다.
+  const dead = args.failureCategory === 'dead_number';
+  const wasDead = previous?.failureCategory === 'dead_number';
 
   await tx
     .update(smsRecipients)
@@ -160,6 +168,7 @@ async function settle(tx: DbOrTx, args: SettleArgs): Promise<void> {
       // 덮을 때는 반대쪽 시각을 비운다 — 「결과 일시」가 지금 결과의 시각을 가리키게.
       deliveredAt: delivered ? now : null,
       failedAt: delivered ? null : now,
+      ...(dead && wasDead ? {} : { fallbackPendingAt: dead && args.fallbackEnabled ? now : null }),
       updatedAt: now,
     })
     .where(eq(smsRecipients.id, args.recipientId));
@@ -204,12 +213,13 @@ async function applyOnce(input: SmsRecipientResultInput): Promise<SmsRecipientTr
       .limit(1);
     if (!owner) return { changed: false, reason: 'not_found' } as const;
 
-    // 회차 → 수신자 순서로 잠근다.
-    await tx
-      .select({ id: smsCampaigns.id })
+    // 회차 → 수신자 순서로 잠근다. 회차의 스위치(다음 순위로 보내기)는 이 잠금 아래에서 읽는다.
+    const [campaign] = await tx
+      .select({ id: smsCampaigns.id, fallbackEnabled: smsCampaigns.fallbackEnabled })
       .from(smsCampaigns)
       .where(eq(smsCampaigns.id, owner.campaignId))
       .for('update');
+    const fallbackEnabled = campaign?.fallbackEnabled ?? false;
     const [recipient] = await tx
       .select({
         status: smsRecipients.status,
@@ -241,6 +251,7 @@ async function applyOnce(input: SmsRecipientResultInput): Promise<SmsRecipientTr
         channel: delivered ? input.channel : null,
         arrivedBeforeSent: recipient.status === 'sending',
         previous: null,
+        fallbackEnabled,
       });
       const campaignCompleted = await completeSmsCampaignIfSettled(tx, owner.campaignId);
       return {
@@ -282,6 +293,7 @@ async function applyOnce(input: SmsRecipientResultInput): Promise<SmsRecipientTr
         channel,
         arrivedBeforeSent: false,
         previous,
+        fallbackEnabled,
       });
       // 끝난 수신자 수는 그대로라 회차 완료 판정은 움직이지 않는다.
       return {

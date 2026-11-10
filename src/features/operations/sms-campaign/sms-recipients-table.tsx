@@ -13,7 +13,7 @@ import { buildPageItems, pageBlockNavTargets } from '@/features/operations/table
 import type { MailDisplayColumn } from '@/lib/contacts/mail-display-columns';
 import { RESID_DEFAULT_LABEL } from '@/lib/operations/contacts-format';
 import { smsPhoneDisplay } from '@/lib/sms/phone-redaction';
-import type { SmsRecipientRow } from '@/shared/contracts/sms-io';
+import type { SmsRecipientNumberRef, SmsRecipientRow } from '@/shared/contracts/sms-io';
 
 import { smsRecipientDetailText, smsRecipientStatusMeta } from './sms-status';
 
@@ -27,12 +27,22 @@ interface Props {
   /** 수신자 표에 보일 명단 열(컬럼 설정의 표시 스위치를 켠 일반 명단 열) */
   displayColumns: MailDisplayColumn[];
   showResid: boolean;
+  /** 이 회차 아래 붙은 대체 회차의 상세 주소 — 다음 순위로 나간 줄에 링크를 단다 */
+  fallbackCampaignHref?: string;
+}
+
+/** 다른 수신자의 번호 한 토막 — 「<열 이름> <가린 번호>」. 파기된 번호는 「파기됨」. */
+function numberRefText(ref: SmsRecipientNumberRef): string {
+  return `${ref.phoneColumnKey} ${smsPhoneDisplay(ref.phoneMask).text}`;
 }
 
 /**
  * 문자 회차 상세의 수신자 표 — 서버가 페이지를 나눠 준다. 번호는 가린 표시와 열 이름만 보인다.
  * 설문의 개인정보 보관기한이 지나 번호가 파기된 줄은 번호 칸이 「파기됨」이다(나머지 칸은 그대로).
  * 좁은 폭에서는 표가 가로로 스크롤된다(메일 회차 상세와 같은 처리).
+ *
+ * 다음 순위로 보내기의 사슬은 「자세히」 칸 아래 한 줄로 잇는다 — 없는 번호라 한 통 더 나간 줄에는
+ * 「다음 순위로 보냄」(+ 대체 회차 링크), 대체 회차의 줄에는 「원래 번호」. 둘 다 가린 표시와 열 이름뿐이다.
  */
 export function SmsRecipientsTable({
   basePath,
@@ -42,6 +52,7 @@ export function SmsRecipientsTable({
   pageSize,
   displayColumns,
   showResid,
+  fallbackCampaignHref,
 }: Props) {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const nav = pageBlockNavTargets(page, totalPages);
@@ -106,7 +117,27 @@ export function SmsRecipientsTable({
                         {status.label}
                       </span>
                     </td>
-                    <td className="px-3 py-2.5 text-slate-700">{detail || '—'}</td>
+                    <td className="px-3 py-2.5 text-slate-700">
+                      {detail || '—'}
+                      {r.fallback ? (
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          다음 순위로 보냄 — {numberRefText(r.fallback)}
+                          {fallbackCampaignHref ? (
+                            <>
+                              {' · '}
+                              <Link href={fallbackCampaignHref} className="text-blue-600 hover:underline">
+                                대체 회차 보기
+                              </Link>
+                            </>
+                          ) : null}
+                        </p>
+                      ) : null}
+                      {r.source ? (
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          원래 번호 — {numberRefText(r.source)}
+                        </p>
+                      ) : null}
+                    </td>
                     <td className="px-3 py-2.5 text-xs text-slate-600">
                       <LocalDateTime value={r.deliveredAt ?? r.failedAt ?? r.sentAt} />
                     </td>

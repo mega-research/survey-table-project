@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import 'server-only';
 
 import type { DbOrTx } from '@/db';
@@ -29,6 +29,7 @@ import {
  *  - 수신거부 번호: `exclusions.isOptedOut` — 전사 공통 목록(`sms_optout_numbers`)의 blind index 대조
  *    (`loadOptedOutBlindIndexes`). 메일 수신거부(조사 대상 단위)는 재료가 아니다 — 두 수신거부는 섞지 않는다.
  *  - 없는 번호: `exclusions.isDead` — 이 설문에서 그 번호로 간 가장 최근 문자의 결과
+ *    (`loadDeadNumberBlindIndexes`). 설문 단위다 — 파티션 · 조사 대상과 무관하게 같은 번호면 같이 빠진다.
  */
 
 /** 번호 판정의 재료 — 한 설문 · 한 파티션 기준으로 한 번 읽어 대상 전부에 쓴다. */
@@ -63,12 +64,58 @@ export async function loadSendNumberMaterials(
 ): Promise<SendNumberMaterials> {
   const order = await loadSmsMobileOrder(executor, surveyId, isTest);
   const optedOut = await loadOptedOutBlindIndexes(executor, surveyId, isTest);
+  const dead = await loadDeadNumberBlindIndexes(executor, surveyId);
   return {
     order,
     exclusions: {
       isOptedOut: (number) => optedOut.size > 0 && optedOut.has(blindIndex('mobile', number)),
+      isDead: (number) => dead.size > 0 && dead.has(blindIndex('mobile', number)),
     },
   };
+}
+
+/**
+ * 이 설문에서 「없는 번호」인 번호의 blind index — **그 번호로 간 가장 최근 문자의 결과**가 없는 번호인 것.
+ *
+ * 설문 단위다(파티션 · 조사 대상을 가리지 않는다 — 테스트 회차에서 없는 번호가 된 번호는 실제 회차에서도
+ * 빠진다). 번호의 영구 속성이 아니라서, 담당자가 그 번호를 직접 골라 보낸 문자가 「받음」이 되면 그 뒤로는
+ * 다시 대상이다.
+ *
+ * 「가장 최근」을 가릴 때 번호에 대해 아무것도 말해 주지 않는 줄은 세지 않는다 — 아직 결과가 없는 줄
+ * (대기 · 발송 중), 보내지 않은 줄(건너뜀), 「우리 쪽 문제」 · 「결과 미확인」으로 끝난 줄. 그런 줄이 뒤에
+ * 붙었다고 없는 번호가 되살아나지 않는다. 받음 · 없는 번호 · 시간초과 · 수신거부만 그 번호의 결과다.
+ *
+ * 보관기한이 지나 번호가 파기된 수신자는 blind index 가 NULL 이라 재료에서 빠진다.
+ * 인덱스: `sms_recipients_phone_blind_created_idx`(안쪽 조회) — 없는 번호가 나온 번호만 다시 훑는다.
+ */
+async function loadDeadNumberBlindIndexes(
+  executor: DbOrTx,
+  surveyId: string,
+): Promise<Set<string>> {
+  const rows = await executor.execute<{ phone_blind_index: string }>(sql`
+    SELECT latest.phone_blind_index
+      FROM (
+        SELECT DISTINCT ON (r.phone_blind_index) r.phone_blind_index, r.failure_category
+          FROM sms_recipients AS r
+          JOIN sms_campaigns AS c ON c.id = r.campaign_id
+         WHERE c.survey_id = ${surveyId}
+           AND r.phone_blind_index IN (
+             SELECT d.phone_blind_index
+               FROM sms_recipients AS d
+               JOIN sms_campaigns AS dc ON dc.id = d.campaign_id
+              WHERE dc.survey_id = ${surveyId}
+                AND d.failure_category = 'dead_number'
+                AND d.phone_blind_index IS NOT NULL
+           )
+           AND (
+             r.status = 'delivered'
+             OR (r.status = 'failed' AND r.failure_category IN ('dead_number', 'timeout', 'optout'))
+           )
+         ORDER BY r.phone_blind_index, r.created_at DESC, r.id DESC
+      ) AS latest
+     WHERE latest.failure_category = 'dead_number'
+  `);
+  return new Set(Array.from(rows, (row) => row.phone_blind_index));
 }
 
 /**

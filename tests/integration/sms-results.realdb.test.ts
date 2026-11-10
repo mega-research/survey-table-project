@@ -9,7 +9,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, inArray } from 'drizzle-orm';
 import { NextRequest } from 'next/server';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -29,7 +29,13 @@ vi.mock('next/server', async (importOriginal) => ({
 import { POST as solapiWebhookPost } from '@/app/api/webhooks/solapi/route';
 import { db } from '@/db';
 import { contactPii, contactTargets, surveys as surveysTable } from '@/db/schema';
-import { smsCampaigns, smsRecipients, smsSendBatches, smsTemplates } from '@/db/schema/sms';
+import {
+  smsCampaigns,
+  smsOptoutNumbers,
+  smsRecipients,
+  smsSendBatches,
+  smsTemplates,
+} from '@/db/schema/sms';
 import { encryptPii } from '@/lib/crypto/aes';
 import { blindIndex } from '@/lib/crypto/blind';
 import { maskHint } from '@/lib/crypto/mask-hint';
@@ -104,6 +110,14 @@ run('문자 결과 — 웹훅 · 재조정 · 결과 미확인 (real local DB)',
       // 회차 · 묶음 · 수신자 · 대상 · 템플릿은 설문 CASCADE 로 함께 지워진다.
       await db.delete(surveysTable).where(eq(surveysTable.id, id));
     }
+    // 수신거부 결과(3061)는 그 번호를 전사 공통 수신거부 번호 목록에 넣는다 — 설문을 지워도 남는다.
+    // 걷지 않으면 같은 DB 에서 이 스위트를 다시 돌릴 때 그 번호의 대상이 「수신거부 번호」로 빠진다.
+    await db.delete(smsOptoutNumbers).where(
+      inArray(
+        smsOptoutNumbers.phoneBlindIndex,
+        Array.from({ length: 20 }, (_, i) => blindIndex('mobile', `010-0000-${7000 + (i + 1) * 10 + 5}`)),
+      ),
+    );
   });
 
   /**
