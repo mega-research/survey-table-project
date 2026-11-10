@@ -44,6 +44,7 @@ function optionsResult(overrides: Partial<SingleSmsOptionsResult> = {}): SingleS
       inviteUrl: 'https://survey.example.kr/i/abc1234567',
       resid: 7,
     },
+    contactResult: null,
     isTest: false,
     sendMode: { kind: 'simulated' },
     ...overrides,
@@ -117,6 +118,35 @@ describe('SendSingleSmsDialog — 단건 문자 발송 창', () => {
     expect(
       screen.getByText(/이 설문에서 없는 번호로 확정된 번호입니다/),
     ).toBeInTheDocument();
+  });
+
+  it('컨택 결과가 수신거부인 대상이면 경고 한 줄을 보이되 발송은 막지 않는다', async () => {
+    optionsMock.mockResolvedValue(optionsResult({ contactResult: 'contact_refused' }));
+    const user = userEvent.setup();
+    renderDialog();
+    await openWithTemplate(user);
+
+    expect(screen.getByText(/이 대상은 컨택 결과가 수신거부입니다/)).toBeInTheDocument();
+    expect(sendButton()).toBeEnabled();
+    await user.click(sendButton());
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1));
+  });
+
+  it('부정적 컨택 결과를 받은 대상이면 그 이유로 경고한다', async () => {
+    optionsMock.mockResolvedValue(optionsResult({ contactResult: 'negative_code' }));
+    const user = userEvent.setup();
+    renderDialog();
+    await openDialog(user);
+
+    expect(screen.getByText(/이 대상은 부정적 컨택 결과를 받았습니다/)).toBeInTheDocument();
+  });
+
+  it('컨택 결과로 빠지는 대상이 아니면 그 경고가 없다', async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await openDialog(user);
+
+    expect(screen.queryByText(/단체 문자에서는 빠지는 대상/)).toBeNull();
   });
 
   it('건드리지 않고 보내면 미리 고른 열 · 켜진 「다음 순위로 보내기」로 요청한다', async () => {

@@ -22,7 +22,10 @@ import { getErrorMessage } from '@/lib/get-error-message';
 import { FAKE_SMS_RESULT_GUIDE } from '@/lib/sms/fake-result';
 import { withSmsTestPrefix } from '@/lib/sms/message';
 import { SMS_SIMULATED_CONFIRM_NOTICE } from '@/lib/sms/send-availability';
-import { SINGLE_SMS_NUMBER_STATE_LABEL } from '@/lib/sms/single-send';
+import {
+  SINGLE_SMS_CONTACT_RESULT_WARNING,
+  SINGLE_SMS_NUMBER_STATE_LABEL,
+} from '@/lib/sms/single-send';
 import type { SingleSmsOptionsResult } from '@/shared/contracts/sms-io';
 import { client } from '@/shared/lib/rpc';
 
@@ -223,6 +226,16 @@ export function SendSingleSmsDialog({ surveyId, contactTargetId, templates, disa
               </div>
             </div>
           )}
+
+          {options?.contactResult ? (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+              <div>{SINGLE_SMS_CONTACT_RESULT_WARNING[options.contactResult]}</div>
+            </div>
+          ) : null}
 
           {options && (
             <fieldset className="space-y-1.5">

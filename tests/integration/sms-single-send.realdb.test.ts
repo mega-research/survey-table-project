@@ -62,6 +62,7 @@ import {
 import { getSmsCampaignDetail, listSmsCampaigns } from '@/server/sms/services/campaigns-read';
 import { addSmsOptoutNumbers } from '@/server/sms/services/optout-numbers';
 import { listSmsHistoryForTarget } from '@/server/sms/services/recipient-history';
+import { planSmsRecipients } from '@/server/sms/services/recipient-plan';
 import { getSingleSmsOptions, sendSingleSms } from '@/server/sms/services/single-send';
 import {
   type SmsDispatchStep,
@@ -796,6 +797,51 @@ run('단건 문자 발송과 문자 기록 (real local DB)', () => {
 
     const sent = await sendSingleSms(sendInput(surveyId, templateId, target.id, '휴대폰'), USER_ID);
     expect(await loadRecipients(sent.campaignId)).toHaveLength(1);
+  });
+
+  it('단건 창은 컨택 결과로 단체 발송에서 빠지는 대상임을 알린다 — 수신거부 · 부정적 결과 · 해당 없음', async () => {
+    const surveyId = await newSurvey({
+      resultCodes: [
+        { code: '부재', label: '부재', order: 1, tone: 'slate', status: 'neutral' },
+        { code: '수신거부', label: '수신거부', order: 2, tone: 'rose', status: 'neutral' },
+        { code: '폐업', label: '폐업', order: 3, tone: 'rose', status: 'negative' },
+      ] as ContactResultCode[],
+    });
+    const plain = await newTarget(surveyId, 1, { 휴대폰: num(191) });
+    const absent = await newTarget(surveyId, 2, { 휴대폰: num(192) });
+    const refused = await newTarget(surveyId, 3, { 휴대폰: num(193) });
+    const closed = await newTarget(surveyId, 4, { 휴대폰: num(194) });
+    // 수신거부였다가 뒤 회차에 다른 결과를 받은 대상 — 「최근」 결과가 수신거부가 아니다
+    const recovered = await newTarget(surveyId, 5, { 휴대폰: num(195) });
+    await db.insert(contactAttempts).values([
+      { contactTargetId: absent.id, attemptNo: 1, resultCode: '부재' },
+      { contactTargetId: refused.id, attemptNo: 1, resultCode: '부재' },
+      { contactTargetId: refused.id, attemptNo: 2, resultCode: '수신거부' },
+      { contactTargetId: closed.id, attemptNo: 1, resultCode: '폐업' },
+      { contactTargetId: recovered.id, attemptNo: 1, resultCode: '수신거부' },
+      { contactTargetId: recovered.id, attemptNo: 2, resultCode: '부재' },
+    ]);
+
+    const resultOf = async (contactTargetId: string) =>
+      (await getSingleSmsOptions({ surveyId, contactTargetId })).contactResult;
+    expect(await resultOf(plain.id)).toBeNull();
+    expect(await resultOf(absent.id)).toBeNull();
+    expect(await resultOf(refused.id)).toBe('contact_refused');
+    expect(await resultOf(closed.id)).toBe('negative_code');
+    expect(await resultOf(recovered.id)).toBeNull();
+
+    // 경고는 단체 발송의 제외와 같은 판정이다 — 경고가 뜨는 대상만 단체 대상에서 빠진다
+    const plan = await planSmsRecipients(db, {
+      surveyId,
+      isTest: false,
+      contactTargetIds: [plain.id, absent.id, refused.id, closed.id, recovered.id],
+      template: { title: '안내', body: '본문', buttonLabel: '설문하러 가기' },
+      linkBaseUrl: LINK_BASE,
+    });
+    expect(plan.excluded).toMatchObject({ contact_refused: 1, negative_code: 1 });
+    expect(plan.recipients.map((r) => r.contactTargetId).sort()).toEqual(
+      [plain.id, absent.id, recovered.id].sort(),
+    );
   });
 
   it('문자 기록과 메일 기록은 따로 읽힌다 — 문자를 보내도 메일 기록 · 메일 수신자 표에 아무것도 생기지 않는다', async () => {

@@ -226,6 +226,11 @@ export default async function CampaignDetailPage({ params, searchParams }: Props
                 ) : null}
               </p>
             ) : null}
+            {campaign.fallbackEnabled ? null : (
+              <p className="text-sm text-slate-500">
+                다음 순위로 보내기 꺼짐 — 실패·반송돼도 다음 이메일로 다시 보내지 않는 회차입니다.
+              </p>
+            )}
             {campaign.templateName ? (
               <p className="text-sm text-slate-500">
                 템플릿:{' '}

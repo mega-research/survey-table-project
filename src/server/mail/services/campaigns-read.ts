@@ -172,6 +172,8 @@ export interface CampaignDetail {
   replyToSnapshot: string | null;
   attachmentsSnapshot: MailAttachment[];
   filterSnapshot: CampaignFilterSnapshot;
+  /** 「1순위 실패 시 다음 순위로 보내기」(0157) — 꺼진 회차는 반송돼도 대체 발송이 나가지 않는다 */
+  fallbackEnabled: boolean;
   recipientCount: number;
   queuedCount: number;
   sentCount: number;
@@ -264,6 +266,7 @@ export async function getCampaignDetail(
     replyToSnapshot: c.replyToSnapshot,
     attachmentsSnapshot: c.attachmentsSnapshot,
     filterSnapshot: c.filterSnapshot,
+    fallbackEnabled: c.fallbackEnabled,
     recipientCount: c.recipientCount,
     queuedCount: c.queuedCount,
     sentCount: c.sentCount,

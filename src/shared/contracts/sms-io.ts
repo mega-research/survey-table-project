@@ -322,6 +322,13 @@ export interface SmsRecipientRow {
 export const singleSmsNumberStateValues = ['ok', 'dead', 'opted_out', 'not_mobile'] as const;
 export type SingleSmsNumberState = (typeof singleSmsNumberStateValues)[number];
 
+/**
+ * 단건 창의 컨택 결과 경고 — 단체 발송이면 컨택 결과로 빠지는 대상이다(이유는 제외 이유와 같은 두 값).
+ * 단건은 담당자가 한 명을 직접 고른 것이라 **막지 않고 알리기만 한다**. 글자는 `lib/sms/single-send`.
+ */
+export const singleSmsContactResultValues = ['contact_refused', 'negative_code'] as const;
+export type SingleSmsContactResult = (typeof singleSmsContactResultValues)[number];
+
 /** 단건 창을 열 때 읽는 것 — 이 대상의 번호 선택지 · 미리보기 재료 · 지금 보내면 어떻게 되는가. */
 export const singleSmsOptionsInputSchema = z.object({
   surveyId: z.string().uuid(),
@@ -347,6 +354,8 @@ export const singleSmsOptionsResultSchema = z.object({
   numbers: z.array(singleSmsNumberOptionSchema),
   /** 번호 판정이 고른 열 — 보낼 번호가 없으면 null(담당자가 직접 고른다) */
   defaultColumnKey: z.string().nullable(),
+  /** 컨택 결과가 수신거부 · 부정적 결과인 대상인가 — 창이 경고 한 줄을 보인다. 해당 없으면 null */
+  contactResult: z.enum(singleSmsContactResultValues).nullable(),
   /** 이 대상의 일반 명단 값과 개인 링크 — 미리보기 치환 재료 */
   sample: SmsPreviewSampleSchema,
   /** 테스트 파티션의 대상인가 — 제목 머리 `[TEST]` 와 「실제로 발송됩니다」 안내 */

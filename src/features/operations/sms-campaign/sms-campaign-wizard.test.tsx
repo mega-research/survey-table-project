@@ -148,6 +148,15 @@ function renderWizard(
 }
 
 const sendButton = () => screen.getByRole('button', { name: '발송 시작' });
+/**
+ * 확인 창의 「발송 시작」 — 사전 점검이 끝나 **켜질 때까지 기다려** 돌려준다. 창이 뜬 직후에는 꺼져 있어,
+ * 바로 누르면 아무 일도 일어나지 않고 뒤의 「회차를 만들었다」 단언이 부하 아래에서 시간 초과로 깨진다.
+ */
+async function readyConfirm(dialog: HTMLElement) {
+  const confirm = await within(dialog).findByRole('button', { name: '발송 시작' });
+  await waitFor(() => expect((confirm as HTMLButtonElement).disabled).toBe(false));
+  return confirm;
+}
 const selectFirst = (user: ReturnType<typeof userEvent.setup>) =>
   user.click(screen.getByRole('checkbox', { name: '시스템ID 1 선택' }));
 
@@ -210,7 +219,7 @@ describe('SmsCampaignWizard', () => {
     await selectFirst(user);
     await user.click(sendButton());
     const dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByRole('button', { name: '발송 시작' }));
+    await user.click(await readyConfirm(dialog));
 
     await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1));
     expect(createMock).toHaveBeenCalledWith({
@@ -240,7 +249,7 @@ describe('SmsCampaignWizard', () => {
 
     await user.click(fallback);
     expect(fallback.getAttribute('aria-checked')).toBe('false');
-    await user.click(within(dialog).getByRole('button', { name: '발송 시작' }));
+    await user.click(await readyConfirm(dialog));
 
     await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1));
     expect(createMock.mock.calls[0]![0]).toMatchObject({ fallbackEnabled: false });
@@ -274,7 +283,7 @@ describe('SmsCampaignWizard', () => {
     await selectFirst(user);
     await user.click(sendButton());
     const dialog = await screen.findByRole('dialog');
-    const confirm = within(dialog).getByRole('button', { name: '발송 시작' });
+    const confirm = await readyConfirm(dialog);
 
     await user.click(confirm);
     await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1));
@@ -296,7 +305,7 @@ describe('SmsCampaignWizard', () => {
     await selectFirst(user);
     await user.click(sendButton());
     const dialog = await screen.findByRole('dialog');
-    const confirm = within(dialog).getByRole('button', { name: '발송 시작' });
+    const confirm = await readyConfirm(dialog);
 
     await user.click(confirm);
     const pending = await within(dialog).findByRole('button', { name: '발송 중…' });

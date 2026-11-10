@@ -9,12 +9,18 @@
 
 import { randomUUID } from 'node:crypto';
 
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { db } from '@/db';
 import { contactTargets, surveyResponses, surveys as surveysTable } from '@/db/schema';
-import { type NewSmsRecipient, smsCampaigns, smsRecipients, smsSendBatches } from '@/db/schema/sms';
+import {
+  type NewSmsRecipient,
+  smsCampaigns,
+  smsOptoutNumbers,
+  smsRecipients,
+  smsSendBatches,
+} from '@/db/schema/sms';
 import { encryptPii } from '@/lib/crypto/aes';
 import { blindIndex } from '@/lib/crypto/blind';
 import { SMS_PHONE_REDACTED_MARKER, smsPhoneDisplay } from '@/lib/sms/phone-redaction';
@@ -313,6 +319,69 @@ run('보관기한이 지난 문자 수신자 번호 파기 (real local DB)', () 
     expect(def).not.toContain('sms_optout');
     // 문자 표 가운데 쓰는 것은 수신자 표 하나다 — 회차는 설문을 찾는 데만 쓴다.
     expect(def.match(/UPDATE\s+sms_\w+/g)).toEqual(['UPDATE sms_recipients']);
+  });
+
+  it('수신거부 번호 행은 스윕 뒤에도 그대로다 — 같은 번호로 나간 기한 지난 설문의 수신자 기록만 파기된다', async () => {
+    // 이 스위트만 쓰는 번호 대역(010-0022-NNNN) — 전사 공통 표라 다른 스위트의 대상 번호를 넣지 않는다.
+    const phones = ['010-0022-0001', '010-0022-0002', '010-0022-0003'] as const;
+    const blinds = phones.map((p) => blindIndex('mobile', normalizePhoneDigits(p)));
+    const clear = () => db.delete(smsOptoutNumbers).where(inArray(smsOptoutNumbers.phoneBlindIndex, blinds));
+    await clear();
+    try {
+      // 들어온 길 셋(엑셀 들여오기 · 솔라피 080 · 발송 결과) 모두, 등록일은 보관기한보다 훨씬 전이다.
+      const longAgo = new Date('2020-01-01T00:00:00Z');
+      const sources = ['import', 'solapi_080', 'send_result'] as const;
+      await db.insert(smsOptoutNumbers).values(
+        phones.map((phone, i) => {
+          const digits = normalizePhoneDigits(phone);
+          return {
+            phoneBlindIndex: blindIndex('mobile', digits),
+            phoneCipher: encryptPii(digits),
+            phoneMask: maskPhoneNumber(digits),
+            source: sources[i]!,
+            registeredAt: longAgo,
+            createdAt: longAgo,
+          };
+        }),
+      );
+      const loadOptouts = () =>
+        db
+          .select()
+          .from(smsOptoutNumbers)
+          .where(inArray(smsOptoutNumbers.phoneBlindIndex, blinds))
+          .orderBy(smsOptoutNumbers.phoneMask);
+      const before = await loadOptouts();
+      expect(before).toHaveLength(3);
+
+      // 같은 번호로 나간 수신자 기록 — 기한이 지난 설문의 것(그중 하나는 080 수신거부로 끝난 줄).
+      const surveyId = await newSurvey('expired');
+      const ids = await newCampaign(surveyId);
+      const delivered = await newRecipient(ids, phones[0]);
+      const optedOut = await newRecipient(ids, phones[2], {
+        status: 'failed',
+        statusCode: '3061',
+        failureCategory: 'optout',
+        deliveryChannel: null,
+        deliveredAt: null,
+        failedAt: new Date('2026-11-01T01:00:07Z'),
+      });
+
+      await sweep();
+
+      // 수신자 기록의 번호는 파기됐다 — 스윕이 실제로 돌았다.
+      expect((await loadRecipient(delivered.id)).phoneCipher).toBe(SMS_PHONE_REDACTED_MARKER);
+      expect((await loadRecipient(optedOut.id)).phoneBlindIndex).toBeNull();
+      // 수신거부 번호는 행 수 · 모든 열이 그대로다 — 거부 의사는 설문의 보관기한과 무관하게 남는다.
+      const after = await loadOptouts();
+      expect(after).toEqual(before);
+      for (const row of after) {
+        expect(row.phoneCipher).toMatch(/^v\d+:/);
+        expect(row.phoneCipher).not.toBe(SMS_PHONE_REDACTED_MARKER);
+        expect(row.phoneMask).toMatch(/^010-\*{4}-000\d$/);
+      }
+    } finally {
+      await clear();
+    }
   });
 
   it('문자 단계를 더해도 응답의 암호문 파기는 그대로 돈다', async () => {

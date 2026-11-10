@@ -7,6 +7,7 @@ import { contactPii, contactTargets, mailCampaigns, mailRecipients, surveys } fr
 import { encryptPii } from '@/lib/crypto/aes';
 import { blindIndex } from '@/lib/crypto/blind';
 import { dispatchCampaignChunk } from '@/server/mail/services/campaign-dispatch';
+import { getCampaignDetail } from '@/server/mail/services/campaigns-read';
 import {
   listPendingFallbackRecipientIds,
   listStalledFallbackCampaigns,
@@ -424,6 +425,15 @@ run('대체 발송 (mail fallback)', () => {
       const { campaignId } = await seedSentRecipient(contactId, 'def@a.com', 'ceo');
 
       expect((await campaignOf(campaignId)).fallbackEnabled).toBe(true);
+    });
+
+    it('회차 상세가 스위치를 읽는다 — 끈 회차는 꺼짐, 그냥 만든 회차는 켜짐', async () => {
+      const contactId = await seedContact({ ceo: 'detail@a.com', staff: 'detail2@a.com' });
+      const on = await seedSentRecipient(contactId, 'detail@a.com', 'ceo');
+      const off = await seedSentRecipient(contactId, 'detail2@a.com', 'staff', { fallbackEnabled: false });
+
+      expect((await getCampaignDetail(surveyId, on.campaignId, 'real'))?.fallbackEnabled).toBe(true);
+      expect((await getCampaignDetail(surveyId, off.campaignId, 'real'))?.fallbackEnabled).toBe(false);
     });
 
     it('끈 회차는 반송돼도 처리 대기 표식이 서지 않고 대체 회차가 생기지 않는다', async () => {

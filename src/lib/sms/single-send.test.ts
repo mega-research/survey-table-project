@@ -3,10 +3,12 @@ import { describe, expect, it } from 'vitest';
 import type { SendNumberCell, SendNumberExclusions } from './send-number';
 import { resolveSendNumber } from './send-number';
 import {
+  SINGLE_SMS_CONTACT_RESULT_WARNING,
   SINGLE_SMS_NUMBER_STATE_LABEL,
   SINGLE_SMS_REJECT_MESSAGE,
   decideSingleSmsNumber,
   listSingleSmsNumberOptions,
+  resolveSingleSmsContactResult,
 } from './single-send';
 
 const OPTED_OUT = '01000170009';
@@ -163,6 +165,36 @@ describe('decideSingleSmsNumber — 담당자가 고른 열의 번호로 보내�
     for (const option of options) {
       const decision = decideSingleSmsNumber(cells, option.columnKey, exclusions);
       expect(decision.kind === 'send').toBe(option.selectable);
+    }
+  });
+});
+
+describe('resolveSingleSmsContactResult — 단체 발송이면 컨택 결과로 빠지는 대상인가', () => {
+  it('컨택 결과가 없으면 경고할 것이 없다', () => {
+    expect(resolveSingleSmsContactResult({ contactRefused: false, negativeCode: false })).toBeNull();
+  });
+
+  it('최근 컨택 결과가 수신거부면 수신거부, 부정적 결과를 받았으면 부정적 결과다', () => {
+    expect(resolveSingleSmsContactResult({ contactRefused: true, negativeCode: false })).toBe(
+      'contact_refused',
+    );
+    expect(resolveSingleSmsContactResult({ contactRefused: false, negativeCode: true })).toBe(
+      'negative_code',
+    );
+  });
+
+  it('둘 다면 수신거부가 앞선다 — 단체 발송의 제외 이유와 같은 순서', () => {
+    expect(resolveSingleSmsContactResult({ contactRefused: true, negativeCode: true })).toBe(
+      'contact_refused',
+    );
+  });
+
+  it('경고 문구는 무엇 때문인지와 그래도 보낼 수 있다는 것을 글자로 말한다', () => {
+    expect(SINGLE_SMS_CONTACT_RESULT_WARNING.contact_refused).toContain('컨택 결과가 수신거부');
+    expect(SINGLE_SMS_CONTACT_RESULT_WARNING.negative_code).toContain('부정적 컨택 결과');
+    for (const message of Object.values(SINGLE_SMS_CONTACT_RESULT_WARNING)) {
+      expect(message).toContain('단체 문자에서는 빠지는 대상');
+      expect(message).toContain('그대로 보낼 수 있습니다');
     }
   });
 });
