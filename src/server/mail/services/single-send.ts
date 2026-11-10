@@ -95,6 +95,8 @@ export async function sendSingleCampaign(
       mailTemplateId: input.mailTemplateId,
       title: `단건: ${template.name}`,
       contactTargetIds: [input.contactTargetId],
+      // 다음 순위로 보내기 — 단건 창의 체크박스 값. 없으면 createCampaign 이 켜짐으로 본다.
+      ...(input.fallbackEnabled !== undefined ? { fallbackEnabled: input.fallbackEnabled } : {}),
     },
     userId,
     isGuest,

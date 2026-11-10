@@ -23,6 +23,7 @@ const ARGS = {
   newStatus: 'delivered' as const,
   eventAt: new Date('2026-05-29T04:10:00Z'),
   recipientArchivedAt: null as Date | null,
+  campaignFallbackEnabled: true,
 };
 
 describe('applyRecipientTransition', () => {
@@ -123,5 +124,32 @@ describe('applyRecipientTransition', () => {
     expect(ok).toBe(true);
     expect(m.update).toHaveBeenCalledTimes(1);
     expect(m.execute).not.toHaveBeenCalled();
+  });
+
+  it('반송·실패 전이는 같은 update 에 대체 발송 처리 대기 표식을 남긴다', async () => {
+    for (const newStatus of ['bounced', 'failed'] as const) {
+      const m = makeTx();
+      await applyRecipientTransition(m.tx as never, { ...ARGS, prevStatus: 'sent', newStatus });
+      expect(m.updateSet).toHaveBeenCalledWith(
+        expect.objectContaining({ status: newStatus, fallbackPendingAt: expect.any(Date) }),
+      );
+    }
+  });
+
+  it('다음 순위로 보내기를 끈 회차는 반송·실패로 바뀌어도 처리 대기 표식을 남기지 않는다', async () => {
+    for (const newStatus of ['bounced', 'failed'] as const) {
+      const m = makeTx();
+      const ok = await applyRecipientTransition(m.tx as never, {
+        ...ARGS,
+        prevStatus: 'sent',
+        newStatus,
+        campaignFallbackEnabled: false,
+      });
+      expect(ok).toBe(true);
+      expect(m.updateSet).toHaveBeenCalledWith(expect.objectContaining({ status: newStatus }));
+      expect(m.updateSet).toHaveBeenCalledWith(
+        expect.not.objectContaining({ fallbackPendingAt: expect.anything() }),
+      );
+    }
   });
 });

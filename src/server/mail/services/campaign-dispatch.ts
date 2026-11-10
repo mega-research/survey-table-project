@@ -398,7 +398,7 @@ async function settleClaimedRecipient(
   const now = new Date();
   return db.transaction(async (tx) => {
     const [campaign] = await tx
-      .select({ id: mailCampaigns.id })
+      .select({ id: mailCampaigns.id, fallbackEnabled: mailCampaigns.fallbackEnabled })
       .from(mailCampaigns)
       .where(eq(mailCampaigns.id, campaignId))
       .for('update');
@@ -422,7 +422,8 @@ async function settleClaimedRecipient(
             status: 'failed',
             errorReason: activeRecipientErrorReason(result.errorReason),
             // 대체 발송 처리 대기 — 커밋 뒤 대체 발송 등록이 빠져도 정기 점검이 다시 처리한다.
-            fallbackPendingAt: now,
+            // 「다음 순위로 보내기」를 끈 회차는 대체 발송하지 않으므로 표식도 남기지 않는다.
+            ...(campaign.fallbackEnabled ? { fallbackPendingAt: now } : {}),
             sendAttemptedAt: null,
             sendLeaseToken: null,
             sendLeaseExpiresAt: null,

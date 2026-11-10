@@ -99,7 +99,12 @@ run('대체 발송 (mail fallback)', () => {
   }
 
   /** 원래 회차 + 발송된(sent) 수신자 하나. 반송은 webhook 으로 일으킨다. */
-  async function seedSentRecipient(contactId: string, email: string, columnKey: string | null) {
+  async function seedSentRecipient(
+    contactId: string,
+    email: string,
+    columnKey: string | null,
+    opts: { fallbackEnabled?: boolean } = {},
+  ) {
     const campaignId = randomUUID();
     const recipientId = randomUUID();
     const messageId = `msg-${recipientId}`;
@@ -116,6 +121,8 @@ run('대체 발송 (mail fallback)', () => {
       status: 'sending',
       recipientCount: 1,
       sentCount: 1,
+      // 넘기지 않으면 열 기본값(켜짐) — 스위치가 생기기 전 회차·옛 앱이 만든 회차와 같다.
+      ...(opts.fallbackEnabled !== undefined ? { fallbackEnabled: opts.fallbackEnabled } : {}),
     });
     await db.insert(mailRecipients).values({
       id: recipientId,
@@ -404,5 +411,80 @@ run('대체 발송 (mail fallback)', () => {
       .where(eq(mailRecipients.id, recipientId));
 
     expect(await listPendingFallbackRecipientIds(new Date())).not.toContain(recipientId);
+  });
+
+  describe('다음 순위로 보내기 스위치 (mail_campaigns.fallback_enabled, 0157)', () => {
+    async function campaignOf(campaignId: string) {
+      const [row] = await db.select().from(mailCampaigns).where(eq(mailCampaigns.id, campaignId));
+      return row!;
+    }
+
+    it('값을 주지 않고 만든 회차는 켜져 있다 — 기존 회차·옛 앱 INSERT 가 그대로 대체 발송된다', async () => {
+      const contactId = await seedContact({ ceo: 'def@a.com', staff: 'def2@a.com' });
+      const { campaignId } = await seedSentRecipient(contactId, 'def@a.com', 'ceo');
+
+      expect((await campaignOf(campaignId)).fallbackEnabled).toBe(true);
+    });
+
+    it('끈 회차는 반송돼도 처리 대기 표식이 서지 않고 대체 회차가 생기지 않는다', async () => {
+      const contactId = await seedContact({ ceo: 'off@a.com', staff: 'off2@a.com' });
+      const { campaignId, recipientId, messageId } = await seedSentRecipient(contactId, 'off@a.com', 'ceo', {
+        fallbackEnabled: false,
+      });
+
+      await processResendEvent(messageId, 'email.bounced', new Date().toISOString());
+
+      const [after] = await db
+        .select({ status: mailRecipients.status, pending: mailRecipients.fallbackPendingAt })
+        .from(mailRecipients)
+        .where(eq(mailRecipients.id, recipientId));
+      // 반송 자체는 그대로 기록된다 — 꺼지는 것은 한 통 더 보내는 것뿐이다
+      expect(after).toEqual({ status: 'bounced', pending: null });
+      expect((await campaignOf(campaignId)).bouncedCount).toBe(1);
+      expect(await fallbackOf(campaignId)).toBeNull();
+      expect(inngestSend).not.toHaveBeenCalled();
+      // 표식이 없으니 정기 점검도 집지 않는다
+      const later = new Date(Date.now() + 3 * 60_000);
+      expect(await listPendingFallbackRecipientIds(later)).not.toContain(recipientId);
+    });
+
+    it('끈 회차에 표식이 남아 있어도 대체 발송 처리는 보내지 않고 표식만 지운다', async () => {
+      const contactId = await seedContact({ ceo: 'stale@a.com', staff: 'stale2@a.com' });
+      const { campaignId, recipientId } = await seedSentRecipient(contactId, 'stale@a.com', 'ceo', {
+        fallbackEnabled: false,
+      });
+      await db
+        .update(mailRecipients)
+        .set({ status: 'bounced', fallbackPendingAt: new Date() })
+        .where(eq(mailRecipients.id, recipientId));
+
+      await requestRecipientFallbacks([recipientId]);
+
+      expect(await fallbackOf(campaignId)).toBeNull();
+      expect(inngestSend).not.toHaveBeenCalled();
+      expect(await pendingOf(recipientId)).toBeNull();
+    });
+
+    it('대체 회차는 부모 회차의 값을 물려받고, 꺼진 대체 회차의 반송은 사슬을 잇지 않는다', async () => {
+      const contactId = await seedContact({ ceo: 'inh@a.com', staff: 'inh2@a.com', staff2: 'inh3@a.com' });
+      const { campaignId, messageId } = await seedSentRecipient(contactId, 'inh@a.com', 'ceo', {
+        fallbackEnabled: true,
+      });
+      await processResendEvent(messageId, 'email.bounced', new Date().toISOString());
+      const fb = await fallbackOf(campaignId);
+      expect(fb?.campaign.fallbackEnabled).toBe(true);
+
+      // 사슬을 이을지는 그 대체 회차 자신의 값이 정한다 — 꺼 두면 3순위로 넘어가지 않는다.
+      await db.update(mailCampaigns).set({ fallbackEnabled: false }).where(eq(mailCampaigns.id, fb!.campaign.id));
+      const fbRecipient = fb!.recipients[0]!;
+      await db
+        .update(mailRecipients)
+        .set({ status: 'sent', resendMessageId: `msg-${fbRecipient.id}` })
+        .where(eq(mailRecipients.id, fbRecipient.id));
+      await processResendEvent(`msg-${fbRecipient.id}`, 'email.bounced', new Date().toISOString());
+
+      expect(await pendingOf(fbRecipient.id)).toBeNull();
+      expect(await fallbackOf(fb!.campaign.id)).toBeNull();
+    });
   });
 });

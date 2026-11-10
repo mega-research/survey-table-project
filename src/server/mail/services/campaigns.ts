@@ -146,6 +146,8 @@ export async function createCampaign(
         filterSnapshot,
         createdBy: userId,
         status: 'queued',
+        // 다음 순위로 보내기 — 요청에 없으면 켜짐(스위치가 생기기 전 동작).
+        fallbackEnabled: input.fallbackEnabled ?? true,
       })
       .returning({ id: mailCampaigns.id });
     if (!campaign) {
