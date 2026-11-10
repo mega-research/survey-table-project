@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 
 import { ContactDetailForm } from '@/features/operations/contacts/contact-detail-form';
 import { getMailTemplatesBySurvey } from '@/server/mail/services/templates';
-import { attrsKeyOf } from '@/lib/operations/contacts-format';
+import { attrsKeyOf, piiKeyOf } from '@/lib/operations/contacts-format';
 import { extractSystemFieldKeys } from '@/lib/operations/contacts-shared';
 import {
   getContactColumnScheme,
@@ -17,6 +17,8 @@ import { getOperationsDataScope } from '@/server/data-scope';
 import { listAssignmentOptions } from '@/server/read-models/contact-assignment-options';
 import { getContactTargetEditLogs } from '@/server/read-models/contact-target-edit-logs';
 import { isGuestViewer } from '@/lib/auth/guest-viewer';
+import { listSmsHistoryForTarget } from '@/server/sms/services/recipient-history';
+import { getSmsTemplatesBySurvey } from '@/server/sms/services/templates';
 import { isReeditableResponseStatus } from '@/shared/contracts/survey-response';
 
 export const metadata: Metadata = {
@@ -55,6 +57,8 @@ export default async function ContactDetailPage({ params }: PageProps) {
     targetEditLogs,
     mailTemplates,
     assignmentOptions,
+    smsHistory,
+    smsTemplates,
   ] = await Promise.all([
     getContactColumnScheme(surveyId, scope),
     getContactResultCodes(surveyId),
@@ -65,6 +69,10 @@ export default async function ContactDetailPage({ params }: PageProps) {
     getMailTemplatesBySurvey(surveyId),
     // 컨택원은 내부 실사 운영 정보 — 게스트에게는 읽지도 내리지도 않는다.
     isGuest ? Promise.resolve(null) : listAssignmentOptions(surveyId, scope),
+    // 문자 표면은 게스트에게 닫혀 있다 — 문자 기록 · 문자 템플릿을 읽지도 내리지도 않는다.
+    // 메일 기록과는 따로 읽는다(표도 읽기도 채널마다 한 벌, ADR-0037).
+    isGuest ? Promise.resolve(null) : listSmsHistoryForTarget(detail.contact.id, scope),
+    isGuest ? Promise.resolve(null) : getSmsTemplatesBySurvey(surveyId),
   ]);
   if (!scheme) notFound();
 
@@ -89,6 +97,35 @@ export default async function ContactDetailPage({ params }: PageProps) {
     fromName: t.fromName,
   }));
 
+  // 단건 문자 — 번호 선택지는 창이 열릴 때 서버가 가린 값으로 준다. 여기서는 보낼 수 있는지만 본다.
+  const hasMobile = Object.values(detail.contact.piiDecrypted).some(
+    (p) => p.fieldType === 'mobile' && p.plain.trim() !== '',
+  );
+  const smsProps =
+    smsHistory && smsTemplates
+      ? {
+          history: smsHistory,
+          columnLabels: Object.fromEntries(
+            scheme.columns.flatMap((c) => {
+              const key = piiKeyOf(c.source);
+              return key ? [[key, c.label] as const] : [];
+            }),
+          ),
+          templates: smsTemplates.map((t) => ({
+            id: t.id,
+            name: t.name,
+            title: t.title,
+            body: t.body,
+            buttonLabel: t.buttonLabel,
+          })),
+          disabledReason: !hasMobile
+            ? '휴대폰 번호 정보가 없습니다'
+            : smsTemplates.length === 0
+              ? '문자 템플릿이 없습니다'
+              : null,
+        }
+      : null;
+
   return (
     <main className="mx-auto max-w-7xl px-6 py-6">
       <div className="mb-4">
@@ -110,6 +147,7 @@ export default async function ContactDetailPage({ params }: PageProps) {
         editLogs={editLogs}
         targetEditLogs={targetEditLogs}
         mailSend={{ templates: mailTemplateOptions, disabledReason: mailSendDisabledReason }}
+        {...(smsProps ? { sms: smsProps } : {})}
         canReset={!isGuest}
         {...(assignmentOptions
           ? {
