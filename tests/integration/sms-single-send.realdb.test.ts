@@ -347,7 +347,7 @@ run('단건 문자 발송과 문자 기록 (real local DB)', () => {
       phoneColumnKey: '휴대폰',
       status: 'delivered',
       failureCategory: null,
-      deliveryChannel: 'rcs',
+      deliveryChannel: 'lms',
     });
     expect(history[0]!.deliveredAt).toBeInstanceOf(Date);
     expect(JSON.stringify(history)).not.toContain(digits(num(1)));
