@@ -8,17 +8,19 @@ import {
 
 import { type SmsGateway, SmsGatewayError } from '../domain/sms-gateway';
 import { fakeSmsGateway } from './gateway-fake';
+import { createSolapiSmsGateway, readSolapiConfig } from './gateway-solapi';
 
 /**
  * 문자 게이트웨이 고르기 — 어느 구현으로 보내는가를 한 곳이 정한다.
  *
- * 실제 구현(솔라피)은 아직 없다. `getRealSmsGateway` 가 null 을 돌려주는 동안 「연결 전」이고,
- * 발송 가능 판정(`lib/sms/send-availability`)이 가짜 발송 또는 막음으로 가른다. 솔라피 구현은
- * 이 함수 한 곳에 건다 — env 넷(SOLAPI_API_KEY · SOLAPI_API_SECRET · SOLAPI_SENDER_NUMBER ·
- * SOLAPI_WEBHOOK_SECRET)이 다 있을 때만 구현을 돌려주고, 하나라도 빠지면 null 이다.
+ * 실제 구현(솔라피 — `gateway-solapi`)은 env 넷(SOLAPI_API_KEY · SOLAPI_API_SECRET ·
+ * SOLAPI_SENDER_NUMBER · SOLAPI_WEBHOOK_SECRET)이 다 있을 때만 선택된다. 하나라도 빠지면 null 이고
+ * 「연결 전」이다 — 발송 가능 판정(`lib/sms/send-availability`)이 가짜 발송 또는 막음으로 가른다.
+ * 메시지 타입(LMS ↔ RCS LMS)은 선택 env SOLAPI_RCS_BRAND_ID 하나가 정한다(없으면 LMS).
  */
 export function getRealSmsGateway(): SmsGateway | null {
-  return null;
+  const config = readSolapiConfig();
+  return config ? createSolapiSmsGateway(config) : null;
 }
 
 /** 문자 발송 서비스가 연결됐는가. */
