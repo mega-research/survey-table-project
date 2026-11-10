@@ -16,6 +16,7 @@ import {
   optoutImportFileProblem,
   pickOptoutColumnValues,
 } from '@/lib/sms/optout-number';
+import { SMS_PHONE_REDACTED_MARKER } from '@/lib/sms/phone-redaction';
 import { maskPhoneNumber } from '@/lib/sms/send-number';
 import type { SmsOptoutSource } from '@/shared/contracts/sms';
 import { SMS_OPTOUT_PAGE_SIZE, type SmsOptoutList } from '@/shared/contracts/sms-io';
@@ -93,9 +94,13 @@ export async function addSmsOptoutNumbers(
 /**
  * 080 수신거부로 실패한 문자 수신자의 번호를 목록에 넣는다 — 결과 전이의 트랜잭션 안에서 부른다.
  *
- * 수신자 행의 암호문 · blind index · 가린 표시를 그대로 옮긴다(복호화하지 않는다). blind index 가
- * 없는 수신자(대조 불가 · 보관기한이 지나 파기된 번호)는 넣지 않는다. 같은 번호가 동시에 들어와도
- * 유일 제약이 한 행으로 만든다. 새로 넣었으면 true.
+ * 수신자 행의 암호문 · blind index · 가린 표시를 그대로 옮긴다(복호화하지 않는다). 같은 번호가
+ * 동시에 들어와도 유일 제약이 한 행으로 만든다. 새로 넣었으면 true.
+ *
+ * **파기된 수신자는 옮기지 않는다** — 보관기한이 지나 파기 스윕이 번호를 지운 행은 blind index 가
+ * NULL 이고 암호문이 파기 표식이다(`lib/sms/phone-redaction`). 둘 중 하나만 걸려도 건너뛴다:
+ * 대조할 해시가 없으면 목록에 넣을 수 없고, 표식을 암호문 자리에 옮기면 목록에 번호 없는 행이 선다.
+ * (그 번호는 솔라피 080 목록 가져오기가 다음 날 넣는다.)
  *
  * 잠금 순서는 회차 → 수신자 → 이 삽입이다. 이 삽입은 다른 행 잠금을 더 잡지 않으므로 순서가 꼬일
  * 자리가 없다.
@@ -107,6 +112,7 @@ export async function addSmsOptoutFromRecipient(tx: DbOrTx, recipientId: string)
       FROM sms_recipients AS r
      WHERE r.id = ${recipientId}::uuid
        AND r.phone_blind_index IS NOT NULL
+       AND r.phone_cipher <> ${SMS_PHONE_REDACTED_MARKER}
     ON CONFLICT (phone_blind_index) DO NOTHING
     RETURNING id
   `);

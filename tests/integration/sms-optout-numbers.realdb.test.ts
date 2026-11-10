@@ -52,6 +52,7 @@ import { blindIndex } from '@/lib/crypto/blind';
 import { maskHint } from '@/lib/crypto/mask-hint';
 import { inngest } from '@/lib/inngest/client';
 import { logger } from '@/lib/logger';
+import { SMS_PHONE_REDACTED_MARKER } from '@/lib/sms/phone-redaction';
 import {
   loadSendNumberMaterials,
   resolveSendNumbers,
@@ -554,6 +555,48 @@ run('문자 수신거부 번호 (real local DB)', () => {
     );
     expect(resolved.get(targets[0]!)).toEqual({ kind: 'opted_out' });
     expect(resolved.get(targets[1]!)?.kind).toBe('send');
+  });
+
+  it('보관기한이 지나 번호가 파기된 수신자의 080 수신거부는 목록에 옮기지 않는다', async () => {
+    const surveyId = await newSurvey();
+    const targets = [
+      await newTarget(surveyId, 1, { 휴대폰: num(115) }),
+      await newTarget(surveyId, 2, { 휴대폰: num(116) }),
+    ];
+    const { campaignId } = await sendCampaign(surveyId, targets);
+    const [swept, markerOnly] = (await loadRecipients(campaignId)).map((r) => r.recipient);
+    // 파기 스윕이 지나간 행 — 암호문 · 가린 표시는 표식, blind index 는 NULL
+    await db
+      .update(smsRecipients)
+      .set({
+        phoneCipher: SMS_PHONE_REDACTED_MARKER,
+        phoneMask: SMS_PHONE_REDACTED_MARKER,
+        phoneBlindIndex: null,
+      })
+      .where(eq(smsRecipients.id, swept!.id));
+    // 암호문만 표식인 행(해시가 남았어도) — 표식을 목록의 암호문 자리에 옮기지 않는다
+    await db
+      .update(smsRecipients)
+      .set({ phoneCipher: SMS_PHONE_REDACTED_MARKER })
+      .where(eq(smsRecipients.id, markerOnly!.id));
+
+    for (const recipient of [swept!, markerOnly!]) {
+      // 전이 자체는 된다 — 수신자는 수신거부 실패로 닫힌다
+      expect(
+        await applySmsRecipientResult({
+          recipientId: recipient.id,
+          messageId: recipient.solapiMessageId!,
+          statusCode: '2061',
+          channel: null,
+        }),
+      ).toMatchObject({ changed: true, failureCategory: 'optout' });
+    }
+    expect(await optoutRowsOf(num(115), num(116))).toHaveLength(0);
+    const marked = await db
+      .select({ id: smsOptoutNumbers.id })
+      .from(smsOptoutNumbers)
+      .where(eq(smsOptoutNumbers.phoneCipher, SMS_PHONE_REDACTED_MARKER));
+    expect(marked).toHaveLength(0);
   });
 
   it('서로 다른 회차의 080 수신거부 결과가 동시에 같은 번호로 들어와도 한 행이다', async () => {
