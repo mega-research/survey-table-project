@@ -11,11 +11,14 @@
  *    번호를 다시 시험해 받음이 되면 다음 회차부터 다시 대상이 된다(CONTEXT.md 「없는 번호」).
  *  - **수신거부 번호는 고를 수 없다.** 사람의 뜻이라 담당자도 넘지 못한다.
  *
+ * 컨택 결과(수신거부 · 부정적 결과)는 단건을 막지 않는다 — 담당자가 한 명을 직접 고른 것이다. 다만
+ * 단체 발송이면 빠지는 대상이라는 것을 창이 한 줄로 알린다(`resolveSingleSmsContactResult`).
+ *
  * 선택지에는 번호 평문이 없다 — 열 키와 가린 표시(`010-****-5678`)뿐이다.
  *
  * client-safe — 화면이 상태 글자를 같이 쓴다.
  */
-import type { SingleSmsNumberState } from '@/shared/contracts/sms-io';
+import type { SingleSmsContactResult, SingleSmsNumberState } from '@/shared/contracts/sms-io';
 
 import {
   type SendNumberCell,
@@ -27,7 +30,7 @@ import {
 } from './send-number';
 
 // 번호 칸의 상태 어휘(ok · dead · opted_out · not_mobile)는 계약(@/shared/contracts/sms-io)이 소유한다.
-export type { SingleSmsNumberState };
+export type { SingleSmsContactResult, SingleSmsNumberState };
 
 /** 번호 선택지 옆에 붙는 글자 — 보낼 수 있는 칸은 글자가 없다. */
 export const SINGLE_SMS_NUMBER_STATE_LABEL: Record<SingleSmsNumberState, string> = {
@@ -109,3 +112,26 @@ export function decideSingleSmsNumber(
   if (exclusions.isOptedOut?.(number)) return { kind: 'rejected', reason: 'opted_out' };
   return { kind: 'send', columnKey, number };
 }
+
+/**
+ * 단체 발송이면 컨택 결과로 빠지는 대상인가 — 단건 창의 경고 재료. 순서는 단체 발송의 제외 이유와
+ * 같다(`send-exclusion` 의 `decideSmsRecipient`: 수신거부가 부정적 결과보다 앞선다).
+ */
+export function resolveSingleSmsContactResult(input: {
+  /** 최근 컨택 결과코드가 「수신거부」인가 */
+  contactRefused: boolean;
+  /** 부정적 컨택 결과를 받은 적이 있는가 */
+  negativeCode: boolean;
+}): SingleSmsContactResult | null {
+  if (input.contactRefused) return 'contact_refused';
+  if (input.negativeCode) return 'negative_code';
+  return null;
+}
+
+/** 단건 창의 경고 한 줄 — 보내는 것은 막지 않는다. */
+export const SINGLE_SMS_CONTACT_RESULT_WARNING: Record<SingleSmsContactResult, string> = {
+  contact_refused:
+    '이 대상은 컨택 결과가 수신거부입니다. 단체 문자에서는 빠지는 대상입니다 — 꼭 보내야 하면 그대로 보낼 수 있습니다.',
+  negative_code:
+    '이 대상은 부정적 컨택 결과를 받았습니다. 단체 문자에서는 빠지는 대상입니다 — 꼭 보내야 하면 그대로 보낼 수 있습니다.',
+};

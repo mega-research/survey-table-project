@@ -12,24 +12,25 @@ Next.js 16 기반의 고급 설문조사 빌더 + 운영 플랫폼. 복잡한 �
 (각 폴더의 `CLAUDE.md` 는 그 파일의 심볼릭 링크). Claude Code 는 그 폴더의 파일을 읽을 때 자동으로
 싣지만, 다른 도구는 아니므로 **해당 영역을 만지기 전에 직접 읽을 것.**
 
-| 작업 영역                                                                                   | 읽을 문서                                        |
-| ------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| 운영 콘솔 라우트 트리 · 응답 진입 경로(초대 링크·짧은 링크)                                 | `src/app/AGENTS.md`                              |
-| 운영 집계·파티션 · 진척 보고 분류 키                                                        | `src/server/operations/AGENTS.md`                |
-| 메일 발송 주소·대체 발송                                                                    | `src/server/mail/AGENTS.md`                      |
-| procedure 베이스·인증과 권한(게스트·보기 전용 게스트) · 테스트 모드·테스트 버전             | `src/server/AGENTS.md`                           |
-| 쿼터                                                                                        | `src/server/quota/AGENTS.md`                     |
-| 문항 수요조사 (조사표·영역 앵커·분할 레이아웃)                                              | `src/server/survey-document/AGENTS.md`           |
-| R2 파일 수명주기                                                                            | `src/server/storage-lifecycle/AGENTS.md`         |
-| 조사 대상 — 이월 응답 임포트 · 컨택원 배정 · 필터 해석 · ID 목록 검색 · 대상 정보 수정 현황 | `src/server/contacts/AGENTS.md`                  |
-| 운영 콘솔 필터 바 구조                                                                      | `src/features/operations/AGENTS.md`              |
-| DB 스키마 (테이블·컬럼·관계)                                                                | `src/db/schema/AGENTS.md`                        |
-| 질문 유형·셀 타입·테이블 검증 규칙 · 행 반복·차례로 열기 · 다국어 설문                      | `src/features/AGENTS.md`                         |
-| 숨은 답 지우기 — 저장 경계 순서·조건 평가 컨텍스트·경로 밖 문항·표의 숨은 칸                | `src/lib/survey/AGENTS.md`                       |
-| 레이트리밋 · 로깅 · Sentry                                                                  | `src/lib/AGENTS.md`                              |
-| 기능 개발 체크리스트 (스펙·리뷰·완료 보고)                                                  | `.agents/skills/write-change-checklist/SKILL.md` |
-| 도메인 용어                                                                                 | `CONTEXT.md`                                     |
-| 결정 배경                                                                                   | `docs/adr/`                                      |
+| 작업 영역                                                                                      | 읽을 문서                                        |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| 운영 콘솔 라우트 트리 · 응답 진입 경로(초대 링크·짧은 링크)                                    | `src/app/AGENTS.md`                              |
+| 운영 집계·파티션 · 진척 보고 분류 키                                                           | `src/server/operations/AGENTS.md`                |
+| 메일 발송 주소·대체 발송                                                                       | `src/server/mail/AGENTS.md`                      |
+| 문자 발송 — 번호 판정·발송 가능 판정·결과 전이·다음 순위로 보내기·문자 수신거부 번호·가짜 발송 | `src/server/sms/AGENTS.md`                       |
+| procedure 베이스·인증과 권한(게스트·보기 전용 게스트) · 테스트 모드·테스트 버전                | `src/server/AGENTS.md`                           |
+| 쿼터                                                                                           | `src/server/quota/AGENTS.md`                     |
+| 문항 수요조사 (조사표·영역 앵커·분할 레이아웃)                                                 | `src/server/survey-document/AGENTS.md`           |
+| R2 파일 수명주기                                                                               | `src/server/storage-lifecycle/AGENTS.md`         |
+| 조사 대상 — 이월 응답 임포트 · 컨택원 배정 · 필터 해석 · ID 목록 검색 · 대상 정보 수정 현황    | `src/server/contacts/AGENTS.md`                  |
+| 운영 콘솔 필터 바 구조                                                                         | `src/features/operations/AGENTS.md`              |
+| DB 스키마 (테이블·컬럼·관계)                                                                   | `src/db/schema/AGENTS.md`                        |
+| 질문 유형·셀 타입·테이블 검증 규칙 · 행 반복·차례로 열기 · 다국어 설문                         | `src/features/AGENTS.md`                         |
+| 숨은 답 지우기 — 저장 경계 순서·조건 평가 컨텍스트·경로 밖 문항·표의 숨은 칸                   | `src/lib/survey/AGENTS.md`                       |
+| 레이트리밋 · 로깅 · Sentry                                                                     | `src/lib/AGENTS.md`                              |
+| 기능 개발 체크리스트 (스펙·리뷰·완료 보고)                                                     | `.agents/skills/write-change-checklist/SKILL.md` |
+| 도메인 용어                                                                                    | `CONTEXT.md`                                     |
+| 결정 배경                                                                                      | `docs/adr/`                                      |
 
 **변경 이력은 어느 문서에도 쌓지 않는다** — git log 와 ADR 이 그 자리다. 크기 상한(루트 4.5만·영역 3만 자)과 이 표의 등재는 `tests/repo/agent-docs-size.test.ts` 가 강제한다. 새 상세 절은 루트가 아니라
 해당 영역 문서에 쓴다.
@@ -89,15 +90,15 @@ Next.js 16 기반의 고급 설문조사 빌더 + 운영 플랫폼. 복잡한 �
 src/
 ├── app/                        # Next.js App Router
 │   ├── admin/surveys/[id]/     # edit(빌더) · preview · analytics · operations(운영 콘솔 — `src/app/AGENTS.md`)
-│   ├── admin/                  # billing/mail-cost · file-cleanup · login · profile · surveys/create
+│   ├── admin/                  # billing/mail-cost · file-cleanup · sms-optout(문자 수신거부 번호, 전사 공통) · login · profile · surveys/create
 │   ├── api/                    # 아래 API 절
 │   ├── survey/[id]/            # 공개 응답 페이지 (?invite=<uuid>) · i/[code]/ 짧은 초대 링크 · preview/[token]/
 │   └── analytics/ · unsubscribe/
 │
-├── server/                     # oRPC 백엔드 — 코어 + 도메인 11개 (경량 DDD: domain 순수 · procedures 얇음 · services)
+├── server/                     # oRPC 백엔드 — 코어 + 도메인 12개 (경량 DDD: domain 순수 · procedures 얇음 · services)
 │   ├── (코어)                  # context · orpc(base·pub·authed·scoped·withRateLimit) · router · handler · openapi · rpc-logging · rpc-error-policy · rpc-timeout · health
 │   │                           # data-scope = 요청이 어느 파티션(실/테스트)을 보는가 + 쓰기 잠금, response-filters = 어느 응답 행이 보이는가(8구역 공용)
-│   ├── <domain>/               # survey-builder · survey-response · survey-document · operations · contacts · mail · analytics · library · auth · media · quota
+│   ├── <domain>/               # survey-builder · survey-response · survey-document · operations · contacts · mail · sms · analytics · library · auth · media · quota
 │   │   ├── domain/             # zod 계약 + 순수 규칙. **client-safe** (server-only·Node·DB 의존 0). UI 도 쓰는 모양은 shared/contracts 소관 — 여기는 다시 내보내고 서버 전용 입력·규칙만
 │   │   ├── procedures/         # authed/scoped/pub, 얇은 위임 + 옆에 *.test.ts
 │   │   └── services/           # 비즈 로직 + drizzle (server-only, requireAuth/revalidatePath 없음)
@@ -128,7 +129,7 @@ src/
 │   │                           # 여러 feature 가 쓰는 순수 규칙(input-format·text-quality·exclusive-choice)은 방향상 가장 낮은 이 묶음이 소유
 │   ├── survey-response/        # 응답 흐름 (flow·lifecycle·step-views). 렌더러만 import
 │   │                           # hooks/ · lib/(순수 — version-rebase·검증·프리필·완료 문구·언어별 글자) · step-views/ · stores/(survey-response-store 실응답)
-│   ├── operations/             # 운영 콘솔 — contacts·profiles·report·quota·mail-campaign·mail-template·filters·demand + hooks/·queries/
+│   ├── operations/             # 운영 콘솔 — contacts·profiles·report·quota·mail-campaign·mail-template·sms-campaign·sms-template·sms-optout·filters·demand + hooks/·queries/
 │   └── analytics/              # 차트·리포팅
 │
 ├── shared/                     # 서버·프론트 양쪽 공용 (feature 직접 import 금지의 탈출구)
@@ -145,7 +146,7 @@ src/
 ├── lib/                        # 인프라 어댑터 + 서버·프론트가 함께 쓰는 계산 — 무엇이 남는지는 아래 "src/lib 잔류 기준"
 │                               # survey/ = 응답 판정 공용(question-visibility·answer-path·answerable-scope·table-cell-visibility·pii-retention …, 주의사항 14)
 │                               # operations/ = 운영 콘솔 공유 계산(서버 쌍은 *-format.ts, ADR 0016), lib 안 서버 전용은 .server.ts 마킹(contacts-filter-sql.server.ts)
-│                               # mail/ · contacts/ · quota/ · spss/ · analytics/ · question/(row-repeat 포함) · crypto/ · logger/ · rate-limit/ · supabase/ · inngest/(client 만)
+│                               # mail/ · sms/(문자 순수 규칙 — `src/server/sms/AGENTS.md`) · contacts/ · quota/ · spss/ · analytics/ · question/(row-repeat 포함) · crypto/ · logger/ · rate-limit/ · supabase/ · inngest/(client 만)
 │                               # r2-client.ts 가 S3Client 의 단일 소유자다 — R2 클라이언트를 새로 만들지 말 것
 ├── utils/                      # 순수 유틸리티 — 공용 구역이라 lib·server 도 쓴다
 │                               # table-cell-field-policy.ts = 셀 필드 정책. TableCell 새 필드는 여기 한 줄 없으면 tsc 오류, owned 면 serialize-cell 견본 셀도 넣을 것
@@ -197,22 +198,27 @@ POST   /api/response/segment                   # 구간 응답 저장 (sendBeaco
 POST   /api/response/draft                     # 이탈 시점 임시 저장 (sendBeacon — REST 유지)
 *      /api/inngest                            # Inngest 핸들러
 POST   /api/webhooks/resend                    # Resend webhook (svix 검증)
+POST   /api/webhooks/solapi                    # 솔라피 문자 결과 webhook (secret 헤더 검증 — 맞으면 200 을 먼저 주고 반영은 응답 뒤, 짝이 안 맞는 결과도 200 으로 받고 버린다)
 ```
 
 ---
 
 ## 백그라운드 잡 (Inngest)
 
-`server/workflows/jobs/` — 5개 함수 (`jobs/index.ts` 등록). 잡은 여러 도메인의 쓰기를 조율하므로 workflows 층이 집이다.
+`server/workflows/jobs/` — 9개 함수 (`jobs/index.ts` 등록). 잡은 여러 도메인의 쓰기를 조율하므로 workflows 층이 집이다.
 클라이언트 어댑터(`lib/inngest/client.ts`)만 인프라로 lib 에 남는다.
 
-| 함수                  | 트리거                            | 역할                                                      |
-| --------------------- | --------------------------------- | --------------------------------------------------------- |
-| `campaignDispatcher`  | event `mail/campaign.queued`      | 캠페인 발송 실행 (수신자 lease 기반)                      |
-| `campaignReconciler`  | event `mail/campaign.dispatched`  | 발송 후 1/5/30분 reconcile — sent 멈춤(webhook race) 복구 |
-| `r2DeletionExecutor`  | cron `TZ=Asia/Seoul 0 4 * * *`    | R2 유예 삭제 집행 (일 1회)                                |
-| `r2KeyRefAudit`       | cron `TZ=Asia/Seoul 0 3 1 * *`    | R2 참조 인덱스 전량 재추출 (월 1회)                       |
-| `mailFallbackSweeper` | cron `TZ=Asia/Seoul */10 * * * *` | 대체 발송 누락·큐 미발행 복구 (10분마다)                  |
+| 함수                    | 트리거                            | 역할                                                                                           |
+| ----------------------- | --------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `campaignDispatcher`    | event `mail/campaign.queued`      | 캠페인 발송 실행 (수신자 lease 기반)                                                           |
+| `campaignReconciler`    | event `mail/campaign.dispatched`  | 발송 후 1/5/30분 reconcile — sent 멈춤(webhook race) 복구                                      |
+| `r2DeletionExecutor`    | cron `TZ=Asia/Seoul 0 4 * * *`    | R2 유예 삭제 집행 (일 1회)                                                                     |
+| `r2KeyRefAudit`         | cron `TZ=Asia/Seoul 0 3 1 * *`    | R2 참조 인덱스 전량 재추출 (월 1회)                                                            |
+| `mailFallbackSweeper`   | cron `TZ=Asia/Seoul */10 * * * *` | 대체 발송 누락·큐 미발행 복구 (10분마다)                                                       |
+| `smsCampaignDispatcher` | event `sms/campaign.queued`       | 문자 발송 묶음 하나를 보낸다 (묶음마다 동시 1 — 그룹 만들기 → 없는 수신자만 넣기 → 발송)       |
+| `smsCampaignReconciler` | event `sms/campaign.dispatched`   | 발송 뒤 5분·1시간·24시간·73시간에 결과 조회 — 끝까지 없으면 「결과 미확인」으로 닫고 비용 확정 |
+| `smsFallbackSweeper`    | cron `TZ=Asia/Seoul */10 * * * *` | 문자 대체 발송 보류분·큐 미발행 묶음·75시간 넘게 결과를 기다리는 묶음 복구 (10분마다)          |
+| `smsOptoutSync`         | cron `TZ=Asia/Seoul 30 4 * * *`   | 솔라피 080 수신거부 목록을 문자 수신거부 번호로 가져오기 (일 1회, 연결 전에는 빈 목록)         |
 
 로컬 dev: `pnpm inngest`. **Inngest 자동 sync가 끊겨 있어 함수 변경 배포 후 대시보드에서 수동 Resync 필요.**
 
@@ -283,6 +289,14 @@ RESEND_API_KEY=
 RESEND_FROM_DOMAIN=
 RESEND_WEBHOOK_SECRET=          # svix 서명 검증
 EMAIL_SEND_MODE=
+
+# 문자 (솔라피) — 넷이 다 있어야 실제 발송. 하나라도 비면 「연결 전」(운영 실 파티션은 막힘, 그 밖은 가짜 발송)
+SOLAPI_API_KEY=
+SOLAPI_API_SECRET=
+SOLAPI_SENDER_NUMBER=           # 전사 발신번호 한 개
+SOLAPI_WEBHOOK_SECRET=          # 결과 webhook 의 secret 헤더 — 없으면 webhook 은 401, 발송도 열리지 않는다
+SOLAPI_RCS_BRAND_ID=            # 선택 — 있으면 RCS LMS + LMS 대체, 없으면 LMS (브랜드 심사 전에는 비운다)
+SMS_FAKE_*=                     # 가짜 발송 연습 값(QUOTA_REMAINING·BALANCE·UNIT_PRICE·NIGHT) — 연결된 서버·운영에서는 무시
 
 # 앱 / Inngest / Sentry
 NEXT_PUBLIC_APP_URL=

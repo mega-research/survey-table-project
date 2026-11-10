@@ -22,7 +22,10 @@ import { getErrorMessage } from '@/lib/get-error-message';
 import { FAKE_SMS_RESULT_GUIDE } from '@/lib/sms/fake-result';
 import { withSmsTestPrefix } from '@/lib/sms/message';
 import { SMS_SIMULATED_CONFIRM_NOTICE } from '@/lib/sms/send-availability';
-import { SINGLE_SMS_NUMBER_STATE_LABEL } from '@/lib/sms/single-send';
+import {
+  SINGLE_SMS_CONTACT_RESULT_WARNING,
+  SINGLE_SMS_NUMBER_STATE_LABEL,
+} from '@/lib/sms/single-send';
 import type { SingleSmsOptionsResult } from '@/shared/contracts/sms-io';
 import { client } from '@/shared/lib/rpc';
 
@@ -95,19 +98,27 @@ export function SendSingleSmsDialog({ surveyId, contactTargetId, templates, disa
     };
   }, [open, surveyId, contactTargetId]);
 
-  function onOpenChange(next: boolean) {
-    setOpen(next);
-    if (next) {
-      requestIdRef.current = crypto.randomUUID();
-      return;
-    }
-    // 다음에 다시 열 때 이전 선택 · 오류가 남지 않게 되돌린다.
+  /** 창을 닫고 다음에 다시 열 때 이전 선택 · 오류가 남지 않게 되돌린다. */
+  function closeDialog() {
+    setOpen(false);
     requestIdRef.current = null;
     setTemplateId('');
     setColumnKey(null);
     setSendError(null);
     setFallbackEnabled(true);
     setFetchState({ status: 'idle' });
+  }
+
+  function onOpenChange(next: boolean) {
+    if (next) {
+      setOpen(true);
+      requestIdRef.current = crypto.randomUUID();
+      return;
+    }
+    // 발송 요청이 가는 동안에는 닫지 않는다(단체 마법사의 확인 창과 같다) — 닫았다 다시 연 창을
+    // 앞 요청의 늦은 응답이 닫거나, 앞 요청의 오류가 새 창에 뜨지 않게.
+    if (isPending) return;
+    closeDialog();
   }
 
   const options = fetchState.status === 'ready' ? fetchState.options : null;
@@ -143,7 +154,7 @@ export function SendSingleSmsDialog({ surveyId, contactTargetId, templates, disa
             ? '가짜 발송으로 보냈습니다 — 실제로 나가지 않습니다.'
             : '문자 발송을 시작했습니다.',
         );
-        onOpenChange(false);
+        closeDialog();
         router.refresh();
       } catch (err) {
         setSendError(getErrorMessage(err, '문자를 보내지 못했습니다.'));
@@ -223,6 +234,16 @@ export function SendSingleSmsDialog({ surveyId, contactTargetId, templates, disa
               </div>
             </div>
           )}
+
+          {options?.contactResult ? (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+              <div>{SINGLE_SMS_CONTACT_RESULT_WARNING[options.contactResult]}</div>
+            </div>
+          ) : null}
 
           {options && (
             <fieldset className="space-y-1.5">

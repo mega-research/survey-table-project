@@ -9,12 +9,18 @@
 
 import { randomUUID } from 'node:crypto';
 
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { db } from '@/db';
 import { contactTargets, surveyResponses, surveys as surveysTable } from '@/db/schema';
-import { type NewSmsRecipient, smsCampaigns, smsRecipients, smsSendBatches } from '@/db/schema/sms';
+import {
+  type NewSmsRecipient,
+  smsCampaigns,
+  smsOptoutNumbers,
+  smsRecipients,
+  smsSendBatches,
+} from '@/db/schema/sms';
 import { encryptPii } from '@/lib/crypto/aes';
 import { blindIndex } from '@/lib/crypto/blind';
 import { SMS_PHONE_REDACTED_MARKER, smsPhoneDisplay } from '@/lib/sms/phone-redaction';
@@ -36,6 +42,19 @@ const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
 const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe.skip;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+/**
+ * 가장 가까운 지난 낮 12시(KST). 이 스위트의 회차는 실제 회차(가짜 아님)라 발송 단계가 야간에는 미룬다 —
+ * 밤에 돌려도 같은 결과가 나오게 발송 단계의 시각을 낮으로 못박는다. 보관기한은 지금 기준 ±하루라
+ * 「오늘」의 낮이어야 기한 판정이 어긋나지 않는다.
+ */
+function lastNoonKst(): Date {
+  const now = Date.now();
+  const kstDay = Math.floor((now + KST_OFFSET_MS) / DAY_MS);
+  const noon = kstDay * DAY_MS - KST_OFFSET_MS + 12 * 60 * 60 * 1000;
+  return new Date(noon > now ? noon - DAY_MS : noon);
+}
 
 run('보관기한이 지난 문자 수신자 번호 파기 (real local DB)', () => {
   const createdSurveyIds: string[] = [];
@@ -163,6 +182,13 @@ run('보관기한이 지난 문자 수신자 번호 파기 (real local DB)', () 
   }
 
   const sweep = () => db.execute(sql`SELECT sweep_expired_pii()`);
+
+  /** 설문의 보관기한을 실사 도중에 고친다 — 연장 · 단축은 즉시 반영된다. */
+  const setRetention = (surveyId: string, to: 'expired' | 'future') =>
+    db
+      .update(surveysTable)
+      .set({ piiRetentionUntil: new Date(Date.now() + (to === 'expired' ? -DAY_MS : DAY_MS)) })
+      .where(eq(surveysTable.id, surveyId));
 
   // ───────────────────────────────────────────────────────────────────────────
   // 파기 대상
@@ -315,6 +341,69 @@ run('보관기한이 지난 문자 수신자 번호 파기 (real local DB)', () 
     expect(def.match(/UPDATE\s+sms_\w+/g)).toEqual(['UPDATE sms_recipients']);
   });
 
+  it('수신거부 번호 행은 스윕 뒤에도 그대로다 — 같은 번호로 나간 기한 지난 설문의 수신자 기록만 파기된다', async () => {
+    // 이 스위트만 쓰는 번호 대역(010-0022-NNNN) — 전사 공통 표라 다른 스위트의 대상 번호를 넣지 않는다.
+    const phones = ['010-0022-0001', '010-0022-0002', '010-0022-0003'] as const;
+    const blinds = phones.map((p) => blindIndex('mobile', normalizePhoneDigits(p)));
+    const clear = () => db.delete(smsOptoutNumbers).where(inArray(smsOptoutNumbers.phoneBlindIndex, blinds));
+    await clear();
+    try {
+      // 들어온 길 셋(엑셀 들여오기 · 솔라피 080 · 발송 결과) 모두, 등록일은 보관기한보다 훨씬 전이다.
+      const longAgo = new Date('2020-01-01T00:00:00Z');
+      const sources = ['import', 'solapi_080', 'send_result'] as const;
+      await db.insert(smsOptoutNumbers).values(
+        phones.map((phone, i) => {
+          const digits = normalizePhoneDigits(phone);
+          return {
+            phoneBlindIndex: blindIndex('mobile', digits),
+            phoneCipher: encryptPii(digits),
+            phoneMask: maskPhoneNumber(digits),
+            source: sources[i]!,
+            registeredAt: longAgo,
+            createdAt: longAgo,
+          };
+        }),
+      );
+      const loadOptouts = () =>
+        db
+          .select()
+          .from(smsOptoutNumbers)
+          .where(inArray(smsOptoutNumbers.phoneBlindIndex, blinds))
+          .orderBy(smsOptoutNumbers.phoneMask);
+      const before = await loadOptouts();
+      expect(before).toHaveLength(3);
+
+      // 같은 번호로 나간 수신자 기록 — 기한이 지난 설문의 것(그중 하나는 080 수신거부로 끝난 줄).
+      const surveyId = await newSurvey('expired');
+      const ids = await newCampaign(surveyId);
+      const delivered = await newRecipient(ids, phones[0]);
+      const optedOut = await newRecipient(ids, phones[2], {
+        status: 'failed',
+        statusCode: '3061',
+        failureCategory: 'optout',
+        deliveryChannel: null,
+        deliveredAt: null,
+        failedAt: new Date('2026-11-01T01:00:07Z'),
+      });
+
+      await sweep();
+
+      // 수신자 기록의 번호는 파기됐다 — 스윕이 실제로 돌았다.
+      expect((await loadRecipient(delivered.id)).phoneCipher).toBe(SMS_PHONE_REDACTED_MARKER);
+      expect((await loadRecipient(optedOut.id)).phoneBlindIndex).toBeNull();
+      // 수신거부 번호는 행 수 · 모든 열이 그대로다 — 거부 의사는 설문의 보관기한과 무관하게 남는다.
+      const after = await loadOptouts();
+      expect(after).toEqual(before);
+      for (const row of after) {
+        expect(row.phoneCipher).toMatch(/^v\d+:/);
+        expect(row.phoneCipher).not.toBe(SMS_PHONE_REDACTED_MARKER);
+        expect(row.phoneMask).toMatch(/^010-\*{4}-000\d$/);
+      }
+    } finally {
+      await clear();
+    }
+  });
+
   it('문자 단계를 더해도 응답의 암호문 파기는 그대로 돈다', async () => {
     const surveyId = await newSurvey('expired');
     const responseId = randomUUID();
@@ -370,7 +459,7 @@ run('보관기한이 지난 문자 수신자 번호 파기 (real local DB)', () 
     ]);
   });
 
-  it('발송되기 전에 파기된 수신자에게는 문자가 나가지 않는다 — 「번호를 읽지 못함」 실패로 닫히고 회차는 끝난다', async () => {
+  it('발송되기 전에 파기된 수신자에게는 문자가 나가지 않는다 — 기한을 다시 늘려도 「번호를 읽지 못함」 실패로 닫히고 회차는 끝난다', async () => {
     const surveyId = await newSurvey('expired');
     const ids = await newCampaign(surveyId, { status: 'queued' });
     const a = await newRecipient(ids, '010-0000-0031', {
@@ -387,10 +476,14 @@ run('보관기한이 지난 문자 수신자 번호 파기 (real local DB)', () 
       .where(eq(smsCampaigns.id, ids.campaignId));
 
     await sweep();
+    // 기한이 지난 채로는 발송 잡이 수신자를 건너뛴다(sms-send-guards 「회차를 만든 뒤 보관기한이
+    // 지나면 …」). 여기서 보는 것은 그 뒤의 막 — 번호가 파기된 뒤 담당자가 기한을 다시 늘린 경우다.
+    // 기한은 살아 있지만 번호는 돌아오지 않는다.
+    await setRetention(surveyId, 'future');
 
     const gateway = createInMemorySmsGateway();
-    const deps = { gateway };
-    await prepareSmsBatchDispatch(ids.batchId);
+    const deps = { gateway, now: lastNoonKst() };
+    await prepareSmsBatchDispatch(ids.batchId, deps);
     await ensureSmsBatchGroup(ids.batchId, deps);
     expect(await addSmsBatchMessages(ids.batchId, deps)).toEqual({ added: 0, adopted: 0, failed: 2 });
     expect(await sendSmsBatch(ids.batchId, deps)).toEqual({ outcome: 'skipped', sent: 0 });
@@ -411,7 +504,8 @@ run('보관기한이 지난 문자 수신자 번호 파기 (real local DB)', () 
   });
 
   it('결과를 기다리는 사이 파기된 수신자도 결과는 받는다 — 재조정은 번호가 아니라 메시지 id 로 짝을 찾는다', async () => {
-    const surveyId = await newSurvey('expired');
+    // 보낼 때는 기한 안이다(기한이 지난 설문은 발송 잡이 보내지 않는다) — 결과를 기다리는 사이 지난다.
+    const surveyId = await newSurvey('future');
     const ids = await newCampaign(surveyId, { status: 'queued' });
     const row = await newRecipient(ids, '010-0000-0041', {
       ...QUEUED,
@@ -422,13 +516,14 @@ run('보관기한이 지난 문자 수신자 번호 파기 (real local DB)', () 
       .set({ recipientCount: 1 })
       .where(eq(smsCampaigns.id, ids.campaignId));
     const gateway = createInMemorySmsGateway();
-    const deps = { gateway };
-    await prepareSmsBatchDispatch(ids.batchId);
+    const deps = { gateway, now: lastNoonKst() };
+    await prepareSmsBatchDispatch(ids.batchId, deps);
     await ensureSmsBatchGroup(ids.batchId, deps);
     await addSmsBatchMessages(ids.batchId, deps);
     await sendSmsBatch(ids.batchId, deps);
     expect((await loadRecipient(row.id)).status).toBe('sent');
 
+    await setRetention(surveyId, 'expired');
     await sweep();
     gateway.setResult(row.id, { statusCode: '4000', channel: 'lms' });
     await reconcileSmsBatch(ids.batchId, deps);

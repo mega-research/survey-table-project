@@ -15,6 +15,7 @@ import { SMS_DEFAULT_BUTTON_LABEL } from '@/lib/sms/message';
 import {
   SMS_BUTTON_LABEL_MAX_LENGTH,
   SMS_TEMPLATE_NAME_MAX_LENGTH,
+  SMS_TEST_TITLE_MAX_BYTES,
   type SmsTemplateDraft,
   type SmsTemplateIssue,
   measureSmsTemplate,
@@ -126,6 +127,8 @@ export function SmsTemplateEditForm({ surveyId, catalog, sample, linkPlaceholder
 
   const onSave = () => {
     setError(null);
+    // 이 저장이 보낸 입력 — 응답이 왔을 때 그사이 더 고쳤는지 가린다.
+    const requested = state;
     startTransition(async () => {
       try {
         if (template) {
@@ -135,12 +138,18 @@ export function SmsTemplateEditForm({ surveyId, catalog, sample, linkPlaceholder
             input: saveInput,
           });
           // 서버가 정돈한 저장본으로 맞춘다 — 다음 저장 전까지 「바뀐 것 없음」으로 본다.
-          setState({
-            name: saved.name,
-            title: saved.title,
-            body: saved.body,
-            buttonLabel: saved.buttonLabel,
-          });
+          // 응답을 기다리는 동안 더 고친 입력이 있으면 덮지 않는다(그 글자가 조용히 사라진다) —
+          // 그 입력은 「바뀐 것 있음」으로 남아 다음 저장에 실린다.
+          setState((current) =>
+            current === requested
+              ? {
+                  name: saved.name,
+                  title: saved.title,
+                  body: saved.body,
+                  buttonLabel: saved.buttonLabel,
+                }
+              : current,
+          );
           setSavedAt(Date.now());
           router.refresh();
         } else {
@@ -174,6 +183,8 @@ export function SmsTemplateEditForm({ surveyId, catalog, sample, linkPlaceholder
   };
 
   const titleOver = measure.titleBytes > measure.titleLimit;
+  // 실제 회차에는 나가지만 테스트 회차에서는 머리 `[TEST]` 때문에 한도를 넘는 제목 — 저장은 막지 않는다.
+  const titleOverInTest = !titleOver && measure.testTitleBytes > measure.titleLimit;
   const bodyOver = measure.bodyBytes > measure.bodyLimit;
   const fieldId = (key: FieldKey) => `${ids}-${key}`;
   const noteId = (key: FieldKey) => `${ids}-${key}-note`;
@@ -204,6 +215,12 @@ export function SmsTemplateEditForm({ surveyId, catalog, sample, linkPlaceholder
             label="제목"
             counter={
               <ByteCounter bytes={measure.titleBytes} limit={measure.titleLimit} over={titleOver} />
+            }
+            hint={`테스트 회차에서는 제목 머리에 [TEST] 가 붙어 ${formatBytes(SMS_TEST_TITLE_MAX_BYTES)}byte 까지 들어갑니다.`}
+            notice={
+              titleOverInTest
+                ? `지금 제목(${formatBytes(measure.titleBytes)}byte)은 테스트 회차에서는 「길이 초과」로 빠집니다. 실제 회차에는 그대로 나갑니다.`
+                : null
             }
             messages={messagesOf('title')}
           >
@@ -333,6 +350,7 @@ function Field({
   action,
   counter,
   hint,
+  notice,
   messages,
   children,
 }: {
@@ -342,6 +360,8 @@ function Field({
   action?: React.ReactNode;
   counter?: React.ReactNode;
   hint?: string;
+  /** 저장을 막지 않는 주의 한 줄 — 색만이 아니라 글자로 알린다 */
+  notice?: string | null;
   messages: string[];
   children: React.ReactNode;
 }) {
@@ -366,6 +386,7 @@ function Field({
         )}
         {/* 한도 초과 · 못 보내는 글자는 색만이 아니라 글자로 알린다 */}
         <div aria-live="polite" className="space-y-1">
+          {notice ? <p className="text-xs font-medium text-amber-700">{notice}</p> : null}
           {messages.map((message) => (
             <p key={message} className="text-xs font-medium text-red-600">
               {message}

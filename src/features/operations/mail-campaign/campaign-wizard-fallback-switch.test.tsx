@@ -76,12 +76,21 @@ function renderWizard() {
   );
 }
 
-/** 제목을 적고 한 명을 골라 발송 확인 대화상자까지 연다. */
+/**
+ * 제목을 적고 한 명을 골라 발송 확인 대화상자까지 연다.
+ *
+ * 창 안의 「발송 시작」은 **기다려서** 찾는다. 사전 점검이 transition 안에서 돌아, 창이 뜬 직후 한동안은
+ * 그 버튼의 글자가 「발송 중…」이다(isPending 이 아직 참). 바로 찾으면 부하가 걸린 전체 스위트에서
+ * 그 틈에 걸려 「발송 시작 버튼이 없다」로 깨진다.
+ */
 async function openConfirm(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText('단체 메일 제목'), '1차 안내');
   await user.click(screen.getByRole('checkbox', { name: 'lsj...@meg... 선택' }));
   await user.click(screen.getByRole('button', { name: '발송 시작' }));
-  return screen.findByRole('dialog');
+  const dialog = await screen.findByRole('dialog');
+  const confirm = await within(dialog).findByRole('button', { name: '발송 시작' });
+  await waitFor(() => expect((confirm as HTMLButtonElement).disabled).toBe(false));
+  return { dialog, confirm };
 }
 
 describe('CampaignWizard 발송 확인 — 다음 순위로 보내기', () => {
@@ -102,12 +111,12 @@ describe('CampaignWizard 발송 확인 — 다음 순위로 보내기', () => {
   it('체크박스는 처음부터 켜져 있고, 건드리지 않고 보내면 켜짐으로 요청한다', async () => {
     const user = userEvent.setup();
     renderWizard();
-    const dialog = await openConfirm(user);
+    const { dialog, confirm } = await openConfirm(user);
 
     expect(
       within(dialog).getByRole('checkbox', { name: '1순위 실패 시 다음 순위로 보내기' }),
     ).toBeChecked();
-    await user.click(within(dialog).getByRole('button', { name: '발송 시작' }));
+    await user.click(confirm);
 
     await waitFor(() =>
       expect(createMock).toHaveBeenCalledWith(
@@ -125,12 +134,12 @@ describe('CampaignWizard 발송 확인 — 다음 순위로 보내기', () => {
   it('체크를 풀고 보내면 꺼짐으로 요청한다', async () => {
     const user = userEvent.setup();
     renderWizard();
-    const dialog = await openConfirm(user);
+    const { dialog, confirm } = await openConfirm(user);
 
     await user.click(
       within(dialog).getByRole('checkbox', { name: '1순위 실패 시 다음 순위로 보내기' }),
     );
-    await user.click(within(dialog).getByRole('button', { name: '발송 시작' }));
+    await user.click(confirm);
 
     await waitFor(() =>
       expect(createMock).toHaveBeenCalledWith(expect.objectContaining({ fallbackEnabled: false })),

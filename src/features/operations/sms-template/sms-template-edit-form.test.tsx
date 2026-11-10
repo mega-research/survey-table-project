@@ -79,6 +79,29 @@ describe('SmsTemplateEditForm', () => {
     expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it('제목 칸 아래에 「테스트 회차에서는 [TEST] 가 붙어 33byte 까지」 안내가 있다', () => {
+    renderForm();
+    expect(
+      screen.getByText('테스트 회차에서는 제목 머리에 [TEST] 가 붙어 33byte 까지 들어갑니다.'),
+    ).toBeTruthy();
+  });
+
+  it('제목이 34~40byte 면 테스트 회차에서 빠진다고 글자로 알리되 저장은 막지 않는다', () => {
+    renderForm();
+    type('템플릿 이름', '1차 안내');
+    type('본문', '본문');
+    type('제목', `${'가'.repeat(16)}a`); // 33byte
+    expect(screen.queryByText(/테스트 회차에서는 「길이 초과」로 빠집니다/)).toBeNull();
+
+    type('제목', '가'.repeat(17)); // 34byte — 머리를 붙이면 41byte
+    expect(
+      screen.getByText(
+        '지금 제목(34byte)은 테스트 회차에서는 「길이 초과」로 빠집니다. 실제 회차에는 그대로 나갑니다.',
+      ),
+    ).toBeTruthy();
+    expect((saveButton() as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it('최종 본문이 2,000byte 를 넘으면 글자로 알리고 저장이 막힌다', () => {
     renderForm();
     type('템플릿 이름', '1차 안내');
@@ -179,6 +202,30 @@ describe('SmsTemplateEditForm', () => {
       input: { name: '1차 안내', title: '안내', body: '고친 본문', buttonLabel: '참여하기' },
     });
     expect(refreshMock).toHaveBeenCalled();
+  });
+
+  it('저장 응답을 기다리는 동안 더 친 글자는 응답이 와도 지워지지 않는다', async () => {
+    const template = {
+      id: 'tpl-1',
+      name: '1차 안내',
+      title: '안내',
+      body: '본문',
+      buttonLabel: '참여하기',
+      updatedAt: new Date('2026-11-10T00:00:00Z'),
+    };
+    let resolveUpdate: (value: unknown) => void = () => {};
+    updateMock.mockReturnValue(new Promise((resolve) => (resolveUpdate = resolve)));
+    renderForm({ template });
+
+    type('본문', '본문 A');
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1));
+    // 응답이 오기 전에 담당자가 문구를 더 고친다
+    type('본문', '본문 A 에 한 줄 더');
+    resolveUpdate({ ...template, body: '본문 A' });
+
+    await waitFor(() => expect(refreshMock).toHaveBeenCalled());
+    expect((field('본문') as HTMLTextAreaElement).value).toBe('본문 A 에 한 줄 더');
   });
 
   it('저장이 실패하면 서버 문구를 보이고 입력은 그대로 남는다', async () => {

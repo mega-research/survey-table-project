@@ -121,11 +121,18 @@ export function smsSendNeedsFunds(input: Omit<SmsSendAvailabilityInput, 'funds'>
   return probe.kind === 'blocked' && probe.reason === 'gateway_unavailable';
 }
 
+/**
+ * 설문의 개인정보 보관기한이 지났는가 — 파기 스윕과 같은 경계다(기한 < 지금). 기한이 없으면 지나지 않는다.
+ * 회차를 만들 때의 판정과 발송 잡의 발송 직전 재확인(`campaign-dispatch`)이 같은 비교를 쓴다.
+ */
+export function isSmsRetentionExpired(piiRetentionUntil: Date | null, now: Date): boolean {
+  return piiRetentionUntil !== null && piiRetentionUntil.getTime() < now.getTime();
+}
+
 export function decideSmsSendAvailability(input: SmsSendAvailabilityInput): SmsSendAvailability {
   const purpose = input.purpose ?? 'send';
 
-  // 파기 스윕과 같은 경계다 — 기한 < 지금.
-  if (input.piiRetentionUntil && input.piiRetentionUntil.getTime() < input.now.getTime()) {
+  if (isSmsRetentionExpired(input.piiRetentionUntil, input.now)) {
     return { kind: 'blocked', reason: 'retention_expired', quote: null };
   }
 

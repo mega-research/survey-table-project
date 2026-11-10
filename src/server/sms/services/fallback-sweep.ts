@@ -30,6 +30,8 @@ import { closeUnconfirmedSmsRecipients } from './recipient-transition';
  * 3) **사흘이 지났는데 결과를 기다리는 묶음** (`closeOverdueSmsBatches`) — 재조정 잡의 마지막 회차
  *    (73시간)가 실패로 끝나면 수신자가 「발송 중」에 남는다. 한 번 조회해 보고, 그래도 결과가 없는
  *    수신자를 「결과 미확인」으로 닫는다. 조회하지 못하면 닫지 않는다(다음 점검이 다시 본다).
+ *    **실제 비용이 아직 적히지 않은 묶음도 같이 본다** — 수신자는 다 정해졌는데 과금 합계 조회가
+ *    실패한 묶음(재조정 잡의 확정 단계 · 앞 점검의 확정)은 여기서 다시 확정한다. 14일까지.
  *
  * 로그에는 회차 · 묶음 id 와 건수만 싣는다.
  */
@@ -202,8 +204,31 @@ export async function closeOverdueSmsBatches(
 ): Promise<SmsOverdueBatchSweepResult> {
   const overdueBefore = new Date(now.getTime() - SMS_OVERDUE_BATCH_MS);
   const notOlderThan = new Date(now.getTime() - SMS_OVERDUE_BATCH_MAX_AGE_MS);
+  // 결과를 기다리는 수신자가 남은 묶음.
+  const waitingSql = sql<boolean>`EXISTS (
+    SELECT 1 FROM sms_recipients AS r
+     WHERE r.batch_id = ${smsSendBatches.id}
+       AND r.status IN ('sending', 'sent')
+  )`;
+  // 수신자는 다 정해졌는데 실제 비용이 아직 적히지 않은 묶음 — 재조정 잡의 확정 단계나 앞 점검의
+  // 확정이 실패한 것이다. 실제로 나간 문자가 있는 실제 회차의 묶음만 본다(가짜 회차 · 전원이
+  // 건너뛰어졌거나 넣기에서 실패해 발송되지 않은 묶음은 과금이 없어 영영 확정되지 않는다).
+  const costPendingSql = sql<boolean>`(
+    ${smsCampaigns.simulated} = false
+    AND ${smsSendBatches.chargedAmount} IS NULL
+    AND ${smsSendBatches.solapiGroupId} IS NOT NULL
+    AND EXISTS (
+      SELECT 1 FROM sms_recipients AS r
+       WHERE r.batch_id = ${smsSendBatches.id}
+         AND r.sent_at IS NOT NULL
+    )
+  )`;
   const batches = await db
-    .select({ id: smsSendBatches.id, campaignId: smsSendBatches.campaignId })
+    .select({
+      id: smsSendBatches.id,
+      campaignId: smsSendBatches.campaignId,
+      waiting: waitingSql.as('waiting'),
+    })
     .from(smsSendBatches)
     .innerJoin(smsCampaigns, eq(smsSendBatches.campaignId, smsCampaigns.id))
     .where(
@@ -213,11 +238,7 @@ export async function closeOverdueSmsBatches(
         isNotNull(smsSendBatches.sentAt),
         lt(smsSendBatches.sentAt, overdueBefore),
         gte(smsSendBatches.sentAt, notOlderThan),
-        sql`EXISTS (
-          SELECT 1 FROM sms_recipients AS r
-           WHERE r.batch_id = ${smsSendBatches.id}
-             AND r.status IN ('sending', 'sent')
-        )`,
+        sql`(${waitingSql} OR ${costPendingSql})`,
       ),
     )
     .orderBy(asc(smsSendBatches.sentAt))
@@ -229,25 +250,29 @@ export async function closeOverdueSmsBatches(
     failedBatches: 0,
   };
   for (const batch of batches) {
-    try {
-      // 조회하지 못한 채 닫지 않는다 — 실제 결과가 있는데 「결과 미확인」으로 적지 않게.
-      await reconcileSmsBatch(batch.id, deps);
-      const closed = await closeUnconfirmedSmsRecipients(batch.id);
-      result.closed += closed.closed;
-      logger.warn(
-        { campaignId: batch.campaignId, batchId: batch.id, closed: closed.closed },
-        '[sms-fallback] 사흘이 지난 발송 묶음을 다시 조회하고 결과 미확인으로 닫음',
-      );
-    } catch (err) {
-      result.failedBatches += 1;
-      logger.error(
-        { err, campaignId: batch.campaignId, batchId: batch.id },
-        '[sms-fallback] 사흘이 지난 발송 묶음 조회 실패 — 닫지 않음',
-      );
-      continue;
+    // 비용만 남은 묶음은 조회 · 닫기를 건너뛴다 — 수신자는 이미 다 정해져 있다.
+    if (batch.waiting) {
+      try {
+        // 조회하지 못한 채 닫지 않는다 — 실제 결과가 있는데 「결과 미확인」으로 적지 않게.
+        await reconcileSmsBatch(batch.id, deps);
+        const closed = await closeUnconfirmedSmsRecipients(batch.id);
+        result.closed += closed.closed;
+        logger.warn(
+          { campaignId: batch.campaignId, batchId: batch.id, closed: closed.closed },
+          '[sms-fallback] 사흘이 지난 발송 묶음을 다시 조회하고 결과 미확인으로 닫음',
+        );
+      } catch (err) {
+        result.failedBatches += 1;
+        logger.error(
+          { err, campaignId: batch.campaignId, batchId: batch.id },
+          '[sms-fallback] 사흘이 지난 발송 묶음 조회 실패 — 닫지 않음',
+        );
+        continue;
+      }
     }
     // 결과가 다 정해졌으니 실제 비용도 여기서 확정한다 — 재조정 잡이 끝까지 가지 못한 묶음이라
-    // 그 잡의 확정 단계가 돌지 않았다. 확정이 실패해도 닫은 것은 그대로다(잠정으로 남는다).
+    // 그 잡의 확정 단계가 돌지 않았다. 확정이 실패해도 닫은 것은 그대로이고(잠정으로 남는다),
+    // 비용이 미확정인 묶음은 위 조건으로 다음 점검이 다시 집는다.
     try {
       await confirmSmsBatchCost(batch.id, deps.gateway ? { gateway: deps.gateway } : {});
     } catch (err) {

@@ -7,6 +7,7 @@ import { contactTargets, surveys } from '@/db/schema';
 import { smsCampaigns, smsRecipients, smsSendBatches } from '@/db/schema/sms';
 import { encryptPii } from '@/lib/crypto/aes';
 import { blindIndex } from '@/lib/crypto/blind';
+import { latestResultUnsubscribedSql } from '@/lib/operations/contacts-filter-sql.server';
 import { piiKeyOf } from '@/lib/operations/contacts-format';
 import { isUniqueViolation } from '@/lib/pg-error';
 import { withSmsTestPrefix } from '@/lib/sms/message';
@@ -15,11 +16,14 @@ import { isSmsMessageTooLong } from '@/lib/sms/send-exclusion';
 import { type SendNumberCell, maskPhoneNumber } from '@/lib/sms/send-number';
 import {
   SINGLE_SMS_REJECT_MESSAGE,
+  type SingleSmsContactResult,
   decideSingleSmsNumber,
   listSingleSmsNumberOptions,
+  resolveSingleSmsContactResult,
 } from '@/lib/sms/single-send';
 import { buildInviteUrl } from '@/lib/survey-url';
 import { loadOperationsDataScope, lockWriteScope, testFlagForScope } from '@/server/data-scope';
+import { buildNegativeCodeExists, getResultCodeStatuses } from '@/server/read-models/result-code-statuses';
 import {
   type SendNumberMaterials,
   decryptSendNumberCells,
@@ -141,6 +145,31 @@ async function loadPiiColumnLabels(
 }
 
 /**
+ * 단체 발송이면 컨택 결과로 빠지는 대상인가 — 수신자 계획(`planSmsRecipients`)과 **같은 두 식**으로 읽는다
+ * (최근 결과코드가 「수신거부」 · 부정적 결과코드를 받은 적이 있음). 단건은 이 결과로 막지 않고 창이
+ * 경고 한 줄만 보인다.
+ */
+async function loadTargetContactResult(
+  executor: DbOrTx,
+  surveyId: string,
+  contactTargetId: string,
+): Promise<SingleSmsContactResult | null> {
+  const { negative: negativeCodes } = await getResultCodeStatuses(surveyId);
+  const [row] = await executor
+    .select({
+      contactRefused: sql<boolean>`(${latestResultUnsubscribedSql})`.as('contact_refused'),
+      negativeCode: sql<boolean>`${buildNegativeCodeExists(
+        negativeCodes,
+        sql`"contact_targets"."id"`,
+      )}`.as('negative_code'),
+    })
+    .from(contactTargets)
+    .where(eq(contactTargets.id, contactTargetId))
+    .limit(1);
+  return row ? resolveSingleSmsContactResult(row) : null;
+}
+
+/**
  * 단건 창을 열 때 읽는 것 — 번호 선택지(열 이름 + 가린 번호) · 기본 선택 · 미리보기 재료 · 발송 모드.
  * 아무것도 쓰지 않는다. 파티션은 콘솔이 보는 쪽이다(문자 표면은 게스트에게 닫혀 있어 쓰기 파티션과 같다).
  */
@@ -158,6 +187,7 @@ export async function getSingleSmsOptions(
   const cells = await loadTargetNumberCells(db, target.id, materials);
   const { options, defaultColumnKey } = listSingleSmsNumberOptions(cells, materials.exclusions);
   const labels = await loadPiiColumnLabels(db, input.surveyId, isTest);
+  const contactResult = await loadTargetContactResult(db, input.surveyId, target.id);
   // 한 통을 지금 보낼 수 있는가 — 단체 발송과 같은 판정(연결 · 보관기한 · 야간 · 한도 · 잔액).
   const availability = await resolveSmsSendAvailability(
     db,
@@ -175,6 +205,7 @@ export async function getSingleSmsOptions(
       selectable: option.selectable,
     })),
     defaultColumnKey,
+    contactResult,
     sample: {
       attrs: target.attrs,
       inviteUrl: buildInviteUrl(target.inviteCode, linkBaseUrl),

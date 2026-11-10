@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import { eucKrByteLength } from './euc-kr';
-import { SMS_OPTOUT_NOTICE } from './message';
+import { SMS_OPTOUT_NOTICE, withSmsTestPrefix } from './message';
+import { isSmsMessageTooLong } from './send-exclusion';
 import {
+  SMS_TEST_TITLE_MAX_BYTES,
   measureSmsTemplate,
   normalizeSmsTemplateDraft,
   smsTemplateIssueMessage,
@@ -47,6 +49,29 @@ describe('measureSmsTemplate — 편집 화면에 보일 바이트 수', () => {
     expect(long.bodyBytes - short.bodyBytes).toBe(
       eucKrByteLength('설문 참여하러 가기') - eucKrByteLength('참여'),
     );
+  });
+});
+
+describe('테스트 회차의 제목 한도 — 제목 머리 [TEST] 가 한도에 든다', () => {
+  it('테스트 회차에서 제목은 33byte 까지다', () => {
+    expect(SMS_TEST_TITLE_MAX_BYTES).toBe(33);
+  });
+
+  it('33byte 제목은 머리를 붙여도 발송 한도 안이고, 34byte 부터는 「길이 초과」다 — 발송 판정과 같은 경계', () => {
+    const fits = `${'가'.repeat(16)}a`; // 33byte
+    const over = '가'.repeat(17); // 34byte
+    expect(eucKrByteLength(fits)).toBe(SMS_TEST_TITLE_MAX_BYTES);
+    expect(isSmsMessageTooLong({ title: withSmsTestPrefix(fits, true), body: '본문' })).toBe(false);
+    expect(isSmsMessageTooLong({ title: withSmsTestPrefix(over, true), body: '본문' })).toBe(true);
+    // 실제 회차에서는 둘 다 나간다
+    expect(isSmsMessageTooLong({ title: withSmsTestPrefix(over, false), body: '본문' })).toBe(false);
+  });
+
+  it('measure 는 머리를 붙인 제목의 바이트 수를 같이 준다', () => {
+    const m = measureSmsTemplate(draft({ title: '가'.repeat(17) }), LINK);
+    expect(m.titleBytes).toBe(34);
+    expect(m.testTitleBytes).toBe(41);
+    expect(measureSmsTemplate(draft({ title: '안내' }), LINK).testTitleBytes).toBe(11);
   });
 });
 

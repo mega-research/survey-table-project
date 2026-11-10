@@ -238,7 +238,8 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
       // 실제(가짜 아님) 회차는 야간에 발송을 미룬다 — 밤에 돌려도 같은 결과가 나오게 낮으로 못박는다.
       prepare: (batchId) => prepareSmsBatchDispatch(batchId, { now: DAYTIME }),
       ensureGroup: (batchId) => ensureSmsBatchGroup(batchId, deps),
-      addMessages: (batchId) => addSmsBatchMessages(batchId, deps),
+      // 메시지를 넣는 단계도 야간 · 보관기한을 다시 본다 — 같은 낮 시각으로 못박는다.
+      addMessages: (batchId) => addSmsBatchMessages(batchId, { ...deps, now: DAYTIME }),
       send: (batchId) => sendSmsBatch(batchId, deps),
       reconcile: (batchId) => reconcileSmsBatch(batchId, deps),
     };
