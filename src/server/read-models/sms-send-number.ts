@@ -25,7 +25,7 @@ import {
  *  - 순서: 지금은 열 키 오름차순(`selectMobilePiiRows` 의 정렬). 컬럼 설정의 문자 발송 순서
  *    (`smsOrder`)가 생기면 재료에 순서를 더하고 후보 · 정렬식을 그 순위로 바꾼다.
  *  - 수신거부 번호: `exclusions.isOptedOut` — 전사 공통 목록(`sms_optout_numbers`)의 blind index 대조
- *    (`loadOptedOutBlindIndexes`). 메일 수신거부(`contact_targets.unsubscribed_at`)는 재료가 아니다.
+ *    (`loadOptedOutBlindIndexes`). 메일 수신거부(조사 대상 단위)는 재료가 아니다 — 두 수신거부는 섞지 않는다.
  *  - 없는 번호: `exclusions.isDead` — 이 설문에서 그 번호로 간 가장 최근 문자의 결과
  */
 
