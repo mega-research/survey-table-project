@@ -12,6 +12,8 @@ import type {
   SmsRecipientStatus,
 } from '@/shared/contracts/sms';
 
+import { addSmsOptoutFromRecipient } from './optout-numbers';
+
 /**
  * 문자 수신자의 결과 전이 — 결과 하나를 받아 상태 · 실패 분류 · 받은 방식 · 회차 건수 · 회차 완료를
  * **한 트랜잭션**에서 정한다. 수신자의 결과가 들어오는 길(재조정 · 웹훅)은 전부 이 함수를 거친다.
@@ -26,7 +28,8 @@ import type {
  * 이 함수에 붙는 자리:
  *  - 조회 결과가 저장된 종결 상태와 다를 때 조회가 이기는 규칙 — `settled` 분기
  *  - 없는 번호이고 회차의 스위치가 켜져 있으면 `fallback_pending_at` 표식 — 수신자 UPDATE 와 같은 문장
- *  - 080 수신거부면 문자 수신거부 번호 목록에 더하기 — 같은 트랜잭션
+ *  - 080 수신거부(`optout`)면 문자 수신거부 번호 목록에 더한다 — 같은 트랜잭션(`addSmsOptoutFromRecipient`).
+ *    잠금 순서의 끝이다(회차 → 수신자 → 목록 삽입). 그 번호는 다음 번호 판정 · 발송 직전 재확인부터 빠진다.
  *  대체 발송 요청 자체는 이 트랜잭션이 **커밋된 뒤** 호출부가 따로 한다.
  */
 
@@ -129,6 +132,9 @@ async function applyOnce(input: SmsRecipientResultInput): Promise<SmsRecipientTr
         updatedAt: now,
       })
       .where(eq(smsRecipients.id, input.recipientId));
+
+    // 080 수신거부로 확정된 번호는 그 자리에서 전사 공통 목록에 넣는다.
+    if (failureCategory === 'optout') await addSmsOptoutFromRecipient(tx, input.recipientId);
 
     await tx
       .update(smsCampaigns)

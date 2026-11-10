@@ -2,8 +2,10 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 import 'server-only';
 
 import type { DbOrTx } from '@/db';
-import { contactPii } from '@/db/schema';
+import { contactPii, contactTargets } from '@/db/schema';
+import { smsOptoutNumbers } from '@/db/schema/sms';
 import { decryptPii } from '@/lib/crypto/aes';
+import { blindIndex } from '@/lib/crypto/blind';
 import {
   type SendNumberCell,
   type SendNumberExclusions,
@@ -22,7 +24,8 @@ import {
  * 재료가 붙는 자리는 `loadSendNumberMaterials` 하나다.
  *  - 순서: 지금은 열 키 오름차순(`selectMobilePiiRows` 의 정렬). 컬럼 설정의 문자 발송 순서
  *    (`smsOrder`)가 생기면 재료에 순서를 더하고 후보 · 정렬식을 그 순위로 바꾼다.
- *  - 수신거부 번호: `exclusions.isOptedOut` — 전사 공통 목록의 blind index 대조
+ *  - 수신거부 번호: `exclusions.isOptedOut` — 전사 공통 목록(`sms_optout_numbers`)의 blind index 대조
+ *    (`loadOptedOutBlindIndexes`). 메일 수신거부(`contact_targets.unsubscribed_at`)는 재료가 아니다.
  *  - 없는 번호: `exclusions.isDead` — 이 설문에서 그 번호로 간 가장 최근 문자의 결과
  */
 
@@ -36,11 +39,43 @@ export interface SendNumberMaterials {
  * 재료를 읽은 뒤 수신자를 넣기까지 다른 회차가 끼어들지 않는다.
  */
 export async function loadSendNumberMaterials(
-  _executor: DbOrTx,
-  _surveyId: string,
-  _isTest: boolean,
+  executor: DbOrTx,
+  surveyId: string,
+  isTest: boolean,
 ): Promise<SendNumberMaterials> {
-  return { exclusions: {} };
+  const optedOut = await loadOptedOutBlindIndexes(executor, surveyId, isTest);
+  return {
+    exclusions: {
+      isOptedOut: (number) => optedOut.size > 0 && optedOut.has(blindIndex('mobile', number)),
+    },
+  };
+}
+
+/**
+ * 이 설문 · 이 파티션의 휴대폰 칸 가운데 문자 수신거부 번호에 든 것의 blind index.
+ *
+ * 수신거부 번호는 전사 공통이라 목록이 설문과 무관하게 자란다 — 통째로 읽지 않고 이 설문의 명단에
+ * 실제로 있는 번호만 추린다. 대조는 해시끼리다(`contact_pii.blind_index` = 숫자만 남긴 휴대폰 번호의
+ * blind index = `sms_optout_numbers.phone_blind_index`). 평문을 비교하지 않는다.
+ */
+async function loadOptedOutBlindIndexes(
+  executor: DbOrTx,
+  surveyId: string,
+  isTest: boolean,
+): Promise<Set<string>> {
+  const rows = await executor
+    .selectDistinct({ blindIndex: smsOptoutNumbers.phoneBlindIndex })
+    .from(smsOptoutNumbers)
+    .innerJoin(contactPii, eq(contactPii.blindIndex, smsOptoutNumbers.phoneBlindIndex))
+    .innerJoin(contactTargets, eq(contactTargets.id, contactPii.contactTargetId))
+    .where(
+      and(
+        eq(contactTargets.surveyId, surveyId),
+        eq(contactTargets.isTest, isTest),
+        eq(contactPii.fieldType, 'mobile'),
+      ),
+    );
+  return new Set(rows.map((row) => row.blindIndex));
 }
 
 export interface MobilePiiRow {

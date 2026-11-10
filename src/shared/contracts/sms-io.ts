@@ -1,4 +1,5 @@
-// 문자 경계 계약 — 템플릿 입력 · 목록 행 · 미리보기 샘플 · 문자 회차(만들기 입력 · 목록 · 상세 · 수신자).
+// 문자 경계 계약 — 템플릿 입력 · 목록 행 · 미리보기 샘플 · 문자 회차(만들기 입력 · 목록 · 상세 · 수신자) ·
+// 문자 수신거부 번호(목록 · 들여오기 결과).
 // 서버와 UI 사이 경계를 건너는 모양만 둔다. client-safe — zod 밖 런타임 의존 없음.
 import * as z from 'zod';
 
@@ -9,6 +10,7 @@ import type {
   SmsFailureCategory,
   SmsRecipientStatus,
 } from './sms';
+import { smsOptoutSourceValues } from './sms';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 문자 템플릿
@@ -195,3 +197,52 @@ export interface SmsRecipientRow {
   deliveredAt: Date | null;
   failedAt: Date | null;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 문자 수신거부 번호 — 관리자 「문자 수신거부」 페이지(설문 밖, 전사 공통)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** 목록 한 쪽의 행 수 */
+export const SMS_OPTOUT_PAGE_SIZE = 50;
+
+/** 목록 조회 입력. `search` 는 번호 전체다 — 서버가 해시로 바꿔 대조한다(평문 비교 없음). */
+export const listSmsOptoutInputSchema = z.object({
+  page: z.number().int().min(1).max(100_000).default(1),
+  search: z.string().max(40).optional(),
+});
+export type ListSmsOptoutInput = z.infer<typeof listSmsOptoutInputSchema>;
+
+/** 목록 행 — 가린 번호 · 출처 · 등록일뿐이다. 번호 평문 · 암호문 · 해시는 경계를 건너지 않는다. */
+export const smsOptoutRowSchema = z.object({
+  id: z.string(),
+  /** `010-****-5678` */
+  phoneMask: z.string(),
+  source: z.enum(smsOptoutSourceValues),
+  registeredAt: z.date(),
+});
+export type SmsOptoutRow = z.infer<typeof smsOptoutRowSchema>;
+
+export const smsOptoutListSchema = z.object({
+  rows: z.array(smsOptoutRowSchema),
+  /** 조건(찾기)에 맞는 전체 행 수 */
+  total: z.number(),
+  page: z.number(),
+  pageSize: z.number(),
+  /** 찾는 값이 휴대폰 번호 모양이 아닐 때의 안내. 아니면 null */
+  searchProblem: z.string().nullable(),
+});
+export type SmsOptoutList = z.infer<typeof smsOptoutListSchema>;
+
+/** 들여오기 결과 — 「새로 N · 이미 있음 N · 번호 아님 N」 */
+export const smsOptoutImportResultSchema = z.object({
+  added: z.number(),
+  existing: z.number(),
+  invalid: z.number(),
+});
+export type SmsOptoutImportResult = z.infer<typeof smsOptoutImportResultSchema>;
+
+export const removeSmsOptoutInputSchema = z.object({ id: z.string().uuid() });
+export type RemoveSmsOptoutInput = z.infer<typeof removeSmsOptoutInputSchema>;
+
+export const removeSmsOptoutResultSchema = z.object({ removed: z.boolean() });
+export type RemoveSmsOptoutResult = z.infer<typeof removeSmsOptoutResultSchema>;
