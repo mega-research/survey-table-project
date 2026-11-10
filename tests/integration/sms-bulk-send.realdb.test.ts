@@ -218,7 +218,7 @@ run('단체 문자 가짜 발송 (real local DB)', () => {
   it('단체 발송 → 문자 회차가 생기고 → 수신자마다 가짜 결과로 상태가 정해져 회차 상세에 보인다', async () => {
     const surveyId = await newSurvey();
     const templateId = await newTemplate(surveyId);
-    // 번호 끝자리 1 받음(RCS) · 2 LMS 로 받음 · 3 없는 번호 · 4 시간초과
+    // 번호 끝자리 1 LMS 로 받음(기본) · 2 RCS 로 받음 · 3 없는 번호 · 4 시간초과
     const targets = await Promise.all([
       newTarget(surveyId, 1, { 휴대폰: '010-0000-0001' }),
       newTarget(surveyId, 2, { 휴대폰: '010-0000-0002' }),
@@ -286,8 +286,8 @@ run('단체 문자 가짜 발송 (real local DB)', () => {
         deliveryChannel: r.deliveryChannel,
       })),
     ).toEqual([
-      { resid: 1, status: 'delivered', statusCode: '4000', failureCategory: null, deliveryChannel: 'rcs' },
-      { resid: 2, status: 'delivered', statusCode: '4000', failureCategory: null, deliveryChannel: 'lms' },
+      { resid: 1, status: 'delivered', statusCode: '4000', failureCategory: null, deliveryChannel: 'lms' },
+      { resid: 2, status: 'delivered', statusCode: '4000', failureCategory: null, deliveryChannel: 'rcs' },
       { resid: 3, status: 'failed', statusCode: '3032', failureCategory: 'dead_number', deliveryChannel: null },
       { resid: 4, status: 'failed', statusCode: '3040', failureCategory: 'timeout', deliveryChannel: null },
     ]);
@@ -560,8 +560,8 @@ run('단체 문자 가짜 발송 (real local DB)', () => {
     expect(await addSmsBatchMessages(batchId, deps)).toEqual({ added: 0, adopted: 0, failed: 0 });
     expect(gateway.calls.filter((c) => c.method === 'sendGroup')).toHaveLength(1);
 
-    expect(await reconcileSmsBatch(batchId, deps)).toEqual({ checked: 3, updated: 3 });
-    expect(await reconcileSmsBatch(batchId, deps)).toEqual({ checked: 3, updated: 0 });
+    expect(await reconcileSmsBatch(batchId, deps)).toMatchObject({ checked: 3, updated: 3, remaining: 0 });
+    expect(await reconcileSmsBatch(batchId, deps)).toMatchObject({ checked: 3, updated: 0, remaining: 0 });
 
     expect(await loadCampaign(campaignId)).toMatchObject({
       status: 'completed',

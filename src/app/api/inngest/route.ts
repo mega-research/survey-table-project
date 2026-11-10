@@ -8,6 +8,7 @@ import {
   r2DeletionExecutor,
   r2KeyRefAudit,
   smsCampaignDispatcher,
+  smsCampaignReconciler,
   smsOptoutSync,
 } from '@/server/workflows/jobs';
 
@@ -20,6 +21,7 @@ export const { GET, POST, PUT } = serve({
     r2DeletionExecutor,
     r2KeyRefAudit,
     smsCampaignDispatcher,
+    smsCampaignReconciler,
     smsOptoutSync,
   ],
 });

@@ -48,6 +48,8 @@ export function smsRecipientDetailText(recipient: {
   failureCategory: SmsFailureCategory | null;
   deliveryChannel: SmsDeliveryChannel | null;
   errorReason: string | null;
+  /** 솔라피 상태코드 원본 — 「우리 쪽 문제」일 때만 덧붙인다 */
+  statusCode?: string | null;
 }): string {
   if (recipient.status === 'delivered') {
     return recipient.deliveryChannel ? DELIVERY_CHANNEL_LABEL[recipient.deliveryChannel] : '';
@@ -56,7 +58,13 @@ export function smsRecipientDetailText(recipient: {
     const category = recipient.failureCategory
       ? SMS_FAILURE_CATEGORY_LABEL[recipient.failureCategory]
       : '';
-    return [category, recipient.errorReason].filter(Boolean).join(' — ');
+    // 「우리 쪽 문제」는 발신번호 · 잔액 · 형식 등 원인이 여럿이라, 무엇을 고칠지 찾을 수 있게 코드를 보인다.
+    // 다른 이유(없는 번호 · 시간초과 · 수신거부 · 결과 미확인)는 글자만으로 뜻이 닫힌다.
+    const code =
+      recipient.failureCategory === 'platform' && recipient.statusCode
+        ? `코드 ${recipient.statusCode}`
+        : '';
+    return [category, recipient.errorReason, code].filter(Boolean).join(' — ');
   }
   if (recipient.status === 'skipped_unsubscribed') return recipient.errorReason ?? '';
   return '';

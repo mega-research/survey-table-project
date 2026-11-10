@@ -109,6 +109,12 @@ export interface SmsGateway {
   listOptoutNumbers(opts?: { startKey?: string }): Promise<SmsGatewayOptoutPage>;
 }
 
+/**
+ * 메시지에 싣는 우리 식별자의 이름 — 솔라피 `customFields` 의 키. 값은 문자 수신자 id 다.
+ * 넣을 때(솔라피 구현)와 받을 때(웹훅 `server/sms/services/solapi-webhook`)가 같은 이름을 쓴다.
+ */
+export const SMS_GATEWAY_RECIPIENT_FIELD = 'recipientId';
+
 /** 메시지 넣기 한 번에 싣는 통 수 — 솔라피는 호출 1회에 10,000건까지 받는다. */
 export const SMS_GATEWAY_ADD_CHUNK = 1000;
 /** 메시지 조회 한 쪽의 건수 — 솔라피 `limit` 상한 */
