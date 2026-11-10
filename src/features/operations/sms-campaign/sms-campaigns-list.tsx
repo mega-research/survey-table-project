@@ -7,7 +7,7 @@ import { LocalDateTime } from '@/components/ui/local-date-time';
 import type { SmsCampaignListRow } from '@/shared/contracts/sms-io';
 
 import { SmsSimulatedBadge } from './sms-simulated-banner';
-import { SMS_CAMPAIGN_STATUS_META } from './sms-status';
+import { SMS_CAMPAIGN_STATUS_META, smsCampaignCostText } from './sms-status';
 
 interface Props {
   surveyId: string;
@@ -44,7 +44,7 @@ export function SmsCampaignsList({ surveyId, rows }: Props) {
 
   return (
     <Card className="overflow-x-auto">
-      <table className="w-full min-w-[900px]">
+      <table className="w-full min-w-[980px]">
         <thead>
           <tr className="border-b border-gray-100 bg-gray-50/50 text-left text-xs font-medium tracking-wide text-gray-500">
             <th className="px-3 py-3">회차</th>
@@ -58,6 +58,12 @@ export function SmsCampaignsList({ surveyId, rows }: Props) {
             <th className="px-3 py-3 text-right" title="발송 직전 재확인에서 건너뛴 수신자">
               건너뜀
             </th>
+            <th
+              className="px-3 py-3 text-right"
+              title="확정 전에는 예상 비용(잠정), 결과가 다 정해지면 솔라피가 과금한 금액"
+            >
+              비용
+            </th>
             <th className="px-3 py-3">상태</th>
             <th className="px-3 py-3">보낸 일시</th>
           </tr>
@@ -66,6 +72,7 @@ export function SmsCampaignsList({ surveyId, rows }: Props) {
           {rows.map((r) => {
             const status = SMS_CAMPAIGN_STATUS_META[r.status];
             const href = `${base}/${r.id}`;
+            const cost = smsCampaignCostText(r);
             const inFlight = Math.max(
               0,
               r.recipientCount - r.deliveredCount - r.failedCount - r.skippedUnsubscribedCount,
@@ -98,6 +105,14 @@ export function SmsCampaignsList({ surveyId, rows }: Props) {
                 <td className="px-3 py-3 text-right text-rose-700 tabular-nums">{num(r.failedCount)}</td>
                 <td className="px-3 py-3 text-right tabular-nums">{num(inFlight)}</td>
                 <td className="px-3 py-3 text-right tabular-nums">{num(r.skippedUnsubscribedCount)}</td>
+                <td className="px-3 py-3 text-right tabular-nums whitespace-nowrap">
+                  {cost.text}
+                  {cost.provisional ? (
+                    <span className="ml-1 inline-flex items-center rounded-full bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-600">
+                      잠정
+                    </span>
+                  ) : null}
+                </td>
                 <td className="px-3 py-3">
                   <span
                     className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${status.tone}`}

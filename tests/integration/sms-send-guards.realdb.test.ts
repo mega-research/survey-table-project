@@ -54,6 +54,7 @@ import {
 import { countSmsFallbackPending, listSmsCampaigns } from '@/server/sms/services/campaigns-read';
 import { closeUnconfirmedSmsRecipients } from '@/server/sms/services/recipient-transition';
 import { resolveSmsSendAvailability } from '@/server/sms/services/send-availability';
+import { getSingleSmsOptions, sendSingleSms } from '@/server/sms/services/single-send';
 import {
   type SmsDispatchOps,
   type SmsDispatchStep,
@@ -150,7 +151,7 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
   });
 
   async function newSurvey(
-    opts: { testMode?: boolean; piiRetentionUntil?: Date } = {},
+    opts: { testMode?: boolean | undefined; piiRetentionUntil?: Date } = {},
   ): Promise<string> {
     const [survey] = await db
       .insert(surveysTable)
@@ -184,7 +185,7 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
     surveyId: string,
     resid: number,
     phone: string,
-    opts: { isTest?: boolean } = {},
+    opts: { isTest?: boolean | undefined } = {},
   ): Promise<string> {
     const [target] = await db
       .insert(contactTargets)
@@ -457,6 +458,71 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
       now: NOON,
     });
     expect(prod).toMatchObject({ recipientCount: 3, simulated: true });
+  });
+
+  it('연습 값 SMS_FAKE_NIGHT=1 이면 가짜 발송도 야간으로 막힌다 — 낮에 야간 경우를 눌러 볼 수 있다', async () => {
+    const { surveyId, templateId, targetIds } = await seed(1);
+    vi.stubEnv('SMS_FAKE_NIGHT', '1');
+
+    await expect(
+      createSmsCampaign(createInput(surveyId, templateId, targetIds), USER_ID, { now: NOON }),
+    ).rejects.toMatchObject({ reason: 'night' });
+    expect(
+      (
+        await preflightSmsCampaign(
+          { surveyId, smsTemplateId: templateId, contactTargetIds: targetIds },
+          { now: NOON },
+        )
+      ).send,
+    ).toMatchObject({ kind: 'blocked', blockReason: 'night' });
+  });
+
+  it('단건 발송도 같은 판정에 막힌다 — 야간 · 한도 · 잔액 · 보관기한, 통과하면 예상 비용은 한 통의 단가다', async () => {
+    const { surveyId, templateId, targetIds } = await seed(1);
+    const single = (requestId = randomUUID()) => ({
+      surveyId,
+      contactTargetId: targetIds[0]!,
+      smsTemplateId: templateId,
+      columnKey: '휴대폰',
+      requestId,
+    });
+
+    await expect(
+      sendSingleSms(single(), USER_ID, { gateway: createInMemorySmsGateway(), now: kst('21:00') }),
+    ).rejects.toMatchObject({ name: 'SmsSendBlockedError', reason: 'night' });
+
+    const noQuota = createInMemorySmsGateway();
+    noQuota.setDailyQuota(0, 1000);
+    await expect(
+      sendSingleSms(single(), USER_ID, { gateway: noQuota, now: NOON }),
+    ).rejects.toMatchObject({ reason: 'quota_exceeded', message: '오늘은 0건까지 보낼 수 있습니다' });
+
+    const noBalance = createInMemorySmsGateway();
+    noBalance.setBalance(10);
+    await expect(
+      sendSingleSms(single(), USER_ID, { gateway: noBalance, now: NOON }),
+    ).rejects.toMatchObject({ reason: 'insufficient_balance', message: '35원이 더 필요합니다' });
+    expect(await countCampaigns(surveyId)).toBe(0);
+
+    // 창을 열 때도 같은 판정으로 막힘을 알린다.
+    expect(
+      (
+        await getSingleSmsOptions(
+          { surveyId, contactTargetId: targetIds[0]! },
+          { gateway: noBalance, now: NOON },
+        )
+      ).sendMode,
+    ).toEqual({ kind: 'blocked', message: '35원이 더 필요합니다' });
+
+    const sent = await sendSingleSms(single(), USER_ID, {
+      gateway: createInMemorySmsGateway(),
+      now: NOON,
+    });
+    expect(await loadCampaign(sent.campaignId)).toMatchObject({
+      kind: 'single',
+      simulated: false,
+      estimatedCost: 45,
+    });
   });
 
   it('보관기한이 지난 설문은 문자를 보낼 수 없다 — 가짜 발송도, 실제 발송도', async () => {

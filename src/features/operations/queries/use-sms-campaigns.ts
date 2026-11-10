@@ -22,6 +22,14 @@ export function useCreateSmsCampaign() {
   });
 }
 
+/** 접수 실패한 회차를 같은 대상으로 다시 보내기 (새 회차) */
+export function useResendSmsCampaign() {
+  return useMutation({
+    mutationFn: (input: Parameters<typeof client.sms.campaigns.resend>[0]) =>
+      client.sms.campaigns.resend(input),
+  });
+}
+
 /** 발송 확인 창의 사전 점검 — 보낼 인원과 이유별 제외 건수 (읽기) */
 export function usePreflightSmsCampaign() {
   return useMutation({

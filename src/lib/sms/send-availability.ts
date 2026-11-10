@@ -78,6 +78,8 @@ export interface SmsSendAvailabilityInput {
   inheritedSimulated?: boolean;
   /** 가짜 발송에도 야간 · 한도 · 잔액을 건다(연결 전 화면 확인용) */
   enforceOnSimulated?: boolean;
+  /** 지금을 야간으로 본다(연결 전 화면 확인용) — 시각은 그대로라 보관기한 판정은 흔들리지 않는다 */
+  forceNight?: boolean;
 }
 
 // 막는 이유의 어휘 · 계산의 모양은 경계를 건너므로 계약(@/shared/contracts/sms-io)이 소유한다.
@@ -142,7 +144,7 @@ export function decideSmsSendAvailability(input: SmsSendAvailabilityInput): SmsS
   if (typeof mode !== 'string') return mode;
   if (mode === 'simulated' && !input.enforceOnSimulated) return { kind: 'simulated', quote: null };
 
-  if (isSmsNightTime(input.now)) return stop(purpose, 'night', null);
+  if (input.forceNight || isSmsNightTime(input.now)) return stop(purpose, 'night', null);
   if (input.recipientCount === null) return { kind: mode, quote: null };
   if (input.funds === 'unavailable' || input.funds === null) {
     return stop(purpose, 'gateway_unavailable', null);
@@ -182,6 +184,44 @@ export function smsSendBlockMessage(block: {
     return `${won(block.quote.estimatedCost - block.quote.balance)}원이 더 필요합니다`;
   }
   return SMS_SEND_BLOCK_MESSAGE[block.reason];
+}
+
+/**
+ * 막힌 문구 아래에 붙이는 한 줄 — 담당자가 무엇을 하면 되는가. 자동으로 나눠 보내거나 충전하지 않는다.
+ */
+export const SMS_SEND_BLOCK_HINT: Partial<Record<SmsSendBlockReason, string>> = {
+  quota_exceeded: '자동으로 나눠 보내지 않습니다. 인원을 줄여 나눠 보내거나 내일 보내세요.',
+  insufficient_balance: '자동으로 충전하지 않습니다. 솔라피에 충전한 뒤 다시 확인하세요.',
+  gateway_unavailable: '잔액과 한도를 확인하지 못해 보내지 않습니다. 잠시 뒤 다시 확인하세요.',
+};
+
+/** 대체 발송이 보류된 이유 — 회차 상세의 「보류」 줄에 붙인다 */
+const SMS_FALLBACK_HOLD_REASON: Record<SmsSendHoldReason, string> = {
+  not_configured: '문자 발송이 설정되지 않았습니다',
+  night: '밤 9시부터 아침 8시까지는 보내지 않습니다',
+  gateway_unavailable: '솔라피에 연결하지 못했습니다',
+  quota_exceeded: '오늘 남은 발송 한도가 모자랍니다',
+  insufficient_balance: '솔라피 잔액이 모자랍니다',
+};
+
+/**
+ * 회차 상세의 다음 순위 발송 안내 — 표식이 남은 수신자가 있을 때만 글자가 있다.
+ * 지금 판정이 보류면 「보류」와 이유를, 보낼 수 있으면 곧 나간다는 것을, 보관기한이 지났으면
+ * 보내지 않는다는 것을 알린다.
+ */
+export function smsFallbackPendingNotice(
+  pendingCount: number,
+  availability: SmsSendAvailability,
+): string | null {
+  if (pendingCount <= 0) return null;
+  const head = `다음 순위 발송 ${pendingCount.toLocaleString('ko-KR')}건`;
+  if (availability.kind === 'held') {
+    return `${head} 보류 — ${SMS_FALLBACK_HOLD_REASON[availability.reason]}. 풀리면 자동으로 보냅니다.`;
+  }
+  if (availability.kind === 'blocked') {
+    return `${head} 중단 — ${SMS_SEND_BLOCK_MESSAGE[availability.reason]}.`;
+  }
+  return `${head} 대기 — 결과 확인이 끝나는 대로 보냅니다.`;
 }
 
 /**

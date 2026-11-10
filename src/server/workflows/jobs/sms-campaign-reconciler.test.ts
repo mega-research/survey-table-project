@@ -42,6 +42,13 @@ function opsOf(over: Partial<SmsReconcileOps> = {}): SmsReconcileOps {
     load: vi.fn(async () => ({ campaignId: 'campaign-1', simulated: false })),
     reconcile: vi.fn(async () => round()),
     closeUnconfirmed: vi.fn(async () => ({ closed: 0, campaignId: 'campaign-1', campaignCompleted: false })),
+    confirmCost: vi.fn(async () => ({
+      confirmed: true,
+      reason: null,
+      chargedAmount: 135,
+      campaignId: 'campaign-1',
+      campaignConfirmed: true,
+    })),
     ...over,
   };
 }
@@ -76,6 +83,7 @@ describe('문자 결과 재조정 잡 — 5분 · 1시간 · 24시간 · 73시�
       'wait-73h(49h)',
       'reconcile-73h',
       'close-unconfirmed',
+      'confirm-cost',
     ]);
     expect(ops.reconcile).toHaveBeenCalledTimes(4);
     expect(ops.closeUnconfirmed).toHaveBeenCalledWith('batch-1');
@@ -92,7 +100,14 @@ describe('문자 결과 재조정 잡 — 5분 · 1시간 · 24시간 · 73시�
 
     const result = await runSmsBatchReconcile(DATA, step, ops);
 
-    expect(order).toEqual(['load', 'wait-5m(5m)', 'reconcile-5m', 'wait-1h(55m)', 'reconcile-1h']);
+    expect(order).toEqual([
+      'load',
+      'wait-5m(5m)',
+      'reconcile-5m',
+      'wait-1h(55m)',
+      'reconcile-1h',
+      'confirm-cost',
+    ]);
     expect(ops.closeUnconfirmed).not.toHaveBeenCalled();
     expect(result).toMatchObject({ skipped: false, closedUnconfirmed: null });
   });
@@ -120,6 +135,39 @@ describe('문자 결과 재조정 잡 — 5분 · 1시간 · 24시간 · 73시�
     expect(result).toMatchObject({ simulated: true, closedUnconfirmed: null });
   });
 
+  it('결과가 다 정해지면 묶음의 과금 합계로 실제 비용을 확정한다 — 일찍 끝났어도', async () => {
+    const ops = opsOf();
+    const { step, order } = fakeStep();
+
+    const result = await runSmsBatchReconcile(DATA, step, ops);
+
+    expect(order).toEqual(['load', 'wait-5m(5m)', 'reconcile-5m', 'confirm-cost']);
+    expect(ops.confirmCost).toHaveBeenCalledWith('batch-1');
+    expect(result).toMatchObject({ cost: { confirmed: true, chargedAmount: 135 } });
+  });
+
+  it('가짜 회차는 비용이 없다 — 확정 단계를 돌지 않는다', async () => {
+    const ops = opsOf({ load: vi.fn(async () => ({ campaignId: 'campaign-1', simulated: true })) });
+
+    const result = await runSmsBatchReconcile(DATA, fakeStep().step, ops);
+
+    expect(ops.confirmCost).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ cost: null });
+  });
+
+  it('결과를 끝내 확인하지 못했으면(마지막 조회 실패) 비용도 확정하지 않는다', async () => {
+    const reconcile = vi
+      .fn()
+      .mockResolvedValueOnce(round({ pending: 1, remaining: 1 }))
+      .mockResolvedValueOnce(round({ pending: 1, remaining: 1 }))
+      .mockResolvedValueOnce(round({ pending: 1, remaining: 1 }))
+      .mockRejectedValueOnce(new SmsGatewayError('unavailable', '응답 없음'));
+    const ops = opsOf({ reconcile });
+
+    await expect(runSmsBatchReconcile(DATA, fakeStep().step, ops)).rejects.toThrow('응답 없음');
+    expect(ops.confirmCost).not.toHaveBeenCalled();
+  });
+
   it('발송되지 않았거나 없는 묶음이면 아무것도 하지 않는다', async () => {
     const ops = opsOf({ load: vi.fn(async () => null) });
     const { step, order } = fakeStep();
@@ -138,7 +186,14 @@ describe('문자 결과 재조정 잡 — 5분 · 1시간 · 24시간 · 73시�
 
     const result = await runSmsBatchReconcile(DATA, step, opsOf({ reconcile }));
 
-    expect(order).toEqual(['load', 'wait-5m(5m)', 'reconcile-5m', 'wait-1h(55m)', 'reconcile-1h']);
+    expect(order).toEqual([
+      'load',
+      'wait-5m(5m)',
+      'reconcile-5m',
+      'wait-1h(55m)',
+      'reconcile-1h',
+      'confirm-cost',
+    ]);
     expect(result).toMatchObject({
       rounds: [
         { round: '5m', ok: false, error: 'unavailable' },
@@ -190,7 +245,9 @@ describe('문자 결과 재조정 잡 — 5분 · 1시간 · 24시간 · 73시�
     expect(Object.keys(fields as object).sort()).toEqual([
       'batchId',
       'campaignId',
+      'chargedAmount',
       'closedUnconfirmed',
+      'costConfirmed',
       'functionId',
       'rounds',
       'simulated',

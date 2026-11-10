@@ -48,7 +48,10 @@ import { RESID_DEFAULT_LABEL } from '@/lib/operations/contacts-format';
 import type { ColumnCandidate } from '@/lib/operations/filter-shared';
 import { mapStatusPill, type StatusPillResult } from '@/lib/operations/profiles-format';
 import { FAKE_SMS_RESULT_GUIDE } from '@/lib/sms/fake-result';
-import { SMS_SIMULATED_CONFIRM_NOTICE } from '@/lib/sms/send-availability';
+import {
+  SMS_SIMULATED_CONFIRM_NOTICE,
+  SMS_TEST_REAL_SEND_NOTICE,
+} from '@/lib/sms/send-availability';
 import type { ContactResultCode } from '@/shared/contracts/contacts';
 import type { ContactAssignmentOption } from '@/shared/contracts/contacts-io';
 import type { SmsCampaignFilterSnapshot } from '@/shared/contracts/sms';
@@ -60,11 +63,19 @@ import {
   canSendAfterPreflight,
 } from './sms-preflight-summary';
 
-/** 지금 이 화면에서 보내면 어떻게 되는가 — 서버의 발송 가능 판정 결과. */
+/**
+ * 지금 이 화면에서 보내면 어떻게 되는가 — 화면을 열 때의 발송 가능 판정. 막힘은 기다려도 풀리지 않는
+ * 이유(연결 전 · 개인정보 보관기한)뿐이다. 야간 · 한도 · 잔액은 발송 확인 창의 사전 점검이 알린다.
+ */
 export type SmsWizardSendMode =
   | { kind: 'real' }
   | { kind: 'simulated' }
-  | { kind: 'blocked'; message: string };
+  | {
+      kind: 'blocked';
+      message: string;
+      /** 테스트 모드에서는 가짜 발송으로 눌러 볼 수 있는 막힘인가(연결 전 운영의 실 파티션) */
+      canTryInTestMode?: boolean;
+    };
 
 interface Props {
   surveyId: string;
@@ -150,6 +161,9 @@ export function SmsCampaignWizard({
   const visibleIds = useMemo(() => candidates.rows.map((r) => r.id), [candidates.rows]);
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.has(id));
   const blocked = sendMode.kind === 'blocked';
+  // 테스트 회차가 실제로 나가는가 — 솔라피에는 무료 테스트가 없어 요금이 든다.
+  const testRealSend =
+    preflight?.status === 'done' && preflight.result.isTest && preflight.result.send.kind === 'real';
   const columnCount = 4 + (showResid ? 1 : 0) + displayColumns.length;
 
   function pushParams(mutate: (next: URLSearchParams) => void) {
@@ -284,8 +298,10 @@ export function SmsCampaignWizard({
           role="alert"
           className="rounded-md border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-800"
         >
-          {sendMode.message} — 이 화면에서는 보낼 수 없습니다. 테스트 모드에서는 가짜 발송으로 흐름을
-          눌러 볼 수 있습니다.
+          {sendMode.message} — 이 화면에서는 보낼 수 없습니다.
+          {sendMode.canTryInTestMode
+            ? ' 테스트 모드에서는 가짜 발송으로 흐름을 눌러 볼 수 있습니다.'
+            : null}
         </p>
       ) : null}
 
@@ -541,6 +557,14 @@ export function SmsCampaignWizard({
                 <p className="font-medium">{SMS_SIMULATED_CONFIRM_NOTICE}</p>
                 <p className="mt-1 text-xs text-amber-800">{FAKE_SMS_RESULT_GUIDE}</p>
               </div>
+            ) : null}
+            {testRealSend ? (
+              <p
+                role="status"
+                className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 font-medium text-amber-900"
+              >
+                테스트 회차 — {SMS_TEST_REAL_SEND_NOTICE}
+              </p>
             ) : null}
           </div>
 

@@ -9,6 +9,7 @@ import {
 import {
   SMS_CAMPAIGN_STATUS_META,
   isSmsCampaignInFlight,
+  smsCampaignCostText,
   smsRecipientDetailText,
   smsRecipientStatusMeta,
 } from './sms-status';
@@ -95,5 +96,64 @@ describe('문자 회차 · 수신자 상태 글자', () => {
 
   it('대기 · 발송 중 회차만 결과를 기다린다', () => {
     expect(smsCampaignStatusValues.filter(isSmsCampaignInFlight)).toEqual(['queued', 'sending']);
+  });
+});
+
+describe('smsCampaignCostText — 회차의 비용 글자', () => {
+  const base = {
+    status: 'completed' as const,
+    simulated: false,
+    estimatedCost: 1350,
+    actualCost: null,
+    costConfirmedAt: null,
+  };
+
+  it('확정 전에는 예상 비용을 「잠정」으로 보인다', () => {
+    expect(smsCampaignCostText(base)).toEqual({ text: '1,350원', provisional: true });
+    expect(smsCampaignCostText({ ...base, status: 'sending' })).toEqual({
+      text: '1,350원',
+      provisional: true,
+    });
+  });
+
+  it('확정되면 예상이 아니라 과금된 금액을 보이고 잠정이 아니다', () => {
+    expect(
+      smsCampaignCostText({
+        ...base,
+        actualCost: 1215,
+        costConfirmedAt: new Date('2026-11-13T02:00:00Z'),
+      }),
+    ).toEqual({ text: '1,215원', provisional: false });
+  });
+
+  it('과금 금액이 0원으로 확정된 회차는 0원이다', () => {
+    expect(
+      smsCampaignCostText({ ...base, actualCost: 0, costConfirmedAt: new Date('2026-11-13T02:00:00Z') }),
+    ).toEqual({ text: '0원', provisional: false });
+  });
+
+  it('확정 시각이 없으면 실제 비용 칸에 값이 있어도 잠정이다(대체 회차의 묶음이 더 남았다)', () => {
+    expect(smsCampaignCostText({ ...base, actualCost: 45 })).toEqual({
+      text: '1,350원',
+      provisional: true,
+    });
+  });
+
+  it('가짜 회차와 접수 실패한 회차는 비용이 없다', () => {
+    expect(smsCampaignCostText({ ...base, simulated: true, estimatedCost: null })).toEqual({
+      text: '—',
+      provisional: false,
+    });
+    expect(smsCampaignCostText({ ...base, status: 'rejected' })).toEqual({
+      text: '—',
+      provisional: false,
+    });
+  });
+
+  it('예상 비용도 없는 회차는 대시다', () => {
+    expect(smsCampaignCostText({ ...base, estimatedCost: null })).toEqual({
+      text: '—',
+      provisional: false,
+    });
   });
 });

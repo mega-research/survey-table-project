@@ -50,15 +50,14 @@ export interface SmsSendAvailabilityDeps {
 /** 한도 · 잔액 · 단가를 읽은 결과. `'unavailable'` = 조회 실패, null = 읽지 않음(필요 없음). */
 export type SmsSendFundsLookup = SmsSendFunds | 'unavailable' | null;
 
-/** 야간 창 한가운데의 시각 — 연습 값이 「지금을 야간으로」일 때 쓴다(KST 23:00). */
-const PRACTICE_NIGHT = new Date('2026-01-01T14:00:00Z');
-
 interface SendContext {
   realGateway: SmsGateway | null;
   connected: boolean;
   isProduction: boolean;
   /** 가짜 발송에도 판정을 거는가 — 연결 전 · 운영 아님 · 연습 값이 있을 때만 */
   practice: boolean;
+  /** 연습 값이 「지금을 야간으로」인가 */
+  forceNight: boolean;
   now: Date;
 }
 
@@ -67,8 +66,14 @@ function sendContext(deps: SmsSendAvailabilityDeps): SendContext {
   const connected = realGateway !== null;
   const isProduction = isSmsProductionDeploy();
   const practiceValues = !connected && !isProduction ? readFakeSmsPractice() : null;
-  const now = practiceValues?.night ? PRACTICE_NIGHT : (deps.now ?? new Date());
-  return { realGateway, connected, isProduction, practice: practiceValues !== null, now };
+  return {
+    realGateway,
+    connected,
+    isProduction,
+    practice: practiceValues !== null,
+    forceNight: practiceValues?.night === true,
+    now: deps.now ?? new Date(),
+  };
 }
 
 async function readFunds(gateway: SmsGateway): Promise<SmsSendFunds | 'unavailable'> {
@@ -105,7 +110,7 @@ export async function preloadSmsSendFunds(
   deps: SmsSendAvailabilityDeps = {},
 ): Promise<SmsSendFundsLookup> {
   const ctx = sendContext(deps);
-  if (isSmsNightTime(ctx.now)) return null;
+  if (ctx.forceNight || isSmsNightTime(ctx.now)) return null;
   if (ctx.realGateway) return readFunds(ctx.realGateway);
   return ctx.practice ? readFunds(fakeSmsGateway) : null;
 }
@@ -144,6 +149,7 @@ export async function resolveSmsSendAvailability(
     piiRetentionUntil: survey?.piiRetentionUntil ?? null,
     recipientCount: input.recipientCount,
     enforceOnSimulated: ctx.practice,
+    forceNight: ctx.forceNight,
     ...(input.purpose ? { purpose: input.purpose } : {}),
     ...(input.inheritedSimulated !== undefined
       ? { inheritedSimulated: input.inheritedSimulated }

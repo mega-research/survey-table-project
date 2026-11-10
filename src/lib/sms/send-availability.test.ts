@@ -9,6 +9,7 @@ import {
   isSmsNightTime,
   isStandingSmsSendBlock,
   smsConnectionNotice,
+  smsFallbackPendingNotice,
   smsSendBlockMessage,
 } from './send-availability';
 
@@ -198,6 +199,23 @@ describe('decideSmsSendAvailability — 야간 · 한도 · 잔액', () => {
     ).toEqual({ kind: 'simulated', quote: null });
   });
 
+  it('「지금을 야간으로」(연습)는 시각을 바꾸지 않고 야간만 켠다 — 보관기한 판정은 그대로다', () => {
+    const base = { connected: false, isTest: true, enforceOnSimulated: true, forceNight: true } as const;
+    expect(decideSmsSendAvailability(input({ ...base, now: NOON }))).toMatchObject({
+      kind: 'blocked',
+      reason: 'night',
+    });
+    expect(
+      decideSmsSendAvailability(
+        input({ ...base, now: NOON, piiRetentionUntil: new Date(NOON.getTime() - 1000) }),
+      ),
+    ).toMatchObject({ kind: 'blocked', reason: 'retention_expired' });
+    // 연습을 켜지 않은 가짜 발송에는 걸리지 않는다.
+    expect(
+      decideSmsSendAvailability(input({ connected: false, isTest: true, forceNight: true })),
+    ).toEqual({ kind: 'simulated', quote: null });
+  });
+
   it('연습용으로 켜면 가짜 발송도 야간 · 한도 · 잔액에 막힌다(화면 확인용) — 가짜인 것은 그대로다', () => {
     const base = { connected: false, isTest: true, enforceOnSimulated: true } as const;
     expect(decideSmsSendAvailability(input({ ...base, now: kst('23:00') }))).toMatchObject({
@@ -339,6 +357,37 @@ describe('막힌 이유의 글자', () => {
 
   it('테스트 회차가 실제로 나갈 때의 안내', () => {
     expect(SMS_TEST_REAL_SEND_NOTICE).toBe('실제로 발송되며 요금이 나갑니다');
+  });
+});
+
+describe('smsFallbackPendingNotice — 회차 상세의 다음 순위 발송 안내', () => {
+  it('기다리는 수신자가 없으면 글자가 없다', () => {
+    expect(smsFallbackPendingNotice(0, { kind: 'held', reason: 'night', quote: null })).toBeNull();
+  });
+
+  it('보류면 「보류」와 이유를 알리고 풀리면 자동으로 나간다고 적는다', () => {
+    expect(smsFallbackPendingNotice(2, { kind: 'held', reason: 'night', quote: null })).toBe(
+      '다음 순위 발송 2건 보류 — 밤 9시부터 아침 8시까지는 보내지 않습니다. 풀리면 자동으로 보냅니다.',
+    );
+    expect(
+      smsFallbackPendingNotice(1, { kind: 'held', reason: 'quota_exceeded', quote: null }),
+    ).toContain('보류 — 오늘 남은 발송 한도가 모자랍니다');
+    expect(
+      smsFallbackPendingNotice(1, { kind: 'held', reason: 'insufficient_balance', quote: null }),
+    ).toContain('보류 — 솔라피 잔액이 모자랍니다');
+  });
+
+  it('보낼 수 있는데 표식이 남아 있으면 대기로 알린다(보류가 아니다)', () => {
+    expect(smsFallbackPendingNotice(3, { kind: 'real', quote: null })).toBe(
+      '다음 순위 발송 3건 대기 — 결과 확인이 끝나는 대로 보냅니다.',
+    );
+    expect(smsFallbackPendingNotice(3, { kind: 'simulated', quote: null })).toContain('대기');
+  });
+
+  it('보관기한이 지나 대체 발송을 하지 않을 때는 중단으로 알린다', () => {
+    expect(
+      smsFallbackPendingNotice(1, { kind: 'blocked', reason: 'retention_expired', quote: null }),
+    ).toBe('다음 순위 발송 1건 중단 — 개인정보 보관기한이 지나 문자를 보낼 수 없습니다.');
   });
 });
 

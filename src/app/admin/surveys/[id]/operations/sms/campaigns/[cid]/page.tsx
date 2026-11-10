@@ -5,17 +5,26 @@ import { notFound } from 'next/navigation';
 import { Card } from '@/components/ui/card';
 import { LocalDateTime } from '@/components/ui/local-date-time';
 import { SmsCampaignRefreshButton } from '@/features/operations/sms-campaign/sms-campaign-refresh-button';
+import { SmsCampaignResendButton } from '@/features/operations/sms-campaign/sms-campaign-resend-button';
 import { SmsRecipientsTable } from '@/features/operations/sms-campaign/sms-recipients-table';
 import { SmsSimulatedBanner } from '@/features/operations/sms-campaign/sms-simulated-banner';
 import {
   SMS_CAMPAIGN_STATUS_META,
   isSmsCampaignInFlight,
+  smsCampaignCostText,
 } from '@/features/operations/sms-campaign/sms-status';
 import { resolveMailDisplayColumns, resolveMailShowsResid } from '@/lib/contacts/mail-display-columns';
 import { FAKE_SMS_RESULT_GUIDE } from '@/lib/sms/fake-result';
+import { smsFallbackPendingNotice } from '@/lib/sms/send-availability';
+import { db } from '@/db';
 import { getOperationsDataScope } from '@/server/data-scope';
 import { getContactColumnScheme } from '@/server/read-models/contacts';
-import { getSmsCampaignDetail, listSmsCampaignRecipients } from '@/server/sms/services/campaigns-read';
+import {
+  countSmsFallbackPending,
+  getSmsCampaignDetail,
+  listSmsCampaignRecipients,
+} from '@/server/sms/services/campaigns-read';
+import { resolveSmsSendAvailability } from '@/server/sms/services/send-availability';
 
 export const metadata: Metadata = {
   title: '현황 - 문자 회차',
@@ -55,10 +64,26 @@ export default async function SmsCampaignDetailPage({ params, searchParams }: Pr
   const campaign = await getSmsCampaignDetail(surveyId, cid, scope);
   if (!campaign) notFound();
 
-  const [recipients, scheme] = await Promise.all([
+  const [recipients, scheme, fallbackPending] = await Promise.all([
     listSmsCampaignRecipients({ campaignId: campaign.id, page: parsePage(sp.page), pageSize: PAGE_SIZE }),
     getContactColumnScheme(surveyId, scope),
+    countSmsFallbackPending(campaign.id),
   ]);
+  // 다음 순위 발송을 기다리는 수신자가 있으면 지금 판정(대체 발송과 같은 함수)으로 왜 기다리는지 알린다.
+  const fallbackNotice =
+    fallbackPending > 0
+      ? smsFallbackPendingNotice(
+          fallbackPending,
+          await resolveSmsSendAvailability(db, {
+            surveyId,
+            isTest: campaign.isTest,
+            recipientCount: fallbackPending,
+            purpose: 'fallback',
+            inheritedSimulated: campaign.simulated,
+          }),
+        )
+      : null;
+  const cost = smsCampaignCostText(campaign);
 
   const base = `/admin/surveys/${surveyId}/operations/sms/campaigns`;
   const status = SMS_CAMPAIGN_STATUS_META[campaign.status];
@@ -93,6 +118,13 @@ export default async function SmsCampaignDetailPage({ params, searchParams }: Pr
             ) : null}
           </div>
           {isSmsCampaignInFlight(campaign.status) ? <SmsCampaignRefreshButton /> : null}
+          {campaign.status === 'rejected' && campaign.kind === 'bulk' ? (
+            <SmsCampaignResendButton
+              surveyId={surveyId}
+              campaignId={campaign.id}
+              recipientCount={campaign.recipientCount}
+            />
+          ) : null}
         </div>
         <p className="mt-1 text-sm text-gray-500">
           보낸 일시 <LocalDateTime value={campaign.createdAt} />
@@ -102,13 +134,28 @@ export default async function SmsCampaignDetailPage({ params, searchParams }: Pr
             </>
           ) : null}
           {campaign.fallbackEnabled ? null : ' · 다음 순위로 보내기 꺼짐'}
+          {cost.text === '—' ? null : (
+            <>
+              {' · '}비용 {cost.text}
+              {cost.provisional ? ' (잠정 — 결과가 다 정해지면 과금 금액으로 확정)' : ''}
+            </>
+          )}
         </p>
       </div>
 
       {campaign.simulated ? <SmsSimulatedBanner detail={FAKE_SMS_RESULT_GUIDE} /> : null}
       {campaign.status === 'rejected' && campaign.rejectReason ? (
         <p role="alert" className="rounded-md border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-800">
-          접수 실패 — {campaign.rejectReason}
+          접수 실패 — {campaign.rejectReason}. 문자는 한 통도 나가지 않았고 다음 순위 번호로도 넘기지
+          않았습니다.
+        </p>
+      ) : null}
+      {fallbackNotice ? (
+        <p
+          role="status"
+          className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+        >
+          {fallbackNotice}
         </p>
       ) : null}
       {isSmsCampaignInFlight(campaign.status) ? (

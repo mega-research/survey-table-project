@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { type SQL, and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
+import { type SQL, and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 
 import { db } from '@/db';
 import { contactTargets } from '@/db/schema/contacts';
@@ -233,6 +233,19 @@ export async function getSmsCampaignDetail(
     )
     .limit(1);
   return row ?? null;
+}
+
+/**
+ * 다음 순위 발송을 기다리는 수신자 수 — 「없는 번호」로 정해져 표식(`fallback_pending_at`)이 찍혔고
+ * 아직 대체 발송이 처리되지 않은 수신자. 대체 발송이 야간 · 한도 · 잔액에 걸려 보류되면 이 표식이
+ * 남는다(스위퍼가 풀리면 보내고 지운다) — 회차 상세가 「보류」로 보인다.
+ */
+export async function countSmsFallbackPending(campaignId: string): Promise<number> {
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(smsRecipients)
+    .where(and(eq(smsRecipients.campaignId, campaignId), isNotNull(smsRecipients.fallbackPendingAt)));
+  return row?.n ?? 0;
 }
 
 export interface SmsCampaignRecipientsResult {

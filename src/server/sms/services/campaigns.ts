@@ -10,7 +10,12 @@ import { blindIndex } from '@/lib/crypto/blind';
 import { inngest } from '@/lib/inngest/client';
 import { isUniqueViolation } from '@/lib/pg-error';
 import { withSmsTestPrefix } from '@/lib/sms/message';
-import { SMS_SEND_BLOCK_MESSAGE, type SmsSendBlockReason } from '@/lib/sms/send-availability';
+import {
+  SMS_SEND_BLOCK_MESSAGE,
+  type SmsSendAvailability,
+  type SmsSendBlockReason,
+  smsSendBlockMessage,
+} from '@/lib/sms/send-availability';
 import { maskPhoneNumber } from '@/lib/sms/send-number';
 import { loadOperationsDataScope, lockWriteScope, testFlagForScope } from '@/server/data-scope';
 import {
@@ -27,22 +32,48 @@ import {
   type FetchSmsCandidateIdsResult,
   type PreflightSmsCampaignInput,
   type PreflightSmsCampaignResult,
+  type ResendSmsCampaignInput,
   SMS_CAMPAIGN_QUEUED_EVENT,
   type SmsCampaignBatchEventData,
 } from '../domain/sms-campaign';
-import { resolveSmsSendAvailability } from './gateway';
 import { requireSmsLinkBaseUrl } from './link-base';
 import { planSmsRecipients } from './recipient-plan';
+import {
+  type SmsSendAvailabilityDeps,
+  type SmsSendFundsLookup,
+  preloadSmsSendFunds,
+  resolveSmsSendAvailability,
+  toSmsSendCheck,
+} from './send-availability';
 
-/** 발송 가능 판정이 막았다 — 이유마다 문구가 정해져 있다. */
+/**
+ * 발송 가능 판정이 막았다 — 이유마다 문구가 정해져 있다. 숫자가 드는 이유(한도 · 잔액)는
+ * 판정이 만든 문구(「오늘은 N건까지」 · 「N원이 더 필요합니다」)를 같이 넘긴다.
+ */
 export class SmsSendBlockedError extends Error {
   readonly reason: SmsSendBlockReason;
 
-  constructor(reason: SmsSendBlockReason) {
-    super(SMS_SEND_BLOCK_MESSAGE[reason]);
+  constructor(reason: SmsSendBlockReason, message: string = SMS_SEND_BLOCK_MESSAGE[reason]) {
+    super(message);
     this.name = 'SmsSendBlockedError';
     this.reason = reason;
   }
+}
+
+/**
+ * 판정이 보내도 된다고 했는가 — 아니면 `SmsSendBlockedError` 를 던진다. 회차 만들기 · 단건 · 다시
+ * 보내기가 같이 쓴다. 통과하면 회차에 적을 것(가짜 표식 · 예상 비용)을 돌려준다.
+ * 가짜 회차에는 비용을 적지 않는다.
+ */
+export function assertSmsSendAllowed(availability: SmsSendAvailability): {
+  simulated: boolean;
+  estimatedCost: number | null;
+} {
+  if (availability.kind === 'blocked' || availability.kind === 'held') {
+    throw new SmsSendBlockedError(availability.reason, smsSendBlockMessage(availability));
+  }
+  if (availability.kind === 'simulated') return { simulated: true, estimatedCost: null };
+  return { simulated: false, estimatedCost: availability.quote?.estimatedCost ?? null };
 }
 
 /** 담당자가 고쳐서 다시 할 수 있는 입력 문제 — 문구를 그대로 보인다. */
@@ -157,53 +188,92 @@ export async function loadSendTemplate(executor: DbOrTx, surveyId: string, smsTe
   return template;
 }
 
+/** 새 단체 회차의 재료 — 마법사의 만들기와 「같은 대상으로 다시 보내기」가 같은 길로 만든다. */
+interface BulkCampaignDraft {
+  surveyId: string;
+  requestId: string;
+  /** 고른 조사 대상 id — 중복 없이 */
+  targetIds: string[];
+  filterSnapshot: SmsCampaignFilterSnapshot;
+  fallbackEnabled: boolean;
+  /** 보낼 글자 — 템플릿을 그때 읽거나, 이미 고정된 글자(다시 보내기 — 앞 회차의 스냅샷)를 쓴다 */
+  template:
+    | { kind: 'template'; smsTemplateId: string }
+    | {
+        kind: 'snapshot';
+        smsTemplateId: string | null;
+        title: string;
+        body: string;
+        buttonLabel: string;
+      };
+  /** 이 파티션의 회차여야 한다 — 다르면 운영 모드가 바뀐 것이라 거부한다(다시 보내기) */
+  expectIsTest?: boolean;
+}
+
 async function insertCampaign(
-  input: CreateSmsCampaignInput,
+  draft: BulkCampaignDraft,
   userId: string,
-  uniqueTargetIds: string[],
+  funds: SmsSendFundsLookup,
+  deps: SmsSendAvailabilityDeps,
 ): Promise<CreatedCampaign> {
   const linkBaseUrl = requireSmsLinkBaseUrl();
-  const filterSnapshot = toFilterSnapshot(input.filterSnapshot);
 
   return db.transaction(async (tx) => {
     // a. 쓰기 파티션 잠금 — 테스트 모드 전환과 회차 만들기를 직렬화하고 클라이언트 값은 믿지 않는다.
     //    문자 표면은 게스트에게 닫혀 있어 isGuest 는 늘 false 다(procedure 가 먼저 거부한다).
-    const locked = await lockWriteScope(tx, input.surveyId, false, { lock: 'share' });
+    const locked = await lockWriteScope(tx, draft.surveyId, false, { lock: 'share' });
     if (!locked) throw new SmsCampaignInputError('설문을 찾을 수 없습니다.');
     const { isTest } = locked;
+    if (draft.expectIsTest !== undefined && draft.expectIsTest !== isTest) {
+      throw new SmsCampaignInputError(SCOPE_CHANGED_MESSAGE);
+    }
 
-    // b. 발송 가능 판정 — 연결 전 운영의 실 파티션은 여기서 막힌다.
-    const availability = resolveSmsSendAvailability(isTest);
-    if (availability.kind === 'blocked') throw new SmsSendBlockedError(availability.reason);
-    const simulated = availability.kind === 'simulated';
-
-    // c. 회차 번호 — 설문+파티션 advisory lock 이라 같은 설문의 회차 만들기가 한 줄로 선다.
+    // b. 회차 번호 — 설문+파티션 advisory lock 이라 같은 설문의 회차 만들기가 한 줄로 선다.
     const runRows = await tx.execute<{ next_id: number }>(
-      sql`SELECT next_sms_campaign_run_number(${input.surveyId}, ${isTest}, 'bulk') AS next_id`,
+      sql`SELECT next_sms_campaign_run_number(${draft.surveyId}, ${isTest}, 'bulk') AS next_id`,
     );
     const runNumber = Number(runRows[0]?.next_id ?? 0);
     if (!runNumber) throw new Error('문자 회차 번호 발급에 실패했습니다.');
 
-    // d. 같은 요청이 먼저 만든 회차가 있으면 그것을 돌려준다(버튼 연타 · 재시도). 번호 잠금을 쥔
-    //    뒤라 먼저 온 요청은 이미 커밋돼 보인다.
+    // c. 같은 요청이 먼저 만든 회차가 있으면 그것을 돌려준다(버튼 연타 · 재시도). 번호 잠금을 쥔
+    //    뒤라 먼저 온 요청은 이미 커밋돼 보인다. 발송 가능 판정보다 먼저 본다 — 이미 만든 회차를
+    //    그사이 바뀐 사정(야간이 됨 · 한도가 줄어듦)으로 막지 않는다.
     const existing = await findCampaignByRequest(
       tx,
-      input.surveyId,
-      input.requestId,
-      uniqueTargetIds.length,
+      draft.surveyId,
+      draft.requestId,
+      draft.targetIds.length,
     );
     if (existing) return existing;
 
-    // e. 템플릿 — 실제 · 테스트 회차가 같은 템플릿을 쓴다.
-    const template = await loadSendTemplate(tx, input.surveyId, input.smsTemplateId);
+    // d. 발송 가능 판정(인원 모름) — 연결 전 운영의 실 파티션 · 보관기한 지남 · 야간은 번호를 읽기
+    //    전에 여기서 막힌다.
+    assertSmsSendAllowed(
+      await resolveSmsSendAvailability(
+        tx,
+        { surveyId: draft.surveyId, isTest, recipientCount: null, funds: null },
+        deps,
+      ),
+    );
+
+    // e. 보낼 글자 — 실제 · 테스트 회차가 같은 템플릿을 쓴다.
+    const template =
+      draft.template.kind === 'template'
+        ? await loadSendTemplate(tx, draft.surveyId, draft.template.smsTemplateId)
+        : {
+            id: draft.template.smsTemplateId,
+            title: draft.template.title,
+            body: draft.template.body,
+            buttonLabel: draft.template.buttonLabel,
+          };
 
     // f. 수신자 계획 — 누가 들어가고 누가 왜 빠지는가(컨택 결과 · 번호 판정 · 길이 한도). 발송 확인
     //    창의 사전 점검과 같은 함수다. 스코프 잠금을 쥔 트랜잭션으로 읽어 컬럼 설정(문자 발송 순서)이
     //    도중에 바뀌지 않는다.
     const plan = await planSmsRecipients(tx, {
-      surveyId: input.surveyId,
+      surveyId: draft.surveyId,
       isTest,
-      contactTargetIds: uniqueTargetIds,
+      contactTargetIds: draft.targetIds,
       template,
       linkBaseUrl,
     });
@@ -212,29 +282,42 @@ async function insertCampaign(
     const sendable = plan.recipients;
     if (sendable.length === 0) throw new SmsCampaignInputError(NO_RECIPIENT_MESSAGE);
 
-    // h. 회차 · 묶음 · 수신자 — 한 트랜잭션. 스냅샷은 필드를 하나씩 적는다(spread 금지).
+    // h. 발송 가능 판정(실제로 나갈 인원) — 오늘 남은 한도 · 잔액. 한도 · 잔액 · 단가는 트랜잭션을
+    //    열기 전에 읽어 온 값이다(잠금을 쥔 채 서비스를 기다리지 않는다). 넘으면 아무것도 쓰지 않고
+    //    막는다 — 나눠 보내지 않는다.
+    const { simulated, estimatedCost } = assertSmsSendAllowed(
+      await resolveSmsSendAvailability(
+        tx,
+        { surveyId: draft.surveyId, isTest, recipientCount: sendable.length, funds },
+        deps,
+      ),
+    );
+
+    // i. 회차 · 묶음 · 수신자 — 한 트랜잭션. 스냅샷은 필드를 하나씩 적는다(spread 금지).
     //    테스트 회차의 제목은 `[TEST]` 로 시작한다 — 목록 · 상세가 보이는 제목 스냅샷에도 붙여 둔다.
     //    수신자별 제목의 머리는 `buildSmsRecipientMessage` 가 붙인다(스냅샷의 머리와 겹치지 않는다).
     const titleSnapshot = withSmsTestPrefix(template.title, isTest);
     const [campaign] = await tx
       .insert(smsCampaigns)
       .values({
-        surveyId: input.surveyId,
+        surveyId: draft.surveyId,
         smsTemplateId: template.id,
         runNumber,
         isTest,
         kind: 'bulk',
-        clientRequestId: input.requestId,
+        clientRequestId: draft.requestId,
         titleSnapshot,
         bodySnapshot: template.body,
         buttonLabelSnapshot: template.buttonLabel,
         senderNumberSnapshot: simulated ? '' : (process.env['SOLAPI_SENDER_NUMBER'] ?? ''),
-        filterSnapshot,
+        filterSnapshot: draft.filterSnapshot,
         createdBy: userId,
-        fallbackEnabled: input.fallbackEnabled ?? true,
+        fallbackEnabled: draft.fallbackEnabled,
         simulated,
         status: 'queued',
         recipientCount: sendable.length,
+        // 예상 비용 = 발송 직전 인원 × 단가. 가짜 회차는 비용이 없다(NULL).
+        estimatedCost,
       })
       .returning({ id: smsCampaigns.id });
     if (!campaign) throw new Error('문자 회차 생성에 실패했습니다.');
@@ -265,12 +348,49 @@ async function insertCampaign(
     return {
       campaignId: campaign.id,
       recipientCount: sendable.length,
-      excludedCount: uniqueTargetIds.length - sendable.length,
+      excludedCount: draft.targetIds.length - sendable.length,
       simulated,
       batchId: batch.id,
       needsQueue: true,
     };
   });
+}
+
+/** 회차를 만들고(동시에 들어온 같은 요청은 이긴 쪽 회차로) 발송 큐에 올린다. */
+async function createBulkCampaign(
+  draft: BulkCampaignDraft,
+  userId: string,
+  deps: SmsSendAvailabilityDeps,
+): Promise<CreateSmsCampaignResult> {
+  // 판정 시각은 한 번 정해 끝까지 쓴다 — 야간 경계를 걸친 요청이 앞뒤 판정에서 갈리지 않는다.
+  const at: SmsSendAvailabilityDeps = { ...deps, now: deps.now ?? new Date() };
+  // 한도 · 잔액 · 단가는 트랜잭션 밖에서 읽는다 — 외부 호출을 잠금 아래에 두지 않는다.
+  const funds = await preloadSmsSendFunds(at);
+
+  let created: CreatedCampaign;
+  try {
+    created = await insertCampaign(draft, userId, funds, at);
+  } catch (err) {
+    // 동시에 들어온 같은 요청 — 유일 제약이 진 쪽을 막았다. 이긴 쪽 회차를 돌려준다.
+    if (!isUniqueViolation(err)) throw err;
+    const winner = await findCampaignByRequest(
+      db,
+      draft.surveyId,
+      draft.requestId,
+      draft.targetIds.length,
+    );
+    if (!winner) throw err;
+    created = winner;
+  }
+
+  await queueCreatedSmsCampaign(created, draft.surveyId);
+
+  return {
+    campaignId: created.campaignId,
+    recipientCount: created.recipientCount,
+    excludedCount: created.excludedCount,
+    simulated: created.simulated,
+  };
 }
 
 /**
@@ -298,69 +418,141 @@ export async function queueCreatedSmsCampaign(
 /**
  * 단체 문자 회차 만들기 + 발송 큐에 올리기.
  *
- * 한 트랜잭션에서 발송 가능 판정 → 수신자 계획(컨택 결과 · 번호 판정 · 길이 한도) → 회차 · 발송
- * 묶음 · 수신자(번호 암호문 · 보낸 본문 고정)를 쓰고, 커밋된 뒤 `sms/campaign.queued` 를 낸다. 같은 `requestId` 로 다시 오면 새 회차를
+ * 한 트랜잭션에서 발송 가능 판정(연결 · 보관기한 · 야간 → 수신자 계획 뒤 한도 · 잔액) → 수신자 계획
+ * (컨택 결과 · 번호 판정 · 길이 한도) → 회차(예상 비용) · 발송 묶음 · 수신자(번호 암호문 · 보낸 본문
+ * 고정)를 쓰고, 커밋된 뒤 `sms/campaign.queued` 를 낸다. 같은 `requestId` 로 다시 오면 새 회차를
  * 만들지 않는다 — 앱의 확인(번호 잠금 아래)과 DB 유일 제약이 둘 다 막는다. 큐에 올리지 못한 회차는
  * 「대기」로 남고, 같은 요청으로 다시 하면 이어서 올린다(발송 잡은 다시 불려도 한 번만 보낸다).
  */
 export async function createSmsCampaign(
   input: CreateSmsCampaignInput,
   userId: string,
+  deps: SmsSendAvailabilityDeps = {},
 ): Promise<CreateSmsCampaignResult> {
-  const uniqueTargetIds = Array.from(new Set(input.contactTargetIds));
-  await assertFilterResolves(input.surveyId, toFilterSnapshot(input.filterSnapshot));
+  const filterSnapshot = toFilterSnapshot(input.filterSnapshot);
+  await assertFilterResolves(input.surveyId, filterSnapshot);
+  return createBulkCampaign(
+    {
+      surveyId: input.surveyId,
+      requestId: input.requestId,
+      targetIds: Array.from(new Set(input.contactTargetIds)),
+      filterSnapshot,
+      fallbackEnabled: input.fallbackEnabled ?? true,
+      template: { kind: 'template', smsTemplateId: input.smsTemplateId },
+    },
+    userId,
+    deps,
+  );
+}
 
-  let created: CreatedCampaign;
-  try {
-    created = await insertCampaign(input, userId, uniqueTargetIds);
-  } catch (err) {
-    // 동시에 들어온 같은 요청 — 유일 제약이 진 쪽을 막았다. 이긴 쪽 회차를 돌려준다.
-    if (!isUniqueViolation(err)) throw err;
-    const winner = await findCampaignByRequest(
-      db,
-      input.surveyId,
-      input.requestId,
-      uniqueTargetIds.length,
-    );
-    if (!winner) throw err;
-    created = winner;
+const NOT_RESENDABLE_MESSAGE =
+  '다시 보낼 수 있는 문자 회차가 아닙니다. 접수 실패한 단체 문자 회차만 다시 보낼 수 있습니다.';
+const NO_RESEND_TARGET_MESSAGE = '다시 보낼 조사 대상이 남아 있지 않습니다.';
+
+/**
+ * 접수 실패한 회차의 「같은 대상으로 다시 보내기」 — 같은 대상 · 같은 글자로 **새 단체 회차**를 만든다.
+ *
+ * 접수 실패한 회차는 그대로 남고(수신자 전원 「우리 쪽 문제」 실패), 새 회차가 마법사의 만들기와 같은
+ * 길을 처음부터 다시 탄다 — 발송 가능 판정(야간 · 한도 · 잔액) · 수신자 계획(그사이 수신거부 번호가
+ * 됐거나 컨택 결과가 바뀐 대상은 빠진다) · 번호 판정. 글자는 템플릿이 아니라 접수 실패한 회차의
+ * 스냅샷이다(그사이 템플릿을 고쳤어도 보내려던 글자가 나간다). 조사 대상이 지워진 수신자는 빠진다.
+ * 「다음 순위로 보내기」 스위치 · 대상을 고른 조건도 물려받는다.
+ *
+ * 같은 `requestId` 로 다시 오면 새 회차를 또 만들지 않는다(회차 만들기와 같은 장치).
+ */
+export async function resendSmsCampaign(
+  input: ResendSmsCampaignInput,
+  userId: string,
+  deps: SmsSendAvailabilityDeps = {},
+): Promise<CreateSmsCampaignResult> {
+  const [source] = await db
+    .select({
+      id: smsCampaigns.id,
+      isTest: smsCampaigns.isTest,
+      kind: smsCampaigns.kind,
+      status: smsCampaigns.status,
+      smsTemplateId: smsCampaigns.smsTemplateId,
+      titleSnapshot: smsCampaigns.titleSnapshot,
+      bodySnapshot: smsCampaigns.bodySnapshot,
+      buttonLabelSnapshot: smsCampaigns.buttonLabelSnapshot,
+      filterSnapshot: smsCampaigns.filterSnapshot,
+      fallbackEnabled: smsCampaigns.fallbackEnabled,
+    })
+    .from(smsCampaigns)
+    .where(and(eq(smsCampaigns.id, input.campaignId), eq(smsCampaigns.surveyId, input.surveyId)))
+    .limit(1);
+  if (!source || source.kind !== 'bulk' || source.status !== 'rejected') {
+    throw new SmsCampaignInputError(NOT_RESENDABLE_MESSAGE);
   }
 
-  await queueCreatedSmsCampaign(created, input.surveyId);
+  const recipients = await db
+    .select({ contactTargetId: smsRecipients.contactTargetId })
+    .from(smsRecipients)
+    .where(eq(smsRecipients.campaignId, source.id));
+  const targetIds = recipients
+    .map((r) => r.contactTargetId)
+    .filter((id): id is string => id !== null);
+  if (targetIds.length === 0) throw new SmsCampaignInputError(NO_RESEND_TARGET_MESSAGE);
 
-  return {
-    campaignId: created.campaignId,
-    recipientCount: created.recipientCount,
-    excludedCount: created.excludedCount,
-    simulated: created.simulated,
-  };
+  return createBulkCampaign(
+    {
+      surveyId: input.surveyId,
+      requestId: input.requestId,
+      targetIds: Array.from(new Set(targetIds)),
+      filterSnapshot: source.filterSnapshot,
+      fallbackEnabled: source.fallbackEnabled,
+      template: {
+        kind: 'snapshot',
+        smsTemplateId: source.smsTemplateId,
+        // 제목 스냅샷의 `[TEST]` 머리는 다시 붙일 때 겹치지 않는다(`withSmsTestPrefix`).
+        title: source.titleSnapshot,
+        body: source.bodySnapshot,
+        buttonLabel: source.buttonLabelSnapshot,
+      },
+      expectIsTest: source.isTest,
+    },
+    userId,
+    deps,
+  );
 }
 
 /**
  * 발송 확인 창의 사전 점검 — 지금 보내면 몇 명에게 나가고 몇 명이 왜 빠지는가. 아무것도 쓰지 않는다.
  *
- * 회차 만들기와 **같은 수신자 계획**(`planSmsRecipients`)을 부른다. 파티션은 콘솔이 보는 쪽이다 —
- * 문자 표면은 게스트에게 닫혀 있어 회차 만들기의 쓰기 파티션과 같다.
+ * 회차 만들기와 **같은 수신자 계획**(`planSmsRecipients`) · **같은 발송 가능 판정**을 부른다 —
+ * 실제로 나갈 인원으로 예상 비용 · 잔액 · 오늘 남은 한도와 막힘(야간 · 한도 · 잔액)을 같이 돌려준다.
+ * 파티션은 콘솔이 보는 쪽이다 — 문자 표면은 게스트에게 닫혀 있어 회차 만들기의 쓰기 파티션과 같다.
  */
 export async function preflightSmsCampaign(
   input: PreflightSmsCampaignInput,
+  deps: SmsSendAvailabilityDeps = {},
 ): Promise<PreflightSmsCampaignResult> {
   const uniqueTargetIds = Array.from(new Set(input.contactTargetIds));
   const linkBaseUrl = requireSmsLinkBaseUrl();
   const scope = await loadOperationsDataScope(input.surveyId);
+  const isTest = testFlagForScope(scope);
   const template = await loadSendTemplate(db, input.surveyId, input.smsTemplateId);
   const plan = await planSmsRecipients(db, {
     surveyId: input.surveyId,
-    isTest: testFlagForScope(scope),
+    isTest,
     contactTargetIds: uniqueTargetIds,
     template,
     linkBaseUrl,
   });
   if (plan.notFoundCount > 0) throw new SmsCampaignInputError(SCOPE_CHANGED_MESSAGE);
+  // 발송 가능 판정 — 회차 만들기와 같은 함수, 같은 인원(실제로 나갈 수). 막혀도 점검은 실패하지
+  // 않는다: 확인 창이 막힌 이유와 숫자를 보여야 한다.
+  const availability = await resolveSmsSendAvailability(
+    db,
+    { surveyId: input.surveyId, isTest, recipientCount: plan.recipients.length },
+    deps,
+  );
   return {
     selectedCount: uniqueTargetIds.length,
     sendCount: plan.recipients.length,
     excluded: plan.excluded,
+    isTest,
+    send: toSmsSendCheck(availability),
   };
 }
 
