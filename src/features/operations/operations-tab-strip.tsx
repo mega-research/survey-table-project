@@ -29,7 +29,7 @@ interface OperationsTabStripProps {
  * - "진척 보고" 는 단일 페이지 링크 (`/operations/report`)
  * - "조사 대상" trigger hover/click → `조사 대상 목록` / `조사 대상 업로드` / `컬럼 설정` / `결과코드 설정` / `컨택원 관리`(게스트 제외) 드롭다운
  * - "메일" trigger → `템플릿` / `단체 발송` / `비용 정산` 드롭다운 (수신거부자는 단체 발송 페이지 하단 세그먼트)
- * - "문자" trigger → `템플릿` 드롭다운 (게스트 제외)
+ * - "문자" trigger → `템플릿` / `단체 발송` / `문자 수신거부` 드롭다운 (게스트 제외)
  * - "쿼터" 는 단일 페이지 링크 (`/operations/quota`)
  * - "문항 수요" 는 조사표가 붙은 설문에서만 나타난다 — 다른 설문에서는 쓸 일이 없는 탭이다
  * - 보기만 하는 게스트(`viewOnly`)에게는 「실사 현황」(응답 현황·응답 내역)만 낸다
@@ -89,6 +89,8 @@ export function OperationsTabStrip({
   const smsCampaignsHref = `${operationsBase}/sms/campaigns`;
   const isSmsCampaignsActive = pathname.startsWith(smsCampaignsHref);
   const isSmsActive = pathname.startsWith(`${operationsBase}/sms`);
+  // 문자 수신거부 번호는 전사 공통이라 설문 밖 관리자 페이지로 간다.
+  const smsOptoutHref = '/admin/sms-optout';
 
   const reportHref = `${operationsBase}/report`;
   const isReportActive = pathname.startsWith(reportHref);
@@ -223,6 +225,9 @@ export function OperationsTabStrip({
                     </SubLink>
                     <SubLink href={smsCampaignsHref} active={isSmsCampaignsActive}>
                       단체 발송
+                    </SubLink>
+                    <SubLink href={smsOptoutHref} active={false}>
+                      문자 수신거부
                     </SubLink>
                   </NavigationMenuContent>
                 </NavigationMenuItem>

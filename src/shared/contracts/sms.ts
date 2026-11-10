@@ -1,7 +1,7 @@
-// 문자 어휘 계약 — sms_campaigns · sms_send_batches · sms_recipients 의 CHECK 어휘.
+// 문자 어휘 계약 — sms_campaigns · sms_send_batches · sms_recipients · sms_optout_numbers 의 CHECK 어휘.
 // DB 스키마($type<>)·서버·UI 가 공유한다. 런타임 의존 없음(리터럴 상수 제외).
 //
-// 어휘마다 사본이 셋이다 — 이 배열 · 스키마 `check()`(src/db/schema/sms.ts) · 마이그레이션(0158).
+// 어휘마다 사본이 셋이다 — 이 배열 · 스키마 `check()`(src/db/schema/sms.ts) · 마이그레이션(0158 · 0159).
 // 값을 늘리면 셋을 함께 고친다(루트 AGENTS.md 주의사항 1). `sms-vocabulary.test.ts` 가
 // 이 배열과 마이그레이션 · 스키마의 목록이 같은지 대조한다.
 
@@ -55,6 +55,12 @@ export type SmsFailureCategory = (typeof smsFailureCategoryValues)[number];
 // sms_recipients.delivery_channel — 받은 방식. 한 통이 RCS 로 갔는지 LMS 로 갔는지.
 export const smsDeliveryChannelValues = ['rcs', 'lms'] as const;
 export type SmsDeliveryChannel = (typeof smsDeliveryChannelValues)[number];
+
+// sms_optout_numbers.source — 문자 수신거부 번호가 들어온 길.
+//   import 엑셀 들여오기 · solapi_080 솔라피 080 목록(하루 한 번 가져온다) ·
+//   send_result 발송 결과의 080 수신거부(결과가 온 즉시)
+export const smsOptoutSourceValues = ['import', 'solapi_080', 'send_result'] as const;
+export type SmsOptoutSource = (typeof smsOptoutSourceValues)[number];
 
 /** 끝난 수신자 상태 — 더 기다릴 결과가 없다. */
 export function isSettledSmsRecipientStatus(status: SmsRecipientStatus): boolean {

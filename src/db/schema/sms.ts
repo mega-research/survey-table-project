@@ -20,6 +20,7 @@ import type {
   SmsCampaignStatus,
   SmsDeliveryChannel,
   SmsFailureCategory,
+  SmsOptoutSource,
   SmsRecipientStatus,
   SmsSendBatchStage,
 } from '@/shared/contracts/sms';
@@ -295,6 +296,40 @@ export const smsRecipients = pgTable(
   }),
 );
 
+// ─────────────────────────────────────────────────────────────────────────────
+// sms_optout_numbers — 문자 수신거부 번호(0159). 번호 단위 · 전사 공통이라 설문 FK 가 없다.
+// 대조는 blind index(유일)로 한다 — contact_pii · sms_recipients 와 같은 휴대폰 정규화.
+// 번호 평문은 없다. 설문의 개인정보 보관기한과 무관하게 기한 없이 둔다(거부 의사는 설문이 끝나도 지킨다).
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const smsOptoutNumbers = pgTable(
+  'sms_optout_numbers',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** 숫자만 남긴 휴대폰 번호의 blind index — 같은 번호는 한 행 */
+    phoneBlindIndex: text('phone_blind_index').notNull(),
+    /** 번호(숫자만)의 암호문 */
+    phoneCipher: text('phone_cipher').notNull(),
+    /** 화면에 보이는 가린 표시 — `010-****-5678` */
+    phoneMask: text('phone_mask').notNull(),
+    /** 들어온 길 — 처음 넣은 쪽이 남는다(뒤에 다른 길로 또 와도 바꾸지 않는다) */
+    source: text('source').$type<SmsOptoutSource>().notNull(),
+    /** 등록일 — 솔라피 080 은 그쪽의 등록 시각, 나머지는 넣은 시각 */
+    registeredAt: timestamp('registered_at', { withTimezone: true }).defaultNow().notNull(),
+    /** 등록자 — 엑셀 들여오기를 한 사람. 잡 · 발송 결과가 넣은 행은 NULL */
+    registeredBy: uuid('registered_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    phoneBlindUnique: unique('sms_optout_numbers_phone_blind_unique').on(table.phoneBlindIndex),
+    registeredIdx: index('sms_optout_numbers_registered_idx').on(table.registeredAt, table.id),
+    sourceCheck: check(
+      'sms_optout_numbers_source_check',
+      sql`${table.source} IN ('import', 'solapi_080', 'send_result')`,
+    ),
+  }),
+);
+
 export const smsCampaignsRelations = relations(smsCampaigns, ({ one, many }) => ({
   survey: one(surveys, {
     fields: [smsCampaigns.surveyId],
@@ -339,3 +374,5 @@ export type SmsSendBatch = typeof smsSendBatches.$inferSelect;
 export type NewSmsSendBatch = typeof smsSendBatches.$inferInsert;
 export type SmsRecipient = typeof smsRecipients.$inferSelect;
 export type NewSmsRecipient = typeof smsRecipients.$inferInsert;
+export type SmsOptoutNumber = typeof smsOptoutNumbers.$inferSelect;
+export type NewSmsOptoutNumber = typeof smsOptoutNumbers.$inferInsert;

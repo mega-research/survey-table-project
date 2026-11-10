@@ -111,6 +111,7 @@
     "0157_mail_campaign_fallback_enabled",
     "0156_sms_templates",
     "0158_sms_campaigns",
-    "0160_sweep_expired_pii_sms_recipients"
+    "0160_sweep_expired_pii_sms_recipients",
+    "0159_sms_optout_numbers"
   ]
 }

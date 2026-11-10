@@ -16,6 +16,7 @@ import {
   smsCampaignStatusValues,
   smsDeliveryChannelValues,
   smsFailureCategoryValues,
+  smsOptoutSourceValues,
   smsRecipientStatusValues,
   smsSendBatchStageValues,
 } from './sms';
@@ -29,6 +30,7 @@ const LATEST_CHECK_MIGRATION: Record<string, string> = {
   sms_recipients_status_check: '0158_sms_campaigns.sql',
   sms_recipients_failure_category_check: '0158_sms_campaigns.sql',
   sms_recipients_delivery_channel_check: '0158_sms_campaigns.sql',
+  sms_optout_numbers_source_check: '0159_sms_optout_numbers.sql',
 };
 
 const VOCABULARY: Record<string, readonly string[]> = {
@@ -38,6 +40,7 @@ const VOCABULARY: Record<string, readonly string[]> = {
   sms_recipients_status_check: smsRecipientStatusValues,
   sms_recipients_failure_category_check: smsFailureCategoryValues,
   sms_recipients_delivery_channel_check: smsDeliveryChannelValues,
+  sms_optout_numbers_source_check: smsOptoutSourceValues,
 };
 
 /** 제약 이름 뒤 첫 `IN ( … )` 목록의 따옴표 값들 */
