@@ -6,6 +6,7 @@ import { contactTargets, surveys } from '@/db/schema';
 import { isGroupLevel } from '@/lib/contacts/group-levels';
 import { validateMailEmailOrder } from '@/lib/contacts/mail-email-order';
 import { canShowInMail } from '@/lib/contacts/mail-display-columns';
+import { validateSmsMobileOrder } from '@/lib/contacts/sms-mobile-order';
 import {
   type OperationsDataScope,
   lockWriteScope,
@@ -45,6 +46,9 @@ export async function updateContactColumns(input: UpdateContactColumnsInput): Pr
   // 발송 주소 순서 가드 — 이메일로 암호화된 열 전용, 1 이상의 정수, 열마다 다른 값
   const mailOrderProblem = validateMailEmailOrder(scheme.columns);
   if (mailOrderProblem) throw new Error(mailOrderProblem);
+  // 문자 발송 순서 가드 — 휴대폰으로 암호화된 열 전용(일반 전화 열 불가), 1 이상의 정수, 열마다 다른 값
+  const smsOrderProblem = validateSmsMobileOrder(scheme.columns);
+  if (smsOrderProblem) throw new Error(smsOrderProblem);
   await db.transaction(async (tx) => {
     // authed 전용 경로라 게스트 세션이 없다 — isGuest=false 로 전역 플래그가 곧 쓰기 파티션이다.
     const locked = await lockWriteScope(tx, surveyId, false, { lock: 'update' });

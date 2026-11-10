@@ -38,6 +38,7 @@ import { StatusPill } from '@/features/operations/profiles/status-pill';
 import {
   useCreateSmsCampaign,
   useFetchSmsCandidateIds,
+  usePreflightSmsCampaign,
 } from '@/features/operations/queries/use-sms-campaigns';
 import { SmsPreviewPanel } from '@/features/operations/sms-template/sms-preview-panel';
 import { buildPageItems, pageBlockNavTargets } from '@/features/operations/table-primitives';
@@ -52,6 +53,12 @@ import type { ContactResultCode } from '@/shared/contracts/contacts';
 import type { ContactAssignmentOption } from '@/shared/contracts/contacts-io';
 import type { SmsCampaignFilterSnapshot } from '@/shared/contracts/sms';
 import type { SmsCandidateRow, SmsPreviewSample, SmsTemplateRow } from '@/shared/contracts/sms-io';
+
+import {
+  SmsPreflightSummary,
+  type SmsPreflightState,
+  canSendAfterPreflight,
+} from './sms-preflight-summary';
 
 /** 지금 이 화면에서 보내면 어떻게 되는가 — 서버의 발송 가능 판정 결과. */
 export type SmsWizardSendMode =
@@ -68,6 +75,8 @@ interface Props {
     total: number;
     page: number;
     pageSize: number;
+    /** 필터에는 걸리지만 컨택 결과(수신거부 · 부정적 결과)로 목록에서 빠진 인원 */
+    excludedByContactResult: number;
   };
   currentFilter: SmsCampaignFilterSnapshot;
   initialClauses: { op: 'AND' | 'OR' | null; source: string; value: string }[];
@@ -121,6 +130,7 @@ export function SmsCampaignWizard({
 
   const fetchCandidateIds = useFetchSmsCandidateIds();
   const createCampaign = useCreateSmsCampaign();
+  const preflightCampaign = usePreflightSmsCampaign();
 
   const [templateId, setTemplateId] = useState(initialTemplateId);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -128,6 +138,9 @@ export function SmsCampaignWizard({
   // 만들기 요청의 식별자 — 확인 창을 열 때 정한다. 창이 열려 있는 동안 몇 번을 눌러도, 응답이 끊겨
   // 다시 눌러도 같은 값이 가서 회차는 하나만 생긴다.
   const requestIdRef = useRef<string | null>(null);
+  // 사전 점검 — 확인 창을 열 때마다 새로 받는다. 늦게 온 앞 응답은 번호가 달라 버린다.
+  const [preflight, setPreflight] = useState<SmsPreflightState | null>(null);
+  const preflightSeqRef = useRef(0);
 
   const template = templates.find((t) => t.id === templateId) ?? templates[0] ?? null;
   const unrespondedOnly = currentFilter.unrespondedOnly === true;
@@ -196,6 +209,29 @@ export function SmsCampaignWizard({
     });
   }
 
+  /** 지금 고른 대상 · 템플릿으로 사전 점검 — 회차 만들기와 같은 판정으로 센 숫자를 받는다. */
+  function runPreflight() {
+    if (!template) return;
+    const seq = ++preflightSeqRef.current;
+    setPreflight({ status: 'loading' });
+    preflightCampaign
+      .mutateAsync({
+        surveyId,
+        smsTemplateId: template.id,
+        contactTargetIds: Array.from(selectedIds),
+      })
+      .then((result) => {
+        if (preflightSeqRef.current === seq) setPreflight({ status: 'done', result });
+      })
+      .catch((err: unknown) => {
+        if (preflightSeqRef.current !== seq) return;
+        setPreflight({
+          status: 'error',
+          message: getErrorMessage(err, '보낼 수 있는 대상을 확인하지 못했습니다.'),
+        });
+      });
+  }
+
   function openConfirm() {
     if (selectedCount === 0) {
       toast.error('수신자를 선택하세요.');
@@ -203,6 +239,17 @@ export function SmsCampaignWizard({
     }
     requestIdRef.current = crypto.randomUUID();
     setConfirmOpen(true);
+    runPreflight();
+  }
+
+  function changeConfirmOpen(open: boolean) {
+    if (isPending) return;
+    setConfirmOpen(open);
+    // 닫으면 진행 중인 점검의 응답을 버린다 — 다음에 열 때 지난 숫자가 잠깐 보이지 않게.
+    if (!open) {
+      preflightSeqRef.current += 1;
+      setPreflight(null);
+    }
   }
 
   function submitSend() {
@@ -219,7 +266,7 @@ export function SmsCampaignWizard({
         });
         if (result.excludedCount > 0) {
           toast.message(
-            `보낼 번호가 없는 ${fmt(result.excludedCount)}명은 빠졌습니다. ${fmt(result.recipientCount)}명에게 보냅니다.`,
+            `보낼 수 없는 ${fmt(result.excludedCount)}명은 빠졌습니다. ${fmt(result.recipientCount)}명에게 보냅니다.`,
           );
         }
         router.push(`/admin/surveys/${surveyId}/operations/sms/campaigns/${result.campaignId}`);
@@ -319,6 +366,12 @@ export function SmsCampaignWizard({
               필터 결과 {fmt(candidates.total)}명 — 선택{' '}
               <span className="font-semibold text-blue-600">{fmt(selectedCount)}명</span>
             </p>
+            {candidates.excludedByContactResult > 0 ? (
+              <p className="mt-1 text-xs text-slate-500">
+                컨택 결과가 수신거부이거나 부정적 컨택 결과인{' '}
+                {fmt(candidates.excludedByContactResult)}명은 아래 목록에서 이미 제외되었습니다.
+              </p>
+            ) : null}
           </div>
           <div className="flex flex-wrap gap-2">
             <FilterResetButton
@@ -468,7 +521,7 @@ export function SmsCampaignWizard({
         </div>
       </div>
 
-      <Dialog open={confirmOpen} onOpenChange={(open) => !isPending && setConfirmOpen(open)}>
+      <Dialog open={confirmOpen} onOpenChange={changeConfirmOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>발송 확인</DialogTitle>
@@ -477,8 +530,9 @@ export function SmsCampaignWizard({
             </DialogDescription>
           </DialogHeader>
 
+          {preflight ? <SmsPreflightSummary state={preflight} onRetry={runPreflight} /> : null}
+
           <div className="space-y-2 text-sm text-slate-700">
-            <p>보낼 휴대폰 번호가 없는 대상은 자동으로 빠집니다.</p>
             {sendMode.kind === 'simulated' ? (
               <div
                 role="status"
@@ -491,10 +545,13 @@ export function SmsCampaignWizard({
           </div>
 
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setConfirmOpen(false)} disabled={isPending}>
+            <Button variant="ghost" onClick={() => changeConfirmOpen(false)} disabled={isPending}>
               취소
             </Button>
-            <Button onClick={submitSend} disabled={isPending || blocked}>
+            <Button
+              onClick={submitSend}
+              disabled={isPending || blocked || !canSendAfterPreflight(preflight)}
+            >
               {isPending ? '발송 중…' : '발송 시작'}
             </Button>
           </DialogFooter>

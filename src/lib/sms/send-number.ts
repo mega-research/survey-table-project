@@ -3,8 +3,8 @@
  * 메일의 「발송 주소」(`lib/mail/send-address`)에 대응한다.
  *
  * 후보는 휴대폰으로 암호화된 명단 열의 칸들이고 **넘겨받은 순서대로** 훑어 보낼 수 있는 첫 칸을 쓴다.
- * 순서를 정하는 것은 호출부(`server/read-models/sms-send-number`)다 — 지금은 열 키 오름차순이고,
- * 컬럼 설정의 문자 발송 순서(`smsOrder`)가 생기면 그 순위대로 넘긴다.
+ * 순서를 정하는 것은 호출부(`server/read-models/sms-send-number`)다 — 컬럼 설정의 문자 발송 순서
+ * (`smsOrder`, `lib/contacts/sms-mobile-order`)에 든 열을 순위대로, 지정이 없으면 열 키 오름차순으로 넘긴다.
  *
  * 보낼 수 없는 칸:
  *  - 비었거나 복호화에 실패한 칸

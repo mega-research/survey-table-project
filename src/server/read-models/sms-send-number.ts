@@ -2,7 +2,8 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 import 'server-only';
 
 import type { DbOrTx } from '@/db';
-import { contactPii } from '@/db/schema';
+import { contactPii, surveys } from '@/db/schema';
+import { type SmsMobileOrder, resolveSmsMobileOrder } from '@/lib/contacts/sms-mobile-order';
 import { decryptPii } from '@/lib/crypto/aes';
 import {
   type SendNumberCell,
@@ -20,27 +21,45 @@ import {
  * 말고 이 모듈을 쓴다 — 단체 발송 · 사전 점검 · 대체 발송 · 단건 창이 같은 판정을 타야 한다.
  *
  * 재료가 붙는 자리는 `loadSendNumberMaterials` 하나다.
- *  - 순서: 지금은 열 키 오름차순(`selectMobilePiiRows` 의 정렬). 컬럼 설정의 문자 발송 순서
- *    (`smsOrder`)가 생기면 재료에 순서를 더하고 후보 · 정렬식을 그 순위로 바꾼다.
+ *  - 순서: `order` — 컬럼 설정의 문자 발송 순서(`smsOrder`). 순위를 준 열만 후보이고 순위
+ *    오름차순이다. 어느 열에도 순위가 없으면(null) 휴대폰 열 전부가 후보이고 열 키 오름차순이다.
+ *    파티션마다 스킴이 따로라 순서도 따로다.
  *  - 수신거부 번호: `exclusions.isOptedOut` — 전사 공통 목록의 blind index 대조
  *  - 없는 번호: `exclusions.isDead` — 이 설문에서 그 번호로 간 가장 최근 문자의 결과
  */
 
 /** 번호 판정의 재료 — 한 설문 · 한 파티션 기준으로 한 번 읽어 대상 전부에 쓴다. */
 export interface SendNumberMaterials {
+  /** 문자 발송 순서. null = 지정 없음(휴대폰 열 전부, 열 키 오름차순) */
+  order: SmsMobileOrder;
   exclusions: SendNumberExclusions;
+}
+
+/** 한 파티션의 문자 발송 순서 — 컬럼 설정에서 읽는다. */
+export async function loadSmsMobileOrder(
+  executor: DbOrTx,
+  surveyId: string,
+  isTest: boolean,
+): Promise<SmsMobileOrder> {
+  const [row] = await executor
+    .select({ real: surveys.contactColumns, test: surveys.testContactColumns })
+    .from(surveys)
+    .where(eq(surveys.id, surveyId))
+    .limit(1);
+  return resolveSmsMobileOrder(isTest ? row?.test : row?.real);
 }
 
 /**
  * 번호 판정 재료를 읽는다. 회차 만들기는 스코프 잠금을 쥔 트랜잭션(executor)으로 부른다 —
- * 재료를 읽은 뒤 수신자를 넣기까지 다른 회차가 끼어들지 않는다.
+ * 재료를 읽은 뒤 수신자를 넣기까지 컬럼 설정 저장(설문 행 UPDATE 잠금)도 다른 회차도 끼어들지 않는다.
  */
 export async function loadSendNumberMaterials(
-  _executor: DbOrTx,
-  _surveyId: string,
-  _isTest: boolean,
+  executor: DbOrTx,
+  surveyId: string,
+  isTest: boolean,
 ): Promise<SendNumberMaterials> {
-  return { exclusions: {} };
+  const order = await loadSmsMobileOrder(executor, surveyId, isTest);
+  return { order, exclusions: {} };
 }
 
 export interface MobilePiiRow {
@@ -50,25 +69,87 @@ export interface MobilePiiRow {
 }
 
 /**
+ * 후보 행을 문자 발송 순서로 — 순위 밖 열은 빼고, 대상 안에서 순위 오름차순으로 세운다.
+ * 순서가 없으면(null) 받은 그대로다(읽을 때 열 키 오름차순으로 읽는다). 대상끼리의 순서는 건드리지
+ * 않는다(안정 정렬).
+ */
+export function orderMobileRows<T extends { contactTargetId: string; columnKey: string }>(
+  rows: readonly T[],
+  order: SmsMobileOrder,
+): T[] {
+  if (!order || order.length === 0) return [...rows];
+  const rankOf = new Map(order.map((key, rank) => [key, rank]));
+  const byTarget = new Map<string, T[]>();
+  for (const row of rows) {
+    if (!rankOf.has(row.columnKey)) continue;
+    const list = byTarget.get(row.contactTargetId);
+    if (list) list.push(row);
+    else byTarget.set(row.contactTargetId, [row]);
+  }
+  const out: T[] = [];
+  for (const list of byTarget.values()) {
+    list.sort((a, b) => rankOf.get(a.columnKey)! - rankOf.get(b.columnKey)!);
+    out.push(...list);
+  }
+  return out;
+}
+
+/** contact_pii 행이 번호 후보인가 — 휴대폰 열이고, 순서가 지정된 설문이면 순위에 든 열. */
+function mobileCandidateWhere(contactTargetIds: readonly string[], order: SmsMobileOrder) {
+  return and(
+    inArray(contactPii.contactTargetId, [...contactTargetIds]),
+    eq(contactPii.fieldType, 'mobile'),
+    order && order.length > 0 ? inArray(contactPii.columnKey, [...order]) : undefined,
+  );
+}
+
+/**
  * 대상들의 번호 후보 행을 (contact_target_id, 문자 발송 순서)로 읽는다. 전 행을 돌려준다 —
  * 첫 칸이 비거나 보낼 수 없으면 다음 칸으로 넘어가므로 「첫 칸」 선택은 판정 쪽이 맡는다.
  */
 export async function selectMobilePiiRows(
   executor: DbOrTx,
   contactTargetIds: readonly string[],
+  order: SmsMobileOrder,
 ): Promise<MobilePiiRow[]> {
   if (contactTargetIds.length === 0) return [];
-  return executor
+  const rows = await executor
     .select({
       contactTargetId: contactPii.contactTargetId,
       columnKey: contactPii.columnKey,
       cipher: contactPii.cipher,
     })
     .from(contactPii)
-    .where(
-      and(inArray(contactPii.contactTargetId, [...contactTargetIds]), eq(contactPii.fieldType, 'mobile')),
-    )
+    .where(mobileCandidateWhere(contactTargetIds, order))
     .orderBy(asc(contactPii.contactTargetId), asc(contactPii.columnKey));
+  return orderMobileRows(rows, order);
+}
+
+/**
+ * 대상마다 문자 발송 순서상 첫 휴대폰 칸의 마스킹 힌트 — 마법사 대상 표의 「휴대폰」 칸.
+ * 복호화하지 않는다(가린 값만). 표시는 순서상 첫 칸이고, 그 칸이 보낼 수 없는 번호여도 건너뛰지
+ * 않는다 — 실제로 어느 번호로 나가는지는 발송 확인 창의 사전 점검이 정확히 센다.
+ */
+export async function loadMobileMaskHints(
+  executor: DbOrTx,
+  contactTargetIds: readonly string[],
+  order: SmsMobileOrder,
+): Promise<Map<string, string>> {
+  const hints = new Map<string, string>();
+  if (contactTargetIds.length === 0) return hints;
+  const rows = await executor
+    .select({
+      contactTargetId: contactPii.contactTargetId,
+      columnKey: contactPii.columnKey,
+      maskHint: contactPii.maskHint,
+    })
+    .from(contactPii)
+    .where(mobileCandidateWhere(contactTargetIds, order))
+    .orderBy(asc(contactPii.contactTargetId), asc(contactPii.columnKey));
+  for (const row of orderMobileRows(rows, order)) {
+    if (!hints.has(row.contactTargetId)) hints.set(row.contactTargetId, row.maskHint ?? '');
+  }
+  return hints;
 }
 
 /** 후보 행(문자 발송 순서로 정렬된) → 대상별 칸 목록. 복호화 실패 칸은 value=null 로 남긴다. */
@@ -96,7 +177,9 @@ export async function resolveSendNumbers(
   contactTargetIds: readonly string[],
   materials: SendNumberMaterials,
 ): Promise<Map<string, SendNumberResolution>> {
-  const cells = decryptSendNumberCells(await selectMobilePiiRows(executor, contactTargetIds));
+  const cells = decryptSendNumberCells(
+    await selectMobilePiiRows(executor, contactTargetIds, materials.order),
+  );
   const result = new Map<string, SendNumberResolution>();
   for (const id of contactTargetIds) {
     result.set(id, resolveSendNumber(cells.get(id) ?? [], materials.exclusions));

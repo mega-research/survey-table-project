@@ -1,5 +1,6 @@
 import type { ContactColumnDef, ContactColumnScheme } from '@/shared/contracts/contacts';
-import { RESID_DEFAULT_LABEL } from '@/lib/operations/contacts-format';
+import { canOrderSmsMobile, resolveSmsMobileOrder } from '@/lib/contacts/sms-mobile-order';
+import { RESID_DEFAULT_LABEL, piiKeyOf } from '@/lib/operations/contacts-format';
 
 type ContactColumnSchemeInput = Omit<ContactColumnScheme, 'columns'> & {
   readonly columns: readonly ContactColumnDef[];
@@ -112,27 +113,17 @@ export interface TestContactFieldBindings {
 }
 
 /**
- * 컬럼 설정의 문자 발송 순서(`columns[].smsOrder`, 1부터). 순위를 준 열만 문자 번호 후보가 된다.
- * 필드를 여기서 직접 읽는다 — 순서 해석 모듈이 생기면 그것으로 바꾼다.
- */
-function smsOrderOf(column: ContactColumnDef): number | null {
-  const rank = (column as { smsOrder?: unknown }).smsOrder;
-  return typeof rank === 'number' && Number.isInteger(rank) && rank >= 1 ? rank : null;
-}
-
-/**
  * 받는 휴대폰 번호를 넣을 열 — 문자가 실제로 꺼내 쓸 첫 열이어야 한다.
- * 순위를 준 휴대폰 열이 있으면 순위가 가장 앞선 열(순위 없는 열에 넣으면 후보가 아니라 「번호 없음」),
+ * 문자 발송 순서가 정해져 있으면 1순위 열(순위 없는 열에 넣으면 후보가 아니라 「번호 없음」),
  * 없으면 휴대폰 열 전부가 후보이므로 스킴에서 처음 나오는 열.
+ * 순서 해석은 번호 판정과 같은 함수(`resolveSmsMobileOrder`)다 — 여기서 `smsOrder` 를 따로 읽지 않는다.
  */
 function findRecipientMobileColumn(scheme: ContactColumnScheme): ContactColumnDef | undefined {
-  const mobiles = scheme.columns.filter(
-    (column) => column.piiType === 'mobile' && column.source.startsWith('pii.'),
-  );
-  const ranked = mobiles
-    .filter((column) => smsOrderOf(column) !== null)
-    .sort((a, b) => (smsOrderOf(a) ?? 0) - (smsOrderOf(b) ?? 0) || a.order - b.order);
-  return ranked[0] ?? mobiles[0];
+  const mobiles = scheme.columns.filter(canOrderSmsMobile);
+  const firstKey = resolveSmsMobileOrder(scheme)?.[0];
+  const ranked =
+    firstKey !== undefined ? mobiles.find((column) => piiKeyOf(column.source) === firstKey) : undefined;
+  return ranked ?? mobiles[0];
 }
 
 export function resolveTestContactFieldBindings(

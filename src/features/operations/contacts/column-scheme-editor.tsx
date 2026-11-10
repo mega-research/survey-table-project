@@ -31,6 +31,11 @@ import {
   canOrderMailEmail,
   resolveMailEmailOrder,
 } from '@/lib/contacts/mail-email-order';
+import {
+  assignSmsOrder,
+  canOrderSmsMobile,
+  resolveSmsMobileOrder,
+} from '@/lib/contacts/sms-mobile-order';
 import { piiFieldLabel } from '@/lib/crypto/pii-fields';
 import { piiKeyOf } from '@/lib/operations/contacts-format';
 import { client } from '@/shared/lib/rpc';
@@ -104,6 +109,11 @@ export function ColumnSchemeEditor({ surveyId, scheme }: ColumnSchemeEditorProps
     setColumns((prev) => assignMailOrder(prev, index, rank));
   }
 
+  /** 문자 발송 순위 배정 — 발송 주소 순위와 같은 맞바꿈 규칙이고 서로 따로 움직인다. */
+  function setSmsOrder(index: number, rank: number | null) {
+    setColumns((prev) => assignSmsOrder(prev, index, rank));
+  }
+
   function setLabel(index: number, label: string) {
     setColumns((prev) => prev.map((c, i) => (i === index ? { ...c, label } : c)));
   }
@@ -130,6 +140,15 @@ export function ColumnSchemeEditor({ surveyId, scheme }: ColumnSchemeEditorProps
     (key) => emailColumns.find((c) => piiKeyOf(c.source) === key)?.label ?? key,
   );
 
+  // 문자 발송 순서도 같다 — 휴대폰 열이 둘 이상일 때만 열이 나온다. 일반 전화 열은 세지 않는다.
+  const mobileColumns = columns.filter(canOrderSmsMobile);
+  const showSmsOrder = mobileColumns.length >= 2;
+  const smsOrderRanks = mobileColumns.map((_, i) => i + 1);
+  const smsOrderKeys = resolveSmsMobileOrder({ columns });
+  const smsOrderLabels = smsOrderKeys?.map(
+    (key) => mobileColumns.find((c) => piiKeyOf(c.source) === key)?.label ?? key,
+  );
+
   return (
     <div className="space-y-4">
       {error && (
@@ -149,6 +168,7 @@ export function ColumnSchemeEditor({ surveyId, scheme }: ColumnSchemeEditorProps
               <th className="px-3 py-2 text-center">분류 기준</th>
               <th className="px-3 py-2 text-center">메일 표시</th>
               {showMailOrder && <th className="px-3 py-2 text-center">발송 주소 순서</th>}
+              {showSmsOrder && <th className="px-3 py-2 text-center">문자 발송 순서</th>}
               <th className="px-3 py-2 text-center">표시</th>
             </tr>
           </thead>
@@ -266,6 +286,40 @@ export function ColumnSchemeEditor({ surveyId, scheme }: ColumnSchemeEditorProps
                       )}
                     </td>
                   )}
+                  {showSmsOrder && (
+                    <td
+                      className="px-3 py-2 text-center"
+                      title={
+                        !canOrderSmsMobile(col)
+                          ? '휴대폰으로 암호화된 열만 문자를 보낼 번호로 쓸 수 있습니다. 일반 전화 열은 쓸 수 없습니다.'
+                          : undefined
+                      }
+                    >
+                      {canOrderSmsMobile(col) ? (
+                        <Select
+                          value={col.smsOrder != null ? String(col.smsOrder) : '_none'}
+                          onValueChange={(v) => setSmsOrder(i, v === '_none' ? null : Number(v))}
+                        >
+                          <SelectTrigger
+                            className="h-8 w-[110px] text-sm"
+                            aria-label={`${col.label} 문자 발송 순서`}
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="_none">지정 안 함</SelectItem>
+                            {smsOrderRanks.map((rank) => (
+                              <SelectItem key={rank} value={String(rank)}>
+                                {rank}순위
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        <span className="text-slate-300">—</span>
+                      )}
+                    </td>
+                  )}
                   <td className="px-3 py-2 text-center">
                     <Switch checked={!col.hidden} onCheckedChange={() => toggleHide(i)} />
                   </td>
@@ -293,6 +347,19 @@ export function ColumnSchemeEditor({ surveyId, scheme }: ColumnSchemeEditorProps
             {mailOrderLabels
               ? `지금 설정: ${mailOrderLabels.join(' → ')}`
               : '지금 설정: 지정 없음 — 열 이름 가나다순으로 값이 있는 첫 열의 주소로 보냅니다.'}
+          </span>
+        </div>
+      )}
+
+      {showSmsOrder && (
+        <div className="text-xs text-slate-500">
+          문자 발송 순서: 단체 문자를 어느 휴대폰 열의 번호로 보낼지 정합니다. 순위를 준 열만 쓰며,
+          1순위 번호가 비었거나 보낼 수 없는 대상은 다음 순위 번호로 보냅니다. 순위를 주지 않은
+          열로는 보내지 않습니다. 메일 발송 주소 순서와는 따로 정합니다.{' '}
+          <span className="font-semibold text-slate-700">
+            {smsOrderLabels
+              ? `지금 설정: ${smsOrderLabels.join(' → ')}`
+              : '지금 설정: 지정 없음 — 열 이름 가나다순으로 보낼 수 있는 첫 열의 번호로 보냅니다.'}
           </span>
         </div>
       )}

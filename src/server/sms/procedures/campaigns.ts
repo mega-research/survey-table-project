@@ -7,6 +7,8 @@ import {
   createSmsCampaignResultSchema,
   fetchSmsCandidateIdsInputSchema,
   fetchSmsCandidateIdsResultSchema,
+  preflightSmsCampaignInputSchema,
+  preflightSmsCampaignResultSchema,
 } from '../domain/sms-campaign';
 import * as svc from '../services/campaigns';
 import { assertSmsNotGuest } from './guest-guard';
@@ -52,7 +54,22 @@ const fetchCandidateIds = scoped
     return svc.fetchSmsCandidateIds(input);
   });
 
+/** 발송 확인 창의 사전 점검 — 읽기만 한다(보낼 인원 · 이유별 제외 건수). */
+const preflight = scoped
+  .input(preflightSmsCampaignInputSchema)
+  .output(preflightSmsCampaignResultSchema)
+  .handler(async ({ context, input }) => {
+    assertSurveyAccess(context.user.id, input.surveyId);
+    assertSmsNotGuest(context.user.id);
+    try {
+      return await svc.preflightSmsCampaign(input);
+    } catch (err) {
+      mapServiceError(err);
+    }
+  });
+
 export const campaigns = {
   create,
   fetchCandidateIds,
+  preflight,
 };
