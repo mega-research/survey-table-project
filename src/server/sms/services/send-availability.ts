@@ -1,6 +1,5 @@
-import 'server-only';
-
 import { eq } from 'drizzle-orm';
+import 'server-only';
 
 import type { DbOrTx } from '@/db';
 import { surveys } from '@/db/schema/surveys';
@@ -175,5 +174,10 @@ export function toSmsSendCheck(availability: SmsSendAvailability): SmsSendCheck 
       quote: availability.quote,
     };
   }
-  return { kind: availability.kind, blockReason: null, blockMessage: null, quote: availability.quote };
+  return {
+    kind: availability.kind,
+    blockReason: null,
+    blockMessage: null,
+    quote: availability.quote,
+  };
 }

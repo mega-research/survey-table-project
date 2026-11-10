@@ -7,22 +7,9 @@
  *
  * 실행 조건: RUN_REALDB=1 + 로컬 DATABASE_URL(`pnpm db:isolated sms_18`). 일반 pnpm test 에서는 스킵.
  */
-
-import { randomUUID } from 'node:crypto';
-
 import { asc, eq } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-// 이 브라우저가 「테스트 데이터 보기」를 켰는가 — 테스트마다 바꾼다(server/data-scope).
-const cookieState = vi.hoisted(() => ({ testView: false }));
-vi.mock('next/headers', () => ({
-  cookies: async () => ({
-    get: (name: string) =>
-      cookieState.testView && name.startsWith('ops-test-view-') ? { name, value: '1' } : undefined,
-  }),
-}));
-// 실DB 테스트에는 요청 세션이 없어 담당자(게스트 아님)로 고정한다.
-vi.mock('@/lib/auth/guest-viewer', () => ({ isGuestViewer: () => Promise.resolve(false) }));
 
 import { db } from '@/db';
 import { contactPii, contactTargets, surveys as surveysTable } from '@/db/schema';
@@ -65,7 +52,21 @@ import {
   runSmsBatchReconcile,
 } from '@/server/workflows/jobs/sms-campaign-reconciler';
 
-import { type InMemorySmsGateway, createInMemorySmsGateway } from '../helpers/in-memory-sms-gateway';
+import {
+  type InMemorySmsGateway,
+  createInMemorySmsGateway,
+} from '../helpers/in-memory-sms-gateway';
+
+// 이 브라우저가 「테스트 데이터 보기」를 켰는가 — 테스트마다 바꾼다(server/data-scope).
+const cookieState = vi.hoisted(() => ({ testView: false }));
+vi.mock('next/headers', () => ({
+  cookies: async () => ({
+    get: (name: string) =>
+      cookieState.testView && name.startsWith('ops-test-view-') ? { name, value: '1' } : undefined,
+  }),
+}));
+// 실DB 테스트에는 요청 세션이 없어 담당자(게스트 아님)로 고정한다.
+vi.mock('@/lib/auth/guest-viewer', () => ({ isGuestViewer: () => Promise.resolve(false) }));
 
 const dbUrl = process.env['DATABASE_URL'] ?? '';
 const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
@@ -270,11 +271,17 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
       .orderBy(asc(smsRecipients.createdAt), asc(smsRecipients.id));
 
   const countCampaigns = async (surveyId: string) =>
-    (await db.select({ id: smsCampaigns.id }).from(smsCampaigns).where(eq(smsCampaigns.surveyId, surveyId)))
-      .length;
+    (
+      await db
+        .select({ id: smsCampaigns.id })
+        .from(smsCampaigns)
+        .where(eq(smsCampaigns.surveyId, surveyId))
+    ).length;
 
   const queuedEvents = (): SmsCampaignBatchEventData[] =>
-    sendSpy.mock.calls.map((call: unknown[]) => (call[0] as { data: SmsCampaignBatchEventData }).data);
+    sendSpy.mock.calls.map(
+      (call: unknown[]) => (call[0] as { data: SmsCampaignBatchEventData }).data,
+    );
 
   /** 회차를 만들고 발송 잡까지 돌린다 — 실제 게이트웨이 자리에 메모리 게이트웨이. */
   async function createAndDispatch(gateway: InMemorySmsGateway, n: number) {
@@ -439,7 +446,10 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
     try {
       const { surveyId, templateId, targetIds } = await seed(2);
 
-      const created = await createSmsCampaign(createInput(surveyId, templateId, targetIds), USER_ID);
+      const created = await createSmsCampaign(
+        createInput(surveyId, templateId, targetIds),
+        USER_ID,
+      );
 
       expect(created).toMatchObject({ recipientCount: 2, simulated: true });
       expect(await loadCampaign(created.campaignId)).toMatchObject({
@@ -459,7 +469,10 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
 
     await expect(
       createSmsCampaign(createInput(surveyId, templateId, targetIds), USER_ID, { now: NOON }),
-    ).rejects.toMatchObject({ reason: 'quota_exceeded', message: '오늘은 2건까지 보낼 수 있습니다' });
+    ).rejects.toMatchObject({
+      reason: 'quota_exceeded',
+      message: '오늘은 2건까지 보낼 수 있습니다',
+    });
 
     // 두 명이면 통과하고, 가짜 회차라 비용은 적지 않는다.
     const two = await createSmsCampaign(
@@ -467,7 +480,10 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
       USER_ID,
       { now: NOON },
     );
-    expect(await loadCampaign(two.campaignId)).toMatchObject({ simulated: true, estimatedCost: null });
+    expect(await loadCampaign(two.campaignId)).toMatchObject({
+      simulated: true,
+      estimatedCost: null,
+    });
 
     vi.stubEnv('VERCEL_ENV', 'production');
     const prod = await createSmsCampaign(createInput(surveyId, templateId, targetIds), USER_ID, {
@@ -511,7 +527,10 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
     noQuota.setDailyQuota(0, 1000);
     await expect(
       sendSingleSms(single(), USER_ID, { gateway: noQuota, now: NOON }),
-    ).rejects.toMatchObject({ reason: 'quota_exceeded', message: '오늘은 0건까지 보낼 수 있습니다' });
+    ).rejects.toMatchObject({
+      reason: 'quota_exceeded',
+      message: '오늘은 0건까지 보낼 수 있습니다',
+    });
 
     const noBalance = createInMemorySmsGateway();
     noBalance.setBalance(10);
@@ -547,7 +566,11 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
     const targetId = await newTarget(surveyId, 1, '010-0000-2001');
 
     for (const deps of [{ now: NOON }, { now: NOON, gateway: createInMemorySmsGateway() }]) {
-      const attempt = createSmsCampaign(createInput(surveyId, templateId, [targetId]), USER_ID, deps);
+      const attempt = createSmsCampaign(
+        createInput(surveyId, templateId, [targetId]),
+        USER_ID,
+        deps,
+      );
       await expect(attempt).rejects.toMatchObject({
         reason: 'retention_expired',
         message: '개인정보 보관기한이 지나 문자를 보낼 수 없습니다',
@@ -616,11 +639,13 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
 
     const balance = createInMemorySmsGateway();
     balance.setBalance(0);
-    expect((await preflightSmsCampaign(input, { gateway: balance, now: NOON })).send).toMatchObject({
-      kind: 'blocked',
-      blockReason: 'insufficient_balance',
-      blockMessage: '135원이 더 필요합니다',
-    });
+    expect((await preflightSmsCampaign(input, { gateway: balance, now: NOON })).send).toMatchObject(
+      {
+        kind: 'blocked',
+        blockReason: 'insufficient_balance',
+        blockMessage: '135원이 더 필요합니다',
+      },
+    );
 
     const night = createInMemorySmsGateway();
     expect(
@@ -655,7 +680,12 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
       contactTargetIds: targetIds,
     });
 
-    expect(result.send).toEqual({ kind: 'simulated', blockReason: null, blockMessage: null, quote: null });
+    expect(result.send).toEqual({
+      kind: 'simulated',
+      blockReason: null,
+      blockMessage: null,
+      quote: null,
+    });
   });
 
   it('테스트 파티션의 사전 점검은 테스트 회차임을 알린다 — 확인 창이 「요금이 나갑니다」를 붙인다', async () => {
@@ -676,7 +706,13 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
 
   it('대체 발송의 판정은 야간 · 한도 · 잔액 · 조회 실패에 보류를 내고, 보관기한에는 막음을 낸다', async () => {
     const { surveyId } = await seed(0);
-    const base = { surveyId, isTest: false, recipientCount: 1, purpose: 'fallback' as const, inheritedSimulated: false };
+    const base = {
+      surveyId,
+      isTest: false,
+      recipientCount: 1,
+      purpose: 'fallback' as const,
+      inheritedSimulated: false,
+    };
 
     const ok = createInMemorySmsGateway();
     await expect(
@@ -767,7 +803,10 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
         deliveredCount: 0,
         failedCount: 3,
       });
-      expect(await loadBatch(created.campaignId)).toMatchObject({ stage: 'rejected', rejectReason: reason });
+      expect(await loadBatch(created.campaignId)).toMatchObject({
+        stage: 'rejected',
+        rejectReason: reason,
+      });
       const recipients = await loadRecipients(created.campaignId);
       expect(recipients).toHaveLength(3);
       for (const recipient of recipients) {
@@ -804,7 +843,10 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
 
     expect(result).toEqual({ skipped: true, batchId });
     expect(gateway.calls).toHaveLength(callsBefore);
-    expect(await loadCampaign(created.campaignId)).toMatchObject({ status: 'rejected', failedCount: 2 });
+    expect(await loadCampaign(created.campaignId)).toMatchObject({
+      status: 'rejected',
+      failedCount: 2,
+    });
   });
 
   it('메시지를 넣는 단계에서 접수 실패가 와도 같은 모양으로 닫는다', async () => {
@@ -815,7 +857,10 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
 
     expect(ran).toEqual(['prepare', 'ensure-group', 'add-messages', 'send']);
     expect(events).toEqual([]);
-    expect(await loadCampaign(created.campaignId)).toMatchObject({ status: 'rejected', failedCount: 2 });
+    expect(await loadCampaign(created.campaignId)).toMatchObject({
+      status: 'rejected',
+      failedCount: 2,
+    });
     expect(gateway.calls.some((call) => call.method === 'sendGroup')).toBe(false);
   });
 
@@ -823,29 +868,35 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
     ['unavailable', null],
     // 종류를 모르는 오류라고 다 접수 실패는 아니다 — 그룹 실패(`GroupFailed`)만 닫는다.
     ['unknown', 'SomethingElse'],
-  ] as const)('접수 실패가 아닌 서비스 오류(%s %s)는 닫지 않고 그대로 올린다 — 잡이 다시 돈다', async (kind, code) => {
-    const gateway = createInMemorySmsGateway();
-    gateway.failNext('sendGroup', new SmsGatewayError(kind, '응답 없음', code));
-    const seeded = await seed(1);
-    const created = await createSmsCampaign(
-      createInput(seeded.surveyId, seeded.templateId, seeded.targetIds),
-      USER_ID,
-      { gateway, now: NOON },
-    );
-    const batch = await loadBatch(created.campaignId);
+  ] as const)(
+    '접수 실패가 아닌 서비스 오류(%s %s)는 닫지 않고 그대로 올린다 — 잡이 다시 돈다',
+    async (kind, code) => {
+      const gateway = createInMemorySmsGateway();
+      gateway.failNext('sendGroup', new SmsGatewayError(kind, '응답 없음', code));
+      const seeded = await seed(1);
+      const created = await createSmsCampaign(
+        createInput(seeded.surveyId, seeded.templateId, seeded.targetIds),
+        USER_ID,
+        { gateway, now: NOON },
+      );
+      const batch = await loadBatch(created.campaignId);
 
-    await expect(
-      handleSmsCampaignQueued(
-        { campaignId: created.campaignId, surveyId: seeded.surveyId, batchId: batch.id },
-        dispatchStep().step,
-        captureLogger().logger,
-        dispatchOps(gateway),
-      ),
-    ).rejects.toMatchObject({ kind });
+      await expect(
+        handleSmsCampaignQueued(
+          { campaignId: created.campaignId, surveyId: seeded.surveyId, batchId: batch.id },
+          dispatchStep().step,
+          captureLogger().logger,
+          dispatchOps(gateway),
+        ),
+      ).rejects.toMatchObject({ kind });
 
-    expect(await loadCampaign(created.campaignId)).toMatchObject({ status: 'sending', failedCount: 0 });
-    expect((await loadBatch(created.campaignId)).stage).toBe('messages_added');
-  });
+      expect(await loadCampaign(created.campaignId)).toMatchObject({
+        status: 'sending',
+        failedCount: 0,
+      });
+      expect((await loadBatch(created.campaignId)).stage).toBe('messages_added');
+    },
+  );
 
   // ───────────────────────────────────────────────────────────────────────────
   // 같은 대상으로 다시 보내기
@@ -890,7 +941,10 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
     expect(queuedEvents()[0]).toMatchObject({ campaignId: resent.campaignId });
 
     // 접수 실패한 회차는 그대로 남는다.
-    expect(await loadCampaign(created.campaignId)).toMatchObject({ status: 'rejected', failedCount: 3 });
+    expect(await loadCampaign(created.campaignId)).toMatchObject({
+      status: 'rejected',
+      failedCount: 3,
+    });
 
     // 같은 요청이 다시 와도 회차는 하나다.
     const again = await resendSmsCampaign(
@@ -943,7 +997,11 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
     const rejected = await createAndDispatch(rejectedGateway, 1);
     await expect(
       resendSmsCampaign(
-        { surveyId: other.surveyId, campaignId: rejected.created.campaignId, requestId: randomUUID() },
+        {
+          surveyId: other.surveyId,
+          campaignId: rejected.created.campaignId,
+          requestId: randomUUID(),
+        },
         USER_ID,
         { gateway: rejectedGateway, now: NOON },
       ),
@@ -1017,7 +1075,10 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
       confirmed: true,
       chargedAmount: 80,
     });
-    expect(await loadCampaign(created.campaignId)).toMatchObject({ estimatedCost: 90, actualCost: 80 });
+    expect(await loadCampaign(created.campaignId)).toMatchObject({
+      estimatedCost: 90,
+      actualCost: 80,
+    });
   });
 
   it('73시간에도 결과가 없어 「결과 미확인」으로 닫은 뒤에도 비용을 확정한다', async () => {
@@ -1054,7 +1115,10 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
     );
 
     const { step, ran } = reconcileStep();
-    const result = await runSmsBatchReconcile({ campaignId: created.campaignId, surveyId, batchId: batch.id }, step);
+    const result = await runSmsBatchReconcile(
+      { campaignId: created.campaignId, surveyId, batchId: batch.id },
+      step,
+    );
 
     expect(ran).not.toContain('confirm-cost');
     expect(result).toMatchObject({ skipped: false, simulated: true, cost: null });
@@ -1079,6 +1143,9 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
       confirmed: false,
       reason: 'unknown_amount',
     });
-    expect(await loadCampaign(created.campaignId)).toMatchObject({ actualCost: null, costConfirmedAt: null });
+    expect(await loadCampaign(created.campaignId)).toMatchObject({
+      actualCost: null,
+      costConfirmedAt: null,
+    });
   });
 });

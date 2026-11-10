@@ -27,7 +27,6 @@
  * 사정이라 보류가 아니라 막음이다(대체 발송을 하지 않고 표식을 거둔다). 가짜 표식은 판정하지 않고
  * 부모 회차에서 물려받는다.
  */
-
 import type { SmsSendBlockReason, SmsSendQuote } from '@/shared/contracts/sms-io';
 
 /** 야간 창 — 이 시각(시, Asia/Seoul)부터 보내지 않는다 */
@@ -53,7 +52,6 @@ export interface SmsSendFunds {
   balance: number;
   unitPrice: number;
 }
-
 
 export type SmsSendPurpose = 'send' | 'fallback';
 
@@ -102,7 +100,9 @@ function stop(
   reason: SmsSendHoldReason,
   quote: SmsSendQuote | null,
 ): SmsSendAvailability {
-  return purpose === 'fallback' ? { kind: 'held', reason, quote } : { kind: 'blocked', reason, quote };
+  return purpose === 'fallback'
+    ? { kind: 'held', reason, quote }
+    : { kind: 'blocked', reason, quote };
 }
 
 /** 어느 발송기로 나가는가 — 연결과 파티션만 본다. */

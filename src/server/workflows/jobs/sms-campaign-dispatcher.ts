@@ -158,7 +158,8 @@ export async function handleSmsCampaignQueued(
     reconciled: result.reconcile?.updated ?? null,
   };
   if (isRejectedDispatch(result.add, result.send)) {
-    const rejectedRecipients = (result.add?.rejected ? result.add.failed : 0) + (result.send?.failed ?? 0);
+    const rejectedRecipients =
+      (result.add?.rejected ? result.add.failed : 0) + (result.send?.failed ?? 0);
     (logger.warn ?? logger.info)(
       { ...fields, rejectedRecipients },
       '문자 접수 실패 — 서비스가 묶음을 받지 않아 회차를 닫았다',

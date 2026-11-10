@@ -73,8 +73,8 @@ export function SmsCampaignResendButton({ surveyId, campaignId, recipientCount }
           <DialogHeader>
             <DialogTitle>같은 대상으로 다시 보내기</DialogTitle>
             <DialogDescription>
-              접수 실패한 이 회차의 대상 {recipientCount.toLocaleString('ko-KR')}명에게 같은 문구로 새
-              문자 회차를 만들어 보냅니다. 이 회차는 접수 실패로 남습니다.
+              접수 실패한 이 회차의 대상 {recipientCount.toLocaleString('ko-KR')}명에게 같은 문구로
+              새 문자 회차를 만들어 보냅니다. 이 회차는 접수 실패로 남습니다.
             </DialogDescription>
           </DialogHeader>
           <p className="text-sm text-slate-600">

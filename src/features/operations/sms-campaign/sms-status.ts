@@ -84,11 +84,13 @@ export function smsCampaignCostText(campaign: {
   costConfirmedAt: Date | null;
 }): { text: string; provisional: boolean } {
   const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
-  if (campaign.simulated || campaign.status === 'rejected') return { text: '—', provisional: false };
+  if (campaign.simulated || campaign.status === 'rejected')
+    return { text: '—', provisional: false };
   if (campaign.costConfirmedAt && campaign.actualCost !== null) {
     return { text: won(campaign.actualCost), provisional: false };
   }
-  if (campaign.estimatedCost !== null) return { text: won(campaign.estimatedCost), provisional: true };
+  if (campaign.estimatedCost !== null)
+    return { text: won(campaign.estimatedCost), provisional: true };
   return { text: '—', provisional: false };
 }
 

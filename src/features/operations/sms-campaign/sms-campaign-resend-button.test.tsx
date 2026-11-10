@@ -3,6 +3,8 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { SmsCampaignResendButton } from './sms-campaign-resend-button';
+
 const { resendMock, pushMock, toastError } = vi.hoisted(() => ({
   resendMock: vi.fn(),
   pushMock: vi.fn(),
@@ -18,8 +20,6 @@ vi.mock('sonner', () => ({ toast: { error: toastError, message: vi.fn() } }));
 vi.mock('@/features/operations/queries/use-sms-campaigns', () => ({
   useResendSmsCampaign: () => ({ mutateAsync: resendMock, isPending: false }),
 }));
-
-import { SmsCampaignResendButton } from './sms-campaign-resend-button';
 
 function renderButton() {
   return render(
@@ -47,7 +47,12 @@ describe('SmsCampaignResendButton — 같은 대상으로 다시 보내기', () 
 
   it('확인하면 그 회차와 요청 식별자를 보내고 새 회차 상세로 간다', async () => {
     const user = userEvent.setup();
-    resendMock.mockResolvedValue({ campaignId: 'c-2', recipientCount: 3, excludedCount: 0, simulated: false });
+    resendMock.mockResolvedValue({
+      campaignId: 'c-2',
+      recipientCount: 3,
+      excludedCount: 0,
+      simulated: false,
+    });
     renderButton();
     await user.click(openButton());
     const dialog = await screen.findByRole('dialog');
@@ -66,7 +71,12 @@ describe('SmsCampaignResendButton — 같은 대상으로 다시 보내기', () 
   it('막히면(야간 · 한도 · 잔액) 그 문구를 보이고, 다시 눌러도 같은 요청 식별자가 간다', async () => {
     const user = userEvent.setup();
     resendMock.mockRejectedValueOnce(new Error('오늘은 2건까지 보낼 수 있습니다'));
-    resendMock.mockResolvedValueOnce({ campaignId: 'c-2', recipientCount: 3, excludedCount: 0, simulated: false });
+    resendMock.mockResolvedValueOnce({
+      campaignId: 'c-2',
+      recipientCount: 3,
+      excludedCount: 0,
+      simulated: false,
+    });
     renderButton();
     await user.click(openButton());
     const dialog = await screen.findByRole('dialog');
@@ -92,7 +102,9 @@ describe('SmsCampaignResendButton — 같은 대상으로 다시 보내기', () 
 
     await user.click(confirm);
     await waitFor(() =>
-      expect((within(dialog).getByRole('button', { name: '보내는 중…' }) as HTMLButtonElement).disabled).toBe(true),
+      expect(
+        (within(dialog).getByRole('button', { name: '보내는 중…' }) as HTMLButtonElement).disabled,
+      ).toBe(true),
     );
     await user.click(within(dialog).getByRole('button', { name: '보내는 중…' }));
     expect(resendMock).toHaveBeenCalledTimes(1);

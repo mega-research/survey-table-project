@@ -1,6 +1,5 @@
-import 'server-only';
-
 import { eq, sql } from 'drizzle-orm';
+import 'server-only';
 
 import { db } from '@/db';
 import { smsCampaigns, smsSendBatches } from '@/db/schema/sms';
@@ -54,7 +53,11 @@ export async function confirmSmsBatchCost(
     .innerJoin(smsCampaigns, eq(smsSendBatches.campaignId, smsCampaigns.id))
     .where(eq(smsSendBatches.id, batchId))
     .limit(1);
-  const base = { chargedAmount: null, campaignId: batch?.campaignId ?? null, campaignConfirmed: false };
+  const base = {
+    chargedAmount: null,
+    campaignId: batch?.campaignId ?? null,
+    campaignConfirmed: false,
+  };
   if (!batch || batch.stage !== 'sent' || !batch.solapiGroupId) {
     return { confirmed: false, reason: 'not_sent', ...base };
   }
