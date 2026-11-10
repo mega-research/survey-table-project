@@ -5,9 +5,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SmsCandidateRow, SmsTemplateRow } from '@/shared/contracts/sms-io';
 
-const { fetchIdsMock, createMock, pushMock } = vi.hoisted(() => ({
+const { fetchIdsMock, createMock, preflightMock, pushMock } = vi.hoisted(() => ({
   fetchIdsMock: vi.fn(),
   createMock: vi.fn(),
+  preflightMock: vi.fn(),
   pushMock: vi.fn(),
 }));
 
@@ -20,6 +21,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/features/operations/queries/use-sms-campaigns', () => ({
   useFetchSmsCandidateIds: () => ({ mutateAsync: fetchIdsMock, isPending: false }),
   useCreateSmsCampaign: () => ({ mutateAsync: createMock, isPending: false }),
+  usePreflightSmsCampaign: () => ({ mutateAsync: preflightMock, isPending: false }),
 }));
 
 vi.mock('@/shared/lib/rpc', () => ({
@@ -60,14 +62,43 @@ const template: SmsTemplateRow = {
   updatedAt: new Date('2026-11-10T00:00:00Z'),
 };
 
-function renderWizard(sendMode: SmsWizardSendMode = { kind: 'simulated' }) {
+const noExclusions = {
+  contact_refused: 0,
+  negative_code: 0,
+  missing: 0,
+  not_mobile: 0,
+  opted_out: 0,
+  dead: 0,
+  too_long: 0,
+};
+
+/** 사전 점검 결과 — 고른 대상이 전부 나가는 것이 기본이다. */
+const preflightResult = (
+  sendCount: number,
+  excluded: Partial<typeof noExclusions> = {},
+) => {
+  const counts = { ...noExclusions, ...excluded };
+  const excludedTotal = Object.values(counts).reduce((a, b) => a + b, 0);
+  return { selectedCount: sendCount + excludedTotal, sendCount, excluded: counts };
+};
+
+function renderWizard(
+  sendMode: SmsWizardSendMode = { kind: 'simulated' },
+  opts: { excludedByContactResult?: number } = {},
+) {
   return render(
     <QueryClientProvider client={new QueryClient()}>
       <SmsCampaignWizard
         surveyId="sv-1"
         templates={[template]}
         initialTemplateId="tpl-1"
-        candidates={{ rows, total: 2, page: 1, pageSize: 20 }}
+        candidates={{
+          rows,
+          total: 2,
+          page: 1,
+          pageSize: 20,
+          excludedByContactResult: opts.excludedByContactResult ?? 0,
+        }}
         currentFilter={{ unrespondedOnly: true }}
         initialClauses={[]}
         columnCandidates={[]}
@@ -90,7 +121,8 @@ const selectFirst = (user: ReturnType<typeof userEvent.setup>) =>
 
 describe('SmsCampaignWizard', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    preflightMock.mockResolvedValue(preflightResult(1));
   });
 
   it('대상 표는 가린 번호만 보이고, 번호가 없는 대상은 「번호 없음」으로 알린다', () => {
@@ -213,5 +245,130 @@ describe('SmsCampaignWizard', () => {
     );
     // 고른 인원은 대상 표 머리와 아래 발송 줄 두 곳에 보인다
     expect(await screen.findAllByText('3명', { selector: 'span.font-semibold' })).toHaveLength(2);
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // 사전 점검 — 발송 확인 창의 제외 건수
+  // ───────────────────────────────────────────────────────────────────────────
+
+  it('확인 창을 열면 고른 대상 · 템플릿으로 사전 점검을 하고 실제 발송 인원과 이유별 제외 건수를 보인다', async () => {
+    const user = userEvent.setup();
+    preflightMock.mockResolvedValue(
+      preflightResult(5, { missing: 2, not_mobile: 1, too_long: 3, contact_refused: 1 }),
+    );
+    renderWizard();
+    await selectFirst(user);
+    await user.click(sendButton());
+    const dialog = await screen.findByRole('dialog');
+
+    expect(preflightMock).toHaveBeenCalledWith({
+      surveyId: 'sv-1',
+      smsTemplateId: 'tpl-1',
+      contactTargetIds: ['ct-1'],
+    });
+    expect(await within(dialog).findByText('5명')).toBeTruthy();
+    expect(within(dialog).getByText('7명')).toBeTruthy();
+    const reasons = within(dialog).getByRole('list', { name: '제외 이유' });
+    expect(within(reasons).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      '컨택 결과 수신거부1명',
+      '번호 없음2명',
+      '휴대폰 번호 아님1명',
+      '길이 초과3명',
+    ]);
+    expect(within(dialog).getByText(/제목 40byte 또는 본문 2,000byte/)).toBeTruthy();
+  });
+
+  it('빠지는 대상이 없으면 제외는 「없음」이고 이유 목록이 없다', async () => {
+    const user = userEvent.setup();
+    renderWizard();
+    await selectFirst(user);
+    await user.click(sendButton());
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('없음')).toBeTruthy();
+    expect(within(dialog).queryByRole('list', { name: '제외 이유' })).toBeNull();
+  });
+
+  it('사전 점검이 끝나기 전에는 발송을 시작할 수 없다', async () => {
+    const user = userEvent.setup();
+    let resolvePreflight: (value: unknown) => void = () => {};
+    preflightMock.mockReturnValue(new Promise((resolve) => (resolvePreflight = resolve)));
+    renderWizard();
+    await selectFirst(user);
+    await user.click(sendButton());
+    const dialog = await screen.findByRole('dialog');
+    const confirm = within(dialog).getByRole('button', { name: '발송 시작' });
+
+    expect(within(dialog).getByText('보낼 수 있는 대상을 확인하는 중…')).toBeTruthy();
+    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+    await user.click(confirm);
+    expect(createMock).not.toHaveBeenCalled();
+
+    resolvePreflight(preflightResult(1));
+    await waitFor(() => expect((confirm as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it('보낼 수 있는 대상이 한 명도 없으면 글자로 알리고 발송을 시작할 수 없다', async () => {
+    const user = userEvent.setup();
+    preflightMock.mockResolvedValue(preflightResult(0, { missing: 1 }));
+    renderWizard();
+    await selectFirst(user);
+    await user.click(sendButton());
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('보낼 수 있는 대상이 없습니다.')).toBeTruthy();
+    expect(
+      (within(dialog).getByRole('button', { name: '발송 시작' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it('사전 점검이 실패하면 이유를 보이고 「다시 확인」으로 다시 받는다 — 그동안 발송은 막힌다', async () => {
+    const user = userEvent.setup();
+    preflightMock
+      .mockRejectedValueOnce(new Error('운영 모드가 변경되었습니다.'))
+      .mockResolvedValueOnce(preflightResult(1));
+    renderWizard();
+    await selectFirst(user);
+    await user.click(sendButton());
+    const dialog = await screen.findByRole('dialog');
+    const confirm = within(dialog).getByRole('button', { name: '발송 시작' });
+
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('운영 모드가 변경되었습니다.');
+    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+
+    await user.click(within(dialog).getByRole('button', { name: '다시 확인' }));
+    await waitFor(() => expect((confirm as HTMLButtonElement).disabled).toBe(false));
+    expect(preflightMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('창을 닫은 뒤 늦게 온 사전 점검 결과는 버린다 — 다시 열면 새로 받은 숫자만 보인다', async () => {
+    const user = userEvent.setup();
+    let resolveFirst: (value: unknown) => void = () => {};
+    preflightMock
+      .mockReturnValueOnce(new Promise((resolve) => (resolveFirst = resolve)))
+      .mockResolvedValueOnce(preflightResult(1));
+    renderWizard();
+    await selectFirst(user);
+    await user.click(sendButton());
+    let dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: '취소' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await user.click(sendButton());
+    dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('1명')).toBeTruthy();
+    // 앞 요청이 이제야 돌아온다 — 숫자가 바뀌지 않는다
+    resolveFirst(preflightResult(99));
+    await waitFor(() => expect(preflightMock).toHaveBeenCalledTimes(2));
+    expect(within(dialog).queryByText('99명')).toBeNull();
+    expect(within(dialog).getByText('1명')).toBeTruthy();
+  });
+
+  it('컨택 결과로 목록에서 빠진 인원이 있으면 대상 표 위에 알린다', () => {
+    renderWizard({ kind: 'simulated' }, { excludedByContactResult: 4 });
+    expect(screen.getByText(/부정적 컨택 결과인 4명은 아래 목록에서 이미 제외되었습니다/)).toBeTruthy();
+  });
+
+  it('컨택 결과로 빠진 인원이 없으면 그 안내가 없다', () => {
+    renderWizard();
+    expect(screen.queryByText(/아래 목록에서 이미 제외되었습니다/)).toBeNull();
   });
 });

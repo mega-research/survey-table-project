@@ -21,3 +21,11 @@ export function useCreateSmsCampaign() {
       client.sms.campaigns.create(input),
   });
 }
+
+/** 발송 확인 창의 사전 점검 — 보낼 인원과 이유별 제외 건수 (읽기) */
+export function usePreflightSmsCampaign() {
+  return useMutation({
+    mutationFn: (input: Parameters<typeof client.sms.campaigns.preflight>[0]) =>
+      client.sms.campaigns.preflight(input),
+  });
+}

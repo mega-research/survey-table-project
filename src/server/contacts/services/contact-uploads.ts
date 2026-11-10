@@ -9,6 +9,7 @@ import { assertUploadRowLimit } from './upload-row-limit';
 import { parseExcelRows, previewExcel } from './excel-parser';
 import { type GroupLevel, isGroupLevel } from '@/lib/contacts/group-levels';
 import { carryOverMailOrder } from '@/lib/contacts/mail-email-order';
+import { carryOverSmsOrder } from '@/lib/contacts/sms-mobile-order';
 import {
   type ExistingContactKeyInfo,
   buildKeyTuple,
@@ -516,12 +517,15 @@ export async function ingestContactUpload(
       .where(eq(contactUploads.id, upload.id));
 
     // 스킴 갱신: replace 는 전체 재생성, merge/append 는 신규 컬럼만 append
-    // 교체로 다시 만든 스킴에도 발송 주소 순서는 이어 붙인다 — 재업로드 한 번에 순서가
-    // 열 이름순으로 돌아가면 다음 단체 메일이 엉뚱한 주소로 나간다.
+    // 교체로 다시 만든 스킴에도 발송 주소 순서 · 문자 발송 순서는 이어 붙인다 — 재업로드 한 번에
+    // 순서가 열 이름순으로 돌아가면 다음 단체 메일 · 문자가 엉뚱한 주소 · 번호로 나간다.
     const scheme =
       mode === 'replace' || existingScheme == null
-        ? carryOverMailOrder(
-            autoGenerateColumnScheme(headerKeys, mapping, piiKeySet),
+        ? carryOverSmsOrder(
+            carryOverMailOrder(
+              autoGenerateColumnScheme(headerKeys, mapping, piiKeySet),
+              existingScheme,
+            ),
             existingScheme,
           )
         : appendNewColumnsToScheme(existingScheme, headerKeys, mapping);

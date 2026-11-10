@@ -3,10 +3,14 @@ import {
   type CreateSmsCampaignResult,
   type FetchSmsCandidateIdsInput,
   type FetchSmsCandidateIdsResult,
+  type PreflightSmsCampaignInput,
+  type PreflightSmsCampaignResult,
   createSmsCampaignInputSchema,
   createSmsCampaignResultSchema,
   fetchSmsCandidateIdsInputSchema,
   fetchSmsCandidateIdsResultSchema,
+  preflightSmsCampaignInputSchema,
+  preflightSmsCampaignResultSchema,
 } from '@/shared/contracts/sms-io';
 
 // 입력 · 결과 모양은 계약(@/shared/contracts/sms-io) 소관 — 여기서 다시 내보낸다.
@@ -15,12 +19,16 @@ export {
   createSmsCampaignResultSchema,
   fetchSmsCandidateIdsInputSchema,
   fetchSmsCandidateIdsResultSchema,
+  preflightSmsCampaignInputSchema,
+  preflightSmsCampaignResultSchema,
 };
 export type {
   CreateSmsCampaignInput,
   CreateSmsCampaignResult,
   FetchSmsCandidateIdsInput,
   FetchSmsCandidateIdsResult,
+  PreflightSmsCampaignInput,
+  PreflightSmsCampaignResult,
 };
 
 /** 발송 잡이 받는 이벤트 — `sms/campaign.queued` · `sms/campaign.dispatched` 가 같은 모양이다. */

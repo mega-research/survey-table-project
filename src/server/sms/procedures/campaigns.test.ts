@@ -10,6 +10,7 @@ vi.mock('../services/campaigns', async () => {
     ...actual,
     createSmsCampaign: vi.fn(),
     fetchSmsCandidateIds: vi.fn(),
+    preflightSmsCampaign: vi.fn(),
   };
 });
 
@@ -40,6 +41,12 @@ const createInput = (surveyId = SURVEY) => ({
   requestId: REQUEST,
 });
 
+const preflightInput = (surveyId = SURVEY) => ({
+  surveyId,
+  smsTemplateId: TEMPLATE,
+  contactTargetIds: [TARGET],
+});
+
 const created = { campaignId: 'c-1', recipientCount: 1, excludedCount: 0, simulated: true };
 
 describe('sms.campaigns procedures', () => {
@@ -65,6 +72,37 @@ describe('sms.campaigns procedures', () => {
       total: 1,
     });
     expect(svc.fetchSmsCandidateIds).toHaveBeenCalledWith(input);
+  });
+
+  it('preflight 는 service.preflightSmsCampaign 에 위임하고 이유별 제외 건수를 돌려준다', async () => {
+    const result = {
+      selectedCount: 3,
+      sendCount: 1,
+      excluded: {
+        contact_refused: 0,
+        negative_code: 0,
+        missing: 1,
+        not_mobile: 0,
+        opted_out: 0,
+        dead: 0,
+        too_long: 1,
+      },
+    };
+    vi.mocked(svc.preflightSmsCampaign).mockResolvedValue(result);
+    const client = createRouterClient({ campaigns }, { context: ctx('admin-1') });
+    await expect(client.campaigns.preflight(preflightInput())).resolves.toEqual(result);
+    expect(svc.preflightSmsCampaign).toHaveBeenCalledWith(preflightInput());
+  });
+
+  it('preflight 의 입력 문제(없는 템플릿 · 바뀐 운영 모드)는 BAD_REQUEST 로 문구와 함께 나간다', async () => {
+    vi.mocked(svc.preflightSmsCampaign).mockRejectedValue(
+      new svc.SmsCampaignInputError('선택한 문자 템플릿을 찾을 수 없습니다.'),
+    );
+    const client = createRouterClient({ campaigns }, { context: ctx('admin-1') });
+    await expect(client.campaigns.preflight(preflightInput())).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+      message: '선택한 문자 템플릿을 찾을 수 없습니다.',
+    });
   });
 
   it('요청 식별자가 없으면 회차를 만들지 않는다 — 연타를 막을 열쇠가 없다', async () => {
@@ -107,11 +145,13 @@ describe('sms.campaigns procedures', () => {
       return [
         client.campaigns.create(createInput(surveyId)),
         client.campaigns.fetchCandidateIds({ surveyId, filter: {} }),
+        client.campaigns.preflight(preflightInput(surveyId)),
       ];
     };
     const expectNoServiceCall = () => {
       expect(svc.createSmsCampaign).not.toHaveBeenCalled();
       expect(svc.fetchSmsCandidateIds).not.toHaveBeenCalled();
+      expect(svc.preflightSmsCampaign).not.toHaveBeenCalled();
     };
 
     it('로그인하지 않으면 UNAUTHORIZED', async () => {
