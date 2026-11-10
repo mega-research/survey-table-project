@@ -1,6 +1,5 @@
-import 'server-only';
-
 import { and, asc, eq, gte, inArray, isNotNull, lt, sql } from 'drizzle-orm';
+import 'server-only';
 
 import { db } from '@/db';
 import { smsCampaigns, smsRecipients, smsSendBatches } from '@/db/schema/sms';
@@ -53,9 +52,15 @@ export const SMS_OVERDUE_BATCH_MAX_AGE_MS = 14 * 24 * 60 * 60_000;
 const PENDING_RECIPIENT_LIMIT = 500;
 const BATCH_LIMIT = 50;
 
-/** 테스트가 게이트웨이를 갈아 끼우는 자리. 운영은 회차의 표식(`simulated`)으로 고른다. */
+/** 점검의 범위와 재료 — 운영의 잡은 아무것도 주지 않는다(전 설문, 회차의 표식대로 고른 게이트웨이). */
 export interface SmsSweepDeps {
+  /** 테스트가 게이트웨이를 갈아 끼우는 자리 */
   gateway?: SmsGateway;
+  /**
+   * 한 설문만 본다. 실DB 테스트가 같은 DB 를 쓰는 다른 스위트의 묶음을 닫지 않게 하고, 한 설문만
+   * 손으로 다시 돌릴 때도 쓴다.
+   */
+  surveyId?: string;
 }
 
 export interface SmsPendingFallbackSweepResult {
@@ -89,6 +94,7 @@ export async function confirmPendingSmsFallbacks(
       and(
         lt(smsRecipients.fallbackPendingAt, stalledBefore),
         gte(smsRecipients.fallbackPendingAt, notOlderThan),
+        deps.surveyId ? eq(smsCampaigns.surveyId, deps.surveyId) : undefined,
       ),
     )
     .orderBy(asc(smsRecipients.fallbackPendingAt))
@@ -141,7 +147,10 @@ export async function confirmPendingSmsFallbacks(
  * 묶음의 `updated_at` 은 그룹을 만들거나 메시지를 넣을 때 움직이므로, 오래 그대로인 「만듦」 묶음은
  * 발송 잡이 집어 가지 않은 것이다. 닫힌 회차(취소 · 접수 실패)의 묶음은 올리지 않는다.
  */
-export async function listStalledSmsBatches(now = new Date()): Promise<SmsCampaignBatchEventData[]> {
+export async function listStalledSmsBatches(
+  now = new Date(),
+  deps: Pick<SmsSweepDeps, 'surveyId'> = {},
+): Promise<SmsCampaignBatchEventData[]> {
   const stalledBefore = new Date(now.getTime() - SMS_SWEEP_STALL_MS);
   const notOlderThan = new Date(now.getTime() - SMS_STALLED_BATCH_MAX_AGE_MS);
   return db
@@ -158,6 +167,7 @@ export async function listStalledSmsBatches(now = new Date()): Promise<SmsCampai
         lt(smsSendBatches.updatedAt, stalledBefore),
         gte(smsSendBatches.createdAt, notOlderThan),
         inArray(smsCampaigns.status, ['queued', 'sending']),
+        deps.surveyId ? eq(smsCampaigns.surveyId, deps.surveyId) : undefined,
       ),
     )
     .orderBy(asc(smsSendBatches.createdAt))
@@ -183,8 +193,10 @@ export async function closeOverdueSmsBatches(
   const batches = await db
     .select({ id: smsSendBatches.id, campaignId: smsSendBatches.campaignId })
     .from(smsSendBatches)
+    .innerJoin(smsCampaigns, eq(smsSendBatches.campaignId, smsCampaigns.id))
     .where(
       and(
+        deps.surveyId ? eq(smsCampaigns.surveyId, deps.surveyId) : undefined,
         eq(smsSendBatches.stage, 'sent'),
         isNotNull(smsSendBatches.sentAt),
         lt(smsSendBatches.sentAt, overdueBefore),

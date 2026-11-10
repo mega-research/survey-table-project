@@ -8,7 +8,11 @@ const cells = (...pairs: [string, string | null][]) =>
 describe('pickFallbackNumber — 없는 번호 다음에 보낼 번호', () => {
   it('쓴 열의 다음 순위 열 번호를 고른다', () => {
     const next = pickFallbackNumber({
-      cells: cells(['휴대폰1', '010-0000-1003'], ['휴대폰2', '010-0000-2001'], ['휴대폰3', '010-0000-3001']),
+      cells: cells(
+        ['휴대폰1', '010-0000-1003'],
+        ['휴대폰2', '010-0000-2001'],
+        ['휴대폰3', '010-0000-3001'],
+      ),
       usedColumnKey: '휴대폰1',
     });
     expect(next).toEqual({ columnKey: '휴대폰2', number: '01000002001' });
@@ -25,7 +29,11 @@ describe('pickFallbackNumber — 없는 번호 다음에 보낼 번호', () => {
   it('사슬에서 이미 보낸 번호는 건너뛴다 — 다른 열에 같은 번호가 적혀 있어도', () => {
     const tried = new Set(['01000001003']);
     const next = pickFallbackNumber({
-      cells: cells(['휴대폰1', '010-0000-1003'], ['휴대폰2', '01000001003'], ['휴대폰3', '010-0000-3001']),
+      cells: cells(
+        ['휴대폰1', '010-0000-1003'],
+        ['휴대폰2', '01000001003'],
+        ['휴대폰3', '010-0000-3001'],
+      ),
       usedColumnKey: '휴대폰1',
       isTried: (number) => tried.has(number),
     });

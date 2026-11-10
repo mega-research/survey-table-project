@@ -43,8 +43,8 @@ export function SmsFallbackChainNotice({ base, campaign }: Props) {
       ) : null}
       {fallbackCampaign ? (
         <p>
-          없는 번호로 확정된 {fallbackCampaign.recipientCount.toLocaleString('ko-KR')}명에게 다음 순위
-          번호로 한 통을 더 보냈습니다.{' '}
+          없는 번호로 확정된 {fallbackCampaign.recipientCount.toLocaleString('ko-KR')}명에게 다음
+          순위 번호로 한 통을 더 보냈습니다.{' '}
           <Link href={`${base}/${fallbackCampaign.id}`} className="text-blue-600 hover:underline">
             대체 회차 보기
           </Link>

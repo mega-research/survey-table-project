@@ -1,6 +1,5 @@
-import 'server-only';
-
 import { and, asc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import 'server-only';
 
 import { type DbTransaction, db } from '@/db';
 import { contactTargets } from '@/db/schema/contacts';
@@ -15,7 +14,10 @@ import { type SmsFallbackGate, decideSmsFallbackGate } from '@/lib/sms/fallback-
 import { pickFallbackNumber } from '@/lib/sms/fallback-number';
 import { isSmsMessageTooLong } from '@/lib/sms/send-exclusion';
 import { maskPhoneNumber } from '@/lib/sms/send-number';
-import { buildNegativeCodeExists, getResultCodeStatuses } from '@/server/read-models/result-code-statuses';
+import {
+  buildNegativeCodeExists,
+  getResultCodeStatuses,
+} from '@/server/read-models/result-code-statuses';
 import {
   decryptSendNumberCells,
   loadSendNumberMaterials,
@@ -125,7 +127,10 @@ interface PlannedFallback {
 }
 
 /** 사슬에서 이미 보낸 번호의 blind index — 출처 수신자와 그 조상들. */
-async function loadChainBlindIndexes(tx: DbTransaction, source: FallbackSource): Promise<Set<string>> {
+async function loadChainBlindIndexes(
+  tx: DbTransaction,
+  source: FallbackSource,
+): Promise<Set<string>> {
   const tried = new Set<string>();
   if (source.phoneBlindIndex) tried.add(source.phoneBlindIndex);
   let ancestorId = source.sourceRecipientId;

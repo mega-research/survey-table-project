@@ -7,30 +7,9 @@
  *
  * 실행 조건: RUN_REALDB=1 + 로컬 DATABASE_URL. 일반 pnpm test 에서는 스킵.
  */
-
-import { randomUUID } from 'node:crypto';
-
 import { and, asc, eq, inArray } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-import type { SmsSendAvailability } from '@/lib/sms/send-availability';
-
-// 발송 가능 판정의 결과를 테스트가 정한다 — null 이면 원래 판정(로컬은 연결 전이라 가짜 발송).
-const { availability } = vi.hoisted(() => ({
-  availability: { current: null as SmsSendAvailability | null },
-}));
-
-vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => undefined }) }));
-// 실DB 테스트에는 요청 세션이 없어 담당자(게스트 아님)로 고정한다.
-vi.mock('@/lib/auth/guest-viewer', () => ({ isGuestViewer: () => Promise.resolve(false) }));
-vi.mock('@/server/sms/services/gateway', async (importOriginal) => {
-  const original = await importOriginal<typeof import('@/server/sms/services/gateway')>();
-  return {
-    ...original,
-    resolveSmsSendAvailability: (isTest: boolean) =>
-      availability.current ?? original.resolveSmsSendAvailability(isTest),
-  };
-});
 
 import { db } from '@/db';
 import { contactAttempts, contactPii, contactTargets, surveys as surveysTable } from '@/db/schema';
@@ -46,7 +25,11 @@ import { blindIndex } from '@/lib/crypto/blind';
 import { maskHint } from '@/lib/crypto/mask-hint';
 import { inngest } from '@/lib/inngest/client';
 import { logger } from '@/lib/logger';
-import { SMS_CAMPAIGN_QUEUED_EVENT, type SmsCampaignBatchEventData } from '@/server/sms/domain/sms-campaign';
+import type { SmsSendAvailability } from '@/lib/sms/send-availability';
+import {
+  SMS_CAMPAIGN_QUEUED_EVENT,
+  type SmsCampaignBatchEventData,
+} from '@/server/sms/domain/sms-campaign';
 import {
   SMS_SKIP_REASON_RESPONDED,
   addSmsBatchMessages,
@@ -78,10 +61,43 @@ import {
   type SmsDispatchStep,
   runSmsBatchDispatch,
 } from '@/server/workflows/jobs/sms-campaign-dispatcher';
-import { type SmsSweepStep, runSmsFallbackSweep } from '@/server/workflows/jobs/sms-fallback-sweeper';
+import {
+  type SmsSweepStep,
+  runSmsFallbackSweep,
+} from '@/server/workflows/jobs/sms-fallback-sweeper';
 import type { ContactResultCode } from '@/shared/contracts/contacts';
 
-import { type InMemorySmsGateway, createInMemorySmsGateway } from '../helpers/in-memory-sms-gateway';
+import {
+  type InMemorySmsGateway,
+  createInMemorySmsGateway,
+} from '../helpers/in-memory-sms-gateway';
+
+// 발송 가능 판정의 결과를 테스트가 정한다 — null 이면 원래 판정(로컬은 연결 전이라 가짜 발송).
+const { availability, gateOverride } = vi.hoisted(() => ({
+  availability: { current: null as SmsSendAvailability | null },
+  // 「하지 않음」(drop)은 아직 그 결과를 내는 막힘 이유가 없어 판정 결과를 직접 정해 본다.
+  gateOverride: { current: null as 'send' | 'hold' | 'drop' | null },
+}));
+
+vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => undefined }) }));
+// 실DB 테스트에는 요청 세션이 없어 담당자(게스트 아님)로 고정한다.
+vi.mock('@/lib/auth/guest-viewer', () => ({ isGuestViewer: () => Promise.resolve(false) }));
+vi.mock('@/lib/sms/fallback-gate', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/lib/sms/fallback-gate')>();
+  return {
+    ...original,
+    decideSmsFallbackGate: (input: Parameters<typeof original.decideSmsFallbackGate>[0]) =>
+      gateOverride.current ?? original.decideSmsFallbackGate(input),
+  };
+});
+vi.mock('@/server/sms/services/gateway', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/server/sms/services/gateway')>();
+  return {
+    ...original,
+    resolveSmsSendAvailability: (isTest: boolean) =>
+      availability.current ?? original.resolveSmsSendAvailability(isTest),
+  };
+});
 
 const dbUrl = process.env['DATABASE_URL'] ?? '';
 const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
@@ -107,6 +123,7 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     vi.stubEnv('VERCEL_ENV', '');
     vi.spyOn(inngest, 'send').mockResolvedValue({ ids: [] } as never);
     availability.current = null;
+    gateOverride.current = null;
     dispatched = new Set();
   });
 
@@ -253,7 +270,9 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     const [fallback] = await db
       .select()
       .from(smsCampaigns)
-      .where(and(eq(smsCampaigns.parentCampaignId, parentCampaignId), eq(smsCampaigns.kind, 'fallback')));
+      .where(
+        and(eq(smsCampaigns.parentCampaignId, parentCampaignId), eq(smsCampaigns.kind, 'fallback')),
+      );
     return fallback ?? null;
   }
 
@@ -271,7 +290,12 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     const [recipient] = await db
       .select()
       .from(smsRecipients)
-      .where(and(eq(smsRecipients.campaignId, campaignId), eq(smsRecipients.contactTargetId, contactTargetId)));
+      .where(
+        and(
+          eq(smsRecipients.campaignId, campaignId),
+          eq(smsRecipients.contactTargetId, contactTargetId),
+        ),
+      );
     if (!recipient) throw new Error('수신자 없음');
     return recipient;
   }
@@ -312,13 +336,22 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
   it('없는 번호 결과 → 다음 순위 번호로 대체 회차의 수신자가 생기고 발송된다. 대체 회차는 부모의 값을 물려받는다', async () => {
     const survey = await newSurvey();
     // 끝자리 3 = 가짜 발송의 없는 번호
-    const dead = await newTarget(survey.surveyId, 1, { 휴대폰1: '010-0000-1103', 휴대폰2: '010-0000-1201' });
-    const fine = await newTarget(survey.surveyId, 2, { 휴대폰1: '010-0000-1101', 휴대폰2: '010-0000-1205' });
+    const dead = await newTarget(survey.surveyId, 1, {
+      휴대폰1: '010-0000-1103',
+      휴대폰2: '010-0000-1201',
+    });
+    const fine = await newTarget(survey.surveyId, 2, {
+      휴대폰1: '010-0000-1101',
+      휴대폰2: '010-0000-1205',
+    });
     const parent = await createCampaign(survey, [dead, fine]);
 
     await drain();
 
-    const [parentRow] = await db.select().from(smsCampaigns).where(eq(smsCampaigns.id, parent.campaignId));
+    const [parentRow] = await db
+      .select()
+      .from(smsCampaigns)
+      .where(eq(smsCampaigns.id, parent.campaignId));
     expect(parentRow).toMatchObject({ status: 'completed', deliveredCount: 1, failedCount: 1 });
     const source = await recipientOf(parent.campaignId, dead);
     expect(source).toMatchObject({
@@ -402,14 +435,21 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
 
     const firstChain = await recipientOf(first!.id, chain);
     const secondChain = await recipientOf(second!.id, chain);
-    expect(firstChain).toMatchObject({ phoneColumnKey: '휴대폰3', status: 'failed', failureCategory: 'dead_number' });
+    expect(firstChain).toMatchObject({
+      phoneColumnKey: '휴대폰3',
+      status: 'failed',
+      failureCategory: 'dead_number',
+    });
     expect(secondChain).toMatchObject({
       phoneColumnKey: '휴대폰4',
       status: 'delivered',
       sourceRecipientId: firstChain.id,
     });
 
-    expect(await recipientOf(first!.id, allDead)).toMatchObject({ phoneColumnKey: '휴대폰2', status: 'failed' });
+    expect(await recipientOf(first!.id, allDead)).toMatchObject({
+      phoneColumnKey: '휴대폰2',
+      status: 'failed',
+    });
     const lastDead = await recipientOf(second!.id, allDead);
     expect(lastDead).toMatchObject({
       phoneColumnKey: '휴대폰3',
@@ -418,15 +458,32 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
       // 더 보낼 번호가 없어 보내지 않기로 하고 표식을 지웠다
       fallbackPendingAt: null,
     });
-    expect(second).toMatchObject({ status: 'completed', recipientCount: 2, deliveredCount: 1, failedCount: 1 });
+    expect(second).toMatchObject({
+      status: 'completed',
+      recipientCount: 2,
+      deliveredCount: 1,
+      failedCount: 1,
+    });
   });
 
   it('시간초과 · 080 수신거부 · 우리 쪽 문제 · 결과 미확인은 다음 순위로 넘기지 않는다', async () => {
     const survey = await newSurvey();
-    const timeout = await newTarget(survey.surveyId, 1, { 휴대폰1: '010-0000-3101', 휴대폰2: '010-0000-3201' });
-    const optout = await newTarget(survey.surveyId, 2, { 휴대폰1: OPTOUT_PHONE, 휴대폰2: '010-0000-3202' });
-    const platform = await newTarget(survey.surveyId, 3, { 휴대폰1: '010-0000-3105', 휴대폰2: '010-0000-3205' });
-    const silent = await newTarget(survey.surveyId, 4, { 휴대폰1: '010-0000-3106', 휴대폰2: '010-0000-3206' });
+    const timeout = await newTarget(survey.surveyId, 1, {
+      휴대폰1: '010-0000-3101',
+      휴대폰2: '010-0000-3201',
+    });
+    const optout = await newTarget(survey.surveyId, 2, {
+      휴대폰1: OPTOUT_PHONE,
+      휴대폰2: '010-0000-3202',
+    });
+    const platform = await newTarget(survey.surveyId, 3, {
+      휴대폰1: '010-0000-3105',
+      휴대폰2: '010-0000-3205',
+    });
+    const silent = await newTarget(survey.surveyId, 4, {
+      휴대폰1: '010-0000-3106',
+      휴대폰2: '010-0000-3206',
+    });
     const sent = await sentRealCampaign(survey, [timeout, optout, platform, silent]);
     const [r1, r2, r3, r4] = sent.recipients;
     sent.gateway.setResult(r1!.recipientId, { statusCode: '3040', channel: null });
@@ -452,7 +509,10 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
 
   it('회차의 「다음 순위로 보내기」가 꺼져 있으면 표식이 남지 않고 대체 회차도 생기지 않는다', async () => {
     const survey = await newSurvey();
-    const dead = await newTarget(survey.surveyId, 1, { 휴대폰1: '010-0000-4103', 휴대폰2: '010-0000-4201' });
+    const dead = await newTarget(survey.surveyId, 1, {
+      휴대폰1: '010-0000-4103',
+      휴대폰2: '010-0000-4201',
+    });
     const parent = await createCampaign(survey, [dead], { fallbackEnabled: false });
 
     await drain();
@@ -464,6 +524,20 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     });
     expect(await fallbackOf(parent.campaignId)).toBeNull();
     expect(queuedBatches()).toHaveLength(1);
+
+    // 표식은 전이가 처음부터 찍지 않는다 — 대체 요청이 지워 준 것이 아니다(웹훅만 닿은 직후에 본다)
+    const other = await newTarget(survey.surveyId, 2, {
+      휴대폰1: '010-0000-4305',
+      휴대폰2: '010-0000-4405',
+    });
+    const sent = await sentRealCampaign(survey, [other], { fallbackEnabled: false });
+    await processSolapiSingleReports([
+      { ...sent.recipients[0]!, statusCode: '3032', channel: null },
+    ]);
+    expect(await recipientOf(sent.campaignId, other)).toMatchObject({
+      failureCategory: 'dead_number',
+      fallbackPendingAt: null,
+    });
   });
 
   it('응답을 끝낸 대상 · 컨택 결과가 수신거부이거나 부정적 결과인 대상은 대체에서 빠진다 — 메일 수신거부는 빼지 않는다', async () => {
@@ -479,12 +553,25 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     const closed = await newTarget(survey.surveyId, 3, phones(3));
     const mailUnsubscribed = await newTarget(survey.surveyId, 4, phones(4));
     const plain = await newTarget(survey.surveyId, 5, phones(5));
-    const parent = await createCampaign(survey, [responded, refused, closed, mailUnsubscribed, plain]);
+    const parent = await createCampaign(survey, [
+      responded,
+      refused,
+      closed,
+      mailUnsubscribed,
+      plain,
+    ]);
 
     // 단체 문자를 보낸 뒤 결과가 오기 전에 사정이 바뀐다
-    await db.update(contactTargets).set({ respondedAt: new Date() }).where(eq(contactTargets.id, responded));
-    await db.insert(contactAttempts).values({ contactTargetId: refused, attemptNo: 1, resultCode: '수신거부' });
-    await db.insert(contactAttempts).values({ contactTargetId: closed, attemptNo: 1, resultCode: '9.휴/폐업' });
+    await db
+      .update(contactTargets)
+      .set({ respondedAt: new Date() })
+      .where(eq(contactTargets.id, responded));
+    await db
+      .insert(contactAttempts)
+      .values({ contactTargetId: refused, attemptNo: 1, resultCode: '수신거부' });
+    await db
+      .insert(contactAttempts)
+      .values({ contactTargetId: closed, attemptNo: 1, resultCode: '9.휴/폐업' });
     await db
       .update(contactTargets)
       .set({ unsubscribedAt: new Date() })
@@ -497,19 +584,30 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     expect(fallbackRecipients.map((r) => r.contactTargetId)).toEqual([mailUnsubscribed, plain]);
     // 빠진 대상의 표식도 지워진다 — 스위퍼가 다시 집지 않는다
     const sources = await recipientsOf(parent.campaignId);
-    expect(sources.every((r) => r.failureCategory === 'dead_number' && r.fallbackPendingAt === null)).toBe(true);
+    expect(
+      sources.every((r) => r.failureCategory === 'dead_number' && r.fallbackPendingAt === null),
+    ).toBe(true);
   });
 
   it('대체 수신자를 넣은 뒤 발송 전에 응답을 끝낸 대상은 발송 직전에 건너뛴다 — 대체 회차만', async () => {
     const survey = await newSurvey();
-    const late = await newTarget(survey.surveyId, 1, { 휴대폰1: '010-0000-5703', 휴대폰2: '010-0000-5701' });
-    const plain = await newTarget(survey.surveyId, 2, { 휴대폰1: '010-0000-5803', 휴대폰2: '010-0000-5801' });
+    const late = await newTarget(survey.surveyId, 1, {
+      휴대폰1: '010-0000-5703',
+      휴대폰2: '010-0000-5701',
+    });
+    const plain = await newTarget(survey.surveyId, 2, {
+      휴대폰1: '010-0000-5803',
+      휴대폰2: '010-0000-5801',
+    });
     const parent = await createCampaign(survey, [late, plain]);
     await dispatch(parent.batchId);
     const fallback = await fallbackOf(parent.campaignId);
     expect(fallback).toMatchObject({ status: 'queued', recipientCount: 2 });
 
-    await db.update(contactTargets).set({ respondedAt: new Date() }).where(eq(contactTargets.id, late));
+    await db
+      .update(contactTargets)
+      .set({ respondedAt: new Date() })
+      .where(eq(contactTargets.id, late));
     await drain();
 
     expect(await recipientOf(fallback!.id, late)).toMatchObject({
@@ -574,24 +672,71 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     expect(await batchesOf(fallback!.id)).toHaveLength(1);
     // 대체 수신자 둘이 받음으로 끝나 대체 회차가 완료된다
     await reconcileSmsBatch((await batchesOf(fallback!.id))[0]!.id, { gateway: sent.gateway });
-    expect(await fallbackOf(sent.campaignId)).toMatchObject({ status: 'completed', deliveredCount: 2 });
+    expect(await fallbackOf(sent.campaignId)).toMatchObject({
+      status: 'completed',
+      deliveredCount: 2,
+    });
 
     // 사흘째에 셋째 대상도 없는 번호로 확정된다 — 끝난 대체 회차가 다시 열리고 묶음이 하나 더 생긴다
     sent.gateway.setResult(r3!.recipientId, { statusCode: '3050', channel: null });
     await reconcileSmsBatch(sent.batchId, { gateway: sent.gateway });
     const reopened = await fallbackOf(sent.campaignId);
-    expect(reopened).toMatchObject({ id: fallback!.id, status: 'queued', recipientCount: 3, completedAt: null });
+    expect(reopened).toMatchObject({
+      id: fallback!.id,
+      status: 'queued',
+      recipientCount: 3,
+      completedAt: null,
+    });
     const batches = await batchesOf(fallback!.id);
     expect(batches).toHaveLength(2);
 
     await drain(sent.gateway);
     await reconcileSmsBatch(batches[1]!.id, { gateway: sent.gateway });
-    expect(await fallbackOf(sent.campaignId)).toMatchObject({ status: 'completed', deliveredCount: 3 });
+    expect(await fallbackOf(sent.campaignId)).toMatchObject({
+      status: 'completed',
+      deliveredCount: 3,
+    });
     // 묶음마다 그룹 하나 — 같은 수신자가 두 그룹에 들어가지 않았다
     expect(sent.gateway.groupIds()).toHaveLength(3);
     for (const groupId of sent.gateway.groupIds()) {
       expect(sent.gateway.duplicateRecipientIds(groupId)).toEqual([]);
     }
+  });
+
+  it('조회가 없는 번호를 받음으로 덮었다가 다시 없는 번호로 덮어도 대체 수신자는 한 줄이고 빈 묶음이 남지 않는다', async () => {
+    const survey = await newSurvey();
+    const target = await newTarget(survey.surveyId, 1, {
+      휴대폰1: '010-0000-6705',
+      휴대폰2: '010-0000-6806',
+    });
+    const sent = await sentRealCampaign(survey, [target]);
+    const only = sent.recipients[0]!;
+    vi.spyOn(logger, 'warn').mockImplementation((() => undefined) as never);
+    const lookup = async (statusCode: string) => {
+      sent.gateway.setResult(only.recipientId, {
+        statusCode,
+        channel: statusCode === '4000' ? 'lms' : null,
+      });
+      await reconcileSmsBatch(sent.batchId, { gateway: sent.gateway });
+    };
+
+    await lookup('3032');
+    const fallback = await fallbackOf(sent.campaignId);
+    expect(await batchesOf(fallback!.id)).toHaveLength(1);
+
+    await lookup('4000');
+    await lookup('3050');
+
+    // 표식이 다시 섰다가 처리됐지만, 같은 대상은 대체 회차에 이미 있다
+    expect(await recipientOf(sent.campaignId, target)).toMatchObject({
+      failureCategory: 'dead_number',
+      statusCode: '3050',
+      fallbackPendingAt: null,
+    });
+    expect(await recipientsOf(fallback!.id)).toHaveLength(1);
+    expect(await batchesOf(fallback!.id)).toHaveLength(1);
+    expect(await fallbackOf(sent.campaignId)).toMatchObject({ recipientCount: 1 });
+    expect(queuedBatches()).toHaveLength(2);
   });
 
   it('대체 요청이 동시에 여럿 와도 대체 회차는 부모당 하나이고 수신자는 한 사람에 한 줄이다', async () => {
@@ -603,7 +748,12 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     );
     const sent = await sentRealCampaign(survey, targets);
     for (const recipient of sent.recipients) {
-      await applySmsRecipientResult({ ...recipient, statusCode: '3032', channel: null, source: 'lookup' });
+      await applySmsRecipientResult({
+        ...recipient,
+        statusCode: '3032',
+        channel: null,
+        source: 'lookup',
+      });
     }
     const ids = sent.recipients.map((r) => r.recipientId);
 
@@ -619,7 +769,9 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     const fallbacks = await db
       .select()
       .from(smsCampaigns)
-      .where(and(eq(smsCampaigns.parentCampaignId, sent.campaignId), eq(smsCampaigns.kind, 'fallback')));
+      .where(
+        and(eq(smsCampaigns.parentCampaignId, sent.campaignId), eq(smsCampaigns.kind, 'fallback')),
+      );
     expect(fallbacks).toHaveLength(1);
     expect(fallbacks[0]).toMatchObject({ recipientCount: 4 });
     const fallbackRecipients = await recipientsOf(fallbacks[0]!.id);
@@ -630,10 +782,13 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     const batches = await batchesOf(fallbacks[0]!.id);
     expect(batches).toHaveLength(results.filter((r) => r.queued > 0).length);
     const perBatch = new Map<string, number>();
-    for (const r of fallbackRecipients) perBatch.set(r.batchId!, (perBatch.get(r.batchId!) ?? 0) + 1);
+    for (const r of fallbackRecipients)
+      perBatch.set(r.batchId!, (perBatch.get(r.batchId!) ?? 0) + 1);
     expect([...perBatch.keys()].sort()).toEqual(batches.map((b) => b.id).sort());
     // 표식은 전부 지워졌다
-    expect((await recipientsOf(sent.campaignId)).every((r) => r.fallbackPendingAt === null)).toBe(true);
+    expect((await recipientsOf(sent.campaignId)).every((r) => r.fallbackPendingAt === null)).toBe(
+      true,
+    );
   });
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -643,13 +798,21 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
   it('이 설문에서 없는 번호가 된 번호는 다음 단체 회차에서 건너뛰고 다음 순위 번호가 쓰인다. 그 번호로 보낸 문자가 받음이 되면 다시 대상이다', async () => {
     const survey = await newSurvey();
     const deadPhone = '010-0000-8103';
-    const twoColumns = await newTarget(survey.surveyId, 1, { 휴대폰1: deadPhone, 휴대폰2: '010-0000-8201' });
+    const twoColumns = await newTarget(survey.surveyId, 1, {
+      휴대폰1: deadPhone,
+      휴대폰2: '010-0000-8201',
+    });
     const onlyDead = await newTarget(survey.surveyId, 2, { 휴대폰1: '010-0000-8303' });
     // 다른 대상이 같은 번호를 갖고 있어도 설문 단위로 같이 빠진다
-    const sameNumber = await newTarget(survey.surveyId, 3, { 휴대폰1: '01000008103', 휴대폰2: '010-0000-8401' });
+    const sameNumber = await newTarget(survey.surveyId, 3, {
+      휴대폰1: '01000008103',
+      휴대폰2: '010-0000-8401',
+    });
     const first = await createCampaign(survey, [twoColumns, onlyDead], { fallbackEnabled: false });
     await drain();
-    expect(await recipientOf(first.campaignId, twoColumns)).toMatchObject({ failureCategory: 'dead_number' });
+    expect(await recipientOf(first.campaignId, twoColumns)).toMatchObject({
+      failureCategory: 'dead_number',
+    });
 
     // 사전 점검과 회차 만들기가 같은 판정을 쓴다
     const preflight = await preflightSmsCampaign({
@@ -658,7 +821,9 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
       contactTargetIds: [twoColumns, onlyDead, sameNumber],
     });
     expect(preflight).toMatchObject({ sendCount: 2, excluded: { dead: 1 } });
-    const second = await createCampaign(survey, [twoColumns, onlyDead, sameNumber], { fallbackEnabled: false });
+    const second = await createCampaign(survey, [twoColumns, onlyDead, sameNumber], {
+      fallbackEnabled: false,
+    });
     const secondRecipients = await recipientsOf(second.campaignId);
     expect(secondRecipients.map((r) => [r.contactTargetId, r.phoneColumnKey])).toEqual([
       [twoColumns, '휴대폰2'],
@@ -667,12 +832,20 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
 
     // 다른 설문에서는 그 번호가 없는 번호가 아니다(설문 단위)
     const other = await newSurvey();
-    const otherTarget = await newTarget(other.surveyId, 1, { 휴대폰1: deadPhone, 휴대폰2: '010-0000-8501' });
+    const otherTarget = await newTarget(other.surveyId, 1, {
+      휴대폰1: deadPhone,
+      휴대폰2: '010-0000-8501',
+    });
     const otherCampaign = await createCampaign(other, [otherTarget], { fallbackEnabled: false });
-    expect(await recipientOf(otherCampaign.campaignId, otherTarget)).toMatchObject({ phoneColumnKey: '휴대폰1' });
+    expect(await recipientOf(otherCampaign.campaignId, otherTarget)).toMatchObject({
+      phoneColumnKey: '휴대폰1',
+    });
 
     // 「우리 쪽 문제」로 끝난 문자는 그 번호에 대해 말해 주는 것이 없다 — 없는 번호 그대로다
-    const sendSingle = async (result: { status: 'delivered' | 'failed'; failureCategory: 'platform' | null }) => {
+    const sendSingle = async (result: {
+      status: 'delivered' | 'failed';
+      failureCategory: 'platform' | null;
+    }) => {
       const [single] = await db
         .insert(smsCampaigns)
         .values({
@@ -701,12 +874,19 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     };
     await sendSingle({ status: 'failed', failureCategory: 'platform' });
     const stillDead = await createCampaign(survey, [twoColumns], { fallbackEnabled: false });
-    expect(await recipientOf(stillDead.campaignId, twoColumns)).toMatchObject({ phoneColumnKey: '휴대폰2' });
+    expect(await recipientOf(stillDead.campaignId, twoColumns)).toMatchObject({
+      phoneColumnKey: '휴대폰2',
+    });
 
     // 담당자가 그 번호를 직접 골라 보낸 단건이 받음이 됐다 — 가장 최근 결과가 받음이라 다시 대상이다
     await sendSingle({ status: 'delivered', failureCategory: null });
-    const revived = await createCampaign(survey, [twoColumns, sameNumber], { fallbackEnabled: false });
-    expect((await recipientsOf(revived.campaignId)).map((r) => r.phoneColumnKey)).toEqual(['휴대폰1', '휴대폰1']);
+    const revived = await createCampaign(survey, [twoColumns, sameNumber], {
+      fallbackEnabled: false,
+    });
+    expect((await recipientsOf(revived.campaignId)).map((r) => r.phoneColumnKey)).toEqual([
+      '휴대폰1',
+      '휴대폰1',
+    ]);
   });
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -715,7 +895,10 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
 
   it('웹훅만으로 정해진 없는 번호는 표식만 남기고, 조회가 같은 결과를 확인한 뒤에 대체 발송이 나간다', async () => {
     const survey = await newSurvey();
-    const target = await newTarget(survey.surveyId, 1, { 휴대폰1: '010-0000-9105', 휴대폰2: '010-0000-9205' });
+    const target = await newTarget(survey.surveyId, 1, {
+      휴대폰1: '010-0000-9105',
+      휴대폰2: '010-0000-9205',
+    });
     const sent = await sentRealCampaign(survey, [target]);
     const only = sent.recipients[0]!;
 
@@ -732,7 +915,10 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     await reconcileSmsBatch(sent.batchId, { gateway: sent.gateway });
 
     const fallback = await fallbackOf(sent.campaignId);
-    expect(await recipientOf(fallback!.id, target)).toMatchObject({ phoneColumnKey: '휴대폰2', status: 'queued' });
+    expect(await recipientOf(fallback!.id, target)).toMatchObject({
+      phoneColumnKey: '휴대폰2',
+      status: 'queued',
+    });
     expect((await recipientOf(sent.campaignId, target)).fallbackPendingAt).toBeNull();
     expect(queuedBatches()).toHaveLength(2);
 
@@ -744,8 +930,14 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
 
   it('조회가 웹훅의 「없는 번호」를 다른 결과로 덮으면 표식을 거두고, 다른 결과를 「없는 번호」로 덮으면 대체 발송을 낸다', async () => {
     const survey = await newSurvey();
-    const forged = await newTarget(survey.surveyId, 1, { 휴대폰1: '010-0000-9305', 휴대폰2: '010-0000-9405' });
-    const wrong = await newTarget(survey.surveyId, 2, { 휴대폰1: '010-0000-9505', 휴대폰2: '010-0000-9605' });
+    const forged = await newTarget(survey.surveyId, 1, {
+      휴대폰1: '010-0000-9305',
+      휴대폰2: '010-0000-9405',
+    });
+    const wrong = await newTarget(survey.surveyId, 2, {
+      휴대폰1: '010-0000-9505',
+      휴대폰2: '010-0000-9605',
+    });
     const sent = await sentRealCampaign(survey, [forged, wrong]);
     const [first, second] = sent.recipients;
     vi.spyOn(logger, 'warn').mockImplementation((() => undefined) as never);
@@ -768,7 +960,9 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     });
     const fallback = await fallbackOf(sent.campaignId);
     const fallbackRecipients = await recipientsOf(fallback!.id);
-    expect(fallbackRecipients.map((r) => [r.contactTargetId, r.phoneColumnKey])).toEqual([[wrong, '휴대폰2']]);
+    expect(fallbackRecipients.map((r) => [r.contactTargetId, r.phoneColumnKey])).toEqual([
+      [wrong, '휴대폰2'],
+    ]);
   });
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -777,7 +971,10 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
 
   it('발송 가능 판정이 보류면 표식을 남겨 두고, 풀린 뒤 스위퍼가 묶음을 조회해 대체 발송을 낸다', async () => {
     const survey = await newSurvey();
-    const target = await newTarget(survey.surveyId, 1, { 휴대폰1: '010-0000-9705', 휴대폰2: '010-0000-9805' });
+    const target = await newTarget(survey.surveyId, 1, {
+      휴대폰1: '010-0000-9705',
+      휴대폰2: '010-0000-9805',
+    });
     const sent = await sentRealCampaign(survey, [target]);
     const only = sent.recipients[0]!;
     sent.gateway.setResult(only.recipientId, { statusCode: '3032', channel: null });
@@ -794,37 +991,72 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     // 로그에는 식별자와 건수만 — 번호 · 본문은 없다
     expect(JSON.stringify(warn.mock.calls)).not.toMatch(/0100000|담당자님/);
 
+    const sweep = (now: Date) =>
+      confirmPendingSmsFallbacks(now, { gateway: sent.gateway, surveyId: survey.surveyId });
+    const lookups = () => sent.gateway.calls.filter((c) => c.method === 'listGroupMessages').length;
+
     // 보류 중에는 스위퍼가 조회하지도 않는다
     const later = new Date(held.fallbackPendingAt!.getTime() + SMS_SWEEP_STALL_MS + 1_000);
-    const lookupsBefore = sent.gateway.calls.filter((c) => c.method === 'listGroupMessages').length;
-    expect(await confirmPendingSmsFallbacks(later, { gateway: sent.gateway })).toMatchObject({
-      recipients: 1,
-      held: 1,
-      batchIds: [],
-    });
-    expect(sent.gateway.calls.filter((c) => c.method === 'listGroupMessages')).toHaveLength(lookupsBefore);
+    const lookupsBefore = lookups();
+    expect(await sweep(later)).toEqual({ recipients: 1, held: 1, batchIds: [], failedBatches: 0 });
+    expect(lookups()).toBe(lookupsBefore);
 
-    // 풀렸다 — 스위퍼가 그 묶음을 한 번 조회하고 대체 발송을 낸다
+    // 풀렸다. 방금 찍힌 표식(즉시 경로가 처리 중일 수 있다)은 아직 건드리지 않는다
     availability.current = { kind: 'real' };
-    expect(await confirmPendingSmsFallbacks(later, { gateway: sent.gateway })).toMatchObject({
+    expect(await sweep(new Date(held.fallbackPendingAt!.getTime() + 1_000))).toMatchObject({
+      recipients: 0,
+    });
+    expect(await fallbackOf(sent.campaignId)).toBeNull();
+
+    // 기다린 뒤에는 스위퍼가 그 묶음을 한 번 조회하고 대체 발송을 낸다
+    expect(await sweep(later)).toEqual({
       recipients: 1,
       held: 0,
       batchIds: [sent.batchId],
+      failedBatches: 0,
     });
+    expect(lookups()).toBe(lookupsBefore + 1);
     const fallback = await fallbackOf(sent.campaignId);
     expect(await recipientOf(fallback!.id, target)).toMatchObject({ phoneColumnKey: '휴대폰2' });
     expect((await recipientOf(sent.campaignId, target)).fallbackPendingAt).toBeNull();
+    // 처리된 뒤에는 다시 볼 것이 없다
+    expect(await sweep(later)).toMatchObject({ recipients: 0 });
+  });
 
-    // 방금 찍힌 표식(즉시 경로가 처리 중일 수 있다)은 스위퍼가 건드리지 않는다
-    expect(await confirmPendingSmsFallbacks(held.fallbackPendingAt!, { gateway: sent.gateway })).toMatchObject({
-      recipients: 0,
+  it('발송 가능 판정이 「하지 않음」이면 대체 발송을 내지 않고 표식을 지운다 — 스위퍼가 다시 집지 않는다', async () => {
+    const survey = await newSurvey();
+    const target = await newTarget(survey.surveyId, 1, {
+      휴대폰1: '010-0000-9905',
+      휴대폰2: '010-0000-9906',
     });
+    const sent = await sentRealCampaign(survey, [target]);
+    sent.gateway.setResult(sent.recipients[0]!.recipientId, { statusCode: '3032', channel: null });
+
+    gateOverride.current = 'drop';
+    await reconcileSmsBatch(sent.batchId, { gateway: sent.gateway });
+
+    expect(await recipientOf(sent.campaignId, target)).toMatchObject({
+      failureCategory: 'dead_number',
+      fallbackPendingAt: null,
+    });
+    expect(await fallbackOf(sent.campaignId)).toBeNull();
+    expect(queuedBatches()).toHaveLength(1);
+    // 판정이 풀려도 지운 표식은 되살아나지 않는다
+    gateOverride.current = null;
+    await reconcileSmsBatch(sent.batchId, { gateway: sent.gateway });
+    expect(await fallbackOf(sent.campaignId)).toBeNull();
   });
 
   it('웹훅만으로 표식이 남은 수신자는 재조정을 기다리지 않고 스위퍼가 조회해 확인한다 — 조회가 아니라고 하면 내지 않는다', async () => {
     const survey = await newSurvey();
-    const real = await newTarget(survey.surveyId, 1, { 휴대폰1: '010-0000-9115', 휴대폰2: '010-0000-9215' });
-    const forged = await newTarget(survey.surveyId, 2, { 휴대폰1: '010-0000-9315', 휴대폰2: '010-0000-9415' });
+    const real = await newTarget(survey.surveyId, 1, {
+      휴대폰1: '010-0000-9115',
+      휴대폰2: '010-0000-9215',
+    });
+    const forged = await newTarget(survey.surveyId, 2, {
+      휴대폰1: '010-0000-9315',
+      휴대폰2: '010-0000-9415',
+    });
     const sent = await sentRealCampaign(survey, [real, forged]);
     const [first, second] = sent.recipients;
     vi.spyOn(logger, 'warn').mockImplementation((() => undefined) as never);
@@ -837,7 +1069,7 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     sent.gateway.setResult(second!.recipientId, { statusCode: '3000', channel: null });
 
     const later = new Date(Date.now() + SMS_SWEEP_STALL_MS + 1_000);
-    await confirmPendingSmsFallbacks(later, { gateway: sent.gateway });
+    await confirmPendingSmsFallbacks(later, { gateway: sent.gateway, surveyId: survey.surveyId });
 
     const fallback = await fallbackOf(sent.campaignId);
     expect((await recipientsOf(fallback!.id)).map((r) => r.contactTargetId)).toEqual([real]);
@@ -847,7 +1079,10 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
 
   it('대체 요청의 큐 발행이 유실돼도 스위퍼가 그 묶음을 다시 큐에 올린다 — 「대기」에 머문 단체 회차도 같다', async () => {
     const survey = await newSurvey();
-    const dead = await newTarget(survey.surveyId, 1, { 휴대폰1: '010-0000-9123', 휴대폰2: '010-0000-9221' });
+    const dead = await newTarget(survey.surveyId, 1, {
+      휴대폰1: '010-0000-9123',
+      휴대폰2: '010-0000-9221',
+    });
     const parent = await createCampaign(survey, [dead]);
     // 대체 묶음을 커밋한 뒤의 발행이 실패한다
     vi.mocked(inngest.send).mockRejectedValue(new Error('inngest down'));
@@ -861,7 +1096,12 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     // 큐에 오르지 못한 채 「대기」에 머문 단체 회차
     const other = await newTarget(survey.surveyId, 2, { 휴대폰1: '010-0000-9321' });
     const waiting = await createSmsCampaign(
-      { surveyId: survey.surveyId, smsTemplateId: survey.templateId, contactTargetIds: [other], requestId: randomUUID() },
+      {
+        surveyId: survey.surveyId,
+        smsTemplateId: survey.templateId,
+        contactTargetIds: [other],
+        requestId: randomUUID(),
+      },
       USER_ID,
     ).catch(() => null);
     expect(waiting).toBeNull();
@@ -872,11 +1112,11 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     const [waitingBatch] = await batchesOf(waitingCampaign!.id);
 
     // 방금 만든 묶음은 아직 발송 잡이 집어 갈 수 있어 건드리지 않는다
-    const mine = (rows: SmsCampaignBatchEventData[]) => rows.filter((r) => r.surveyId === survey.surveyId);
-    expect(mine(await listStalledSmsBatches(new Date()))).toEqual([]);
+    const scope = { surveyId: survey.surveyId };
+    expect(await listStalledSmsBatches(new Date(), scope)).toEqual([]);
 
     const later = new Date(Date.now() + SMS_SWEEP_STALL_MS + 60_000);
-    const stalled = mine(await listStalledSmsBatches(later));
+    const stalled = await listStalledSmsBatches(later, scope);
     expect(stalled).toEqual(
       expect.arrayContaining([
         { campaignId: fallback!.id, surveyId: survey.surveyId, batchId: stuck!.id },
@@ -897,20 +1137,26 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
       step,
       { info: () => undefined },
       {
-        confirmPending: () => confirmPendingSmsFallbacks(later),
-        listStalled: async () => mine(await listStalledSmsBatches(later)),
+        confirmPending: () => confirmPendingSmsFallbacks(later, scope),
+        listStalled: () => listStalledSmsBatches(later, scope),
         closeOverdue: async () => ({ batchIds: [], closed: 0, failedBatches: 0 }),
       },
     );
     expect(sweep).toMatchObject({ requeued: 2 });
-    expect(sentEvents.map((e) => e.name)).toEqual([SMS_CAMPAIGN_QUEUED_EVENT, SMS_CAMPAIGN_QUEUED_EVENT]);
+    expect(sentEvents.map((e) => e.name)).toEqual([
+      SMS_CAMPAIGN_QUEUED_EVENT,
+      SMS_CAMPAIGN_QUEUED_EVENT,
+    ]);
     vi.mocked(inngest.send).mockResolvedValue({ ids: [] } as never);
     for (const event of sentEvents) await dispatch(event.data.batchId);
 
-    expect(await recipientOf(fallback!.id, dead)).toMatchObject({ status: 'delivered', phoneColumnKey: '휴대폰2' });
+    expect(await recipientOf(fallback!.id, dead)).toMatchObject({
+      status: 'delivered',
+      phoneColumnKey: '휴대폰2',
+    });
     expect(await recipientOf(waitingCampaign!.id, other)).toMatchObject({ status: 'delivered' });
     // 발송된 묶음은 더 올리지 않는다
-    expect(mine(await listStalledSmsBatches(later))).toEqual([]);
+    expect(await listStalledSmsBatches(later, scope)).toEqual([]);
   });
 
   it('사흘이 지났는데 결과를 기다리는 묶음은 스위퍼가 한 번 조회하고 「결과 미확인」으로 닫는다 — 조회하지 못하면 닫지 않는다', async () => {
@@ -924,35 +1170,38 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     vi.spyOn(logger, 'warn').mockImplementation((() => undefined) as never);
     const error = vi.spyOn(logger, 'error').mockImplementation((() => undefined) as never);
     const [batch] = await batchesOf(sent.campaignId);
-    const mine = <T extends { batchIds: string[] }>(result: T) => result.batchIds.includes(sent.batchId);
+    const sweep = (now: Date) =>
+      closeOverdueSmsBatches(now, { gateway: sent.gateway, surveyId: survey.surveyId });
 
     // 아직 사흘이 안 됐다 — 재조정 잡의 몫이다
     const soon = new Date(batch!.sentAt!.getTime() + SMS_OVERDUE_BATCH_MS - 60_000);
-    expect(mine(await closeOverdueSmsBatches(soon, { gateway: sent.gateway }))).toBe(false);
+    expect(await sweep(soon)).toEqual({ batchIds: [], closed: 0, failedBatches: 0 });
 
     // 조회가 실패하면 닫지 않는다
     const overdue = new Date(batch!.sentAt!.getTime() + SMS_OVERDUE_BATCH_MS + 60_000);
     sent.gateway.failNext('listGroupMessages', new Error('timeout'));
-    const failed = await closeOverdueSmsBatches(overdue, { gateway: sent.gateway });
-    expect(failed).toMatchObject({ closed: 0 });
-    expect(failed.failedBatches).toBeGreaterThanOrEqual(1);
+    expect(await sweep(overdue)).toEqual({ batchIds: [sent.batchId], closed: 0, failedBatches: 1 });
     expect(error).toHaveBeenCalled();
     expect(await recipientOf(sent.campaignId, silent)).toMatchObject({ status: 'sent' });
 
     // 조회가 되면 온 결과는 반영하고 나머지만 「결과 미확인」으로 닫는다
-    const closed = await closeOverdueSmsBatches(overdue, { gateway: sent.gateway });
-    expect(mine(closed)).toBe(true);
-    expect(closed.closed).toBeGreaterThanOrEqual(1);
-    expect(await recipientOf(sent.campaignId, arrived)).toMatchObject({ status: 'delivered', deliveryChannel: 'lms' });
+    expect(await sweep(overdue)).toEqual({ batchIds: [sent.batchId], closed: 1, failedBatches: 0 });
+    expect(await recipientOf(sent.campaignId, arrived)).toMatchObject({
+      status: 'delivered',
+      deliveryChannel: 'lms',
+    });
     expect(await recipientOf(sent.campaignId, silent)).toMatchObject({
       status: 'failed',
       failureCategory: 'unknown',
       fallbackPendingAt: null,
     });
-    const [campaign] = await db.select().from(smsCampaigns).where(eq(smsCampaigns.id, sent.campaignId));
+    const [campaign] = await db
+      .select()
+      .from(smsCampaigns)
+      .where(eq(smsCampaigns.id, sent.campaignId));
     expect(campaign).toMatchObject({ status: 'completed', deliveredCount: 1, failedCount: 1 });
     // 다 닫힌 묶음은 다시 보지 않는다
-    expect(mine(await closeOverdueSmsBatches(overdue, { gateway: sent.gateway }))).toBe(false);
+    expect(await sweep(overdue)).toEqual({ batchIds: [], closed: 0, failedBatches: 0 });
   });
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -961,7 +1210,10 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
 
   it('회차 상세 읽기가 대체 회차와 원래 회차 · 원래 수신자를 잇는다', async () => {
     const survey = await newSurvey();
-    const dead = await newTarget(survey.surveyId, 1, { 휴대폰1: '010-0000-9143', 휴대폰2: '010-0000-9241' });
+    const dead = await newTarget(survey.surveyId, 1, {
+      휴대폰1: '010-0000-9143',
+      휴대폰2: '010-0000-9241',
+    });
     const fine = await newTarget(survey.surveyId, 2, { 휴대폰1: '010-0000-9341' });
     const parent = await createCampaign(survey, [dead, fine]);
     await drain();
@@ -981,13 +1233,21 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     });
 
     // 원래 회차의 수신자 줄 — 없는 번호였던 줄에 어느 열로 한 통 더 갔는지가 붙는다
-    const parentRows = await listSmsCampaignRecipients({ campaignId: parent.campaignId, page: 1, pageSize: 25 });
+    const parentRows = await listSmsCampaignRecipients({
+      campaignId: parent.campaignId,
+      page: 1,
+      pageSize: 25,
+    });
     expect(parentRows.rows.map((r) => r.fallback ?? null)).toEqual([
       { phoneColumnKey: '휴대폰2', phoneMask: '010-****-9241' },
       null,
     ]);
     // 대체 회차의 수신자 줄 — 원래 어느 번호로 갔던 사람인지가 붙는다(가린 표시 · 열 이름만)
-    const fallbackRows = await listSmsCampaignRecipients({ campaignId: fallback!.id, page: 1, pageSize: 25 });
+    const fallbackRows = await listSmsCampaignRecipients({
+      campaignId: fallback!.id,
+      page: 1,
+      pageSize: 25,
+    });
     expect(fallbackRows.rows).toHaveLength(1);
     expect(fallbackRows.rows[0]).toMatchObject({
       phoneColumnKey: '휴대폰2',

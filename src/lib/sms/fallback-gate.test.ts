@@ -13,13 +13,15 @@ describe('decideSmsFallbackGate — 대체 발송을 지금 내는가', () => {
   });
 
   it('실제 회차는 지금 실제로 보낼 수 있을 때만 낸다', () => {
-    expect(decideSmsFallbackGate({ parentSimulated: false, availability: { kind: 'real' } })).toBe('send');
+    expect(decideSmsFallbackGate({ parentSimulated: false, availability: { kind: 'real' } })).toBe(
+      'send',
+    );
   });
 
   it('실제 회차인데 지금은 가짜로만 보낼 수 있으면(연결이 끊겼다) 가짜로 흘려보내지 않고 보류한다', () => {
-    expect(decideSmsFallbackGate({ parentSimulated: false, availability: { kind: 'simulated' } })).toBe(
-      'hold',
-    );
+    expect(
+      decideSmsFallbackGate({ parentSimulated: false, availability: { kind: 'simulated' } }),
+    ).toBe('hold');
   });
 
   it('막힌 발송은 이유마다 정해 둔 대로 보류하거나 하지 않는다', () => {

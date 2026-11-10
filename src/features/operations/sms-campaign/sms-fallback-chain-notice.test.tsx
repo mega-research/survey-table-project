@@ -24,11 +24,19 @@ describe('SmsFallbackChainNotice — 대체 회차와 원래 회차를 잇는다
     render(
       <SmsFallbackChainNotice
         base={BASE}
-        campaign={{ kind: 'bulk', parent: null, fallbackCampaign: { id: 'fb-1', recipientCount: 2 } }}
+        campaign={{
+          kind: 'bulk',
+          parent: null,
+          fallbackCampaign: { id: 'fb-1', recipientCount: 2 },
+        }}
       />,
     );
-    expect(screen.getByText(/없는 번호로 확정된 2명에게 다음 순위 번호로 한 통을 더 보냈습니다/)).toBeTruthy();
-    expect(screen.getByRole('link', { name: '대체 회차 보기' }).getAttribute('href')).toBe(`${BASE}/fb-1`);
+    expect(
+      screen.getByText(/없는 번호로 확정된 2명에게 다음 순위 번호로 한 통을 더 보냈습니다/),
+    ).toBeTruthy();
+    expect(screen.getByRole('link', { name: '대체 회차 보기' }).getAttribute('href')).toBe(
+      `${BASE}/fb-1`,
+    );
   });
 
   it('대체 회차는 무엇을 다시 보낸 회차인지와 원래 회차로 가는 링크를 보인다', () => {
@@ -43,7 +51,9 @@ describe('SmsFallbackChainNotice — 대체 회차와 원래 회차를 잇는다
       />,
     );
     expect(screen.getByText(/문자 3회차에서 없는 번호로 확정된 사람에게/)).toBeTruthy();
-    expect(screen.getByRole('link', { name: '원래 회차 보기' }).getAttribute('href')).toBe(`${BASE}/p-1`);
+    expect(screen.getByRole('link', { name: '원래 회차 보기' }).getAttribute('href')).toBe(
+      `${BASE}/p-1`,
+    );
   });
 
   it('사슬의 가운데 회차는 위아래 링크를 둘 다 보인다', () => {
@@ -75,7 +85,10 @@ describe('SmsFallbackChainNotice — 대체 회차와 원래 회차를 잇는다
 
   it('대체 발송과 무관한 회차에는 아무것도 그리지 않는다', () => {
     const { container } = render(
-      <SmsFallbackChainNotice base={BASE} campaign={{ kind: 'bulk', parent: null, fallbackCampaign: null }} />,
+      <SmsFallbackChainNotice
+        base={BASE}
+        campaign={{ kind: 'bulk', parent: null, fallbackCampaign: null }}
+      />,
     );
     expect(container.textContent).toBe('');
   });
