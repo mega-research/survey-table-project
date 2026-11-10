@@ -28,6 +28,15 @@ describe('OperationsTabStrip — 문자 탭', () => {
     );
   });
 
+  it('「문자」 메뉴에서 전사 공통 「문자 수신거부」 페이지로 간다', async () => {
+    const user = userEvent.setup();
+    render(<OperationsTabStrip surveyId="sv-1" isGuest={false} />);
+    await user.click(screen.getByRole('button', { name: '문자' }));
+    expect((await screen.findByRole('link', { name: '문자 수신거부' })).getAttribute('href')).toBe(
+      '/admin/sms-optout',
+    );
+  });
+
   it('게스트에게는 「문자」 탭이 없다', () => {
     render(<OperationsTabStrip surveyId="sv-1" isGuest />);
     expect(screen.getByRole('button', { name: '메일' })).toBeTruthy();

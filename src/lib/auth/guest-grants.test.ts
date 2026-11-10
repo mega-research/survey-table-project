@@ -125,6 +125,8 @@ describe('guestPathRedirect', () => {
     expect(guestPathRedirect('/admin/surveys/survey-a/edit', grants)).toBe('/admin/logout');
     expect(guestPathRedirect('/analytics', grants)).toBe('/admin/logout');
     expect(guestPathRedirect('/admin/billing/mail-cost', grants)).toBe('/admin/logout');
+    // 전사 공통 문자 수신거부 번호 — 게스트는 자기 설문 콘솔 밖이라 닿지 못한다
+    expect(guestPathRedirect('/admin/sms-optout', grants)).toBe('/admin/logout');
   });
 
   it('무권한 설문의 operations 는 강제 로그아웃 라우트로 보낸다', () => {

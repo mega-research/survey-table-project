@@ -14,6 +14,8 @@ import type {
   SmsRecipientStatus,
 } from '@/shared/contracts/sms';
 
+import { addSmsOptoutFromRecipient } from './optout-numbers';
+
 /**
  * 문자 수신자의 결과 전이 — 결과 하나를 받아 상태 · 실패 분류 · 받은 방식 · 회차 건수 · 회차 완료를
  * **한 트랜잭션**에서 정한다. 수신자의 결과가 들어오는 길(재조정 · 웹훅)은 전부 이 함수를 거친다.
@@ -38,7 +40,10 @@ import type {
  * 이 함수에 붙는 자리(전부 `settle` 안 — 처음 정해질 때와 조회가 덮을 때가 같은 자리를 지난다):
  *  - 없는 번호이고 회차의 스위치가 켜져 있으면 `fallback_pending_at` 표식 — 수신자 UPDATE 와 같은 문장.
  *    조회가 「없는 번호」를 다른 결과로 덮으면 그 표식을 거두는 것도 같은 문장이다.
- *  - 080 수신거부(`optout`)면 문자 수신거부 번호 목록에 더하기 — 같은 트랜잭션
+ *  - 수신거부(`optout`)면 문자 수신거부 번호 목록에 더한다 — 같은 트랜잭션(`addSmsOptoutFromRecipient`).
+ *    잠금 순서의 끝이다(회차 → 수신자 → 목록 삽입). 그 번호는 다음 번호 판정 · 발송 직전 재확인부터 빠진다.
+ *    조회가 「수신거부」로 덮을 때도 넣는다. 반대로 조회가 「수신거부」를 다른 결과로 덮어도 목록에서
+ *    빼지는 않는다 — 한 번 들어간 번호를 거두는 것은 관리자 페이지의 지우기뿐이다.
  *  대체 발송 요청 자체는 이 트랜잭션이 **커밋된 뒤** 호출부가 따로 한다
  *  (`changed && failureCategory === 'dead_number'`).
  */
@@ -158,6 +163,9 @@ async function settle(tx: DbOrTx, args: SettleArgs): Promise<void> {
       updatedAt: now,
     })
     .where(eq(smsRecipients.id, args.recipientId));
+
+  // 수신거부로 확정된 번호는 그 자리에서 전사 공통 목록에 넣는다.
+  if (args.failureCategory === 'optout') await addSmsOptoutFromRecipient(tx, args.recipientId);
 
   const deliveredDelta = (delivered ? 1 : 0) - (previous?.status === 'delivered' ? 1 : 0);
   const failedDelta = (delivered ? 0 : 1) - (previous?.status === 'failed' ? 1 : 0);

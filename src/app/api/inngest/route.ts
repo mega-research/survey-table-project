@@ -9,6 +9,7 @@ import {
   r2KeyRefAudit,
   smsCampaignDispatcher,
   smsCampaignReconciler,
+  smsOptoutSync,
 } from '@/server/workflows/jobs';
 
 export const { GET, POST, PUT } = serve({
@@ -21,5 +22,6 @@ export const { GET, POST, PUT } = serve({
     r2KeyRefAudit,
     smsCampaignDispatcher,
     smsCampaignReconciler,
+    smsOptoutSync,
   ],
 });
