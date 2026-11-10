@@ -22,6 +22,7 @@ surveys                    # 설문 설정
 │                                 #   컬럼별 플래그: hidden(목록 숨김) · piiType · groupLevel(진척보고 분류 축)
 │                                 #   · showInMail(단체 메일 위저드·캠페인 상세 수신자 표·수신거부 명단에 열 노출 — attrs.* 는 값, pii.* 는 마스킹 힌트(켠 열만 서버가 읽는다), system.contact_owner 는 컨택원 이름(게스트 화면 제외), system.resid 는 기본 보임이라 끈 경우만 false. 해석 lib/contacts/mail-display-columns)
 │                                 #   · mailOrder(메일 발송 주소 순서 1부터, 이메일로 암호화된 열 전용 — `src/server/mail/AGENTS.md`)
+│                                 #   · smsOrder(문자 발송 순서 1부터, 휴대폰으로 암호화된 열 전용 — 일반 전화 열은 안 된다. 저장 검증 lib/contacts/sms-mobile-order 의 validateSmsMobileOrder 가 유일한 문, 교체 업로드는 carryOverSmsOrder 로 이어 붙인다 — `src/server/sms/AGENTS.md`)
 ├── lookups (JSONB)               # 설문에 복사된 LUT 사본 목록
 ├── contactResultCodes (JSONB)    # 결과코드 사용자 정의
 ├── progressColumns (JSONB)       # 진척률 표 컬럼 픽커
@@ -232,6 +233,7 @@ mail_campaigns             # 발송 회차
 ├── parentCampaignId       # 대체 발송의 원래 회차 (부모마다 대체 회차 하나 — 부분 유일 인덱스)
 ├── isTest                 # 테스트 파티션 여부
 ├── *Snapshot (subject/bodyHtml/from/replyTo/attachments/filter)  # 발송 시점 스냅샷
+├── fallbackEnabled        # 「1순위 실패 시 다음 순위로 보내기」(0157, 기본 켜짐 — 기존 행 · 옛 앱 INSERT 그대로). 꺼진 회차는 대체 발송을 하지 않는다
 ├── status                 # draft|queued|sending|completed|partial|cancelled
 ├── recipientCount, queuedCount, sentCount, deliveredCount,
 │   openedCount, bouncedCount, complainedCount, failedCount,
@@ -258,6 +260,54 @@ mail_billing_periods       # 메일 비용 정산 (요금제+결제일 시계열
 ├── monthlyFeeKrw, includedEmails, overagePer1kKrw
 ├── note, createdBy
 └── createdAt, updatedAt
+```
+
+### 문자 도메인 (sms.ts)
+
+메일 표를 같이 쓰지 않는다(ADR-0037) — 채널 무관 열은 메일과 같은 이름 · 같은 뜻이다. 어휘는 `shared/contracts/sms.ts`, CHECK 는 0158 · 0159(값을 늘리면 배열 · `check()` · 새 마이그레이션 셋을 같이). 규칙은 `src/server/sms/AGENTS.md`.
+
+```
+sms_templates              # 문자 템플릿 (0156)
+├── id, surveyId, name, title, body, buttonLabel
+├── variablesUsed (JSONB), deletedAt     # 늘 소프트 삭제 — 행을 지우는 경로는 없다
+└── createdAt, updatedAt
+
+sms_campaigns              # 문자 회차 (0158)
+├── id, surveyId, smsTemplateId (ON DELETE SET NULL), runNumber, isTest
+├── kind                   # bulk(단체 1~) | single(단건 1000001~) | fallback(대체 2000001~) — 번호는 메일 회차와 따로, 발번 함수 next_sms_campaign_run_number
+├── parentCampaignId       # 대체 회차의 원래 회차 (부모마다 대체 회차 하나 — 부분 유일 인덱스)
+├── clientRequestId        # 발송 요청의 식별자 (부분 유일) — 같은 요청이 다시 오면 새 회차를 만들지 않는다
+├── titleSnapshot, bodySnapshot, buttonLabelSnapshot, senderNumberSnapshot, filterSnapshot  # 발송 시점 스냅샷 (테스트 회차의 제목은 머리 [TEST] 까지)
+├── createdBy, fallbackEnabled (기본 켜짐)
+├── simulated              # 가짜 발송 표식 — 만들 때 한 번 정해지고 바뀌지 않는다
+├── status                 # queued|sending|completed|rejected(접수 실패)|cancelled, rejectReason
+├── recipientCount, sentCount, deliveredCount, failedCount, skippedUnsubscribedCount,
+│   deliveredRcsCount, deliveredLmsCount   # 전이가 상태가 실제로 바뀐 행에 한해 같은 트랜잭션에서 증감
+├── estimatedCost, actualCost, costConfirmedAt   # 예상(발송 직전 인원 × 단가) · 실제(묶음 과금 합계) · 확정 전에는 「잠정」
+├── startedAt, completedAt
+└── createdAt, updatedAt  (UNIQUE surveyId+isTest+runNumber)
+
+sms_send_batches           # 발송 묶음 = 솔라피 그룹 하나 (0158). 단체 · 단건 회차는 하나, 대체 회차는 대체 발송마다 하나
+├── id, campaignId, solapiGroupId (UNIQUE)
+├── stage                  # created(만듦) → messages_added(메시지 넣음) → sent(발송함) | rejected(접수 실패), rejectReason
+├── chargedAmount          # 솔라피가 준 과금 합계 — 비용 확정 때 적는다
+└── sentAt, createdAt, updatedAt
+
+sms_recipients             # 문자 수신자 — 한 통과 그 결과 (0158)
+├── id, campaignId, batchId, contactTargetId (대상이 지워지면 NULL), sourceRecipientId (대체의 출처 수신자)
+├── inviteTokenSnapshot
+├── phoneCipher, phoneBlindIndex, phoneMask, phoneColumnKey   # 번호 평문 열은 없다. 보관기한이 지나면 스윕(0160)이 암호문 · 가린 표시를 '[개인정보 파기됨]', blind index 를 NULL 로 바꾼다
+├── sentTitle, sentBody    # 보낸 글자 고정 (파기 뒤에도 남는다 — 암호화된 명단 값은 들어가지 않는다)
+├── status                 # queued|sending|sent|delivered|failed|skipped_unsubscribed
+├── solapiMessageId (UNIQUE), statusCode (솔라피 원본), failureCategory (dead_number|timeout|optout|platform|unknown), deliveryChannel (rcs|lms), errorReason
+├── fallbackPendingAt      # 다음 순위 발송 처리 대기 — 없는 번호 전이와 같은 트랜잭션이 찍고 대체 발송 처리가 지운다
+├── sentAt, deliveredAt, failedAt
+└── createdAt, updatedAt  (UNIQUE campaignId+contactTargetId)
+
+sms_optout_numbers         # 문자 수신거부 번호 — 전사 공통, 설문에 묶이지 않는다 (0159). 기한 없이 보관(스윕 대상 아님)
+├── id, phoneBlindIndex (UNIQUE), phoneCipher, phoneMask
+├── source                 # import(엑셀) | solapi_080(080 목록 가져오기) | send_result(발송 결과) — 처음 넣은 쪽이 남는다
+└── registeredAt, registeredBy, createdAt
 ```
 
 ### R2 파일 수명주기 (r2-lifecycle.ts)
@@ -288,7 +338,10 @@ surveys (1) ─┬─ (N) survey_documents ── (N) survey_document_anchors
              ├─ (N) survey_versions ── (N) survey_responses [versionId]
              ├─ (N) contact_uploads ── (N) contact_targets
              ├─ (N) mail_templates ── (N) mail_campaigns
-             └─ (N) mail_campaigns ── (N) mail_recipients ── (1) contact_targets
+             ├─ (N) mail_campaigns ── (N) mail_recipients ── (1) contact_targets
+             ├─ (N) sms_templates ── (N) sms_campaigns
+             └─ (N) sms_campaigns ─┬─ (N) sms_send_batches
+                                   └─ (N) sms_recipients ── (1) contact_targets [대상이 지워지면 NULL]
 
 contact_targets ─┬─ (N) contact_pii (암호화 PII)
                  ├─ (N) contact_attempts (결과 회차)
@@ -297,6 +350,6 @@ contact_targets ─┬─ (N) contact_pii (암호화 PII)
                  └─ (1) contact_assignments [optional — 지금 맡은 컨택원, 같은 isTest]
 
 saved_questions / saved_lookups / saved_cells / question_categories (standalone)
-mail_billing_periods / webhook_events (standalone)
+mail_billing_periods / webhook_events / sms_optout_numbers (standalone)
 r2_deletion_candidates / r2_sent_keys / r2_key_refs (standalone — 키 문자열로만 연결)
 ```

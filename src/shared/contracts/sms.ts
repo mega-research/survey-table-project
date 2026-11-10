@@ -28,7 +28,8 @@ export type SmsSendBatchStage = (typeof smsSendBatchStageValues)[number];
 
 // sms_recipients.status — 메일 수신자와 같은 이름 여섯.
 // queued(대기) → sending(묶음에 넣음) → sent(접수됨) → delivered(받음) | failed(실패).
-// skipped_unsubscribed 는 발송 직전 재확인에서 건너뛴 것(수신거부 번호 · 대상 삭제 · 응답 완료).
+// skipped_unsubscribed 는 발송 직전 재확인에서 건너뛴 것(수신거부 번호 · 대상 삭제 · 응답 완료 ·
+// 설문의 개인정보 보관기한 경과). 이유는 error_reason 에 글자로 남는다.
 export const smsRecipientStatusValues = [
   'queued',
   'sending',
