@@ -150,9 +150,12 @@ export const SMS_OPTOUT_SOURCE_LABEL: Record<SmsOptoutSource, string> = {
   send_result: '발송 결과',
 };
 
-/** 지우기 전에 보이는 안내 — 우리 목록에서 지워도 솔라피 쪽 차단은 남는다. */
+/**
+ * 지우기 전에 보이는 안내 — 우리 목록에서 지워도 솔라피 쪽 차단은 남는다. 솔라피 080 목록은 날마다
+ * 다시 가져오므로 거기 남은 번호는 이 목록에도 되돌아온다.
+ */
 export const SMS_OPTOUT_REMOVE_NOTICE =
-  '여기서 지워도 솔라피 080 에 남아 있으면 솔라피가 계속 거릅니다.';
+  '여기서 지워도 솔라피 080 에 남아 있으면 솔라피가 계속 거릅니다. 그런 번호는 다음 날 080 목록을 가져올 때 이 목록에도 다시 들어옵니다.';
 
 /** 메일 수신거부와 섞지 않는다는 안내 */
 export const SMS_OPTOUT_CHANNEL_NOTICE =

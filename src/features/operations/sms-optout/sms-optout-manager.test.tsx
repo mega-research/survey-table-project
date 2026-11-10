@@ -172,6 +172,7 @@ describe('SmsOptoutManager — 관리자 「문자 수신거부」 화면', () =
     expect(dialog).toHaveTextContent('010-****-0002');
     expect(dialog).toHaveTextContent('다음 발송부터 다시 문자 대상');
     expect(dialog).toHaveTextContent('여기서 지워도 솔라피 080 에 남아 있으면 솔라피가 계속 거릅니다.');
+    expect(dialog).toHaveTextContent('이 목록에도 다시 들어옵니다');
     expect(removeMock).not.toHaveBeenCalled();
 
     listMock.mockResolvedValue(listOf([row(1), row(3, 'send_result')]));
