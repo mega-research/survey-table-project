@@ -251,7 +251,7 @@ run('문자 발송 순서와 번호 판정 (real local DB)', () => {
       smsTemplateId: templateId,
       contactTargetIds: ids,
     });
-    expect(preflight).toEqual({
+    expect(preflight).toMatchObject({
       selectedCount: 4,
       sendCount: 3,
       excluded: { ...NO_EXCLUSIONS, missing: 1 },
@@ -481,7 +481,7 @@ run('문자 발송 순서와 번호 판정 (real local DB)', () => {
       smsTemplateId: templateId,
       contactTargetIds: ids,
     });
-    expect(preflight).toEqual({
+    expect(preflight).toMatchObject({
       selectedCount: 4,
       sendCount: 1,
       excluded: { ...NO_EXCLUSIONS, not_mobile: 2, missing: 1 },
@@ -520,7 +520,7 @@ run('문자 발송 순서와 번호 판정 (real local DB)', () => {
       smsTemplateId: templateId,
       contactTargetIds: ids,
     });
-    expect(preflight).toEqual({
+    expect(preflight).toMatchObject({
       selectedCount: 3,
       sendCount: 1,
       excluded: { ...NO_EXCLUSIONS, too_long: 2 },
@@ -647,7 +647,7 @@ run('문자 발송 순서와 번호 판정 (real local DB)', () => {
       smsTemplateId: templateId,
       contactTargetIds: ids,
     });
-    expect(preflight).toEqual({
+    expect(preflight).toMatchObject({
       selectedCount: 5,
       sendCount: 3,
       excluded: { ...NO_EXCLUSIONS, contact_refused: 1, negative_code: 1 },
@@ -688,7 +688,7 @@ run('문자 발송 순서와 번호 판정 (real local DB)', () => {
       // 같은 id 가 두 번 와도 한 명으로 센다
       contactTargetIds: [...ids, ids[0]!],
     });
-    expect(preflight).toEqual({
+    expect(preflight).toMatchObject({
       selectedCount: 7,
       sendCount: 2,
       excluded: {

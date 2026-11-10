@@ -5,12 +5,15 @@ import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import { smsCampaigns, smsRecipients, smsSendBatches } from '@/db/schema/sms';
 import { decryptPii } from '@/lib/crypto/aes';
+import { isSmsNightTime } from '@/lib/sms/send-availability';
 
 import {
   SMS_GATEWAY_ADD_CHUNK,
   type SmsGateway,
+  type SmsGatewayError,
   type SmsGatewayMessage,
   type SmsGatewaySendOutcome,
+  isSmsGatewayBatchRejection,
 } from '../domain/sms-gateway';
 import { planBatchMessages } from './dispatch-plan';
 import { getSmsGatewayFor } from './gateway';
@@ -28,6 +31,13 @@ import { completeSmsCampaignIfSettled } from './recipient-transition';
  * 결과**여야 한다 — 그룹은 묶음에 하나, 수신자는 그룹에 한 번, 발송은 그룹에 한 번.
  * 단계 함수는 묶음 id 만 받고 필요한 것은 그때 표에서 읽는다(잡이 넘긴 값을 믿지 않는다).
  *
+ * **접수 실패** — 서비스가 묶음을 통째로 받지 않으면(잔액 · 하루 한도, 또는 이유 없이 그룹을 실패로
+ * 돌려줌 — `isSmsGatewayBatchRejection`)
+ * 다시 해도 같으므로 묶음 · 회차를 「접수 실패」로 닫고 수신자 전원을 「우리 쪽 문제」 실패로 적는다
+ * (`closeRejectedSmsBatch`). 결과 전이를 거치지 않으므로 다음 순위로 넘기지 않는다(표식을 찍지 않는다).
+ * 닫힌 묶음은 어느 단계가 다시 불려도 서비스를 부르지 않는다. 그 밖의 오류(타임아웃 · 5xx)는 닫지
+ * 않고 그대로 올려 잡이 다시 돈다.
+ *
  * 로그에는 회차 · 묶음 id 와 건수만 남긴다 — 번호 · 본문 · 링크는 싣지 않는다.
  */
 
@@ -41,6 +51,15 @@ export const SMS_SKIP_REASON_TARGET_DELETED = '조사 대상이 삭제됨';
 export const SMS_SKIP_REASON_OPTED_OUT = '수신거부 번호';
 export const SMS_SKIP_REASON_RESPONDED = '응답 완료로 대체 발송 생략';
 const SMS_FAIL_REASON_NUMBER_UNREADABLE = '번호를 읽지 못함';
+/** 접수 실패로 닫힌 수신자에 남기는 이유 */
+export const SMS_FAIL_REASON_REJECTED = '접수 실패';
+/** 접수 실패한 묶음 · 회차에 남기는 한 줄 — 회차 상세가 「접수 실패 — …」로 보인다 */
+export const SMS_REJECT_REASON = {
+  insufficient_balance: '솔라피 잔액이 모자라 접수되지 않았습니다',
+  quota_exceeded: '오늘 발송 한도를 넘어 접수되지 않았습니다',
+  /** 서비스가 이유를 주지 않고 그룹을 실패로 돌려줬다 */
+  group_failed: '솔라피가 접수하지 않았습니다',
+} as const;
 
 interface BatchContext {
   batchId: string;
@@ -85,6 +104,88 @@ function isBatchClosed(ctx: BatchContext): boolean {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// 접수 실패 닫기
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * 서비스가 받지 않은 묶음을 닫는다 — 한 트랜잭션, 잠금 순서는 회차 → 수신자(전이와 같다).
+ *
+ *  - 묶음: `stage='rejected'` + 이유. 이미 닫힌 묶음이면 아무것도 하지 않는다(다시 불려도 한 번).
+ *  - 수신자: 아직 끝나지 않은 전원(대기 · 묶음에 넣음)을 `failed / platform` 으로. 건수는 실제로
+ *    바뀐 행 수만큼 올린다.
+ *  - 회차: 단체 · 단건(묶음이 하나다)은 `status='rejected'` + 이유. **대체 회차는 닫지 않는다** —
+ *    부모당 하나라 닫으면 그 부모의 뒤 대체 발송이 전부 버려진다. 묶음만 닫고 완료 판정만 본다.
+ *
+ * 닫은 수신자 수를 돌려준다.
+ */
+async function closeRejectedSmsBatch(ctx: BatchContext, error: SmsGatewayError): Promise<number> {
+  const reason =
+    error.kind === 'insufficient_balance'
+      ? SMS_REJECT_REASON.insufficient_balance
+      : error.kind === 'quota_exceeded'
+        ? SMS_REJECT_REASON.quota_exceeded
+        : SMS_REJECT_REASON.group_failed;
+  return db.transaction(async (tx) => {
+    const [campaign] = await tx
+      .select({ id: smsCampaigns.id, kind: smsCampaigns.kind })
+      .from(smsCampaigns)
+      .where(eq(smsCampaigns.id, ctx.campaignId))
+      .for('update');
+    const now = new Date();
+    const closedBatch = await tx
+      .update(smsSendBatches)
+      .set({ stage: 'rejected', rejectReason: reason, updatedAt: now })
+      .where(
+        and(
+          eq(smsSendBatches.id, ctx.batchId),
+          inArray(smsSendBatches.stage, ['created', 'messages_added']),
+        ),
+      )
+      .returning({ id: smsSendBatches.id });
+    if (closedBatch.length === 0) return 0;
+
+    const failed = await tx
+      .update(smsRecipients)
+      .set({
+        status: 'failed',
+        failureCategory: 'platform',
+        errorReason: SMS_FAIL_REASON_REJECTED,
+        failedAt: now,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(smsRecipients.batchId, ctx.batchId),
+          inArray(smsRecipients.status, ['queued', 'sending']),
+        ),
+      )
+      .returning({ id: smsRecipients.id });
+    if (failed.length > 0) {
+      await tx
+        .update(smsCampaigns)
+        .set({ failedCount: sql`${smsCampaigns.failedCount} + ${failed.length}`, updatedAt: now })
+        .where(eq(smsCampaigns.id, ctx.campaignId));
+    }
+
+    const [sentBatches] = await tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(smsSendBatches)
+      .where(and(eq(smsSendBatches.campaignId, ctx.campaignId), eq(smsSendBatches.stage, 'sent')));
+    if (campaign?.kind !== 'fallback' && (sentBatches?.n ?? 0) === 0) {
+      await tx
+        .update(smsCampaigns)
+        .set({ status: 'rejected', rejectReason: reason, completedAt: now, updatedAt: now })
+        .where(
+          and(eq(smsCampaigns.id, ctx.campaignId), inArray(smsCampaigns.status, ['queued', 'sending'])),
+        );
+    } else {
+      await completeSmsCampaignIfSettled(tx, ctx.campaignId);
+    }
+    return failed.length;
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // 1) prepare
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -96,11 +197,22 @@ export interface SmsBatchPrepareResult {
   pending: number;
   /** 이번 재확인에서 건너뛴 수신자 수 */
   skipped: number;
+  /**
+   * 지금은 보내지 않고 미뤘다 — 야간이다. 아무것도 쓰지 않았고 묶음은 「만듦」 그대로다.
+   * 잡은 여기서 끝내고, 스위퍼가 오래된 「만듦」 묶음을 다시 큐에 올릴 때(아침) 나간다.
+   */
+  deferred?: 'night';
 }
 
 /**
  * 발송 직전 재확인 + 회차를 「발송 중」으로. 보낼 것이 없는 묶음(이미 발송됨 · 접수 실패 · 취소된
  * 회차 · 없는 묶음)이면 null — 잡은 그대로 끝낸다.
+ *
+ * **야간(밤 9시 ~ 아침 8시)에는 실제로 나갈 묶음을 보내지 않는다** — 회차를 만들 때의 발송 가능
+ * 판정을 통과했어도 잡이 늦게 돌 수 있다(20:59 에 만든 회차 · 유실된 큐 발행을 스위퍼가 밤에 다시
+ * 올림 · 밤사이 확인된 대체 발송). 아직 아무것도 넣지 않은 묶음(「만듦」)이면 손대지 않고
+ * `deferred: 'night'` 로 돌려준다. 이미 메시지를 넣은 묶음은 하던 발송을 마친다(경계에서 재시도된
+ * 잡 — 「메시지 넣음」에 멈춘 묶음은 다시 올려 줄 장치가 없다). 가짜 회차는 아무에게도 가지 않아 보지 않는다.
  *
  * 재확인은 회차를 만든 뒤 바뀐 사정을 본다 — **조사 대상이 지워진 수신자**와 **그사이 문자
  * 수신거부 번호가 된 수신자**(엑셀 들여오기 · 080 목록 · 다른 회차의 발송 결과)를 건너뛴다.
@@ -111,6 +223,7 @@ export interface SmsBatchPrepareResult {
  */
 export async function prepareSmsBatchDispatch(
   batchId: string,
+  deps: { now?: Date } = {},
 ): Promise<SmsBatchPrepareResult | null> {
   return db.transaction(async (tx) => {
     const [batch] = await tx
@@ -134,6 +247,17 @@ export async function prepareSmsBatchDispatch(
     if (!campaign) return null;
     if (campaign.status === 'cancelled' || campaign.status === 'rejected') return null;
     if (batch.stage === 'sent' || batch.stage === 'rejected') return null;
+
+    if (!campaign.simulated && batch.stage === 'created' && isSmsNightTime(deps.now ?? new Date())) {
+      return {
+        campaignId: campaign.id,
+        surveyId: campaign.surveyId,
+        simulated: false,
+        pending: 0,
+        skipped: 0,
+        deferred: 'night',
+      };
+    }
 
     const now = new Date();
     const skippedRows = await tx
@@ -279,8 +403,10 @@ export interface SmsBatchAddResult {
   added: number;
   /** 그룹에 이미 들어 있어 메시지 id 만 받아 적은 수신자 */
   adopted: number;
-  /** 넣다가 실패로 닫은 수신자(서비스가 거부 · 번호를 읽지 못함) */
+  /** 넣다가 실패로 닫은 수신자(서비스가 거부 · 번호를 읽지 못함 · 접수 실패) */
   failed: number;
+  /** 서비스가 묶음을 통째로 받지 않아 「접수 실패」로 닫았다 — 발송 단계로 가지 않는다 */
+  rejected?: true;
 }
 
 async function listAllGroupMessages(gateway: SmsGateway, groupId: string) {
@@ -423,7 +549,15 @@ export async function addSmsBatchMessages(
 
   let added = 0;
   for (let i = 0; i < messages.length; i += SMS_GATEWAY_ADD_CHUNK) {
-    const result = await gateway.addMessages(groupId, messages.slice(i, i + SMS_GATEWAY_ADD_CHUNK));
+    let result: Awaited<ReturnType<SmsGateway['addMessages']>>;
+    try {
+      result = await gateway.addMessages(groupId, messages.slice(i, i + SMS_GATEWAY_ADD_CHUNK));
+    } catch (error) {
+      if (!isSmsGatewayBatchRejection(error)) throw error;
+      // 넣는 단계에서 접수가 거부됐다 — 앞 조각에서 넣은 수신자까지 묶음째 닫는다.
+      const closed = await closeRejectedSmsBatch(ctx, error);
+      return { added, adopted: plan.toAdopt.length, failed: closed, rejected: true };
+    }
     await saveMessageIds(result.accepted);
     added += result.accepted.length;
     for (const rejected of result.rejected) {
@@ -446,19 +580,24 @@ export async function addSmsBatchMessages(
 // ─────────────────────────────────────────────────────────────────────────────
 
 export interface SmsBatchSendResult {
-  /** skipped = 이미 닫힌 묶음이거나 보낼 수신자가 없어 서비스를 부르지 않았다 */
-  outcome: SmsGatewaySendOutcome | 'skipped';
+  /**
+   * skipped = 이미 닫힌 묶음이거나 보낼 수신자가 없어 서비스를 부르지 않았다.
+   * rejected = 서비스가 발송을 받지 않아(잔액 · 하루 한도) 묶음 · 회차를 「접수 실패」로 닫았다.
+   */
+  outcome: SmsGatewaySendOutcome | 'skipped' | 'rejected';
   /** 이번에 「접수됨」으로 바뀐 수신자 */
   sent: number;
+  /** 접수 실패로 닫은 수신자 — outcome 이 rejected 일 때만 */
+  failed?: number;
 }
 
 /**
  * 그룹을 발송하고 수신자를 「접수됨」으로 바꾼다. 「이미 발송됨」은 성공이다 — 발송은 됐는데 우리
  * 표에 적기 전에 죽은 경우라, 다시 불렸을 때 적기만 마저 한다.
  *
- * 서비스가 그룹을 접수 실패(잔액 · 하루 한도)로 돌려주면 `SmsGatewayError` 가 그대로 올라간다 —
- * 묶음 · 회차를 「접수 실패」로 닫고 수신자 전원을 「우리 쪽 문제」로 적는 처리는 이 호출을 감싸
- * `isSmsGatewayRejection` 으로 가른다.
+ * 서비스가 그룹을 접수 실패(잔액 · 하루 한도)로 돌려주면 묶음 · 회차를 「접수 실패」로 닫고 수신자
+ * 전원을 「우리 쪽 문제」 실패로 적은 뒤 `outcome: 'rejected'` 를 돌려준다 — 던지지 않는다(다시 해도
+ * 같아서 잡이 재시도할 이유가 없다). 그 밖의 서비스 오류는 그대로 올라간다.
  */
 export async function sendSmsBatch(
   batchId: string,
@@ -475,9 +614,16 @@ export async function sendSmsBatch(
   const hasMessages = (sendingRow?.n ?? 0) > 0;
 
   // 넣은 메시지가 하나도 없는 그룹(전원 실패)은 보내지 않는다 — 묶음만 닫는다.
-  const outcome: SmsBatchSendResult['outcome'] = hasMessages
-    ? (await gatewayOf(ctx, deps).sendGroup(ctx.solapiGroupId)).outcome
-    : 'skipped';
+  let outcome: SmsGatewaySendOutcome | 'skipped' = 'skipped';
+  if (hasMessages) {
+    try {
+      outcome = (await gatewayOf(ctx, deps).sendGroup(ctx.solapiGroupId)).outcome;
+    } catch (error) {
+      if (!isSmsGatewayBatchRejection(error)) throw error;
+      const failed = await closeRejectedSmsBatch(ctx, error);
+      return { outcome: 'rejected', sent: 0, failed };
+    }
+  }
 
   const sent = await db.transaction(async (tx) => {
     await tx

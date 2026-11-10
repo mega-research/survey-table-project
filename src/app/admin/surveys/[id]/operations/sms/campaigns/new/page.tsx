@@ -4,7 +4,8 @@ import { redirect } from 'next/navigation';
 
 import { SmsCampaignWizard } from '@/features/operations/sms-campaign/sms-campaign-wizard';
 import { resolveMailDisplayColumns, resolveMailShowsResid } from '@/lib/contacts/mail-display-columns';
-import { SMS_SEND_BLOCK_MESSAGE } from '@/lib/sms/send-availability';
+import { isStandingSmsSendBlock, smsSendBlockMessage } from '@/lib/sms/send-availability';
+import { db } from '@/db';
 import { getOperationsDataScope } from '@/server/data-scope';
 import {
   contactFilterInputFromUrl,
@@ -12,9 +13,9 @@ import {
   resolveContactFilter,
 } from '@/server/read-models/contact-filter-resolution';
 import { listSmsCandidates } from '@/server/sms/services/campaigns-read';
-import { resolveSmsSendAvailability } from '@/server/sms/services/gateway';
 import { getSmsLinkPlaceholder } from '@/server/sms/services/link-base';
 import { getSmsPreviewSample } from '@/server/sms/services/preview';
+import { resolveSmsSendAvailability } from '@/server/sms/services/send-availability';
 import { getSmsTemplatesBySurvey } from '@/server/sms/services/templates';
 import type { SmsCampaignFilterSnapshot } from '@/shared/contracts/sms';
 
@@ -113,7 +114,17 @@ export default async function NewSmsCampaignPage({ params, searchParams }: Props
     })),
     unrespondedOnly,
   };
-  const availability = resolveSmsSendAvailability(scope === 'test');
+  // 화면째 막는 것은 기다려도 풀리지 않는 이유(연결 전 · 보관기한)뿐이다. 야간 · 한도 · 잔액은
+  // 발송 확인 창의 사전 점검이 그때의 인원 · 숫자로 다시 판정해 알린다(인원을 모르는 지금은 보지 않는다).
+  const availability = await resolveSmsSendAvailability(db, {
+    surveyId,
+    isTest: scope === 'test',
+    recipientCount: null,
+  });
+  const standingBlock =
+    availability.kind === 'blocked' && isStandingSmsSendBlock(availability.reason)
+      ? availability
+      : null;
 
   return (
     <main className="mx-auto max-w-7xl px-6 py-8">
@@ -151,9 +162,14 @@ export default async function NewSmsCampaignPage({ params, searchParams }: Props
         displayColumns={resolveMailDisplayColumns(filterCtx.scheme).filter((c) => c.kind === 'attrs')}
         showResid={resolveMailShowsResid(filterCtx.scheme)}
         sendMode={
-          availability.kind === 'blocked'
-            ? { kind: 'blocked', message: SMS_SEND_BLOCK_MESSAGE[availability.reason] }
-            : { kind: availability.kind }
+          standingBlock
+            ? {
+                kind: 'blocked',
+                message: smsSendBlockMessage(standingBlock),
+                // 연결 전 운영의 실 파티션만 — 테스트 모드에서는 가짜 발송으로 눌러 볼 수 있다.
+                canTryInTestMode: standingBlock.reason === 'not_configured',
+              }
+            : { kind: availability.kind === 'simulated' ? 'simulated' : 'real' }
         }
         previewSample={previewSample}
         linkPlaceholder={getSmsLinkPlaceholder()}

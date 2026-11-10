@@ -90,12 +90,13 @@ vi.mock('@/lib/sms/fallback-gate', async (importOriginal) => {
       gateOverride.current ?? original.decideSmsFallbackGate(input),
   };
 });
-vi.mock('@/server/sms/services/gateway', async (importOriginal) => {
-  const original = await importOriginal<typeof import('@/server/sms/services/gateway')>();
+vi.mock('@/server/sms/services/send-availability', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/server/sms/services/send-availability')>();
   return {
     ...original,
-    resolveSmsSendAvailability: (isTest: boolean) =>
-      availability.current ?? original.resolveSmsSendAvailability(isTest),
+    resolveSmsSendAvailability: async (
+      ...args: Parameters<typeof original.resolveSmsSendAvailability>
+    ) => availability.current ?? original.resolveSmsSendAvailability(...args),
   };
 });
 
@@ -104,6 +105,8 @@ const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
 const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe.skip;
 
 const USER_ID = '00000000-0000-4000-8000-0000000000aa';
+/** 발송 잡이 보는 시각 — 한국 시각 정오 */
+const DAYTIME = new Date('2026-11-10T03:00:00Z');
 /** 수신거부 번호 목록(전사 공통)에 들어가는 번호 — 다른 스위트의 대상 번호와 겹치지 않게 따로 둔다 */
 const OPTOUT_PHONE = '010-0014-9061';
 const OPTOUT_NEXT_PHONE = '010-0014-9062';
@@ -232,7 +235,8 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
   function dispatchOps(gateway: InMemorySmsGateway): SmsDispatchOps {
     const deps = { gateway };
     return {
-      prepare: prepareSmsBatchDispatch,
+      // 실제(가짜 아님) 회차는 야간에 발송을 미룬다 — 밤에 돌려도 같은 결과가 나오게 낮으로 못박는다.
+      prepare: (batchId) => prepareSmsBatchDispatch(batchId, { now: DAYTIME }),
       ensureGroup: (batchId) => ensureSmsBatchGroup(batchId, deps),
       addMessages: (batchId) => addSmsBatchMessages(batchId, deps),
       send: (batchId) => sendSmsBatch(batchId, deps),
@@ -317,7 +321,7 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     contactTargetIds: string[],
     opts: { fallbackEnabled?: boolean } = {},
   ) {
-    availability.current = { kind: 'real' };
+    availability.current = { kind: 'real', quote: null };
     const gateway = createInMemorySmsGateway();
     const created = await createCampaign(survey, contactTargetIds, opts);
     await dispatch(created.batchId, gateway);
@@ -981,7 +985,7 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     const warn = vi.spyOn(logger, 'warn').mockImplementation((() => undefined) as never);
 
     // 실제로 나간 회차인데 지금은 실제로 보낼 수 없다(연결이 끊겼다) — 보류
-    availability.current = { kind: 'simulated' };
+    availability.current = { kind: 'simulated', quote: null };
     await reconcileSmsBatch(sent.batchId, { gateway: sent.gateway });
 
     const held = await recipientOf(sent.campaignId, target);
@@ -1002,7 +1006,7 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
     expect(lookups()).toBe(lookupsBefore);
 
     // 풀렸다. 방금 찍힌 표식(즉시 경로가 처리 중일 수 있다)은 아직 건드리지 않는다
-    availability.current = { kind: 'real' };
+    availability.current = { kind: 'real', quote: null };
     expect(await sweep(new Date(held.fallbackPendingAt!.getTime() + 1_000))).toMatchObject({
       recipients: 0,
     });

@@ -10,7 +10,7 @@ import { blindIndex } from '@/lib/crypto/blind';
 import { piiKeyOf } from '@/lib/operations/contacts-format';
 import { isUniqueViolation } from '@/lib/pg-error';
 import { withSmsTestPrefix } from '@/lib/sms/message';
-import { SMS_SEND_BLOCK_MESSAGE } from '@/lib/sms/send-availability';
+import { smsSendBlockMessage } from '@/lib/sms/send-availability';
 import { isSmsMessageTooLong } from '@/lib/sms/send-exclusion';
 import { type SendNumberCell, maskPhoneNumber } from '@/lib/sms/send-number';
 import {
@@ -36,14 +36,19 @@ import type {
 import {
   type CreatedCampaign,
   SmsCampaignInputError,
-  SmsSendBlockedError,
+  assertSmsSendAllowed,
   findCampaignByRequest,
   loadSendTemplate,
   queueCreatedSmsCampaign,
 } from './campaigns';
-import { resolveSmsSendAvailability } from './gateway';
 import { requireSmsLinkBaseUrl } from './link-base';
 import { buildSmsRecipientMessage } from './recipient-message';
+import {
+  type SmsSendAvailabilityDeps,
+  type SmsSendFundsLookup,
+  preloadSmsSendFunds,
+  resolveSmsSendAvailability,
+} from './send-availability';
 
 /**
  * 단건 문자 — 조사 대상 한 명에게 문자 한 통.
@@ -141,6 +146,7 @@ async function loadPiiColumnLabels(
  */
 export async function getSingleSmsOptions(
   input: SingleSmsOptionsInput,
+  deps: SmsSendAvailabilityDeps = {},
 ): Promise<SingleSmsOptionsResult> {
   const linkBaseUrl = requireSmsLinkBaseUrl();
   const scope = await loadOperationsDataScope(input.surveyId);
@@ -152,7 +158,12 @@ export async function getSingleSmsOptions(
   const cells = await loadTargetNumberCells(db, target.id, materials);
   const { options, defaultColumnKey } = listSingleSmsNumberOptions(cells, materials.exclusions);
   const labels = await loadPiiColumnLabels(db, input.surveyId, isTest);
-  const availability = resolveSmsSendAvailability(isTest);
+  // 한 통을 지금 보낼 수 있는가 — 단체 발송과 같은 판정(연결 · 보관기한 · 야간 · 한도 · 잔액).
+  const availability = await resolveSmsSendAvailability(
+    db,
+    { surveyId: input.surveyId, isTest, recipientCount: 1 },
+    deps,
+  );
 
   return {
     // 필드를 하나씩 적는다 — 번호 평문이 든 칸(cells)에서 새지 않게.
@@ -172,7 +183,7 @@ export async function getSingleSmsOptions(
     isTest,
     sendMode:
       availability.kind === 'blocked'
-        ? { kind: 'blocked', message: SMS_SEND_BLOCK_MESSAGE[availability.reason] }
+        ? { kind: 'blocked', message: smsSendBlockMessage(availability) }
         : { kind: availability.kind },
   };
 }
@@ -180,6 +191,8 @@ export async function getSingleSmsOptions(
 async function insertSingleCampaign(
   input: SendSingleSmsInput,
   userId: string,
+  funds: SmsSendFundsLookup,
+  deps: SmsSendAvailabilityDeps,
 ): Promise<CreatedCampaign> {
   const linkBaseUrl = requireSmsLinkBaseUrl();
 
@@ -189,21 +202,27 @@ async function insertSingleCampaign(
     if (!locked) throw new SmsCampaignInputError('설문을 찾을 수 없습니다.');
     const { isTest } = locked;
 
-    // b. 발송 가능 판정 — 단체 발송과 같은 함수다.
-    const availability = resolveSmsSendAvailability(isTest);
-    if (availability.kind === 'blocked') throw new SmsSendBlockedError(availability.reason);
-    const simulated = availability.kind === 'simulated';
-
-    // c. 회차 번호 — 단건 대역(1000001~). 설문+파티션 advisory lock 이라 만들기가 한 줄로 선다.
+    // b. 회차 번호 — 단건 대역(1000001~). 설문+파티션 advisory lock 이라 만들기가 한 줄로 선다.
     const runRows = await tx.execute<{ next_id: number }>(
       sql`SELECT next_sms_campaign_run_number(${input.surveyId}, ${isTest}, 'single') AS next_id`,
     );
     const runNumber = Number(runRows[0]?.next_id ?? 0);
     if (!runNumber) throw new Error('문자 회차 번호 발급에 실패했습니다.');
 
-    // d. 같은 요청이 먼저 만든 회차가 있으면 그것을 돌려준다(버튼 연타 · 재시도).
+    // c. 같은 요청이 먼저 만든 회차가 있으면 그것을 돌려준다(버튼 연타 · 재시도). 발송 가능
+    //    판정보다 먼저 본다 — 이미 만든 회차를 그사이 바뀐 사정으로 막지 않는다.
     const existing = await findCampaignByRequest(tx, input.surveyId, input.requestId, 1);
     if (existing) return existing;
+
+    // d. 발송 가능 판정 — 단체 발송과 같은 함수다(연결 · 보관기한 · 야간 · 한도 · 잔액, 인원 1).
+    //    한도 · 잔액 · 단가는 트랜잭션을 열기 전에 읽어 온 값이다.
+    const { simulated, estimatedCost } = assertSmsSendAllowed(
+      await resolveSmsSendAvailability(
+        tx,
+        { surveyId: input.surveyId, isTest, recipientCount: 1, funds },
+        deps,
+      ),
+    );
 
     // e. 템플릿 · 대상 — 이 설문 · 이 파티션의 것만.
     const template = await loadSendTemplate(tx, input.surveyId, input.smsTemplateId);
@@ -249,6 +268,8 @@ async function insertSingleCampaign(
         simulated,
         status: 'queued',
         recipientCount: 1,
+        // 예상 비용 = 한 통의 단가. 가짜 회차는 비용이 없다(NULL).
+        estimatedCost,
       })
       .returning({ id: smsCampaigns.id });
     if (!campaign) throw new Error('문자 회차 생성에 실패했습니다.');
@@ -293,10 +314,15 @@ async function insertSingleCampaign(
 export async function sendSingleSms(
   input: SendSingleSmsInput,
   userId: string,
+  deps: SmsSendAvailabilityDeps = {},
 ): Promise<SendSingleSmsResult> {
+  // 판정 시각은 한 번 정해 끝까지 쓴다 — 야간 경계를 걸친 요청이 앞뒤 판정에서 갈리지 않는다.
+  const at: SmsSendAvailabilityDeps = { ...deps, now: deps.now ?? new Date() };
+  // 한도 · 잔액 · 단가는 트랜잭션 밖에서 읽는다 — 외부 호출을 잠금 아래에 두지 않는다.
+  const funds = await preloadSmsSendFunds(at);
   let created: CreatedCampaign;
   try {
-    created = await insertSingleCampaign(input, userId);
+    created = await insertSingleCampaign(input, userId, funds, at);
   } catch (err) {
     // 동시에 들어온 같은 요청 — 유일 제약이 진 쪽을 막았다. 이긴 쪽 회차를 돌려준다.
     if (!isUniqueViolation(err)) throw err;

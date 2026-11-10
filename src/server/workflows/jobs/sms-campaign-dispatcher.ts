@@ -47,7 +47,11 @@ const DEFAULT_OPS: SmsDispatchOps = {
 };
 
 export type SmsDispatchRunResult =
-  | { skipped: true; batchId: string }
+  | {
+      skipped: true;
+      batchId: string;
+      /** 야간이라 미뤘다 — 스위퍼가 아침에 다시 올린다 */ deferred?: 'night';
+    }
   | {
       skipped: false;
       batchId: string;
@@ -59,6 +63,14 @@ export type SmsDispatchRunResult =
       reconcile: SmsBatchReconcileResult | null;
     };
 
+/** 서비스가 묶음을 받지 않아 「접수 실패」로 닫혔는가 — 넣는 단계든 발송 단계든. */
+function isRejectedDispatch(
+  add: SmsBatchAddResult | null,
+  send: SmsBatchSendResult | null,
+): boolean {
+  return add?.rejected === true || send?.outcome === 'rejected';
+}
+
 /**
  * 발송 묶음 하나를 끝까지 보낸다 — 단계마다 `step.run` 으로 저장돼, 실패하면 그 단계부터 다시 돈다.
  *
@@ -66,6 +78,9 @@ export type SmsDispatchRunResult =
  *
  * 가짜 회차는 결과가 바로 정해지므로 발송 직후 재조정을 한 번 돌려 상태를 채운다. 실제 발송의
  * 결과는 `sms/campaign.dispatched` 를 받는 재조정 잡과 웹훅이 채운다.
+ *
+ * 서비스가 묶음을 받지 않으면(잔액 · 하루 한도) 단계 함수가 묶음 · 회차를 「접수 실패」로 닫고
+ * 돌려준다 — 잡은 실패하지 않고 재조정 이벤트를 내지 않은 채 끝난다.
  */
 export async function runSmsBatchDispatch(
   data: SmsCampaignBatchEventData,
@@ -75,6 +90,8 @@ export async function runSmsBatchDispatch(
   const { batchId } = data;
   const prepared = await step.run('prepare', () => ops.prepare(batchId));
   if (!prepared) return { skipped: true, batchId };
+  // 야간 — 아무것도 넣지 않은 채 끝낸다. 묶음은 「만듦」에 남아 스위퍼가 아침에 다시 큐에 올린다.
+  if (prepared.deferred) return { skipped: true, batchId, deferred: prepared.deferred };
 
   let add: SmsBatchAddResult | null = null;
   let send: SmsBatchSendResult | null = null;
@@ -84,13 +101,16 @@ export async function runSmsBatchDispatch(
     await step.run('ensure-group', () => ops.ensureGroup(batchId));
     add = await step.run('add-messages', () => ops.addMessages(batchId));
     send = await step.run('send', () => ops.send(batchId));
-    if (prepared.simulated) {
-      reconcile = await step.run('reconcile-simulated', () => ops.reconcile(batchId));
+    // 접수 실패로 닫힌 묶음은 나간 것이 없다 — 조회할 결과도, 재조정할 것도 없다.
+    if (!isRejectedDispatch(add, send)) {
+      if (prepared.simulated) {
+        reconcile = await step.run('reconcile-simulated', () => ops.reconcile(batchId));
+      }
+      await step.sendEvent('emit-dispatched', {
+        name: SMS_CAMPAIGN_DISPATCHED_EVENT,
+        data: { campaignId: prepared.campaignId, surveyId: prepared.surveyId, batchId },
+      });
     }
-    await step.sendEvent('emit-dispatched', {
-      name: SMS_CAMPAIGN_DISPATCHED_EVENT,
-      data: { campaignId: prepared.campaignId, surveyId: prepared.surveyId, batchId },
-    });
   }
 
   return {
@@ -105,9 +125,10 @@ export async function runSmsBatchDispatch(
   };
 }
 
-/** 잡이 쓰는 로거의 얼굴 — 식별자와 건수만 넘긴다. */
+/** 잡이 쓰는 로거의 얼굴 — 식별자와 건수만 넘긴다. `warn` 이 없으면 접수 실패도 `info` 로 남긴다. */
 export interface SmsDispatchLogger {
   info: (fields: Record<string, unknown>, message: string) => void;
+  warn?: (fields: Record<string, unknown>, message: string) => void;
 }
 
 /**
@@ -122,6 +143,13 @@ export async function handleSmsCampaignQueued(
 ): Promise<SmsDispatchRunResult> {
   const result = await runSmsBatchDispatch(data, step, ops);
 
+  if (result.skipped && result.deferred) {
+    (logger.warn ?? logger.info)(
+      { functionId: FUNCTION_ID, campaignId: data.campaignId, batchId: data.batchId },
+      '문자 발송 미룸 — 야간(밤 9시 ~ 아침 8시)이라 보내지 않는다. 아침에 다시 올린다',
+    );
+    return result;
+  }
   if (result.skipped) {
     logger.info(
       { functionId: FUNCTION_ID, campaignId: data.campaignId, batchId: data.batchId },
@@ -129,22 +157,29 @@ export async function handleSmsCampaignQueued(
     );
     return result;
   }
-  logger.info(
-    {
-      functionId: FUNCTION_ID,
-      campaignId: result.campaignId,
-      batchId: result.batchId,
-      simulated: result.simulated,
-      skippedRecipients: result.skippedRecipients,
-      added: result.add?.added ?? 0,
-      adopted: result.add?.adopted ?? 0,
-      failedOnAdd: result.add?.failed ?? 0,
-      sendOutcome: result.send?.outcome ?? null,
-      sent: result.send?.sent ?? 0,
-      reconciled: result.reconcile?.updated ?? null,
-    },
-    '문자 발송 처리 완료',
-  );
+  const fields = {
+    functionId: FUNCTION_ID,
+    campaignId: result.campaignId,
+    batchId: result.batchId,
+    simulated: result.simulated,
+    skippedRecipients: result.skippedRecipients,
+    added: result.add?.added ?? 0,
+    adopted: result.add?.adopted ?? 0,
+    failedOnAdd: result.add?.failed ?? 0,
+    sendOutcome: result.send?.outcome ?? null,
+    sent: result.send?.sent ?? 0,
+    reconciled: result.reconcile?.updated ?? null,
+  };
+  if (isRejectedDispatch(result.add, result.send)) {
+    const rejectedRecipients =
+      (result.add?.rejected ? result.add.failed : 0) + (result.send?.failed ?? 0);
+    (logger.warn ?? logger.info)(
+      { ...fields, rejectedRecipients },
+      '문자 접수 실패 — 서비스가 묶음을 받지 않아 회차를 닫았다',
+    );
+    return result;
+  }
+  logger.info(fields, '문자 발송 처리 완료');
   return result;
 }
 

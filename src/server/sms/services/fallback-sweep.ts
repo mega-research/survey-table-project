@@ -7,6 +7,7 @@ import { logger } from '@/lib/logger';
 
 import type { SmsCampaignBatchEventData } from '../domain/sms-campaign';
 import type { SmsGateway } from '../domain/sms-gateway';
+import { confirmSmsBatchCost } from './campaign-cost';
 import { resolveSmsFallbackGate } from './campaign-fallback';
 import { reconcileSmsBatch } from './campaign-reconcile';
 import { closeUnconfirmedSmsRecipients } from './recipient-transition';
@@ -85,6 +86,7 @@ export async function confirmPendingSmsFallbacks(
     .select({
       id: smsRecipients.id,
       batchId: smsRecipients.batchId,
+      surveyId: smsCampaigns.surveyId,
       isTest: smsCampaigns.isTest,
       simulated: smsCampaigns.simulated,
     })
@@ -109,12 +111,22 @@ export async function confirmPendingSmsFallbacks(
   if (rows.length === 0) return result;
 
   // 조회는 묶음(그룹) 단위다. 묶음이 없는 수신자는 확인할 길이 없어 건너뛴다.
-  const byBatch = new Map<string, { isTest: boolean; simulated: boolean; count: number }>();
+  const byBatch = new Map<
+    string,
+    { surveyId: string; isTest: boolean; simulated: boolean; count: number }
+  >();
   for (const row of rows) {
     if (row.batchId === null) continue;
     const entry = byBatch.get(row.batchId);
     if (entry) entry.count += 1;
-    else byBatch.set(row.batchId, { isTest: row.isTest, simulated: row.simulated, count: 1 });
+    else {
+      byBatch.set(row.batchId, {
+        surveyId: row.surveyId,
+        isTest: row.isTest,
+        simulated: row.simulated,
+        count: 1,
+      });
+    }
   }
 
   for (const [batchId, parent] of byBatch) {
@@ -231,6 +243,17 @@ export async function closeOverdueSmsBatches(
       logger.error(
         { err, campaignId: batch.campaignId, batchId: batch.id },
         '[sms-fallback] 사흘이 지난 발송 묶음 조회 실패 — 닫지 않음',
+      );
+      continue;
+    }
+    // 결과가 다 정해졌으니 실제 비용도 여기서 확정한다 — 재조정 잡이 끝까지 가지 못한 묶음이라
+    // 그 잡의 확정 단계가 돌지 않았다. 확정이 실패해도 닫은 것은 그대로다(잠정으로 남는다).
+    try {
+      await confirmSmsBatchCost(batch.id, deps.gateway ? { gateway: deps.gateway } : {});
+    } catch (err) {
+      logger.error(
+        { err, campaignId: batch.campaignId, batchId: batch.id },
+        '[sms-fallback] 사흘이 지난 발송 묶음의 실제 비용 확정 실패 — 잠정으로 남는다',
       );
     }
   }

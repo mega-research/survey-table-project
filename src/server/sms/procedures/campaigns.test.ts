@@ -11,6 +11,7 @@ vi.mock('../services/campaigns', async () => {
     createSmsCampaign: vi.fn(),
     fetchSmsCandidateIds: vi.fn(),
     preflightSmsCampaign: vi.fn(),
+    resendSmsCampaign: vi.fn(),
   };
 });
 
@@ -46,6 +47,9 @@ const preflightInput = (surveyId = SURVEY) => ({
   smsTemplateId: TEMPLATE,
   contactTargetIds: [TARGET],
 });
+
+const CAMPAIGN = '66666666-6666-4666-8666-666666666666';
+const resendInput = (surveyId = SURVEY) => ({ surveyId, campaignId: CAMPAIGN, requestId: REQUEST });
 
 const created = { campaignId: 'c-1', recipientCount: 1, excludedCount: 0, simulated: true };
 
@@ -87,6 +91,8 @@ describe('sms.campaigns procedures', () => {
         dead: 0,
         too_long: 1,
       },
+      isTest: false,
+      send: { kind: 'simulated' as const, blockReason: null, blockMessage: null, quote: null },
     };
     vi.mocked(svc.preflightSmsCampaign).mockResolvedValue(result);
     const client = createRouterClient({ campaigns }, { context: ctx('admin-1') });
@@ -124,6 +130,55 @@ describe('sms.campaigns procedures', () => {
     });
   });
 
+  it.each([
+    ['night', '밤 9시부터 아침 8시까지는 문자를 보내지 않습니다. 아침에 보내세요'],
+    ['quota_exceeded', '오늘은 300건까지 보낼 수 있습니다'],
+    ['insufficient_balance', '1,500원이 더 필요합니다'],
+    ['gateway_unavailable', '솔라피에 연결하지 못했습니다'],
+    ['retention_expired', '개인정보 보관기한이 지나 문자를 보낼 수 없습니다'],
+  ] as const)('막힌 이유 %s 는 FORBIDDEN 과 그 문구로 나간다', async (reason, message) => {
+    vi.mocked(svc.createSmsCampaign).mockRejectedValue(new svc.SmsSendBlockedError(reason, message));
+    const client = createRouterClient({ campaigns }, { context: ctx('admin-1') });
+    await expect(client.campaigns.create(createInput())).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+      message,
+      data: { reason },
+    });
+  });
+
+  it('resend 는 service.resendSmsCampaign 에 입력과 만든 사람을 넘기고 새 회차를 돌려준다', async () => {
+    vi.mocked(svc.resendSmsCampaign).mockResolvedValue(created);
+    const client = createRouterClient({ campaigns }, { context: ctx('admin-1') });
+    await expect(client.campaigns.resend(resendInput())).resolves.toEqual(created);
+    expect(svc.resendSmsCampaign).toHaveBeenCalledWith(resendInput(), 'admin-1');
+  });
+
+  it('resend 가 막히거나(야간 · 한도 · 잔액) 다시 보낼 수 없는 회차면 문구와 함께 거부된다', async () => {
+    const client = createRouterClient({ campaigns }, { context: ctx('admin-1') });
+    vi.mocked(svc.resendSmsCampaign).mockRejectedValueOnce(
+      new svc.SmsSendBlockedError('quota_exceeded', '오늘은 2건까지 보낼 수 있습니다'),
+    );
+    await expect(client.campaigns.resend(resendInput())).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+      message: '오늘은 2건까지 보낼 수 있습니다',
+    });
+    vi.mocked(svc.resendSmsCampaign).mockRejectedValueOnce(
+      new svc.SmsCampaignInputError('다시 보낼 수 있는 문자 회차가 아닙니다.'),
+    );
+    await expect(client.campaigns.resend(resendInput())).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+    });
+  });
+
+  it('resend 도 요청 식별자가 없으면 거부한다', async () => {
+    const client = createRouterClient({ campaigns }, { context: ctx('admin-1') });
+    const { requestId: _drop, ...withoutRequest } = resendInput();
+    await expect(client.campaigns.resend(withoutRequest as never)).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+    });
+    expect(svc.resendSmsCampaign).not.toHaveBeenCalled();
+  });
+
   it('입력 문제는 BAD_REQUEST, 큐에 올리지 못한 것은 SERVICE_UNAVAILABLE 로 문구와 함께 나간다', async () => {
     const client = createRouterClient({ campaigns }, { context: ctx('admin-1') });
     vi.mocked(svc.createSmsCampaign).mockRejectedValueOnce(
@@ -146,12 +201,14 @@ describe('sms.campaigns procedures', () => {
         client.campaigns.create(createInput(surveyId)),
         client.campaigns.fetchCandidateIds({ surveyId, filter: {} }),
         client.campaigns.preflight(preflightInput(surveyId)),
+        client.campaigns.resend(resendInput(surveyId)),
       ];
     };
     const expectNoServiceCall = () => {
       expect(svc.createSmsCampaign).not.toHaveBeenCalled();
       expect(svc.fetchSmsCandidateIds).not.toHaveBeenCalled();
       expect(svc.preflightSmsCampaign).not.toHaveBeenCalled();
+      expect(svc.resendSmsCampaign).not.toHaveBeenCalled();
     };
 
     it('로그인하지 않으면 UNAUTHORIZED', async () => {

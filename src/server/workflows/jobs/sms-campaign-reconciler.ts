@@ -4,6 +4,7 @@ import {
   type SmsCampaignBatchEventData,
 } from '@/server/sms/domain/sms-campaign';
 import { SmsGatewayError, type SmsGatewayErrorKind } from '@/server/sms/domain/sms-gateway';
+import { type SmsBatchCostResult, confirmSmsBatchCost } from '@/server/sms/services/campaign-cost';
 import {
   type SmsBatchReconcileResult,
   type SmsBatchReconcileTarget,
@@ -39,12 +40,15 @@ export interface SmsReconcileOps {
   load: (batchId: string) => Promise<SmsBatchReconcileTarget | null>;
   reconcile: (batchId: string) => Promise<SmsBatchReconcileResult>;
   closeUnconfirmed: (batchId: string) => Promise<SmsUnconfirmedCloseResult>;
+  /** 묶음의 과금 합계로 회차의 실제 비용을 확정한다 — 결과가 다 정해진 뒤 한 번 */
+  confirmCost: (batchId: string) => Promise<SmsBatchCostResult>;
 }
 
 const DEFAULT_OPS: SmsReconcileOps = {
   load: loadSmsBatchReconcileTarget,
   reconcile: (batchId) => reconcileSmsBatch(batchId),
   closeUnconfirmed: closeUnconfirmedSmsRecipients,
+  confirmCost: (batchId) => confirmSmsBatchCost(batchId),
 };
 
 /** 한 회차의 결과 — 조회가 됐으면 건수, 서비스가 답하지 않았으면 오류 종류 */
@@ -62,12 +66,14 @@ export type SmsReconcileRunResult =
       rounds: SmsReconcileRound[];
       /** 마지막 회차 뒤 「결과 미확인」으로 닫은 수신자 수. 그 전에 다 정해졌으면 null */
       closedUnconfirmed: number | null;
+      /** 실제 비용 확정 결과. 가짜 회차는 비용이 없어 null */
+      cost: SmsBatchCostResult | null;
     };
 
 /**
  * 발송 묶음 하나의 결과를 끝까지 따라간다.
  *
- *   load → (wait → reconcile) × 최대 4 → close-unconfirmed
+ *   load → (wait → reconcile) × 최대 4 → close-unconfirmed → confirm-cost
  *
  *  - 회차마다 그룹의 메시지를 조회해 전이에 넘긴다(조회 출처 — 웹훅이 적어 둔 결과와 다르면 조회가 이긴다).
  *  - 조회가 「그룹의 모든 메시지가 종결이고 기다리는 수신자가 없다」고 하면 거기서 끝낸다 — 남은
@@ -78,8 +84,10 @@ export type SmsReconcileRunResult =
  *  - 마지막 조회 뒤에도 결과가 없는 수신자는 「결과 미확인」 실패로 닫고 회차 완료를 본다.
  *  - 가짜 회차는 기다리지 않고 바로 돈다(결과가 발송 직후 정해진다).
  *
- * 회차의 실제 비용 확정(묶음의 과금 합계)은 이 함수의 끝 — `close-unconfirmed` 뒤, 또는 일찍 끝난
- * 자리 — 에 단계를 하나 더해 붙인다.
+ *  - 결과가 다 정해지면(일찍 끝났든 73시간 뒤 닫았든) 묶음의 과금 합계로 회차의 **실제 비용을
+ *    확정**한다(`confirm-cost`). 그 전까지 회차의 비용은 예상 비용이고 화면은 「잠정」으로 보인다.
+ *    가짜 회차는 비용이 없어 이 단계를 돌지 않는다. 서비스가 답하지 않으면 단계가 실패해 잡이
+ *    다시 돈다(확정은 몇 번을 해도 같다).
  */
 export async function runSmsBatchReconcile(
   data: SmsCampaignBatchEventData,
@@ -118,6 +126,10 @@ export async function runSmsBatchReconcile(
     closedUnconfirmed = closed.closed;
   }
 
+  const cost = target.simulated
+    ? null
+    : await step.run('confirm-cost', () => ops.confirmCost(batchId));
+
   return {
     skipped: false,
     batchId,
@@ -125,6 +137,7 @@ export async function runSmsBatchReconcile(
     simulated: target.simulated,
     rounds,
     closedUnconfirmed,
+    cost,
   };
 }
 
@@ -159,6 +172,8 @@ export async function handleSmsCampaignDispatched(
     simulated: result.simulated,
     rounds: result.rounds,
     closedUnconfirmed: result.closedUnconfirmed,
+    costConfirmed: result.cost?.confirmed ?? null,
+    chargedAmount: result.cost?.chargedAmount ?? null,
   };
   if ((result.closedUnconfirmed ?? 0) > 0) {
     logger.warn(fields, '문자 재조정 완료 — 결과 미확인으로 닫은 수신자가 있다');

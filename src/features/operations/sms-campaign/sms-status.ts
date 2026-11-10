@@ -70,6 +70,30 @@ export function smsRecipientDetailText(recipient: {
   return '';
 }
 
+/**
+ * 회차의 비용 글자 — 목록 · 상세가 같이 쓴다.
+ *  - 가짜 회차 · 접수 실패한 회차는 비용이 없다(대시).
+ *  - 확정됐으면 서비스가 과금한 금액.
+ *  - 확정 전이면 예상 비용(발송 직전 인원 × 단가)에 「잠정」을 붙인다 — 색이 아니라 글자로.
+ */
+export function smsCampaignCostText(campaign: {
+  status: SmsCampaignStatus;
+  simulated: boolean;
+  estimatedCost: number | null;
+  actualCost: number | null;
+  costConfirmedAt: Date | null;
+}): { text: string; provisional: boolean } {
+  const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
+  if (campaign.simulated || campaign.status === 'rejected')
+    return { text: '—', provisional: false };
+  if (campaign.costConfirmedAt && campaign.actualCost !== null) {
+    return { text: won(campaign.actualCost), provisional: false };
+  }
+  if (campaign.estimatedCost !== null)
+    return { text: won(campaign.estimatedCost), provisional: true };
+  return { text: '—', provisional: false };
+}
+
 /** 아직 결과를 기다리는 회차인가 — 화면이 「새로 고침」을 보인다. */
 export function isSmsCampaignInFlight(status: SmsCampaignStatus): boolean {
   return status === 'queued' || status === 'sending';

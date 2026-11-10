@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { SmsCandidateRow, SmsTemplateRow } from '@/shared/contracts/sms-io';
+import type { SmsCandidateRow, SmsSendCheck, SmsTemplateRow } from '@/shared/contracts/sms-io';
 
 const { fetchIdsMock, createMock, preflightMock, pushMock } = vi.hoisted(() => ({
   fetchIdsMock: vi.fn(),
@@ -79,8 +79,40 @@ const preflightResult = (
 ) => {
   const counts = { ...noExclusions, ...excluded };
   const excludedTotal = Object.values(counts).reduce((a, b) => a + b, 0);
-  return { selectedCount: sendCount + excludedTotal, sendCount, excluded: counts };
+  return {
+    selectedCount: sendCount + excludedTotal,
+    sendCount,
+    excluded: counts,
+    isTest: false,
+    send: simulatedSend as SmsSendCheck,
+  };
 };
+
+const simulatedSend: SmsSendCheck = {
+  kind: 'simulated',
+  blockReason: null,
+  blockMessage: null,
+  quote: null,
+};
+
+/** 실제로 나갈 발송의 계산 — 3명 × 45원, 잔액 5만원, 남은 한도 700건 */
+const quote = (over: Partial<NonNullable<SmsSendCheck['quote']>> = {}) => ({
+  recipientCount: 3,
+  unitPrice: 45,
+  estimatedCost: 135,
+  balance: 50_000,
+  quotaRemaining: 700,
+  quotaLimit: 1000,
+  ...over,
+});
+
+const realSend = (over: Partial<SmsSendCheck> = {}): SmsSendCheck => ({
+  kind: 'real',
+  blockReason: null,
+  blockMessage: null,
+  quote: quote(),
+  ...over,
+});
 
 function renderWizard(
   sendMode: SmsWizardSendMode = { kind: 'simulated' },
@@ -400,6 +432,134 @@ describe('SmsCampaignWizard', () => {
     await waitFor(() => expect(preflightMock).toHaveBeenCalledTimes(2));
     expect(within(dialog).queryByText('99명')).toBeNull();
     expect(within(dialog).getByText('1명')).toBeTruthy();
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // 발송 확인 창의 네 경우 — 정상 · 한도 초과 · 잔액 부족 · 야간
+  // ───────────────────────────────────────────────────────────────────────────
+
+  async function openConfirmWith(send: SmsSendCheck, over: { isTest?: boolean } = {}) {
+    const user = userEvent.setup();
+    preflightMock.mockResolvedValue({ ...preflightResult(3), send, isTest: over.isTest ?? false });
+    renderWizard({ kind: send.kind === 'simulated' ? 'simulated' : 'real' });
+    await selectFirst(user);
+    await user.click(sendButton());
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('3명');
+    return { user, dialog, confirm: within(dialog).getByRole('button', { name: '발송 시작' }) };
+  }
+
+  it('정상 — 예상 비용 · 솔라피 잔액 · 오늘 남은 한도를 보이고 발송할 수 있다', async () => {
+    const { dialog, confirm } = await openConfirmWith(realSend());
+
+    const funds = within(dialog).getByRole('group', { name: '비용과 한도' });
+    expect(funds.textContent).toContain('예상 비용135원');
+    expect(funds.textContent).toContain('3명 × 45원');
+    expect(funds.textContent).toContain('솔라피 잔액50,000원');
+    expect(funds.textContent).toContain('오늘 남은 한도700건');
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+    expect((confirm as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('한도 초과 — 「오늘은 N건까지」를 보이고 발송을 시작할 수 없다', async () => {
+    const { dialog, confirm } = await openConfirmWith(
+      realSend({
+        kind: 'blocked',
+        blockReason: 'quota_exceeded',
+        blockMessage: '오늘은 2건까지 보낼 수 있습니다',
+        quote: quote({ quotaRemaining: 2 }),
+      }),
+    );
+
+    const alert = within(dialog).getByRole('alert');
+    expect(alert.textContent).toContain('오늘은 2건까지 보낼 수 있습니다');
+    expect(alert.textContent).toContain('자동으로 나눠 보내지 않습니다');
+    // 막혀도 숫자는 보인다.
+    expect(within(dialog).getByRole('group', { name: '비용과 한도' }).textContent).toContain(
+      '오늘 남은 한도2건',
+    );
+    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('잔액 부족 — 「N원이 더 필요합니다」를 보이고 발송을 시작할 수 없다', async () => {
+    const { dialog, confirm } = await openConfirmWith(
+      realSend({
+        kind: 'blocked',
+        blockReason: 'insufficient_balance',
+        blockMessage: '35원이 더 필요합니다',
+        quote: quote({ balance: 100 }),
+      }),
+    );
+
+    const alert = within(dialog).getByRole('alert');
+    expect(alert.textContent).toContain('35원이 더 필요합니다');
+    expect(alert.textContent).toContain('자동으로 충전하지 않습니다');
+    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('야간 — 「아침에 보내세요」를 보이고 발송을 시작할 수 없다. 비용 · 한도는 묻지 않아 없다', async () => {
+    const { dialog, confirm } = await openConfirmWith(
+      realSend({
+        kind: 'blocked',
+        blockReason: 'night',
+        blockMessage: '밤 9시부터 아침 8시까지는 문자를 보내지 않습니다. 아침에 보내세요',
+        quote: null,
+      }),
+    );
+
+    expect(within(dialog).getByRole('alert').textContent).toContain('아침에 보내세요');
+    expect(within(dialog).queryByRole('group', { name: '비용과 한도' })).toBeNull();
+    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('한도 · 잔액을 조회하지 못하면 「솔라피에 연결하지 못했습니다」로 막고, 「다시 확인」으로 다시 본다', async () => {
+    const { user, dialog, confirm } = await openConfirmWith(
+      realSend({
+        kind: 'blocked',
+        blockReason: 'gateway_unavailable',
+        blockMessage: '솔라피에 연결하지 못했습니다',
+        quote: null,
+      }),
+    );
+    expect(within(dialog).getByRole('alert').textContent).toContain('솔라피에 연결하지 못했습니다');
+    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+
+    preflightMock.mockResolvedValue({ ...preflightResult(3), send: realSend() });
+    await user.click(within(dialog).getByRole('button', { name: '다시 확인' }));
+
+    await waitFor(() => expect((confirm as HTMLButtonElement).disabled).toBe(false));
+    expect(preflightMock).toHaveBeenCalledTimes(2);
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+  });
+
+  it('테스트 회차가 실제로 나가면 「실제로 발송되며 요금이 나갑니다」를 보인다', async () => {
+    const { dialog } = await openConfirmWith(realSend(), { isTest: true });
+    expect(within(dialog).getByText(/테스트 회차 — 실제로 발송되며 요금이 나갑니다/)).toBeTruthy();
+    expect(within(dialog).queryByText(/가짜 발송/)).toBeNull();
+  });
+
+  it('실 파티션의 실제 발송에는 테스트 회차 안내가 없다', async () => {
+    const { dialog } = await openConfirmWith(realSend());
+    expect(within(dialog).queryByText(/요금이 나갑니다/)).toBeNull();
+  });
+
+  it('가짜 발송의 확인 창에는 비용 · 잔액 · 한도가 없고 요금 안내도 없다', async () => {
+    const { dialog, confirm } = await openConfirmWith(simulatedSend, { isTest: true });
+    expect(within(dialog).getByText('가짜 발송 — 실제로 나가지 않습니다')).toBeTruthy();
+    expect(within(dialog).queryByRole('group', { name: '비용과 한도' })).toBeNull();
+    expect(within(dialog).queryByText(/요금이 나갑니다/)).toBeNull();
+    expect((confirm as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('보관기한이 지나 화면째 막힌 설문에는 테스트 모드 안내를 붙이지 않는다', () => {
+    renderWizard({
+      kind: 'blocked',
+      message: '개인정보 보관기한이 지나 문자를 보낼 수 없습니다',
+      canTryInTestMode: false,
+    });
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('개인정보 보관기한이 지나 문자를 보낼 수 없습니다');
+    expect(alert.textContent).not.toContain('테스트 모드');
   });
 
   it('컨택 결과로 목록에서 빠진 인원이 있으면 대상 표 위에 알린다', () => {

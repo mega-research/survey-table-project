@@ -7,6 +7,8 @@ vi.mock('server-only', () => ({}));
 // 가짜 발송기는 우리 표를 읽는다 — 고르기 규칙만 보는 이 테스트는 DB 를 열지 않는다.
 vi.mock('./gateway-fake', () => ({ fakeSmsGateway: { kind: 'fake' } }));
 
+import { decideSmsSendAvailability } from '@/lib/sms/send-availability';
+
 import { SmsGatewayError } from '../domain/sms-gateway';
 import {
   getRealSmsGateway,
@@ -14,9 +16,26 @@ import {
   getSmsGatewayFor,
   isSmsGatewayConnected,
   isSmsProductionDeploy,
-  resolveSmsSendAvailability,
 } from './gateway';
 import { SOLAPI_REQUIRED_ENV } from './gateway-solapi';
+
+/**
+ * 지금 연결 상태로 이 파티션의 발송이 어느 쪽으로 가는가 — 연결 · 운영 판별을 순수 판정에 넘긴다
+ * (낮 · 보관기한 없음 · 인원 모름: 연결과 파티션만 보는 자리). 재료를 다 읽는 얼굴은
+ * `services/send-availability` 다.
+ */
+function sendModeOf(isTest: boolean) {
+  const result = decideSmsSendAvailability({
+    connected: isSmsGatewayConnected(),
+    isProduction: isSmsProductionDeploy(),
+    isTest,
+    now: new Date('2026-11-10T03:00:00Z'),
+    piiRetentionUntil: null,
+    recipientCount: null,
+    funds: null,
+  });
+  return result.kind === 'blocked' ? `blocked:${result.reason}` : result.kind;
+}
 
 /** 개발자 셸에 솔라피 키가 있어도 「연결 전」에서 시작한다. */
 function clearSolapiEnv() {
@@ -46,7 +65,7 @@ describe('문자 게이트웨이 고르기', () => {
     expect(getSmsConnectionNotice()).toBeNull();
     // 연결됐으면 운영의 실 파티션도 실제로 나간다.
     vi.stubEnv('VERCEL_ENV', 'production');
-    expect(resolveSmsSendAvailability(false)).toEqual({ kind: 'real' });
+    expect(sendModeOf(false)).toBe('real');
     expect(getSmsGatewayFor({ simulated: false }).kind).toBe('solapi');
   });
 
@@ -56,8 +75,8 @@ describe('문자 게이트웨이 고르기', () => {
     expect(getRealSmsGateway()).toBeNull();
     expect(isSmsGatewayConnected()).toBe(false);
     vi.stubEnv('VERCEL_ENV', 'production');
-    expect(resolveSmsSendAvailability(false)).toEqual({ kind: 'blocked', reason: 'not_configured' });
-    expect(resolveSmsSendAvailability(true)).toEqual({ kind: 'simulated' });
+    expect(sendModeOf(false)).toBe('blocked:not_configured');
+    expect(sendModeOf(true)).toBe('simulated');
   });
 
   it('키가 들어온 뒤에도 가짜 회차는 가짜 발송기로만 돈다', () => {
@@ -88,17 +107,13 @@ describe('문자 게이트웨이 고르기', () => {
     expect(isSmsProductionDeploy()).toBe(false);
   });
 
-  it('연결 전 운영: 실 파티션은 막히고 테스트 파티션은 가짜다', () => {
+  it('연결 전 운영의 탭 머리 안내 — 테스트 모드에서만 가짜 발송이 된다', () => {
     vi.stubEnv('VERCEL_ENV', 'production');
-    expect(resolveSmsSendAvailability(false)).toEqual({ kind: 'blocked', reason: 'not_configured' });
-    expect(resolveSmsSendAvailability(true)).toEqual({ kind: 'simulated' });
     expect(getSmsConnectionNotice()).toBe('솔라피 연결 전 — 테스트 모드에서 가짜 발송만 됩니다');
   });
 
-  it('연결 전 로컬 · staging: 양쪽 파티션 다 가짜다', () => {
+  it('연결 전 로컬 · staging 의 탭 머리 안내 — 가짜 발송만 된다', () => {
     vi.stubEnv('VERCEL_ENV', 'preview');
-    expect(resolveSmsSendAvailability(false)).toEqual({ kind: 'simulated' });
-    expect(resolveSmsSendAvailability(true)).toEqual({ kind: 'simulated' });
     expect(getSmsConnectionNotice()).toContain('가짜 발송만');
   });
 

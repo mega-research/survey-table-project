@@ -11,7 +11,7 @@ import { createHash, randomUUID } from 'node:crypto';
 
 import { asc, eq, inArray } from 'drizzle-orm';
 import { NextRequest } from 'next/server';
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { afterTasks } = vi.hoisted(() => ({ afterTasks: [] as (() => Promise<void>)[] }));
 
@@ -41,6 +41,7 @@ import { blindIndex } from '@/lib/crypto/blind';
 import { maskHint } from '@/lib/crypto/mask-hint';
 import { inngest } from '@/lib/inngest/client';
 import { logger } from '@/lib/logger';
+import { confirmSmsBatchCost } from '@/server/sms/services/campaign-cost';
 import {
   addSmsBatchMessages,
   ensureSmsBatchGroup,
@@ -105,7 +106,22 @@ run('문자 결과 — 웹훅 · 재조정 · 결과 미확인 (real local DB)',
     vi.restoreAllMocks();
   });
 
+  /**
+   * 이 스위트의 대상 번호(`010-0000-70N5`)를 전사 공통 문자 수신거부 번호 목록에서 걷는다.
+   * 「수신거부」 결과(3061)를 반영하는 테스트가 그 번호를 목록에 넣는데, 목록은 설문에 묶이지 않아
+   * 설문을 지워도 남는다 — 남으면 같은 DB 에서 다시 돌 때 그 번호의 수신자가 발송 직전에 건너뛰어진다.
+   */
+  async function clearSuiteOptoutNumbers() {
+    const mine = Array.from({ length: 20 }, (_, i) =>
+      blindIndex('mobile', `010-0000-${String(7000 + (i + 1) * 10 + 5)}`),
+    );
+    await db.delete(smsOptoutNumbers).where(inArray(smsOptoutNumbers.phoneBlindIndex, mine));
+  }
+
+  beforeAll(clearSuiteOptoutNumbers);
+
   afterAll(async () => {
+    await clearSuiteOptoutNumbers();
     for (const id of createdSurveyIds) {
       // 회차 · 묶음 · 수신자 · 대상 · 템플릿은 설문 CASCADE 로 함께 지워진다.
       await db.delete(surveysTable).where(eq(surveysTable.id, id));
@@ -223,6 +239,7 @@ run('문자 결과 — 웹훅 · 재조정 · 결과 미확인 (real local DB)',
       load: loadSmsBatchReconcileTarget,
       reconcile: (batchId) => reconcileSmsBatch(batchId, { gateway }),
       closeUnconfirmed: closeUnconfirmedSmsRecipients,
+      confirmCost: (batchId) => confirmSmsBatchCost(batchId, { gateway }),
     };
   }
 
@@ -561,6 +578,7 @@ run('문자 결과 — 웹훅 · 재조정 · 결과 미확인 (real local DB)',
       'wait-73h',
       'reconcile-73h',
       'close-unconfirmed',
+      'confirm-cost',
     ]);
     expect(result).toMatchObject({
       skipped: false,
@@ -618,7 +636,7 @@ run('문자 결과 — 웹훅 · 재조정 · 결과 미확인 (real local DB)',
       reconcileOps(gateway),
     );
 
-    expect(order).toEqual(['load', 'wait-5m', 'reconcile-5m']);
+    expect(order).toEqual(['load', 'wait-5m', 'reconcile-5m', 'confirm-cost']);
     expect(result).toMatchObject({ closedUnconfirmed: null });
     expect(await loadCampaign(campaignId)).toMatchObject({ status: 'completed', deliveredCount: 2 });
   });

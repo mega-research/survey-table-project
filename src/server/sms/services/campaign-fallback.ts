@@ -25,9 +25,9 @@ import {
 } from '@/server/read-models/sms-send-number';
 
 import { SMS_CAMPAIGN_QUEUED_EVENT, type SmsCampaignBatchEventData } from '../domain/sms-campaign';
-import { resolveSmsSendAvailability } from './gateway';
 import { requireSmsLinkBaseUrl } from './link-base';
 import { buildSmsRecipientMessage } from './recipient-message';
+import { resolveSmsSendAvailability } from './send-availability';
 
 /**
  * 다음 순위로 보내기(대체 발송) — 없는 번호로 확정된 수신자에게 문자 발송 순서의 다음 휴대폰 번호로
@@ -94,15 +94,22 @@ const NOTHING: GroupOutcome = { queued: 0, held: 0, dropped: 0, event: null };
  * `count` 는 이번에 내려는 인원이다 — 인원을 보는 판정(하루 한도 · 잔액)이 생기면 여기서 넘긴다.
  */
 export async function resolveSmsFallbackGate(parent: {
+  surveyId: string;
   isTest: boolean;
   simulated: boolean;
   count: number;
 }): Promise<SmsFallbackGate> {
-  // 가짜 회차의 대체 발송은 가짜 발송기로만 돈다 — 판정을 볼 것이 없다.
-  if (parent.simulated) return 'send';
+  // 가짜 회차의 대체 발송도 판정을 거친다 — 가짜 발송기로만 돌아 야간 · 한도 · 잔액은 보지 않지만
+  // (판정이 `simulated` 를 낸다), 보관기한이 지난 설문이면 하지 않는다.
   return decideSmsFallbackGate({
-    parentSimulated: false,
-    availability: resolveSmsSendAvailability(parent.isTest),
+    parentSimulated: parent.simulated,
+    availability: await resolveSmsSendAvailability(db, {
+      surveyId: parent.surveyId,
+      isTest: parent.isTest,
+      recipientCount: parent.count,
+      purpose: 'fallback',
+      inheritedSimulated: parent.simulated,
+    }),
   });
 }
 
@@ -403,7 +410,11 @@ async function processParentGroup(
   sourceIds: readonly string[],
 ): Promise<GroupOutcome> {
   const [parent] = await db
-    .select({ isTest: smsCampaigns.isTest, simulated: smsCampaigns.simulated })
+    .select({
+      surveyId: smsCampaigns.surveyId,
+      isTest: smsCampaigns.isTest,
+      simulated: smsCampaigns.simulated,
+    })
     .from(smsCampaigns)
     .where(eq(smsCampaigns.id, parentCampaignId))
     .limit(1);

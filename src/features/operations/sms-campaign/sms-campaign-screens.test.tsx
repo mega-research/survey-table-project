@@ -76,6 +76,33 @@ describe('문자 회차 목록', () => {
     );
   });
 
+  it('비용 칸 — 확정 전에는 예상 비용에 「잠정」, 확정 뒤에는 과금 금액, 가짜 회차는 대시다', () => {
+    render(
+      <SmsCampaignsList
+        surveyId="sv-1"
+        rows={[
+          campaign({ id: 'c-3', runNumber: 3, estimatedCost: 1350 }),
+          campaign({
+            id: 'c-2',
+            runNumber: 2,
+            estimatedCost: 1350,
+            actualCost: 1215,
+            costConfirmedAt: new Date('2026-11-13T02:00:00Z'),
+          }),
+          campaign({ id: 'c-1', runNumber: 1, simulated: true }),
+        ]}
+      />,
+    );
+    const header = screen.getAllByRole('columnheader').map((th) => th.textContent);
+    const costIndex = header.indexOf('비용');
+    expect(costIndex).toBeGreaterThan(-1);
+    const costOf = (row: HTMLElement) => within(row).getAllByRole('cell')[costIndex]!.textContent;
+    const [, provisional, confirmed, simulated] = screen.getAllByRole('row');
+    expect(costOf(provisional!)).toBe('1,350원잠정');
+    expect(costOf(confirmed!)).toBe('1,215원');
+    expect(costOf(simulated!)).toBe('—');
+  });
+
   it('회차가 없으면 첫 발송으로 잇는다', () => {
     render(<SmsCampaignsList surveyId="sv-1" rows={[]} />);
     expect(screen.getByRole('link', { name: /첫 단체 문자 보내기/ }).getAttribute('href')).toBe(
