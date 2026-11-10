@@ -14,6 +14,7 @@ import { ContactAttemptHistoryCard } from '@/features/operations/contacts/contac
 import { ContactEditHistoryCard } from '@/features/operations/contacts/contact-edit-history-card';
 import { ContactInfoCard } from '@/features/operations/contacts/contact-info-card';
 import { ContactMailHistoryCard } from '@/features/operations/contacts/contact-mail-history-card';
+import { ContactSmsHistoryCard } from '@/features/operations/contacts/contact-sms-history-card';
 import { ContactTargetEditHistoryCard } from '@/features/operations/contacts/contact-target-edit-history-card';
 import {
   LIST_QUERY_PARAM,
@@ -25,6 +26,10 @@ import {
   type MailTemplateOption,
   SendSingleMailDialog,
 } from '@/features/operations/contacts/send-single-mail-dialog';
+import {
+  SendSingleSmsDialog,
+  type SmsTemplateOption,
+} from '@/features/operations/contacts/send-single-sms-dialog';
 import { useAutoFadeMessage } from '@/features/operations/hooks/use-auto-fade-message';
 import { type PiiFieldType, describePiiFormatProblems } from '@/lib/crypto/pii-fields';
 import { piiKeyOf } from '@/lib/operations/contacts-format';
@@ -41,6 +46,7 @@ import type {
   PiiUpdate,
   ResponseEditLogRow,
 } from '@/shared/contracts/contacts-io';
+import type { SmsHistoryRow } from '@/shared/contracts/sms-io';
 import { client } from '@/shared/lib/rpc';
 
 interface ContactDetailFormProps {
@@ -73,6 +79,17 @@ interface ContactDetailFormProps {
   targetEditLogs?: ContactTargetEditLogRow[];
   /** 단건 메일 발송 다이얼로그용 (편집 모드에서만 의미). */
   mailSend?: { templates: MailTemplateOption[]; disabledReason: string | null };
+  /**
+   * 문자 발송 현황 카드와 단건 문자 발송 창 (편집 모드에서만). **게스트에게는 내리지 않는다** — 문자
+   * 표면은 게스트에게 닫혀 있다. 없으면 카드를 그리지 않는다. 메일 기록(`mailHistory`)과 따로다.
+   */
+  sms?: {
+    history: SmsHistoryRow[];
+    /** 휴대폰 열 키 → 컬럼 설정의 열 이름 */
+    columnLabels: Record<string, string>;
+    templates: SmsTemplateOption[];
+    disabledReason: string | null;
+  };
   /** 응답 초기화 버튼 노출 — authed 전용 RPC 라 게스트는 false. */
   canReset?: boolean;
   /**
@@ -91,6 +108,7 @@ export function ContactDetailForm({
   editLogs = [],
   targetEditLogs = [],
   mailSend,
+  sms,
   canReset = false,
   assignment,
 }: ContactDetailFormProps) {
@@ -428,6 +446,20 @@ export function ContactDetailForm({
                   ) : undefined
                 }
               />
+              {sms ? (
+                <ContactSmsHistoryCard
+                  rows={sms.history}
+                  columnLabels={sms.columnLabels}
+                  action={
+                    <SendSingleSmsDialog
+                      surveyId={surveyId}
+                      contactTargetId={initial.id}
+                      templates={sms.templates}
+                      disabledReason={sms.disabledReason}
+                    />
+                  }
+                />
+              ) : null}
               <ContactEditHistoryCard rows={editLogs} hasResponse={initial.responseId != null} />
             </>
           ) : (
