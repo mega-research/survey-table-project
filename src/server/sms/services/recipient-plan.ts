@@ -31,7 +31,7 @@ import { buildSmsRecipientMessage } from './recipient-message';
 
 export interface SmsRecipientPlanInput {
   surveyId: string;
-  /** 대상 · 문자 발송 순서를 읽을 파티션 */
+  /** 대상 · 문자 발송 순서를 읽을 파티션 — 테스트 회차의 제목 머리(`[TEST]`)도 이 값으로 붙는다 */
   isTest: boolean;
   /** 고른 조사 대상 id — 중복 없이 */
   contactTargetIds: readonly string[];
@@ -113,6 +113,7 @@ export async function planSmsRecipients(
           attrs: target.attrs,
           inviteCode: target.inviteCode,
           linkBaseUrl: input.linkBaseUrl,
+          isTest: input.isTest,
         }),
     });
     if (decision.kind === 'excluded') {

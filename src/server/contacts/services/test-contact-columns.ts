@@ -1,5 +1,6 @@
 import type { ContactColumnDef, ContactColumnScheme } from '@/shared/contracts/contacts';
-import { RESID_DEFAULT_LABEL } from '@/lib/operations/contacts-format';
+import { canOrderSmsMobile, resolveSmsMobileOrder } from '@/lib/contacts/sms-mobile-order';
+import { RESID_DEFAULT_LABEL, piiKeyOf } from '@/lib/operations/contacts-format';
 
 type ContactColumnSchemeInput = Omit<ContactColumnScheme, 'columns'> & {
   readonly columns: readonly ContactColumnDef[];
@@ -14,6 +15,15 @@ const DEFAULTS: readonly ContactColumnDef[] = [
     label: '전화번호',
     source: 'pii.test_phone',
     piiType: 'phone',
+    order: 0,
+  },
+  // 테스트 문자 회차를 받을 번호 자리. 일반 전화 열(가짜 전화번호)과 따로다 — 문자 번호 후보는
+  // 휴대폰으로 암호화된 열뿐이라, 가짜 전화번호가 휴대폰 열에 들어가면 문자 후보가 된다.
+  {
+    key: 'test_mobile',
+    label: '휴대폰',
+    source: 'pii.test_mobile',
+    piiType: 'mobile',
     order: 0,
   },
   {
@@ -68,6 +78,9 @@ export function ensureTestContactColumns(
         (candidate) => candidate.piiType === 'phone' || candidate.piiType === 'mobile',
       );
     }
+    if (column.piiType === 'mobile') {
+      return !base.columns.some((candidate) => candidate.piiType === 'mobile');
+    }
     if (column.piiType === 'email') {
       return !base.columns.some((candidate) => candidate.piiType === 'email');
     }
@@ -92,8 +105,25 @@ export interface TestContactFieldBindings {
   name: { columnKey: string; fieldType: 'name' | 'representative' };
   company: { columnKey: string };
   region: { columnKey: string };
-  phone: { columnKey: string; fieldType: 'phone' | 'mobile' };
+  /** 가짜 전화번호(000-0000-NNNN)를 넣을 일반 전화 열. 명단에 휴대폰 열만 있으면 없다(null) */
+  phone: { columnKey: string; fieldType: 'phone' } | null;
+  /** 받는 휴대폰 번호를 넣을 열 — 문자 발송 순서가 가장 앞선 휴대폰 열 */
+  mobile: { columnKey: string; fieldType: 'mobile' };
   email: { columnKey: string; fieldType: 'email' };
+}
+
+/**
+ * 받는 휴대폰 번호를 넣을 열 — 문자가 실제로 꺼내 쓸 첫 열이어야 한다.
+ * 문자 발송 순서가 정해져 있으면 1순위 열(순위 없는 열에 넣으면 후보가 아니라 「번호 없음」),
+ * 없으면 휴대폰 열 전부가 후보이므로 스킴에서 처음 나오는 열.
+ * 순서 해석은 번호 판정과 같은 함수(`resolveSmsMobileOrder`)다 — 여기서 `smsOrder` 를 따로 읽지 않는다.
+ */
+function findRecipientMobileColumn(scheme: ContactColumnScheme): ContactColumnDef | undefined {
+  const mobiles = scheme.columns.filter(canOrderSmsMobile);
+  const firstKey = resolveSmsMobileOrder(scheme)?.[0];
+  const ranked =
+    firstKey !== undefined ? mobiles.find((column) => piiKeyOf(column.source) === firstKey) : undefined;
+  return ranked ?? mobiles[0];
 }
 
 export function resolveTestContactFieldBindings(
@@ -104,9 +134,9 @@ export function resolveTestContactFieldBindings(
   );
   const company = scheme.columns.find(isCompanyAttrsColumn);
   const region = scheme.columns.find(isRegionAttrsColumn);
-  const phone = scheme.columns.find(
-    (column) => column.piiType === 'phone' || column.piiType === 'mobile',
-  );
+  // 가짜 전화번호는 일반 전화 열에만 넣는다. 휴대폰 열에 넣으면 문자 번호 후보가 된다.
+  const phone = scheme.columns.find((column) => column.piiType === 'phone');
+  const mobile = findRecipientMobileColumn(scheme);
   const email = scheme.columns.find((column) => column.piiType === 'email');
 
   if (!name || (name.piiType !== 'name' && name.piiType !== 'representative')) {
@@ -114,8 +144,8 @@ export function resolveTestContactFieldBindings(
   }
   if (!company) throw new Error('테스트 회사 컬럼을 찾을 수 없습니다.');
   if (!region) throw new Error('테스트 지역 컬럼을 찾을 수 없습니다.');
-  if (!phone || (phone.piiType !== 'phone' && phone.piiType !== 'mobile')) {
-    throw new Error('테스트 전화 컬럼을 찾을 수 없습니다.');
+  if (!mobile || mobile.piiType !== 'mobile') {
+    throw new Error('테스트 휴대폰 컬럼을 찾을 수 없습니다.');
   }
   if (!email || email.piiType !== 'email') {
     throw new Error('테스트 이메일 컬럼을 찾을 수 없습니다.');
@@ -125,7 +155,11 @@ export function resolveTestContactFieldBindings(
     name: { columnKey: name.source.slice(4), fieldType: name.piiType },
     company: { columnKey: company.source.slice(6) },
     region: { columnKey: region.source.slice(6) },
-    phone: { columnKey: phone.source.slice(4), fieldType: phone.piiType },
+    phone:
+      phone?.piiType === 'phone'
+        ? { columnKey: phone.source.slice(4), fieldType: phone.piiType }
+        : null,
+    mobile: { columnKey: mobile.source.slice(4), fieldType: mobile.piiType },
     email: { columnKey: email.source.slice(4), fieldType: email.piiType },
   };
 }

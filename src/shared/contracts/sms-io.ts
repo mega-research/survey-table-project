@@ -225,6 +225,7 @@ export interface SmsRecipientRow {
   contactTargetId: string | null;
   resid: number | null;
   attrs: Record<string, string>;
+  /** 가린 표시. 보관기한이 지나 파기된 번호면 파기 표식 — 화면은 `smsPhoneDisplay` 로 푼다 */
   phoneMask: string;
   phoneColumnKey: string;
   status: SmsRecipientStatus;

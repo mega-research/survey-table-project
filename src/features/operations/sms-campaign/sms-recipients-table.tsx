@@ -12,6 +12,7 @@ import {
 import { buildPageItems, pageBlockNavTargets } from '@/features/operations/table-primitives';
 import type { MailDisplayColumn } from '@/lib/contacts/mail-display-columns';
 import { RESID_DEFAULT_LABEL } from '@/lib/operations/contacts-format';
+import { smsPhoneDisplay } from '@/lib/sms/phone-redaction';
 import type { SmsRecipientRow } from '@/shared/contracts/sms-io';
 
 import { smsRecipientDetailText, smsRecipientStatusMeta } from './sms-status';
@@ -30,6 +31,7 @@ interface Props {
 
 /**
  * 문자 회차 상세의 수신자 표 — 서버가 페이지를 나눠 준다. 번호는 가린 표시와 열 이름만 보인다.
+ * 설문의 개인정보 보관기한이 지나 번호가 파기된 줄은 번호 칸이 「파기됨」이다(나머지 칸은 그대로).
  * 좁은 폭에서는 표가 가로로 스크롤된다(메일 회차 상세와 같은 처리).
  */
 export function SmsRecipientsTable({
@@ -76,6 +78,8 @@ export function SmsRecipientsTable({
               rows.map((r) => {
                 const status = smsRecipientStatusMeta(r.status);
                 const detail = smsRecipientDetailText(r);
+                // 보관기한이 지나 파기된 번호는 표식 원문 대신 「파기됨」으로 보인다.
+                const phone = smsPhoneDisplay(r.phoneMask);
                 return (
                   <tr
                     key={r.id}
@@ -91,7 +95,9 @@ export function SmsRecipientsTable({
                         {r.attrs[c.key] || '—'}
                       </td>
                     ))}
-                    <td className="px-3 py-2.5 text-slate-900 tabular-nums">{r.phoneMask || '—'}</td>
+                    <td className="px-3 py-2.5 text-slate-900 tabular-nums">
+                      {phone.redacted ? <span className="text-slate-400">{phone.text}</span> : phone.text}
+                    </td>
                     <td className="px-3 py-2.5 text-slate-600">{r.phoneColumnKey}</td>
                     <td className="px-3 py-2.5">
                       <span

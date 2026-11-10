@@ -55,13 +55,27 @@ export async function generateTestContacts(
         bindings.name.fieldType,
         fixture.name,
       );
-      await upsertPiiValue(
-        tx,
-        target.id,
-        bindings.phone.columnKey,
-        bindings.phone.fieldType,
-        fixture.phone,
-      );
+      // 가짜 전화번호는 일반 전화 열에만 넣는다 — 휴대폰 열에 넣으면 문자 번호 후보가 된다.
+      if (bindings.phone) {
+        await upsertPiiValue(
+          tx,
+          target.id,
+          bindings.phone.columnKey,
+          bindings.phone.fieldType,
+          fixture.phone,
+        );
+      }
+      // 받는 휴대폰 번호 — 메일의 받는 주소와 같이 대상마다 같은 값. 안 넣었으면 휴대폰 열을 비워 둔다
+      // (문자에서 「번호 없음」으로 빠진다).
+      if (input.recipientMobile) {
+        await upsertPiiValue(
+          tx,
+          target.id,
+          bindings.mobile.columnKey,
+          bindings.mobile.fieldType,
+          input.recipientMobile,
+        );
+      }
       await upsertPiiValue(
         tx,
         target.id,

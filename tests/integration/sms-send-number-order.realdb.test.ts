@@ -10,6 +10,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { asc, eq } from 'drizzle-orm';
+import ExcelJS from 'exceljs';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // 이 브라우저가 「테스트 데이터 보기」를 켰는가 — 테스트마다 바꾼다(server/data-scope).
@@ -40,6 +41,7 @@ import { eucKrByteLength } from '@/lib/sms/euc-kr';
 import { SMS_BODY_MAX_BYTES } from '@/lib/sms/message';
 import { totalSmsExclusions } from '@/lib/sms/send-exclusion';
 import { updateContactColumns } from '@/server/contacts/services/contact-columns';
+import { ingestContactUpload } from '@/server/contacts/services/contact-uploads';
 import {
   SmsCampaignInputError,
   createSmsCampaign,
@@ -356,6 +358,63 @@ run('문자 발송 순서와 번호 판정 (real local DB)', () => {
     expect(await recipientsOf(realCampaign.campaignId)).toEqual([[real, '가 휴대폰', '010-****-0011']]);
   });
 
+  it('명단을 교체 업로드해도 열 이름이 같은 휴대폰 열의 문자 발송 순서가 이어진다', async () => {
+    const surveyId = await newSurvey();
+    const templateId = await newTemplate(surveyId);
+    const upload = async (rows: string[][]) => {
+      const workbook = new ExcelJS.Workbook();
+      const sheet = workbook.addWorksheet('Sheet1');
+      sheet.addRow(['업체명', '가 휴대폰', '나 휴대폰']);
+      for (const row of rows) sheet.addRow(row);
+      await ingestContactUpload({
+        surveyId,
+        file: new File([await workbook.xlsx.writeBuffer()], 'list.xlsx'),
+        mapping: {
+          systemFields: {},
+          selectedAttrsKeys: ['업체명'],
+          piiMapping: { '가 휴대폰': 'mobile', '나 휴대폰': 'mobile' },
+          headerRow: 1,
+          sheetName: 'Sheet1',
+        },
+      });
+    };
+    const readColumns = async () => {
+      const [row] = await db
+        .select({ columns: surveysTable.contactColumns })
+        .from(surveysTable)
+        .where(eq(surveysTable.id, surveyId));
+      if (!row?.columns) throw new Error('컬럼 설정 없음');
+      return row.columns;
+    };
+
+    await upload([['가나상사', '010-0000-0011', '010-0000-0022']]);
+    // 컬럼 설정에서 「나 휴대폰」을 1순위로 — 열 키 오름차순(가 → 나)과 반대다.
+    const first = await readColumns();
+    await updateContactColumns({
+      surveyId,
+      scheme: {
+        ...first,
+        columns: first.columns.map((c) => (c.key === '나 휴대폰' ? { ...c, smsOrder: 1 } : c)),
+      },
+    });
+
+    // 교체 업로드 — 조사 대상과 스킴이 다시 만들어진다.
+    await upload([['다라상사', '010-0000-0033', '010-0000-0044']]);
+    const second = await readColumns();
+    expect(second.columns.map((c) => [c.key, c.smsOrder]).filter(([, rank]) => rank != null)).toEqual([
+      ['나 휴대폰', 1],
+    ]);
+
+    const [target] = await db
+      .select({ id: contactTargets.id })
+      .from(contactTargets)
+      .where(eq(contactTargets.surveyId, surveyId));
+    const created = await createSmsCampaign(createInput(surveyId, templateId, [target!.id]), USER_ID);
+    expect(await recipientsOf(created.campaignId)).toEqual([
+      [target!.id, '나 휴대폰', '010-****-0044'],
+    ]);
+  });
+
   it('일반 전화 열에 문자 발송 순서를 주는 저장은 거부되고 스킴이 바뀌지 않는다', async () => {
     const initial = mobileScheme([['휴대폰']]);
     const surveyId = await newSurvey({ columns: initial });
@@ -496,6 +555,44 @@ run('문자 발송 순서와 번호 판정 (real local DB)', () => {
     expect(preflight.excluded).toEqual({ ...NO_EXCLUSIONS, too_long: 1 });
     const created = await createSmsCampaign(createInput(surveyId, templateId, [short, long]), USER_ID);
     expect((await recipientsOf(created.campaignId)).map((r) => r[0])).toEqual([short]);
+  });
+
+  it('테스트 회차는 제목 머리 [TEST] 까지 넣어 잰다 — 실 파티션에서 나가는 40byte 제목이 테스트 파티션에서는 길이 초과다', async () => {
+    const surveyId = await newSurvey({ testMode: true });
+    // 한글 20자 = 40byte. 테스트 회차는 머리 7byte 가 붙어 47byte 가 된다.
+    const templateId = await newTemplate(surveyId, { title: '가'.repeat(20) });
+    const shortTemplateId = await newTemplate(surveyId, { title: '설문 안내' });
+    const real = await newTarget(surveyId, 1, { 휴대폰: '010-0000-0001' });
+    const test = await newTarget(surveyId, 1, { 휴대폰: '010-0000-0002' }, { isTest: true });
+
+    const realPreflight = await preflightSmsCampaign({
+      surveyId,
+      smsTemplateId: templateId,
+      contactTargetIds: [real],
+    });
+    expect(realPreflight).toMatchObject({ sendCount: 1, excluded: NO_EXCLUSIONS });
+
+    cookieState.testView = true;
+    const testPreflight = await preflightSmsCampaign({
+      surveyId,
+      smsTemplateId: templateId,
+      contactTargetIds: [test],
+    });
+    expect(testPreflight).toMatchObject({
+      sendCount: 0,
+      excluded: { ...NO_EXCLUSIONS, too_long: 1 },
+    });
+    // 회차 만들기도 같은 판정이다 — 보낼 수신자가 없어 회차를 만들지 않는다
+    await expect(
+      createSmsCampaign(createInput(surveyId, templateId, [test]), USER_ID),
+    ).rejects.toBeInstanceOf(SmsCampaignInputError);
+    // 짧은 제목은 머리가 붙은 채로 나간다
+    const created = await createSmsCampaign(createInput(surveyId, shortTemplateId, [test]), USER_ID);
+    const [row] = await db
+      .select({ sentTitle: smsRecipients.sentTitle })
+      .from(smsRecipients)
+      .where(eq(smsRecipients.campaignId, created.campaignId));
+    expect(row?.sentTitle).toBe('[TEST] 설문 안내');
   });
 
   it('컨택 결과코드가 「수신거부」인 대상은 문자 대상에서 빠진다 — 목록 · 전체 선택 · 사전 점검 · 발송 모두', async () => {

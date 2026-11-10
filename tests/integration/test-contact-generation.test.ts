@@ -234,8 +234,11 @@ vi.mock('@/db', () => {
 
 const SURVEY_ID = '11111111-1111-4111-8111-111111111111';
 
+const REAL_CONTACT_COLUMNS = structuredClone(h.survey.contactColumns);
+
 beforeEach(() => {
   h.survey.testModeEnabled = true;
+  h.survey.contactColumns = structuredClone(REAL_CONTACT_COLUMNS);
   h.survey.testContactColumns = null;
   h.targets.length = 0;
   h.responses.length = 0;
@@ -310,6 +313,53 @@ describe('테스트 대상자 자동 생성', () => {
         .filter((value) => value.fieldType === 'email')
         .every((value) => value.plain === 'qa@example.com'),
     ).toBe(true);
+  });
+
+  it('받는 휴대폰 번호를 넣으면 대상마다 휴대폰 열에 그 번호를 저장한다', async () => {
+    await generateTestContacts(
+      {
+        surveyId: SURVEY_ID,
+        count: 3,
+        recipientEmail: 'qa@example.com',
+        recipientMobile: '010-0000-0001',
+      },
+      false,
+    );
+
+    const mobileWrites = h.piiWrites.filter((value) => value.fieldType === 'mobile');
+    expect(mobileWrites).toHaveLength(3);
+    expect(mobileWrites.every((value) => value.columnKey === 'test_mobile')).toBe(true);
+    expect(mobileWrites.every((value) => value.plain === '010-0000-0001')).toBe(true);
+    expect(new Set(mobileWrites.map((value) => value.targetId)).size).toBe(3);
+    // 가짜 전화번호는 일반 전화 열에만 남는다.
+    const phoneWrites = h.piiWrites.filter((value) => value.fieldType === 'phone');
+    expect(phoneWrites.map((value) => value.plain)).toEqual([
+      '000-0000-0001',
+      '000-0000-0002',
+      '000-0000-0003',
+    ]);
+  });
+
+  it('받는 휴대폰 번호를 안 넣으면 휴대폰 열에 아무것도 쓰지 않는다 — 가짜 전화번호를 넣지 않는다', async () => {
+    h.survey.contactColumns = {
+      version: 1,
+      headerRow: 1,
+      columns: [
+        { key: '담당자', label: '담당자', source: 'pii.담당자', piiType: 'representative', order: 1 },
+        { key: '소속', label: '회사명', source: 'attrs.소속', order: 2 },
+        { key: '휴대폰', label: '휴대폰', source: 'pii.휴대폰', piiType: 'mobile', order: 3 },
+      ],
+    };
+
+    await generateTestContacts(
+      { surveyId: SURVEY_ID, count: 2, recipientEmail: 'qa@example.com' },
+      false,
+    );
+
+    expect(h.targets).toHaveLength(2);
+    expect(h.piiWrites.filter((value) => value.fieldType === 'mobile')).toEqual([]);
+    expect(h.piiWrites.filter((value) => value.columnKey === '휴대폰')).toEqual([]);
+    expect(h.piiWrites.some((value) => value.plain.startsWith('000-'))).toBe(false);
   });
 
   it('자동 생성 재호출은 기존 테스트 대상자를 변경하지 않고 거부한다', async () => {

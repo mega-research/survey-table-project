@@ -9,6 +9,7 @@ import { encryptPii } from '@/lib/crypto/aes';
 import { blindIndex } from '@/lib/crypto/blind';
 import { inngest } from '@/lib/inngest/client';
 import { isUniqueViolation } from '@/lib/pg-error';
+import { withSmsTestPrefix } from '@/lib/sms/message';
 import { SMS_SEND_BLOCK_MESSAGE, type SmsSendBlockReason } from '@/lib/sms/send-availability';
 import { maskPhoneNumber } from '@/lib/sms/send-number';
 import { loadOperationsDataScope, lockWriteScope, testFlagForScope } from '@/server/data-scope';
@@ -211,6 +212,9 @@ async function insertCampaign(
     if (sendable.length === 0) throw new SmsCampaignInputError(NO_RECIPIENT_MESSAGE);
 
     // h. 회차 · 묶음 · 수신자 — 한 트랜잭션. 스냅샷은 필드를 하나씩 적는다(spread 금지).
+    //    테스트 회차의 제목은 `[TEST]` 로 시작한다 — 목록 · 상세가 보이는 제목 스냅샷에도 붙여 둔다.
+    //    수신자별 제목의 머리는 `buildSmsRecipientMessage` 가 붙인다(스냅샷의 머리와 겹치지 않는다).
+    const titleSnapshot = withSmsTestPrefix(template.title, isTest);
     const [campaign] = await tx
       .insert(smsCampaigns)
       .values({
@@ -220,7 +224,7 @@ async function insertCampaign(
         isTest,
         kind: 'bulk',
         clientRequestId: input.requestId,
-        titleSnapshot: template.title,
+        titleSnapshot,
         bodySnapshot: template.body,
         buttonLabelSnapshot: template.buttonLabel,
         senderNumberSnapshot: simulated ? '' : (process.env['SOLAPI_SENDER_NUMBER'] ?? ''),
