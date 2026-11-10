@@ -12,7 +12,7 @@ import {
   type SmsGatewayError,
   type SmsGatewayMessage,
   type SmsGatewaySendOutcome,
-  isSmsGatewayRejection,
+  isSmsGatewayBatchRejection,
 } from '../domain/sms-gateway';
 import { planBatchMessages } from './dispatch-plan';
 import { getSmsGatewayFor } from './gateway';
@@ -30,7 +30,8 @@ import { completeSmsCampaignIfSettled } from './recipient-transition';
  * 결과**여야 한다 — 그룹은 묶음에 하나, 수신자는 그룹에 한 번, 발송은 그룹에 한 번.
  * 단계 함수는 묶음 id 만 받고 필요한 것은 그때 표에서 읽는다(잡이 넘긴 값을 믿지 않는다).
  *
- * **접수 실패** — 서비스가 묶음을 통째로 받지 않으면(잔액 · 하루 한도 — `isSmsGatewayRejection`)
+ * **접수 실패** — 서비스가 묶음을 통째로 받지 않으면(잔액 · 하루 한도, 또는 이유 없이 그룹을 실패로
+ * 돌려줌 — `isSmsGatewayBatchRejection`)
  * 다시 해도 같으므로 묶음 · 회차를 「접수 실패」로 닫고 수신자 전원을 「우리 쪽 문제」 실패로 적는다
  * (`closeRejectedSmsBatch`). 결과 전이를 거치지 않으므로 다음 순위로 넘기지 않는다(표식을 찍지 않는다).
  * 닫힌 묶음은 어느 단계가 다시 불려도 서비스를 부르지 않는다. 그 밖의 오류(타임아웃 · 5xx)는 닫지
@@ -51,10 +52,12 @@ const SMS_FAIL_REASON_NUMBER_UNREADABLE = '번호를 읽지 못함';
 /** 접수 실패로 닫힌 수신자에 남기는 이유 */
 export const SMS_FAIL_REASON_REJECTED = '접수 실패';
 /** 접수 실패한 묶음 · 회차에 남기는 한 줄 — 회차 상세가 「접수 실패 — …」로 보인다 */
-export const SMS_REJECT_REASON: Record<'insufficient_balance' | 'quota_exceeded', string> = {
+export const SMS_REJECT_REASON = {
   insufficient_balance: '솔라피 잔액이 모자라 접수되지 않았습니다',
   quota_exceeded: '오늘 발송 한도를 넘어 접수되지 않았습니다',
-};
+  /** 서비스가 이유를 주지 않고 그룹을 실패로 돌려줬다 */
+  group_failed: '솔라피가 접수하지 않았습니다',
+} as const;
 
 interface BatchContext {
   batchId: string;
@@ -117,7 +120,9 @@ async function closeRejectedSmsBatch(ctx: BatchContext, error: SmsGatewayError):
   const reason =
     error.kind === 'insufficient_balance'
       ? SMS_REJECT_REASON.insufficient_balance
-      : SMS_REJECT_REASON.quota_exceeded;
+      : error.kind === 'quota_exceeded'
+        ? SMS_REJECT_REASON.quota_exceeded
+        : SMS_REJECT_REASON.group_failed;
   return db.transaction(async (tx) => {
     await tx
       .select({ id: smsCampaigns.id })
@@ -497,7 +502,7 @@ export async function addSmsBatchMessages(
     try {
       result = await gateway.addMessages(groupId, messages.slice(i, i + SMS_GATEWAY_ADD_CHUNK));
     } catch (error) {
-      if (!isSmsGatewayRejection(error)) throw error;
+      if (!isSmsGatewayBatchRejection(error)) throw error;
       // 넣는 단계에서 접수가 거부됐다 — 앞 조각에서 넣은 수신자까지 묶음째 닫는다.
       const closed = await closeRejectedSmsBatch(ctx, error);
       return { added, adopted: plan.toAdopt.length, failed: closed, rejected: true };
@@ -563,7 +568,7 @@ export async function sendSmsBatch(
     try {
       outcome = (await gatewayOf(ctx, deps).sendGroup(ctx.solapiGroupId)).outcome;
     } catch (error) {
-      if (!isSmsGatewayRejection(error)) throw error;
+      if (!isSmsGatewayBatchRejection(error)) throw error;
       const failed = await closeRejectedSmsBatch(ctx, error);
       return { outcome: 'rejected', sent: 0, failed };
     }

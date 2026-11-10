@@ -153,6 +153,24 @@ export class SmsGatewayError extends Error {
   }
 }
 
+/**
+ * 서비스가 발송 요청은 받았지만 그룹을 실패로 돌려줄 때 구현이 싣는 오류 이름(`code`).
+ * 이유(잔액인지 한도인지)를 알 수 없어 종류는 `unknown` 이다.
+ */
+export const SMS_GATEWAY_GROUP_FAILED_CODE = 'GroupFailed';
+
+/**
+ * 서비스가 그룹을 통째로 받지 않았는가 — 잔액 · 하루 한도로 거부했거나(`isSmsGatewayRejection`),
+ * 이유 없이 그룹을 실패로 돌려줬다(`GroupFailed`). 어느 쪽이든 다시 해도 같으므로 묶음 · 회차를
+ * 「접수 실패」로 닫는다.
+ */
+export function isSmsGatewayBatchRejection(error: unknown): error is SmsGatewayError {
+  return (
+    isSmsGatewayRejection(error) ||
+    (error instanceof SmsGatewayError && error.code === SMS_GATEWAY_GROUP_FAILED_CODE)
+  );
+}
+
 /** 접수 자체가 거부된 오류인가 — 다시 해도 같으므로 묶음을 닫아야 한다. */
 export function isSmsGatewayRejection(error: unknown): error is SmsGatewayError {
   return (

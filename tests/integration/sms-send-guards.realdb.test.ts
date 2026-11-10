@@ -74,6 +74,19 @@ const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe
 const USER_ID = '00000000-0000-4000-8000-0000000000aa';
 const LINK_BASE = 'https://survey.example.kr';
 
+const SOLAPI_ENV = [
+  'SOLAPI_API_KEY',
+  'SOLAPI_API_SECRET',
+  'SOLAPI_SENDER_NUMBER',
+  'SOLAPI_WEBHOOK_SECRET',
+] as const;
+const FAKE_PRACTICE_ENV = [
+  'SMS_FAKE_QUOTA_REMAINING',
+  'SMS_FAKE_BALANCE',
+  'SMS_FAKE_UNIT_PRICE',
+  'SMS_FAKE_NIGHT',
+] as const;
+
 /** KST 시각 — 2026-11-10 */
 const kst = (hhmm: string) => new Date(`2026-11-10T${hhmm}:00+09:00`);
 const NOON = kst('12:00');
@@ -136,6 +149,9 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
     cookieState.testView = false;
     vi.stubEnv('NEXT_PUBLIC_APP_URL', LINK_BASE);
     vi.stubEnv('VERCEL_ENV', '');
+    // 개발자 셸에 솔라피 키가 있어도 「연결 전」에서 시작한다 — 실제 게이트웨이는 테스트가 끼운 것뿐이다.
+    for (const key of SOLAPI_ENV) vi.stubEnv(key, '');
+    for (const key of FAKE_PRACTICE_ENV) vi.stubEnv(key, '');
     sendSpy = vi.spyOn(inngest, 'send').mockResolvedValue({ ids: [] } as never);
   });
 
@@ -725,13 +741,15 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
   // ───────────────────────────────────────────────────────────────────────────
 
   it.each([
-    ['quota_exceeded', '오늘 발송 한도를 넘어 접수되지 않았습니다'],
-    ['insufficient_balance', '솔라피 잔액이 모자라 접수되지 않았습니다'],
+    ['quota_exceeded', null, '오늘 발송 한도를 넘어 접수되지 않았습니다'],
+    ['insufficient_balance', null, '솔라피 잔액이 모자라 접수되지 않았습니다'],
+    // 솔라피가 200 + 그룹 상태 FAILED 로 돌려준 경우 — 이유를 모르지만 접수되지 않은 것은 같다.
+    ['unknown', 'GroupFailed', '솔라피가 접수하지 않았습니다'],
   ] as const)(
-    '서비스가 발송을 접수 실패(%s)로 돌려주면 회차 · 묶음을 「접수 실패」로 닫고 수신자 전원을 「우리 쪽 문제」 실패로 적는다',
-    async (kind, reason) => {
+    '서비스가 발송을 접수 실패(%s %s)로 돌려주면 회차 · 묶음을 「접수 실패」로 닫고 수신자 전원을 「우리 쪽 문제」 실패로 적는다',
+    async (kind, code, reason) => {
       const gateway = createInMemorySmsGateway();
-      gateway.failNext('sendGroup', new SmsGatewayError(kind, '접수 거부'));
+      gateway.failNext('sendGroup', new SmsGatewayError(kind, '접수 거부', code));
 
       const { created, batchId, ran, events, result, log } = await createAndDispatch(gateway, 3);
 
@@ -801,9 +819,13 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
     expect(gateway.calls.some((call) => call.method === 'sendGroup')).toBe(false);
   });
 
-  it('접수 실패가 아닌 서비스 오류는 닫지 않고 그대로 올린다 — 잡이 다시 돈다', async () => {
+  it.each([
+    ['unavailable', null],
+    // 종류를 모르는 오류라고 다 접수 실패는 아니다 — 그룹 실패(`GroupFailed`)만 닫는다.
+    ['unknown', 'SomethingElse'],
+  ] as const)('접수 실패가 아닌 서비스 오류(%s %s)는 닫지 않고 그대로 올린다 — 잡이 다시 돈다', async (kind, code) => {
     const gateway = createInMemorySmsGateway();
-    gateway.failNext('sendGroup', new SmsGatewayError('unavailable', '응답 없음'));
+    gateway.failNext('sendGroup', new SmsGatewayError(kind, '응답 없음', code));
     const seeded = await seed(1);
     const created = await createSmsCampaign(
       createInput(seeded.surveyId, seeded.templateId, seeded.targetIds),
@@ -819,7 +841,7 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
         captureLogger().logger,
         dispatchOps(gateway),
       ),
-    ).rejects.toMatchObject({ kind: 'unavailable' });
+    ).rejects.toMatchObject({ kind });
 
     expect(await loadCampaign(created.campaignId)).toMatchObject({ status: 'sending', failedCount: 0 });
     expect((await loadBatch(created.campaignId)).stage).toBe('messages_added');
