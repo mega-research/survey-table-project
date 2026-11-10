@@ -139,4 +139,20 @@ describe('sendSingleCampaign 가드', () => {
     );
     expect(res).toEqual({ campaignId: 'camp-1', queuedCount: 1, skippedCount: 0 });
   });
+
+  it('다음 순위로 보내기를 끄면 그 값을 createCampaign 에 그대로 넘긴다', async () => {
+    selectResultQueue.push([{ id: 'ct-1', surveyId: 'sv-1', unsubscribedAt: null }]);
+    selectResultQueue.push([]); // 결과코드 수신거부 없음
+    selectResultQueue.push([]); // 부정 결과코드 없음
+    vi.mocked(resolveSendAddresses).mockResolvedValueOnce(SENDABLE);
+
+    await sendSingleCampaign({ ...INPUT, fallbackEnabled: false }, 'admin-1', false);
+
+    expect(createCampaign).toHaveBeenCalledWith(
+      expect.objectContaining({ fallbackEnabled: false }),
+      'admin-1',
+      false,
+      { kind: 'single' },
+    );
+  });
 });

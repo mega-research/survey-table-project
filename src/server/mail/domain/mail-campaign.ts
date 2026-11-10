@@ -58,6 +58,11 @@ export const CreateCampaignInput = z.object({
     .min(1, '수신자를 1명 이상 선택하세요.')
     .max(10_000, '한 번에 최대 10,000명까지 발송 가능합니다.'),
   filterSnapshot: FilterSnapshotSchema.optional(),
+  /**
+   * 다음 순위로 보내기 — 반송·거부되면 발송 주소 순서의 다음 이메일로 한 통 더 보낼지.
+   * 빠지면 켜짐으로 본다(배포 전에 열어 둔 화면의 요청 = 지금까지의 동작).
+   */
+  fallbackEnabled: z.boolean().optional(),
 });
 export type CreateCampaignInput = z.infer<typeof CreateCampaignInput>;
 
@@ -141,5 +146,7 @@ export const SendSingleCampaignInput = z.object({
   surveyId: z.string().uuid(),
   contactTargetId: z.string().uuid(),
   mailTemplateId: z.string().uuid(),
+  /** 다음 순위로 보내기 — 빠지면 켜짐(CreateCampaignInput 과 같은 뜻). */
+  fallbackEnabled: z.boolean().optional(),
 });
 export type SendSingleCampaignInput = z.infer<typeof SendSingleCampaignInput>;

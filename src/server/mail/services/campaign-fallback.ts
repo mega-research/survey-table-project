@@ -28,8 +28,9 @@ import { triggersFallback } from './recipient-status-transition';
  * 다시 낸다 — 발송·lease·webhook·집계는 기존 장치를 그대로 탄다. 대체 발송이 또 실패·반송되면 그 대체 회차의
  * 자식 대체 회차로 이어진다(3순위 …). 수신자 한 줄 = (회차, 조사 대상) 유일 제약이라 같은 회차에는 쌓지 않는다.
  *
- * 다시 보내지 않는 경우: 그사이 응답을 마쳤거나, 수신거부·스팸 신고(신고는 수신거부로 수렴)했거나, 연락 금지
- * 결과코드가 붙었거나, 회차가 취소·보관됐거나, 다음 순위 주소가 없을 때. 같은 수신자로 여러 번 불려도
+ * 다시 보내지 않는 경우: 회차의 「다음 순위로 보내기」가 꺼져 있거나(fallback_enabled, 0157 — 꺼진 회차는
+ * 전이가 처리 대기 표식부터 남기지 않는다), 그사이 응답을 마쳤거나, 수신거부·스팸 신고(신고는 수신거부로
+ * 수렴)했거나, 연락 금지 결과코드가 붙었거나, 회차가 취소·보관됐거나, 다음 순위 주소가 없을 때. 같은 수신자로 여러 번 불려도
  * 대체 회차에 한 줄만 생긴다(유일 제약 + ON CONFLICT) — webhook 재전송·dispatch 재시도에 안전하다.
  */
 
@@ -108,6 +109,9 @@ async function planRecipientFallback(
   if (!source.contactTargetId || source.archivedAt !== null) return null;
   if (!triggersFallback(source.status as MailRecipientStatus)) return null;
   if (parent.archivedAt !== null || parent.status === 'cancelled') return null;
+  // 다음 순위로 보내기를 끈 회차 — 전이가 표식을 남기지 않으므로 보통 여기까지 오지 않는다.
+  // 표식이 남아 있어도(손으로 고친 행 등) 보내지 않고, 호출부가 표식을 지운다.
+  if (!parent.fallbackEnabled) return null;
 
   const { negative: negativeCodes } = await getResultCodeStatuses(parent.surveyId);
   const [contact] = await tx
@@ -162,7 +166,8 @@ async function planRecipientFallback(
   });
   if (!next) return null;
 
-  // 부모의 대체 회차 — 없으면 만든다. 내용은 부모 회차의 발송 스냅샷을 그대로 쓴다.
+  // 부모의 대체 회차 — 없으면 만든다. 내용은 부모 회차의 발송 스냅샷을 그대로 쓰고,
+  // 「다음 순위로 보내기」도 부모 값을 물려받는다(대체 발송이 또 반송되면 사슬을 이을지 정한다).
   let [fallback] = await tx
     .select({
       id: mailCampaigns.id,
@@ -197,6 +202,7 @@ async function planRecipientFallback(
         filterSnapshot: {},
         createdBy: parent.createdBy,
         status: 'queued',
+        fallbackEnabled: parent.fallbackEnabled,
       })
       .returning({
         id: mailCampaigns.id,

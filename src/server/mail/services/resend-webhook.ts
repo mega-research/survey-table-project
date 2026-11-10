@@ -52,7 +52,7 @@ async function applyResendEvent(
   if (!candidate) return null;
 
   const [campaign] = await tx
-    .select({ id: mailCampaigns.id })
+    .select({ id: mailCampaigns.id, fallbackEnabled: mailCampaigns.fallbackEnabled })
     .from(mailCampaigns)
     .where(eq(mailCampaigns.id, candidate.campaignId))
     .for('update');
@@ -86,6 +86,7 @@ async function applyResendEvent(
     newStatus,
     eventAt,
     recipientArchivedAt: row.archivedAt,
+    campaignFallbackEnabled: campaign.fallbackEnabled,
   });
   // 반송·실패로 바뀐 수신자 — 커밋 뒤 다음 순위 주소로 대체 발송을 건다.
   return applied && triggersFallback(newStatus) ? row.id : null;

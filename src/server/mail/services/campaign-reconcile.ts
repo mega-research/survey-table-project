@@ -122,7 +122,7 @@ export async function reconcileCampaignRecipients(
   for (const action of actions) {
     await db.transaction(async (tx) => {
       const [campaign] = await tx
-        .select({ id: mailCampaigns.id })
+        .select({ id: mailCampaigns.id, fallbackEnabled: mailCampaigns.fallbackEnabled })
         .from(mailCampaigns)
         .where(eq(mailCampaigns.id, action.campaignId))
         .for('update');
@@ -147,6 +147,7 @@ export async function reconcileCampaignRecipients(
         newStatus: action.newStatus,
         eventAt,
         recipientArchivedAt: row.archivedAt,
+        campaignFallbackEnabled: campaign.fallbackEnabled,
       });
       if (ok) updated += 1;
       if (ok && triggersFallback(action.newStatus)) fallbackRecipientIds.push(row.id);

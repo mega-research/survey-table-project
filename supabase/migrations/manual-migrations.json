@@ -108,6 +108,7 @@
     "0153_result_code_9_closed_business",
     "0154_question_collapse_button_label",
     "0155_question_collapse_attach_previous",
+    "0157_mail_campaign_fallback_enabled",
     "0156_sms_templates"
   ]
 }

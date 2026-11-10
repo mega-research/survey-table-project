@@ -124,7 +124,7 @@ export async function finalizeCampaignIfDone(tx: Tx, campaignId: string): Promis
 /**
  * 단일 트랜잭션 안에서 recipient status를 newStatus로 전이하고 campaign 카운터를
  * atomic delta로 갱신한 뒤 finalize를 판정한다. 호출자는 row를 FOR UPDATE로 잠근 뒤
- * prevStatus를 넘겨야 한다. 역행/중복(canTransition=false)이면 no-op하고 false 반환.
+ * prevStatus와 회차의 fallback_enabled를 넘겨야 한다. 역행/중복(canTransition=false)이면 no-op하고 false 반환.
  *
  * webhook 핸들러(resend route)와 reconcile이 공유한다.
  */
@@ -137,9 +137,22 @@ export async function applyRecipientTransition(
     newStatus: MailRecipientStatus;
     eventAt: Date;
     recipientArchivedAt: Date | null;
+    /**
+     * 회차의 「다음 순위로 보내기」(mail_campaigns.fallback_enabled). 호출자가 회차 행을 잠글 때 함께 읽어
+     * 넘긴다 — 꺼진 회차는 반송·거부로 바뀌어도 처리 대기 표식을 남기지 않는다.
+     */
+    campaignFallbackEnabled: boolean;
   },
 ): Promise<boolean> {
-  const { recipientId, campaignId, prevStatus, newStatus, eventAt, recipientArchivedAt } = args;
+  const {
+    recipientId,
+    campaignId,
+    prevStatus,
+    newStatus,
+    eventAt,
+    recipientArchivedAt,
+    campaignFallbackEnabled,
+  } = args;
   if (!canTransition(prevStatus, newStatus)) return false;
 
   await tx
@@ -148,8 +161,9 @@ export async function applyRecipientTransition(
       status: newStatus,
       ...buildTimestampUpdate(newStatus, eventAt),
       // 대체 발송 처리 대기 — 전이와 같은 트랜잭션에 남겨, 커밋 뒤 대체 발송 등록이 빠져도
-      // 정기 점검이 다시 처리한다(campaign-fallback). 보관된 수신자는 대체 발송하지 않는다.
-      ...(triggersFallback(newStatus) && recipientArchivedAt === null
+      // 정기 점검이 다시 처리한다(campaign-fallback). 보관된 수신자와 「다음 순위로 보내기」를 끈
+      // 회차의 수신자는 대체 발송하지 않으므로 표식도 남기지 않는다.
+      ...(triggersFallback(newStatus) && recipientArchivedAt === null && campaignFallbackEnabled
         ? { fallbackPendingAt: new Date() }
         : {}),
       ...(prevStatus === 'sending'
