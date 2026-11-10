@@ -25,11 +25,12 @@ import { fakeSmsGateway, readFakeSmsPractice } from './gateway-fake';
  * 읽어 순수 판정(`lib/sms/send-availability`)에 넘긴다.
  *
  * **문자를 보내는 길은 전부 이 함수를 거친다** — 회차 만들기 · 사전 점검 · 다시 보내기 · 단건 발송
- * (`purpose` 생략) · 대체 발송(`purpose: 'fallback'`). 결과는 `kind` 로 가른다:
+ * (`purpose` 생략) · 대체 발송(`purpose: 'fallback'` — `campaign-fallback` 의 `resolveSmsFallbackGate`).
+ * 결과는 `kind` 로 가른다:
  *   real       실제로 나간다. `quote.estimatedCost` 를 회차의 예상 비용으로 적는다
  *   simulated  가짜 발송. 비용을 적지 않는다
- *   blocked    보내지 않는다(이유 · 문구는 `smsSendBlockMessage`). 대체 발송에서는 표식을 거둔다
- *   held       대체 발송 전용 — 지금은 보내지 않고 표식을 남겨 둔다(스위퍼가 다시 본다)
+ *   blocked    보내지 않는다(이유 · 문구는 `smsSendBlockMessage`). 대체 발송에서는 그 이유를
+ *              `lib/sms/fallback-gate` 가 보류(표식을 남김) 또는 하지 않음(표식을 지움)으로 옮긴다
  *
  * 한도 · 잔액 조회는 외부 호출이다. 쓰기 트랜잭션 안에서 부를 때는 **트랜잭션 밖에서**
  * `preloadSmsSendFunds` 로 먼저 읽어 `funds` 로 넘긴다(잠금을 쥔 채 서비스를 기다리지 않는다).
@@ -120,7 +121,7 @@ export interface ResolveSmsSendAvailabilityInput {
   isTest: boolean;
   /** 보낼 인원. null = 아직 모른다 — 한도 · 잔액을 보지 않는다(연결 · 보관기한 · 야간만) */
   recipientCount: number | null;
-  /** 빠지면 `'send'`. 대체 발송은 `'fallback'` — 야간 · 한도 · 잔액에 막히지 않고 보류된다 */
+  /** 빠지면 `'send'`. 대체 발송은 `'fallback'` — 가짜 표식을 부모 회차에서 물려받는다 */
   purpose?: SmsSendPurpose;
   /** 대체 발송에서만 — 부모 회차의 `simulated` */
   inheritedSimulated?: boolean;
@@ -164,9 +165,9 @@ export async function resolveSmsSendAvailability(
   return decideSmsSendAvailability({ ...base, funds });
 }
 
-/** 판정을 화면이 그리는 모양으로 — 발송 확인 창. 보류(`held`)는 화면에 막힘으로 보인다. */
+/** 판정을 화면이 그리는 모양으로 — 발송 확인 창. */
 export function toSmsSendCheck(availability: SmsSendAvailability): SmsSendCheck {
-  if (availability.kind === 'blocked' || availability.kind === 'held') {
+  if (availability.kind === 'blocked') {
     return {
       kind: 'blocked',
       blockReason: availability.reason,

@@ -182,7 +182,7 @@ export async function getSingleSmsOptions(
     },
     isTest,
     sendMode:
-      availability.kind === 'blocked' || availability.kind === 'held'
+      availability.kind === 'blocked'
         ? { kind: 'blocked', message: smsSendBlockMessage(availability) }
         : { kind: availability.kind },
   };

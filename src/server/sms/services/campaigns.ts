@@ -69,7 +69,7 @@ export function assertSmsSendAllowed(availability: SmsSendAvailability): {
   simulated: boolean;
   estimatedCost: number | null;
 } {
-  if (availability.kind === 'blocked' || availability.kind === 'held') {
+  if (availability.kind === 'blocked') {
     throw new SmsSendBlockedError(availability.reason, smsSendBlockMessage(availability));
   }
   if (availability.kind === 'simulated') return { simulated: true, estimatedCost: null };

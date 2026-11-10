@@ -18,6 +18,7 @@ import { encryptPii } from '@/lib/crypto/aes';
 import { blindIndex } from '@/lib/crypto/blind';
 import { maskHint } from '@/lib/crypto/mask-hint';
 import { inngest } from '@/lib/inngest/client';
+import { decideSmsFallbackGate, smsFallbackPendingNotice } from '@/lib/sms/fallback-gate';
 import type { SmsCampaignBatchEventData } from '@/server/sms/domain/sms-campaign';
 import { SmsGatewayError } from '@/server/sms/domain/sms-gateway';
 import { confirmSmsBatchCost } from '@/server/sms/services/campaign-cost';
@@ -27,6 +28,7 @@ import {
   prepareSmsBatchDispatch,
   sendSmsBatch,
 } from '@/server/sms/services/campaign-dispatch';
+import { requestSmsRecipientFallbacks } from '@/server/sms/services/campaign-fallback';
 import {
   loadSmsBatchReconcileTarget,
   reconcileSmsBatch,
@@ -39,6 +41,7 @@ import {
   resendSmsCampaign,
 } from '@/server/sms/services/campaigns';
 import { countSmsFallbackPending, listSmsCampaigns } from '@/server/sms/services/campaigns-read';
+import { SMS_OVERDUE_BATCH_MS, closeOverdueSmsBatches } from '@/server/sms/services/fallback-sweep';
 import { closeUnconfirmedSmsRecipients } from '@/server/sms/services/recipient-transition';
 import { resolveSmsSendAvailability } from '@/server/sms/services/send-availability';
 import { getSingleSmsOptions, sendSingleSms } from '@/server/sms/services/single-send';
@@ -94,7 +97,8 @@ const NOON = kst('12:00');
 
 function dispatchOps(gateway: InMemorySmsGateway): SmsDispatchOps {
   return {
-    prepare: prepareSmsBatchDispatch,
+    // 실제 회차는 야간에 발송을 미룬다 — 밤에 돌려도 같은 결과가 나오게 낮으로 못박는다.
+    prepare: (batchId) => prepareSmsBatchDispatch(batchId, { now: NOON }),
     ensureGroup: (batchId) => ensureSmsBatchGroup(batchId, { gateway }),
     addMessages: (batchId) => addSmsBatchMessages(batchId, { gateway }),
     send: (batchId) => sendSmsBatch(batchId, { gateway }),
@@ -704,7 +708,7 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
   // 대체 발송이 부르는 판정 — 보류
   // ───────────────────────────────────────────────────────────────────────────
 
-  it('대체 발송의 판정은 야간 · 한도 · 잔액 · 조회 실패에 보류를 내고, 보관기한에는 막음을 낸다', async () => {
+  it('대체 발송도 같은 판정을 받고, 막힌 이유는 보류(야간 · 한도 · 잔액 · 조회 실패) 또는 하지 않음(보관기한)이 된다', async () => {
     const { surveyId } = await seed(0);
     const base = {
       surveyId,
@@ -713,49 +717,146 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
       purpose: 'fallback' as const,
       inheritedSimulated: false,
     };
+    /** 판정 → 대체 발송의 말(낸다 · 보류 · 하지 않음) */
+    const gateOf = async (input: typeof base, deps: { gateway: InMemorySmsGateway; now: Date }) => {
+      const availability = await resolveSmsSendAvailability(db, input, deps);
+      return {
+        gate: decideSmsFallbackGate({ parentSimulated: input.inheritedSimulated, availability }),
+        availability,
+      };
+    };
 
     const ok = createInMemorySmsGateway();
-    await expect(
-      resolveSmsSendAvailability(db, base, { gateway: ok, now: NOON }),
-    ).resolves.toMatchObject({ kind: 'real', quote: { estimatedCost: 45 } });
+    expect(await gateOf(base, { gateway: ok, now: NOON })).toMatchObject({
+      gate: 'send',
+      availability: { kind: 'real', quote: { estimatedCost: 45 } },
+    });
 
-    await expect(
-      resolveSmsSendAvailability(db, base, { gateway: ok, now: kst('02:00') }),
-    ).resolves.toMatchObject({ kind: 'held', reason: 'night' });
+    expect(await gateOf(base, { gateway: ok, now: kst('02:00') })).toMatchObject({
+      gate: 'hold',
+      availability: { kind: 'blocked', reason: 'night' },
+    });
 
     const noQuota = createInMemorySmsGateway();
     noQuota.setDailyQuota(0, 1000);
-    await expect(
-      resolveSmsSendAvailability(db, base, { gateway: noQuota, now: NOON }),
-    ).resolves.toMatchObject({ kind: 'held', reason: 'quota_exceeded' });
+    expect(await gateOf(base, { gateway: noQuota, now: NOON })).toMatchObject({
+      gate: 'hold',
+      availability: { reason: 'quota_exceeded' },
+    });
 
     const noBalance = createInMemorySmsGateway();
     noBalance.setBalance(44);
-    await expect(
-      resolveSmsSendAvailability(db, base, { gateway: noBalance, now: NOON }),
-    ).resolves.toMatchObject({ kind: 'held', reason: 'insufficient_balance' });
+    expect(await gateOf(base, { gateway: noBalance, now: NOON })).toMatchObject({
+      gate: 'hold',
+      availability: { reason: 'insufficient_balance' },
+    });
 
     const down = createInMemorySmsGateway();
     down.failNext('getDailyQuota', new SmsGatewayError('unavailable', '응답 없음'));
-    await expect(
-      resolveSmsSendAvailability(db, base, { gateway: down, now: NOON }),
-    ).resolves.toMatchObject({ kind: 'held', reason: 'gateway_unavailable' });
+    expect(await gateOf(base, { gateway: down, now: NOON })).toMatchObject({
+      gate: 'hold',
+      availability: { reason: 'gateway_unavailable' },
+    });
 
-    // 가짜 회차의 대체 발송은 가짜다 — 서비스에 묻지 않는다.
+    // 가짜 회차의 대체 발송은 가짜다 — 야간에도 내고, 서비스에 묻지 않는다.
     const untouched = createInMemorySmsGateway();
-    await expect(
-      resolveSmsSendAvailability(
-        db,
+    expect(
+      await gateOf(
         { ...base, inheritedSimulated: true },
         { gateway: untouched, now: kst('02:00') },
       ),
-    ).resolves.toEqual({ kind: 'simulated', quote: null });
+    ).toEqual({ gate: 'send', availability: { kind: 'simulated', quote: null } });
     expect(untouched.calls).toEqual([]);
 
+    // 보관기한이 지난 설문 — 보류가 아니라 하지 않는다. 가짜 회차의 대체 발송도.
     const expired = await newSurvey({ piiRetentionUntil: new Date(NOON.getTime() - 1000) });
-    await expect(
-      resolveSmsSendAvailability(db, { ...base, surveyId: expired }, { gateway: ok, now: NOON }),
-    ).resolves.toMatchObject({ kind: 'blocked', reason: 'retention_expired' });
+    for (const inheritedSimulated of [false, true]) {
+      expect(
+        await gateOf(
+          { ...base, surveyId: expired, inheritedSimulated },
+          { gateway: ok, now: NOON },
+        ),
+      ).toMatchObject({ gate: 'drop', availability: { reason: 'retention_expired' } });
+    }
+  });
+
+  /** 휴대폰 열 둘 — 1순위는 「없는 번호」(끝자리 3), 2순위는 받는 번호. 가짜 회차로 발송 직전까지. */
+  async function simulatedCampaignWithDeadFirstNumber() {
+    const surveyId = await newSurvey();
+    const templateId = await newTemplate(surveyId);
+    const targetId = await newTarget(surveyId, 1, '010-0018-4003');
+    const second = '010-0018-4001';
+    await db.insert(contactPii).values({
+      contactTargetId: targetId,
+      fieldType: 'mobile',
+      columnKey: '휴대폰2',
+      cipher: encryptPii(second),
+      blindIndex: blindIndex('mobile', second),
+      maskHint: maskHint('mobile', second),
+    });
+    const created = await createSmsCampaign(createInput(surveyId, templateId, [targetId]), USER_ID);
+    const batch = await loadBatch(created.campaignId);
+    const data = { campaignId: created.campaignId, surveyId, batchId: batch.id };
+    const fallbackCampaigns = () =>
+      db
+        .select({ id: smsCampaigns.id })
+        .from(smsCampaigns)
+        .where(eq(smsCampaigns.parentCampaignId, created.campaignId));
+    return { surveyId, campaignId: created.campaignId, data, fallbackCampaigns };
+  }
+
+  it('대체 발송이 야간에 걸리면 표식을 남긴 채 보류되고 회차 상세에 「보류」가 보인다 — 풀리면 나간다', async () => {
+    const { surveyId, campaignId, data, fallbackCampaigns } =
+      await simulatedCampaignWithDeadFirstNumber();
+    // 연습 값으로 지금을 야간으로 — 가짜 회차의 대체 발송에도 야간 판정이 걸린다.
+    vi.stubEnv('SMS_FAKE_NIGHT', '1');
+
+    await handleSmsCampaignQueued(data, dispatchStep().step, captureLogger().logger);
+
+    const [held] = await loadRecipients(campaignId);
+    expect(held).toMatchObject({ status: 'failed', failureCategory: 'dead_number' });
+    expect(held!.fallbackPendingAt).not.toBeNull();
+    expect(await fallbackCampaigns()).toEqual([]);
+    expect(await countSmsFallbackPending(campaignId)).toBe(1);
+    const availability = await resolveSmsSendAvailability(db, {
+      surveyId,
+      isTest: false,
+      recipientCount: 1,
+      purpose: 'fallback',
+      inheritedSimulated: true,
+    });
+    expect(smsFallbackPendingNotice(1, { parentSimulated: true, availability })).toBe(
+      '다음 순위 발송 1건 보류 — 밤 9시부터 아침 8시까지는 보내지 않습니다. 풀리면 자동으로 보냅니다.',
+    );
+
+    // 아침 — 다시 요청하면 다음 순위 번호로 대체 회차가 생기고 표식이 지워진다.
+    vi.stubEnv('SMS_FAKE_NIGHT', '');
+    const result = await requestSmsRecipientFallbacks([held!.id]);
+
+    expect(result).toMatchObject({ queued: 1, held: 0, dropped: 0 });
+    expect(await fallbackCampaigns()).toHaveLength(1);
+    expect(await countSmsFallbackPending(campaignId)).toBe(0);
+  });
+
+  it('보관기한이 지난 설문의 대체 발송은 보류가 아니라 하지 않는다 — 표식을 지우고 대체 회차를 만들지 않는다', async () => {
+    const { surveyId, campaignId, data, fallbackCampaigns } =
+      await simulatedCampaignWithDeadFirstNumber();
+    // 회차를 만든 뒤 보관기한이 지났다.
+    await db
+      .update(surveysTable)
+      .set({ piiRetentionUntil: new Date(Date.now() - 60_000) })
+      .where(eq(surveysTable.id, surveyId));
+
+    await handleSmsCampaignQueued(data, dispatchStep().step, captureLogger().logger);
+
+    const [recipient] = await loadRecipients(campaignId);
+    expect(recipient).toMatchObject({
+      status: 'failed',
+      failureCategory: 'dead_number',
+      fallbackPendingAt: null,
+    });
+    expect(await fallbackCampaigns()).toEqual([]);
+    expect(await countSmsFallbackPending(campaignId)).toBe(0);
   });
 
   it('회차 상세의 보류 건수는 다음 순위 발송을 기다리는 표식이 남은 수신자 수다', async () => {
@@ -770,6 +871,94 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
       .where(eq(smsRecipients.id, first!.id));
 
     expect(await countSmsFallbackPending(created.campaignId)).toBe(1);
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // 발송 잡의 야간 판정 — 늦게 도는 잡이 밤에 보내지 않는다
+  // ───────────────────────────────────────────────────────────────────────────
+
+  it('야간에 도는 발송 잡은 실제 묶음을 보내지 않고 미룬다 — 아무것도 쓰지 않고, 아침에 다시 돌면 나간다', async () => {
+    const gateway = createInMemorySmsGateway();
+    const { surveyId, templateId, targetIds } = await seed(2);
+    // 20:59 에 만든 회차 — 발송 가능 판정은 통과했다.
+    const created = await createSmsCampaign(createInput(surveyId, templateId, targetIds), USER_ID, {
+      gateway,
+      now: kst('20:59'),
+    });
+    const batch = await loadBatch(created.campaignId);
+    const data = { campaignId: created.campaignId, surveyId, batchId: batch.id };
+    const callsBefore = gateway.calls.length;
+    const opsAt = (now: Date): SmsDispatchOps => ({
+      ...dispatchOps(gateway),
+      prepare: (batchId) => prepareSmsBatchDispatch(batchId, { now }),
+    });
+
+    for (const hhmm of ['21:00', '07:59']) {
+      const night = dispatchStep();
+      const capture = captureLogger();
+      const result = await handleSmsCampaignQueued(
+        data,
+        night.step,
+        capture.logger,
+        opsAt(kst(hhmm)),
+      );
+
+      expect(result).toEqual({ skipped: true, batchId: batch.id, deferred: 'night' });
+      expect(night.ran).toEqual(['prepare']);
+      expect(night.events).toEqual([]);
+      expect(capture.lines.some((l) => l.level === 'warn' && l.message.includes('야간'))).toBe(
+        true,
+      );
+    }
+    expect(gateway.calls).toHaveLength(callsBefore);
+    expect(await loadCampaign(created.campaignId)).toMatchObject({
+      status: 'queued',
+      sentCount: 0,
+    });
+    expect((await loadBatch(created.campaignId)).stage).toBe('created');
+    expect((await loadRecipients(created.campaignId)).every((r) => r.status === 'queued')).toBe(
+      true,
+    );
+
+    // 아침 8시 — 스위퍼가 다시 올린 잡이 보낸다.
+    const morning = dispatchStep();
+    const result = await handleSmsCampaignQueued(
+      data,
+      morning.step,
+      captureLogger().logger,
+      opsAt(kst('08:00')),
+    );
+    expect(result).toMatchObject({ skipped: false, send: { outcome: 'sent', sent: 2 } });
+    expect((await loadBatch(created.campaignId)).stage).toBe('sent');
+  });
+
+  it('가짜 회차의 발송 잡은 야간에도 돈다 — 아무에게도 가지 않는다', async () => {
+    const { surveyId, templateId, targetIds } = await seed(1);
+    const created = await createSmsCampaign(createInput(surveyId, templateId, targetIds), USER_ID);
+    const batch = await loadBatch(created.campaignId);
+
+    const prepared = await prepareSmsBatchDispatch(batch.id, { now: kst('23:00') });
+
+    expect(prepared).toMatchObject({ simulated: true, pending: 1 });
+    expect(prepared?.deferred).toBeUndefined();
+  });
+
+  it('이미 메시지를 넣은 묶음은 야간이 돼도 하던 발송을 마친다 — 「메시지 넣음」에 멈춘 묶음은 다시 올려 줄 장치가 없다', async () => {
+    const gateway = createInMemorySmsGateway();
+    const { surveyId, templateId, targetIds } = await seed(1);
+    const created = await createSmsCampaign(createInput(surveyId, templateId, targetIds), USER_ID, {
+      gateway,
+      now: kst('20:59'),
+    });
+    const batch = await loadBatch(created.campaignId);
+    await prepareSmsBatchDispatch(batch.id, { now: kst('20:59') });
+    await ensureSmsBatchGroup(batch.id, { gateway });
+    await addSmsBatchMessages(batch.id, { gateway });
+
+    const prepared = await prepareSmsBatchDispatch(batch.id, { now: kst('21:00') });
+
+    expect(prepared).toMatchObject({ pending: 1 });
+    expect(prepared?.deferred).toBeUndefined();
   });
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -862,6 +1051,46 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
       failedCount: 2,
     });
     expect(gateway.calls.some((call) => call.method === 'sendGroup')).toBe(false);
+  });
+
+  it('대체 회차의 묶음이 접수 실패하면 묶음만 닫고 회차는 닫지 않는다 — 그 부모의 뒤 대체 발송이 버려지지 않게', async () => {
+    const gateway = createInMemorySmsGateway();
+    const parent = await createAndDispatch(gateway, 1);
+    const seeded = await seed(2);
+    const created = await createSmsCampaign(
+      createInput(seeded.surveyId, seeded.templateId, seeded.targetIds),
+      USER_ID,
+      { gateway, now: NOON },
+    );
+    // 대체 회차로 바꿔 둔다 — 대체 회차를 만드는 길은 대체 발송 서비스의 것이고, 여기서 보는 것은 닫는 규칙이다.
+    await db
+      .update(smsCampaigns)
+      .set({ kind: 'fallback', parentCampaignId: parent.created.campaignId, clientRequestId: null })
+      .where(eq(smsCampaigns.id, created.campaignId));
+    const batch = await loadBatch(created.campaignId);
+    gateway.failNext('sendGroup', new SmsGatewayError('quota_exceeded', '접수 거부'));
+
+    const { step, events } = dispatchStep();
+    const result = await handleSmsCampaignQueued(
+      { campaignId: created.campaignId, surveyId: seeded.surveyId, batchId: batch.id },
+      step,
+      captureLogger().logger,
+      dispatchOps(gateway),
+    );
+
+    expect(result).toMatchObject({ send: { outcome: 'rejected', failed: 2 } });
+    expect(events).toEqual([]);
+    expect(await loadBatch(created.campaignId)).toMatchObject({ stage: 'rejected' });
+    const campaign = await loadCampaign(created.campaignId);
+    // 「접수 실패」가 아니다 — 수신자가 다 끝났으니 완료로 닫히고, 다음 대체 발송은 새 묶음으로 다시 열 수 있다.
+    expect(campaign).toMatchObject({ status: 'completed', rejectReason: null, failedCount: 2 });
+    for (const recipient of await loadRecipients(created.campaignId)) {
+      expect(recipient).toMatchObject({
+        status: 'failed',
+        failureCategory: 'platform',
+        fallbackPendingAt: null,
+      });
+    }
   });
 
   it.each([
@@ -1102,6 +1331,59 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
     expect(ran.slice(-2)).toEqual(['close-unconfirmed', 'confirm-cost']);
     expect(result).toMatchObject({ closedUnconfirmed: 1, cost: { confirmed: true } });
     expect((await loadCampaign(created.campaignId)).costConfirmedAt).toBeInstanceOf(Date);
+  });
+
+  it('재조정 잡이 끝까지 가지 못한 묶음은 스위퍼가 닫을 때 비용도 확정한다', async () => {
+    const gateway = createInMemorySmsGateway();
+    gateway.setUnitPrice(45);
+    const { created, surveyId, batchId } = await createAndDispatch(gateway, 2);
+    const recipients = await loadRecipients(created.campaignId);
+    for (const recipient of recipients) {
+      gateway.setResult(recipient.id, { statusCode: '3000', channel: null });
+    }
+    const sentAt = (await loadBatch(created.campaignId)).sentAt!;
+
+    const swept = await closeOverdueSmsBatches(
+      new Date(sentAt.getTime() + SMS_OVERDUE_BATCH_MS + 1000),
+      { gateway, surveyId },
+    );
+
+    expect(swept).toMatchObject({ batchIds: [batchId], closed: 2, failedBatches: 0 });
+    const campaign = await loadCampaign(created.campaignId);
+    expect(campaign).toMatchObject({ status: 'completed', failedCount: 2, actualCost: 90 });
+    expect(campaign.costConfirmedAt).toBeInstanceOf(Date);
+  });
+
+  it('대체 회차의 실제 비용은 묶음 합계다 — 묶음이 더해지면 다시 잠정이 되고 그 묶음까지 확정되면 확정이다', async () => {
+    const gateway = createInMemorySmsGateway();
+    gateway.setUnitPrice(45);
+    const { created, batchId } = await createAndDispatch(gateway, 2);
+    await confirmSmsBatchCost(batchId, { gateway });
+    expect(await loadCampaign(created.campaignId)).toMatchObject({ actualCost: 90 });
+
+    // 같은 회차에 발송된 묶음이 하나 더 붙었다(대체 회차는 대체 발송마다 묶음 하나).
+    const [second] = await db
+      .insert(smsSendBatches)
+      .values({
+        campaignId: created.campaignId,
+        stage: 'sent',
+        solapiGroupId: `second-${randomUUID()}`,
+        sentAt: new Date(),
+      })
+      .returning({ id: smsSendBatches.id });
+    await confirmSmsBatchCost(batchId, { gateway });
+    const provisional = await loadCampaign(created.campaignId);
+    expect(provisional).toMatchObject({ actualCost: 90, costConfirmedAt: null });
+
+    // 둘째 묶음의 과금 합계가 적히면 회차의 비용은 두 묶음의 합으로 확정된다.
+    await db
+      .update(smsSendBatches)
+      .set({ chargedAmount: 45 })
+      .where(eq(smsSendBatches.id, second!.id));
+    await confirmSmsBatchCost(batchId, { gateway });
+    const confirmed = await loadCampaign(created.campaignId);
+    expect(confirmed.actualCost).toBe(135);
+    expect(confirmed.costConfirmedAt).toBeInstanceOf(Date);
   });
 
   it('가짜 회차는 비용이 없다 — 확정 단계가 서비스를 부르지 않는다', async () => {

@@ -6,6 +6,10 @@ import { Card } from '@/components/ui/card';
 import { LocalDateTime } from '@/components/ui/local-date-time';
 import { SmsCampaignRefreshButton } from '@/features/operations/sms-campaign/sms-campaign-refresh-button';
 import { SmsCampaignResendButton } from '@/features/operations/sms-campaign/sms-campaign-resend-button';
+import {
+  SmsFallbackChainNotice,
+  smsCampaignHeading,
+} from '@/features/operations/sms-campaign/sms-fallback-chain-notice';
 import { SmsRecipientsTable } from '@/features/operations/sms-campaign/sms-recipients-table';
 import { SmsSimulatedBanner } from '@/features/operations/sms-campaign/sms-simulated-banner';
 import {
@@ -15,7 +19,7 @@ import {
 } from '@/features/operations/sms-campaign/sms-status';
 import { resolveMailDisplayColumns, resolveMailShowsResid } from '@/lib/contacts/mail-display-columns';
 import { FAKE_SMS_RESULT_GUIDE } from '@/lib/sms/fake-result';
-import { smsFallbackPendingNotice } from '@/lib/sms/send-availability';
+import { smsFallbackPendingNotice } from '@/lib/sms/fallback-gate';
 import { db } from '@/db';
 import { getOperationsDataScope } from '@/server/data-scope';
 import { getContactColumnScheme } from '@/server/read-models/contacts';
@@ -72,16 +76,16 @@ export default async function SmsCampaignDetailPage({ params, searchParams }: Pr
   // 다음 순위 발송을 기다리는 수신자가 있으면 지금 판정(대체 발송과 같은 함수)으로 왜 기다리는지 알린다.
   const fallbackNotice =
     fallbackPending > 0
-      ? smsFallbackPendingNotice(
-          fallbackPending,
-          await resolveSmsSendAvailability(db, {
+      ? smsFallbackPendingNotice(fallbackPending, {
+          parentSimulated: campaign.simulated,
+          availability: await resolveSmsSendAvailability(db, {
             surveyId,
             isTest: campaign.isTest,
             recipientCount: fallbackPending,
             purpose: 'fallback',
             inheritedSimulated: campaign.simulated,
           }),
-        )
+        })
       : null;
   const cost = smsCampaignCostText(campaign);
 
@@ -104,7 +108,7 @@ export default async function SmsCampaignDetailPage({ params, searchParams }: Pr
         <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-2xl font-semibold tracking-tight text-gray-900">
-              문자 {campaign.runNumber}회차
+              {smsCampaignHeading(campaign)}
             </h1>
             <span
               className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${status.tone}`}
@@ -143,6 +147,7 @@ export default async function SmsCampaignDetailPage({ params, searchParams }: Pr
         </p>
       </div>
 
+      <SmsFallbackChainNotice base={base} campaign={campaign} />
       {campaign.simulated ? <SmsSimulatedBanner detail={FAKE_SMS_RESULT_GUIDE} /> : null}
       {campaign.status === 'rejected' && campaign.rejectReason ? (
         <p role="alert" className="rounded-md border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-800">
@@ -208,6 +213,9 @@ export default async function SmsCampaignDetailPage({ params, searchParams }: Pr
           pageSize={PAGE_SIZE}
           displayColumns={resolveMailDisplayColumns(scheme).filter((c) => c.kind === 'attrs')}
           showResid={resolveMailShowsResid(scheme)}
+          {...(campaign.fallbackCampaign
+            ? { fallbackCampaignHref: `${base}/${campaign.fallbackCampaign.id}` }
+            : {})}
         />
       </section>
     </main>

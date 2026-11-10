@@ -1,6 +1,7 @@
 import 'server-only';
 
-import { type SQL, and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { type SQL, and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 
 import { db } from '@/db';
 import { contactTargets } from '@/db/schema/contacts';
@@ -30,6 +31,9 @@ import type {
  * 수신자 표는 수신자 기록의 가린 표시(phone_mask)를 싣는다 — 복호화하는 읽기는 없다.
  * 파티션은 호출부가 넘긴 스코프로 가른다(콘솔이 보는 파티션, `loadOperationsDataScope`).
  */
+
+/** 대체 수신자의 출처 수신자(자기 표 조인) */
+const sourceRecipients = alias(smsRecipients, 'source_recipients');
 
 const smsCampaignScopeCondition = (scope: OperationsDataScope) =>
   eq(smsCampaigns.isTest, testFlagForScope(scope));
@@ -232,7 +236,24 @@ export async function getSmsCampaignDetail(
       ),
     )
     .limit(1);
-  return row ?? null;
+  if (!row) return null;
+
+  // 대체 발송의 사슬 — 위(원래 회차)와 아래(이 회차의 대체 회차)를 한 칸씩 잇는다.
+  const [parentRows, fallbackRows] = await Promise.all([
+    row.parentCampaignId
+      ? db
+          .select({ id: smsCampaigns.id, runNumber: smsCampaigns.runNumber, kind: smsCampaigns.kind })
+          .from(smsCampaigns)
+          .where(and(eq(smsCampaigns.id, row.parentCampaignId), eq(smsCampaigns.surveyId, surveyId)))
+          .limit(1)
+      : Promise.resolve([]),
+    db
+      .select({ id: smsCampaigns.id, recipientCount: smsCampaigns.recipientCount })
+      .from(smsCampaigns)
+      .where(and(eq(smsCampaigns.parentCampaignId, row.id), eq(smsCampaigns.kind, 'fallback')))
+      .limit(1),
+  ]);
+  return { ...row, parent: parentRows[0] ?? null, fallbackCampaign: fallbackRows[0] ?? null };
 }
 
 /**
@@ -288,14 +309,49 @@ export async function listSmsCampaignRecipients(args: {
       sentAt: smsRecipients.sentAt,
       deliveredAt: smsRecipients.deliveredAt,
       failedAt: smsRecipients.failedAt,
+      sourcePhoneMask: sourceRecipients.phoneMask,
+      sourcePhoneColumnKey: sourceRecipients.phoneColumnKey,
     })
     .from(smsRecipients)
     .leftJoin(contactTargets, eq(smsRecipients.contactTargetId, contactTargets.id))
+    // 대체 회차의 수신자면 원래 수신자(없는 번호로 확정된 줄) — 가린 표시와 열 이름만 읽는다.
+    .leftJoin(sourceRecipients, eq(smsRecipients.sourceRecipientId, sourceRecipients.id))
     .where(where)
     // 시스템ID 순 — 지워진 대상은 맨 뒤.
     .orderBy(sql`${contactTargets.resid} ASC NULLS LAST`, asc(smsRecipients.id))
     .limit(args.pageSize)
     .offset((page - 1) * args.pageSize);
+
+  // 이 쪽의 수신자에게서 이어진 대체 수신자 — 대체 회차는 부모당 하나라 그 회차 안에서만 찾는다.
+  const fallbackBySource = new Map<string, { phoneMask: string; phoneColumnKey: string }>();
+  if (rows.length > 0) {
+    const fallbackRows = await db
+      .select({
+        sourceRecipientId: smsRecipients.sourceRecipientId,
+        phoneMask: smsRecipients.phoneMask,
+        phoneColumnKey: smsRecipients.phoneColumnKey,
+      })
+      .from(smsRecipients)
+      .innerJoin(smsCampaigns, eq(smsRecipients.campaignId, smsCampaigns.id))
+      .where(
+        and(
+          eq(smsCampaigns.parentCampaignId, args.campaignId),
+          eq(smsCampaigns.kind, 'fallback'),
+          inArray(
+            smsRecipients.sourceRecipientId,
+            rows.map((r) => r.id),
+          ),
+        ),
+      );
+    for (const f of fallbackRows) {
+      if (f.sourceRecipientId) {
+        fallbackBySource.set(f.sourceRecipientId, {
+          phoneMask: f.phoneMask,
+          phoneColumnKey: f.phoneColumnKey,
+        });
+      }
+    }
+  }
 
   return {
     rows: rows.map((r) => ({
@@ -313,6 +369,11 @@ export async function listSmsCampaignRecipients(args: {
       sentAt: r.sentAt,
       deliveredAt: r.deliveredAt,
       failedAt: r.failedAt,
+      source:
+        r.sourcePhoneMask !== null && r.sourcePhoneColumnKey !== null
+          ? { phoneMask: r.sourcePhoneMask, phoneColumnKey: r.sourcePhoneColumnKey }
+          : null,
+      fallback: fallbackBySource.get(r.id) ?? null,
     })),
     total,
     page,

@@ -47,7 +47,11 @@ const DEFAULT_OPS: SmsDispatchOps = {
 };
 
 export type SmsDispatchRunResult =
-  | { skipped: true; batchId: string }
+  | {
+      skipped: true;
+      batchId: string;
+      /** 야간이라 미뤘다 — 스위퍼가 아침에 다시 올린다 */ deferred?: 'night';
+    }
   | {
       skipped: false;
       batchId: string;
@@ -86,6 +90,8 @@ export async function runSmsBatchDispatch(
   const { batchId } = data;
   const prepared = await step.run('prepare', () => ops.prepare(batchId));
   if (!prepared) return { skipped: true, batchId };
+  // 야간 — 아무것도 넣지 않은 채 끝낸다. 묶음은 「만듦」에 남아 스위퍼가 아침에 다시 큐에 올린다.
+  if (prepared.deferred) return { skipped: true, batchId, deferred: prepared.deferred };
 
   let add: SmsBatchAddResult | null = null;
   let send: SmsBatchSendResult | null = null;
@@ -137,6 +143,13 @@ export async function handleSmsCampaignQueued(
 ): Promise<SmsDispatchRunResult> {
   const result = await runSmsBatchDispatch(data, step, ops);
 
+  if (result.skipped && result.deferred) {
+    (logger.warn ?? logger.info)(
+      { functionId: FUNCTION_ID, campaignId: data.campaignId, batchId: data.batchId },
+      '문자 발송 미룸 — 야간(밤 9시 ~ 아침 8시)이라 보내지 않는다. 아침에 다시 올린다',
+    );
+    return result;
+  }
   if (result.skipped) {
     logger.info(
       { functionId: FUNCTION_ID, campaignId: data.campaignId, batchId: data.batchId },

@@ -22,10 +22,12 @@
  * 연결 전에도 확인 창의 네 경우를 눌러 볼 수 있게, 연습 표시(`enforceOnSimulated`)를 켜면 가짜
  * 발송에도 같은 줄을 건다 — 결과는 여전히 가짜 발송이다.
  *
- * 대체 발송(`purpose: 'fallback'`)은 풀릴 수 있는 사정(야간 · 한도 · 잔액 · 조회 실패 · 연결 끊김)에
- * 막히지 않고 **보류**(`held`)된다 — 표식을 남겨 두면 스위퍼가 다시 본다. 보관기한은 풀리지 않는
- * 사정이라 보류가 아니라 막음이다(대체 발송을 하지 않고 표식을 거둔다). 가짜 표식은 판정하지 않고
- * 부모 회차에서 물려받는다.
+ * 대체 발송도 **같은 판정**을 받는다(`purpose: 'fallback'`). 다른 것은 둘이다 — 가짜 표식을 판정하지
+ * 않고 부모 회차에서 물려받고(`inheritedSimulated`), 실제 회차의 대체 발송인데 연결이 끊겼으면 가짜로
+ * 흘려보내지 않고 `not_configured` 로 막는다. **막힌 이유를 보류로 둘지 하지 않을지는 여기서 정하지
+ * 않는다** — `lib/sms/fallback-gate` 의 `SMS_FALLBACK_ON_BLOCK` 표가 이유마다 정한다(야간 · 한도 ·
+ * 잔액 · 조회 실패 · 연결 끊김은 보류, 보관기한은 하지 않음). 막는 이유를 늘리면 그 표가 컴파일
+ * 오류로 자리를 묻는다.
  */
 import type { SmsSendBlockReason, SmsSendQuote } from '@/shared/contracts/sms-io';
 
@@ -83,26 +85,15 @@ export interface SmsSendAvailabilityInput {
 // 막는 이유의 어휘 · 계산의 모양은 경계를 건너므로 계약(@/shared/contracts/sms-io)이 소유한다.
 export type { SmsSendBlockReason, SmsSendQuote };
 
-/** 대체 발송을 보류하는 이유 — 풀릴 수 있는 사정뿐이다(보관기한은 여기 없다) */
-export type SmsSendHoldReason = Exclude<SmsSendBlockReason, 'retention_expired'>;
-
 export type SmsSendAvailability =
   /** 실제로 나간다. `quote` 는 인원을 알 때만 */
   | { kind: 'real'; quote: SmsSendQuote | null }
   /** 가짜 발송 — 회차에 `simulated` 표식이 선다. `quote` 는 연습 표시를 켰을 때만(비용으로 적지 않는다) */
   | { kind: 'simulated'; quote: SmsSendQuote | null }
-  | { kind: 'blocked'; reason: SmsSendBlockReason; quote: SmsSendQuote | null }
-  /** 대체 발송 전용 — 지금은 보내지 않고 표식을 남겨 둔다 */
-  | { kind: 'held'; reason: SmsSendHoldReason; quote: SmsSendQuote | null };
+  | { kind: 'blocked'; reason: SmsSendBlockReason; quote: SmsSendQuote | null };
 
-function stop(
-  purpose: SmsSendPurpose,
-  reason: SmsSendHoldReason,
-  quote: SmsSendQuote | null,
-): SmsSendAvailability {
-  return purpose === 'fallback'
-    ? { kind: 'held', reason, quote }
-    : { kind: 'blocked', reason, quote };
+function block(reason: SmsSendBlockReason, quote: SmsSendQuote | null): SmsSendAvailability {
+  return { kind: 'blocked', reason, quote };
 }
 
 /** 어느 발송기로 나가는가 — 연결과 파티션만 본다. */
@@ -112,11 +103,11 @@ function decideSendMode(
 ): 'real' | 'simulated' | SmsSendAvailability {
   if (purpose === 'fallback') {
     if (input.inheritedSimulated) return 'simulated';
-    return input.connected ? 'real' : { kind: 'held', reason: 'not_configured', quote: null };
+    return input.connected ? 'real' : block('not_configured', null);
   }
   if (input.connected) return 'real';
   if (input.isProduction && !input.isTest) {
-    return { kind: 'blocked', reason: 'not_configured', quote: null };
+    return block('not_configured', null);
   }
   return 'simulated';
 }
@@ -127,9 +118,7 @@ function decideSendMode(
  */
 export function smsSendNeedsFunds(input: Omit<SmsSendAvailabilityInput, 'funds'>): boolean {
   const probe = decideSmsSendAvailability({ ...input, funds: 'unavailable' });
-  return (
-    (probe.kind === 'blocked' || probe.kind === 'held') && probe.reason === 'gateway_unavailable'
-  );
+  return probe.kind === 'blocked' && probe.reason === 'gateway_unavailable';
 }
 
 export function decideSmsSendAvailability(input: SmsSendAvailabilityInput): SmsSendAvailability {
@@ -144,10 +133,10 @@ export function decideSmsSendAvailability(input: SmsSendAvailabilityInput): SmsS
   if (typeof mode !== 'string') return mode;
   if (mode === 'simulated' && !input.enforceOnSimulated) return { kind: 'simulated', quote: null };
 
-  if (input.forceNight || isSmsNightTime(input.now)) return stop(purpose, 'night', null);
+  if (input.forceNight || isSmsNightTime(input.now)) return block('night', null);
   if (input.recipientCount === null) return { kind: mode, quote: null };
   if (input.funds === 'unavailable' || input.funds === null) {
-    return stop(purpose, 'gateway_unavailable', null);
+    return block('gateway_unavailable', null);
   }
 
   const quote: SmsSendQuote = {
@@ -155,8 +144,8 @@ export function decideSmsSendAvailability(input: SmsSendAvailabilityInput): SmsS
     recipientCount: input.recipientCount,
     estimatedCost: input.recipientCount * input.funds.unitPrice,
   };
-  if (quote.recipientCount > quote.quotaRemaining) return stop(purpose, 'quota_exceeded', quote);
-  if (quote.estimatedCost > quote.balance) return stop(purpose, 'insufficient_balance', quote);
+  if (quote.recipientCount > quote.quotaRemaining) return block('quota_exceeded', quote);
+  if (quote.estimatedCost > quote.balance) return block('insufficient_balance', quote);
   return { kind: mode, quote };
 }
 
@@ -194,35 +183,6 @@ export const SMS_SEND_BLOCK_HINT: Partial<Record<SmsSendBlockReason, string>> = 
   insufficient_balance: '자동으로 충전하지 않습니다. 솔라피에 충전한 뒤 다시 확인하세요.',
   gateway_unavailable: '잔액과 한도를 확인하지 못해 보내지 않습니다. 잠시 뒤 다시 확인하세요.',
 };
-
-/** 대체 발송이 보류된 이유 — 회차 상세의 「보류」 줄에 붙인다 */
-const SMS_FALLBACK_HOLD_REASON: Record<SmsSendHoldReason, string> = {
-  not_configured: '문자 발송이 설정되지 않았습니다',
-  night: '밤 9시부터 아침 8시까지는 보내지 않습니다',
-  gateway_unavailable: '솔라피에 연결하지 못했습니다',
-  quota_exceeded: '오늘 남은 발송 한도가 모자랍니다',
-  insufficient_balance: '솔라피 잔액이 모자랍니다',
-};
-
-/**
- * 회차 상세의 다음 순위 발송 안내 — 표식이 남은 수신자가 있을 때만 글자가 있다.
- * 지금 판정이 보류면 「보류」와 이유를, 보낼 수 있으면 곧 나간다는 것을, 보관기한이 지났으면
- * 보내지 않는다는 것을 알린다.
- */
-export function smsFallbackPendingNotice(
-  pendingCount: number,
-  availability: SmsSendAvailability,
-): string | null {
-  if (pendingCount <= 0) return null;
-  const head = `다음 순위 발송 ${pendingCount.toLocaleString('ko-KR')}건`;
-  if (availability.kind === 'held') {
-    return `${head} 보류 — ${SMS_FALLBACK_HOLD_REASON[availability.reason]}. 풀리면 자동으로 보냅니다.`;
-  }
-  if (availability.kind === 'blocked') {
-    return `${head} 중단 — ${SMS_SEND_BLOCK_MESSAGE[availability.reason]}.`;
-  }
-  return `${head} 대기 — 결과 확인이 끝나는 대로 보냅니다.`;
-}
 
 /**
  * 화면을 열 때부터 막는 이유인가 — 기다려도 풀리지 않는 것(연결 전 · 보관기한).

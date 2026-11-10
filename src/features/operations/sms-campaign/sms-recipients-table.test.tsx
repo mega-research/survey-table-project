@@ -26,7 +26,7 @@ function recipient(overrides: Partial<SmsRecipientRow>): SmsRecipientRow {
   };
 }
 
-function renderTable(rows: SmsRecipientRow[]) {
+function renderTable(rows: SmsRecipientRow[], fallbackCampaignHref?: string) {
   render(
     <SmsRecipientsTable
       basePath="/admin/surveys/sv-1/operations/sms/campaigns/c-1"
@@ -36,6 +36,7 @@ function renderTable(rows: SmsRecipientRow[]) {
       pageSize={25}
       displayColumns={[{ key: '업체명', label: '업체명', kind: 'attrs' }]}
       showResid
+      {...(fallbackCampaignHref ? { fallbackCampaignHref } : {})}
     />,
   );
 }
@@ -80,5 +81,64 @@ describe('문자 수신자 표 — 보관기한이 지나 파기된 번호', () 
     expect(within(rows[0]!).getByText('010-****-0001')).toBeInTheDocument();
     expect(within(rows[0]!).queryByText('파기됨')).not.toBeInTheDocument();
     expect(within(rows[1]!).getByText('파기됨')).toBeInTheDocument();
+  });
+});
+
+describe('문자 수신자 표 — 다음 순위로 보내기', () => {
+  const dead = {
+    status: 'failed',
+    statusCode: '3032',
+    failureCategory: 'dead_number',
+    deliveryChannel: null,
+    deliveredAt: null,
+    failedAt: new Date('2026-11-10T01:00:07Z'),
+  } as const;
+
+  it('없는 번호라 한 통 더 나간 줄은 어느 열 · 어느 번호(가린 표시)로 갔는지와 대체 회차 링크를 보인다', () => {
+    renderTable(
+      [
+        recipient({
+          id: 'r-1',
+          resid: 1,
+          ...dead,
+          fallback: { phoneColumnKey: '대표자 휴대폰', phoneMask: '010-****-0002' },
+        }),
+        recipient({ id: 'r-2', resid: 2, ...dead, fallback: null }),
+      ],
+      '/admin/surveys/sv-1/operations/sms/campaigns/fb-1',
+    );
+
+    const rows = screen.getAllByRole('row').slice(1);
+    expect(within(rows[0]!).getByText(/없는 번호/)).toBeInTheDocument();
+    expect(within(rows[0]!).getByText(/다음 순위로 보냄 — 대표자 휴대폰 010-\*{4}-0002/)).toBeInTheDocument();
+    expect(within(rows[0]!).getByRole('link', { name: '대체 회차 보기' })).toHaveAttribute(
+      'href',
+      '/admin/surveys/sv-1/operations/sms/campaigns/fb-1',
+    );
+    // 다음 순위로 나가지 않은 없는 번호 줄에는 그 안내가 없다
+    expect(within(rows[1]!).queryByText(/다음 순위로 보냄/)).not.toBeInTheDocument();
+    expect(within(rows[1]!).queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('대체 회차의 줄은 원래 어느 열 · 어느 번호(가린 표시)로 갔던 사람인지 보인다 — 파기된 번호는 「파기됨」', () => {
+    renderTable([
+      recipient({
+        id: 'r-1',
+        resid: 1,
+        phoneMask: '010-****-0002',
+        phoneColumnKey: '대표자 휴대폰',
+        source: { phoneColumnKey: '담당자 휴대폰', phoneMask: '010-****-0003' },
+      }),
+      recipient({
+        id: 'r-2',
+        resid: 2,
+        source: { phoneColumnKey: '담당자 휴대폰', phoneMask: SMS_PHONE_REDACTED_MARKER },
+      }),
+    ]);
+
+    const rows = screen.getAllByRole('row').slice(1);
+    expect(within(rows[0]!).getByText(/원래 번호 — 담당자 휴대폰 010-\*{4}-0003/)).toBeInTheDocument();
+    expect(within(rows[1]!).getByText(/원래 번호 — 담당자 휴대폰 파기됨/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(SMS_PHONE_REDACTED_MARKER);
   });
 });

@@ -5,6 +5,7 @@ import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import { smsCampaigns, smsRecipients, smsSendBatches } from '@/db/schema/sms';
 import { decryptPii } from '@/lib/crypto/aes';
+import { isSmsNightTime } from '@/lib/sms/send-availability';
 
 import {
   SMS_GATEWAY_ADD_CHUNK,
@@ -48,6 +49,7 @@ export interface SmsDispatchDeps {
 /** 건너뛴 수신자에 남기는 이유 */
 export const SMS_SKIP_REASON_TARGET_DELETED = '조사 대상이 삭제됨';
 export const SMS_SKIP_REASON_OPTED_OUT = '수신거부 번호';
+export const SMS_SKIP_REASON_RESPONDED = '응답 완료로 대체 발송 생략';
 const SMS_FAIL_REASON_NUMBER_UNREADABLE = '번호를 읽지 못함';
 /** 접수 실패로 닫힌 수신자에 남기는 이유 */
 export const SMS_FAIL_REASON_REJECTED = '접수 실패';
@@ -111,8 +113,8 @@ function isBatchClosed(ctx: BatchContext): boolean {
  *  - 묶음: `stage='rejected'` + 이유. 이미 닫힌 묶음이면 아무것도 하지 않는다(다시 불려도 한 번).
  *  - 수신자: 아직 끝나지 않은 전원(대기 · 묶음에 넣음)을 `failed / platform` 으로. 건수는 실제로
  *    바뀐 행 수만큼 올린다.
- *  - 회차: 발송된 묶음이 하나도 없으면(단체 · 단건은 묶음이 하나다) `status='rejected'` + 이유.
- *    대체 회차처럼 다른 묶음이 이미 나갔으면 회차는 그대로 두고 완료 판정만 본다.
+ *  - 회차: 단체 · 단건(묶음이 하나다)은 `status='rejected'` + 이유. **대체 회차는 닫지 않는다** —
+ *    부모당 하나라 닫으면 그 부모의 뒤 대체 발송이 전부 버려진다. 묶음만 닫고 완료 판정만 본다.
  *
  * 닫은 수신자 수를 돌려준다.
  */
@@ -124,8 +126,8 @@ async function closeRejectedSmsBatch(ctx: BatchContext, error: SmsGatewayError):
         ? SMS_REJECT_REASON.quota_exceeded
         : SMS_REJECT_REASON.group_failed;
   return db.transaction(async (tx) => {
-    await tx
-      .select({ id: smsCampaigns.id })
+    const [campaign] = await tx
+      .select({ id: smsCampaigns.id, kind: smsCampaigns.kind })
       .from(smsCampaigns)
       .where(eq(smsCampaigns.id, ctx.campaignId))
       .for('update');
@@ -169,7 +171,7 @@ async function closeRejectedSmsBatch(ctx: BatchContext, error: SmsGatewayError):
       .select({ n: sql<number>`count(*)::int` })
       .from(smsSendBatches)
       .where(and(eq(smsSendBatches.campaignId, ctx.campaignId), eq(smsSendBatches.stage, 'sent')));
-    if ((sentBatches?.n ?? 0) === 0) {
+    if (campaign?.kind !== 'fallback' && (sentBatches?.n ?? 0) === 0) {
       await tx
         .update(smsCampaigns)
         .set({ status: 'rejected', rejectReason: reason, completedAt: now, updatedAt: now })
@@ -195,21 +197,33 @@ export interface SmsBatchPrepareResult {
   pending: number;
   /** 이번 재확인에서 건너뛴 수신자 수 */
   skipped: number;
+  /**
+   * 지금은 보내지 않고 미뤘다 — 야간이다. 아무것도 쓰지 않았고 묶음은 「만듦」 그대로다.
+   * 잡은 여기서 끝내고, 스위퍼가 오래된 「만듦」 묶음을 다시 큐에 올릴 때(아침) 나간다.
+   */
+  deferred?: 'night';
 }
 
 /**
  * 발송 직전 재확인 + 회차를 「발송 중」으로. 보낼 것이 없는 묶음(이미 발송됨 · 접수 실패 · 취소된
  * 회차 · 없는 묶음)이면 null — 잡은 그대로 끝낸다.
  *
+ * **야간(밤 9시 ~ 아침 8시)에는 실제로 나갈 묶음을 보내지 않는다** — 회차를 만들 때의 발송 가능
+ * 판정을 통과했어도 잡이 늦게 돌 수 있다(20:59 에 만든 회차 · 유실된 큐 발행을 스위퍼가 밤에 다시
+ * 올림 · 밤사이 확인된 대체 발송). 아직 아무것도 넣지 않은 묶음(「만듦」)이면 손대지 않고
+ * `deferred: 'night'` 로 돌려준다. 이미 메시지를 넣은 묶음은 하던 발송을 마친다(경계에서 재시도된
+ * 잡 — 「메시지 넣음」에 멈춘 묶음은 다시 올려 줄 장치가 없다). 가짜 회차는 아무에게도 가지 않아 보지 않는다.
+ *
  * 재확인은 회차를 만든 뒤 바뀐 사정을 본다 — **조사 대상이 지워진 수신자**와 **그사이 문자
  * 수신거부 번호가 된 수신자**(엑셀 들여오기 · 080 목록 · 다른 회차의 발송 결과)를 건너뛴다.
  * 수신거부 대조는 수신자의 blind index 와 목록의 blind index 다(평문 없음). 다음 순위 번호로
  * 바꿔 보내지는 않는다 — 번호를 고르는 일은 회차를 만들 때의 번호 판정이 이미 했다.
- * 대체 회차에서 응답을 끝낸 대상도 이 자리에서 같은 식으로(`skipped_unsubscribed` + 이유 + 건수)
- * 건너뛴다.
+ * **대체 회차**는 하나를 더 본다 — 대체 수신자를 넣은 뒤 응답을 끝낸 대상(`skipped_unsubscribed` +
+ * 이유 + 건수). 단체 · 단건은 응답자에게 일부러 보내는 경우가 있어 응답 완료를 거르지 않는다.
  */
 export async function prepareSmsBatchDispatch(
   batchId: string,
+  deps: { now?: Date } = {},
 ): Promise<SmsBatchPrepareResult | null> {
   return db.transaction(async (tx) => {
     const [batch] = await tx
@@ -225,6 +239,7 @@ export async function prepareSmsBatchDispatch(
         surveyId: smsCampaigns.surveyId,
         simulated: smsCampaigns.simulated,
         status: smsCampaigns.status,
+        kind: smsCampaigns.kind,
       })
       .from(smsCampaigns)
       .where(eq(smsCampaigns.id, batch.campaignId))
@@ -232,6 +247,17 @@ export async function prepareSmsBatchDispatch(
     if (!campaign) return null;
     if (campaign.status === 'cancelled' || campaign.status === 'rejected') return null;
     if (batch.stage === 'sent' || batch.stage === 'rejected') return null;
+
+    if (!campaign.simulated && batch.stage === 'created' && isSmsNightTime(deps.now ?? new Date())) {
+      return {
+        campaignId: campaign.id,
+        surveyId: campaign.surveyId,
+        simulated: false,
+        pending: 0,
+        skipped: 0,
+        deferred: 'night',
+      };
+    }
 
     const now = new Date();
     const skippedRows = await tx
@@ -268,7 +294,32 @@ export async function prepareSmsBatchDispatch(
         ),
       )
       .returning({ id: smsRecipients.id });
-    const skipped = skippedRows.length + optedOutRows.length;
+
+    // 대체 발송은 응답을 받으려는 재시도다 — 대체 수신자를 넣은 뒤 발송 전에 응답을 마친 대상에게는
+    // 보내지 않는다. 단체 · 단건은 응답자에게 일부러 보내는 경우가 있어 거르지 않는다.
+    const respondedRows =
+      campaign.kind === 'fallback'
+        ? await tx
+            .update(smsRecipients)
+            .set({
+              status: 'skipped_unsubscribed',
+              errorReason: SMS_SKIP_REASON_RESPONDED,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(smsRecipients.batchId, batchId),
+                eq(smsRecipients.status, 'queued'),
+                sql`EXISTS (
+                  SELECT 1 FROM contact_targets AS t
+                   WHERE t.id = ${smsRecipients.contactTargetId}
+                     AND t.responded_at IS NOT NULL
+                )`,
+              ),
+            )
+            .returning({ id: smsRecipients.id })
+        : [];
+    const skipped = skippedRows.length + optedOutRows.length + respondedRows.length;
 
     await tx
       .update(smsCampaigns)
