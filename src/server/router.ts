@@ -40,6 +40,7 @@ import { scaleMean } from '@/server/operations/procedures/scale-mean';
 import { quota } from '@/server/quota/procedures/quota';
 import { campaigns as smsCampaigns } from '@/server/sms/procedures/campaigns';
 import { optout as smsOptout } from '@/server/sms/procedures/optout';
+import { single as smsSingle } from '@/server/sms/procedures/single';
 import { templates as smsTemplates } from '@/server/sms/procedures/templates';
 import { duplicate } from '@/server/survey-response/procedures/duplicate';
 import { edit } from '@/server/survey-response/procedures/edit';
@@ -102,6 +103,7 @@ export const router = {
     templates: smsTemplates,
     campaigns: smsCampaigns,
     optout: smsOptout,
+    single: smsSingle,
   },
   surveyResponse: {
     response,

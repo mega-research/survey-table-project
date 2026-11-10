@@ -63,14 +63,15 @@ export class SmsCampaignQueueError extends Error {
 
 const RECIPIENT_INSERT_CHUNK = 2_000;
 
-interface CreatedCampaign extends CreateSmsCampaignResult {
+/** 만들어진(또는 같은 요청으로 이미 만들어져 있던) 회차 — 단체 · 단건 만들기가 같이 쓴다. */
+export interface CreatedCampaign extends CreateSmsCampaignResult {
   batchId: string | null;
   /** 아직 발송 잡이 집어 가지 않은 회차인가 — 큐에 (다시) 올려야 한다 */
   needsQueue: boolean;
 }
 
 /** 같은 만들기 요청으로 이미 만든 회차 — 있으면 그 결과를 그대로 돌려준다. */
-async function findCampaignByRequest(
+export async function findCampaignByRequest(
   executor: DbOrTx,
   surveyId: string,
   requestId: string,
@@ -135,7 +136,7 @@ const NO_RECIPIENT_MESSAGE =
   '발송할 수 있는 수신자가 없습니다. 고른 대상의 휴대폰 번호와 컨택 결과를 확인하세요.';
 
 /** 보낼 템플릿 — 이 설문의 것이고 지워지지 않은 것만. */
-async function loadSendTemplate(executor: DbOrTx, surveyId: string, smsTemplateId: string) {
+export async function loadSendTemplate(executor: DbOrTx, surveyId: string, smsTemplateId: string) {
   const [template] = await executor
     .select({
       id: smsTemplates.id,
@@ -273,6 +274,28 @@ async function insertCampaign(
 }
 
 /**
+ * 커밋된 회차를 발송 큐에 올린다(`sms/campaign.queued`) — 단체 · 단건 만들기가 같이 쓴다.
+ * 이미 발송 잡이 집어 간 회차(같은 요청의 재시도)는 다시 올리지 않는다. 올리지 못하면 회차는 「대기」로
+ * 남고 `SmsCampaignQueueError` 를 낸다 — 같은 요청으로 다시 하면 이어서 올린다.
+ */
+export async function queueCreatedSmsCampaign(
+  created: CreatedCampaign,
+  surveyId: string,
+): Promise<void> {
+  if (!created.needsQueue || !created.batchId) return;
+  const data: SmsCampaignBatchEventData = {
+    campaignId: created.campaignId,
+    surveyId,
+    batchId: created.batchId,
+  };
+  try {
+    await inngest.send({ name: SMS_CAMPAIGN_QUEUED_EVENT, data });
+  } catch {
+    throw new SmsCampaignQueueError();
+  }
+}
+
+/**
  * 단체 문자 회차 만들기 + 발송 큐에 올리기.
  *
  * 한 트랜잭션에서 발송 가능 판정 → 수신자 계획(컨택 결과 · 번호 판정 · 길이 한도) → 회차 · 발송
@@ -303,18 +326,7 @@ export async function createSmsCampaign(
     created = winner;
   }
 
-  if (created.needsQueue && created.batchId) {
-    const data: SmsCampaignBatchEventData = {
-      campaignId: created.campaignId,
-      surveyId: input.surveyId,
-      batchId: created.batchId,
-    };
-    try {
-      await inngest.send({ name: SMS_CAMPAIGN_QUEUED_EVENT, data });
-    } catch {
-      throw new SmsCampaignQueueError();
-    }
-  }
+  await queueCreatedSmsCampaign(created, input.surveyId);
 
   return {
     campaignId: created.campaignId,
