@@ -141,7 +141,7 @@ describe('TestModeControl popup contract', () => {
     expect(clipboardWrite).toHaveBeenCalledWith('http://localhost:3000/i/invite-first');
   });
 
-  it('대상자 생성 dialog는 두 필드만 받고 성공 후 control을 다시 조회한다', async () => {
+  it('대상자 생성 dialog는 인원 · 메일 주소 · 휴대폰 번호(선택)만 받고 성공 후 control을 다시 조회한다', async () => {
     const user = userEvent.setup();
     generateTestMock.mockResolvedValue({ createdCount: 3 });
     controlGetMock.mockResolvedValue(
@@ -160,7 +160,8 @@ describe('TestModeControl popup contract', () => {
     const countInput = within(dialog).getByRole('spinbutton', { name: '생성 인원' });
     const emailInput = within(dialog).getByRole('textbox', { name: '메일 받을 테스트 주소' });
     expect(within(dialog).getAllByRole('spinbutton')).toHaveLength(1);
-    expect(within(dialog).getAllByRole('textbox')).toHaveLength(1);
+    // 메일 주소 + 받는 휴대폰 번호(선택 — 비워 두면 요청에 싣지 않는다)
+    expect(within(dialog).getAllByRole('textbox')).toHaveLength(2);
 
     await user.clear(countInput);
     await user.type(countInput, '3');
