@@ -98,19 +98,27 @@ export function SendSingleSmsDialog({ surveyId, contactTargetId, templates, disa
     };
   }, [open, surveyId, contactTargetId]);
 
-  function onOpenChange(next: boolean) {
-    setOpen(next);
-    if (next) {
-      requestIdRef.current = crypto.randomUUID();
-      return;
-    }
-    // 다음에 다시 열 때 이전 선택 · 오류가 남지 않게 되돌린다.
+  /** 창을 닫고 다음에 다시 열 때 이전 선택 · 오류가 남지 않게 되돌린다. */
+  function closeDialog() {
+    setOpen(false);
     requestIdRef.current = null;
     setTemplateId('');
     setColumnKey(null);
     setSendError(null);
     setFallbackEnabled(true);
     setFetchState({ status: 'idle' });
+  }
+
+  function onOpenChange(next: boolean) {
+    if (next) {
+      setOpen(true);
+      requestIdRef.current = crypto.randomUUID();
+      return;
+    }
+    // 발송 요청이 가는 동안에는 닫지 않는다(단체 마법사의 확인 창과 같다) — 닫았다 다시 연 창을
+    // 앞 요청의 늦은 응답이 닫거나, 앞 요청의 오류가 새 창에 뜨지 않게.
+    if (isPending) return;
+    closeDialog();
   }
 
   const options = fetchState.status === 'ready' ? fetchState.options : null;
@@ -146,7 +154,7 @@ export function SendSingleSmsDialog({ surveyId, contactTargetId, templates, disa
             ? '가짜 발송으로 보냈습니다 — 실제로 나가지 않습니다.'
             : '문자 발송을 시작했습니다.',
         );
-        onOpenChange(false);
+        closeDialog();
         router.refresh();
       } catch (err) {
         setSendError(getErrorMessage(err, '문자를 보내지 못했습니다.'));

@@ -170,6 +170,13 @@ run('보관기한이 지난 문자 수신자 번호 파기 (real local DB)', () 
 
   const sweep = () => db.execute(sql`SELECT sweep_expired_pii()`);
 
+  /** 설문의 보관기한을 실사 도중에 고친다 — 연장 · 단축은 즉시 반영된다. */
+  const setRetention = (surveyId: string, to: 'expired' | 'future') =>
+    db
+      .update(surveysTable)
+      .set({ piiRetentionUntil: new Date(Date.now() + (to === 'expired' ? -DAY_MS : DAY_MS)) })
+      .where(eq(surveysTable.id, surveyId));
+
   // ───────────────────────────────────────────────────────────────────────────
   // 파기 대상
   // ───────────────────────────────────────────────────────────────────────────
@@ -439,7 +446,7 @@ run('보관기한이 지난 문자 수신자 번호 파기 (real local DB)', () 
     ]);
   });
 
-  it('발송되기 전에 파기된 수신자에게는 문자가 나가지 않는다 — 「번호를 읽지 못함」 실패로 닫히고 회차는 끝난다', async () => {
+  it('발송되기 전에 파기된 수신자에게는 문자가 나가지 않는다 — 기한을 다시 늘려도 「번호를 읽지 못함」 실패로 닫히고 회차는 끝난다', async () => {
     const surveyId = await newSurvey('expired');
     const ids = await newCampaign(surveyId, { status: 'queued' });
     const a = await newRecipient(ids, '010-0000-0031', {
@@ -456,6 +463,10 @@ run('보관기한이 지난 문자 수신자 번호 파기 (real local DB)', () 
       .where(eq(smsCampaigns.id, ids.campaignId));
 
     await sweep();
+    // 기한이 지난 채로는 발송 잡이 수신자를 건너뛴다(sms-send-guards 「회차를 만든 뒤 보관기한이
+    // 지나면 …」). 여기서 보는 것은 그 뒤의 막 — 번호가 파기된 뒤 담당자가 기한을 다시 늘린 경우다.
+    // 기한은 살아 있지만 번호는 돌아오지 않는다.
+    await setRetention(surveyId, 'future');
 
     const gateway = createInMemorySmsGateway();
     const deps = { gateway };
@@ -480,7 +491,8 @@ run('보관기한이 지난 문자 수신자 번호 파기 (real local DB)', () 
   });
 
   it('결과를 기다리는 사이 파기된 수신자도 결과는 받는다 — 재조정은 번호가 아니라 메시지 id 로 짝을 찾는다', async () => {
-    const surveyId = await newSurvey('expired');
+    // 보낼 때는 기한 안이다(기한이 지난 설문은 발송 잡이 보내지 않는다) — 결과를 기다리는 사이 지난다.
+    const surveyId = await newSurvey('future');
     const ids = await newCampaign(surveyId, { status: 'queued' });
     const row = await newRecipient(ids, '010-0000-0041', {
       ...QUEUED,
@@ -498,6 +510,7 @@ run('보관기한이 지난 문자 수신자 번호 파기 (real local DB)', () 
     await sendSmsBatch(ids.batchId, deps);
     expect((await loadRecipient(row.id)).status).toBe('sent');
 
+    await setRetention(surveyId, 'expired');
     await sweep();
     gateway.setResult(row.id, { statusCode: '4000', channel: 'lms' });
     await reconcileSmsBatch(ids.batchId, deps);

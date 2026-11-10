@@ -43,6 +43,7 @@ import {
 import { SmsPreviewPanel } from '@/features/operations/sms-template/sms-preview-panel';
 import { buildPageItems, pageBlockNavTargets } from '@/features/operations/table-primitives';
 import type { MailDisplayColumn } from '@/lib/contacts/mail-display-columns';
+import { useLatestRef } from '@/hooks/use-latest-ref';
 import { getErrorMessage } from '@/lib/get-error-message';
 import { RESID_DEFAULT_LABEL } from '@/lib/operations/contacts-format';
 import type { ColumnCandidate } from '@/lib/operations/filter-shared';
@@ -156,6 +157,9 @@ export function SmsCampaignWizard({
   // 다음 순위로 보내기 — 기본 켜짐. 확인 창을 열 때마다 켜진 채로 시작한다(회차마다 정하는 값이다).
   const [fallbackEnabled, setFallbackEnabled] = useState(true);
 
+  // 지금 화면의 조건 — 「필터 결과 전체 선택」의 응답이 늦게 왔을 때 요청한 조건과 같은지 본다.
+  const filterKeyRef = useLatestRef(JSON.stringify(compactFilter(currentFilter)));
+
   const template = templates.find((t) => t.id === templateId) ?? templates[0] ?? null;
   const unrespondedOnly = currentFilter.unrespondedOnly === true;
   const totalPages = Math.max(1, Math.ceil(candidates.total / candidates.pageSize));
@@ -213,12 +217,14 @@ export function SmsCampaignWizard({
   }
 
   function selectAllInFilter() {
+    const filter = compactFilter(currentFilter);
+    const requestedKey = JSON.stringify(filter);
     startTransition(async () => {
       try {
-        const result = await fetchCandidateIds.mutateAsync({
-          surveyId,
-          filter: compactFilter(currentFilter),
-        });
+        const result = await fetchCandidateIds.mutateAsync({ surveyId, filter });
+        // 기다리는 사이 조건이 바뀌었으면 버린다 — 앞 조건의 대상이 지금 화면의 선택을 덮으면
+        // 담당자가 보고 있는 조건과 다른 사람들에게 문자가 나간다.
+        if (filterKeyRef.current !== requestedKey) return;
         setSelectedIds(new Set(result.ids));
       } catch (err) {
         toast.error(getErrorMessage(err, '전체 선택에 실패했습니다.'));

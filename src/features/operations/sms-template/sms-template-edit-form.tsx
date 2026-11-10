@@ -127,6 +127,8 @@ export function SmsTemplateEditForm({ surveyId, catalog, sample, linkPlaceholder
 
   const onSave = () => {
     setError(null);
+    // 이 저장이 보낸 입력 — 응답이 왔을 때 그사이 더 고쳤는지 가린다.
+    const requested = state;
     startTransition(async () => {
       try {
         if (template) {
@@ -136,12 +138,18 @@ export function SmsTemplateEditForm({ surveyId, catalog, sample, linkPlaceholder
             input: saveInput,
           });
           // 서버가 정돈한 저장본으로 맞춘다 — 다음 저장 전까지 「바뀐 것 없음」으로 본다.
-          setState({
-            name: saved.name,
-            title: saved.title,
-            body: saved.body,
-            buttonLabel: saved.buttonLabel,
-          });
+          // 응답을 기다리는 동안 더 고친 입력이 있으면 덮지 않는다(그 글자가 조용히 사라진다) —
+          // 그 입력은 「바뀐 것 있음」으로 남아 다음 저장에 실린다.
+          setState((current) =>
+            current === requested
+              ? {
+                  name: saved.name,
+                  title: saved.title,
+                  body: saved.body,
+                  buttonLabel: saved.buttonLabel,
+                }
+              : current,
+          );
           setSavedAt(Date.now());
           router.refresh();
         } else {

@@ -76,6 +76,9 @@ function isRejectedDispatch(
  *
  *   prepare → ensure-group → add-messages → send → (가짜 회차만) reconcile-simulated → emit-dispatched
  *
+ * 야간 · 보관기한은 prepare 와 add-messages 두 곳이 본다 — add-messages 가 멈추면(`halted`) 발송하지
+ * 않고 끝낸다(야간이면 「미룸」으로, 보관기한이면 묶음을 닫은 채로).
+ *
  * 가짜 회차는 결과가 바로 정해지므로 발송 직후 재조정을 한 번 돌려 상태를 채운다. 실제 발송의
  * 결과는 `sms/campaign.dispatched` 를 받는 재조정 잡과 웹훅이 채운다.
  *
@@ -100,16 +103,22 @@ export async function runSmsBatchDispatch(
   if (prepared.pending > 0) {
     await step.run('ensure-group', () => ops.ensureGroup(batchId));
     add = await step.run('add-messages', () => ops.addMessages(batchId));
-    send = await step.run('send', () => ops.send(batchId));
-    // 접수 실패로 닫힌 묶음은 나간 것이 없다 — 조회할 결과도, 재조정할 것도 없다.
-    if (!isRejectedDispatch(add, send)) {
-      if (prepared.simulated) {
-        reconcile = await step.run('reconcile-simulated', () => ops.reconcile(batchId));
+    // 메시지를 넣는 단계가 발송 직전 문지기를 다시 선다 — prepare 의 결과는 저장돼 있어, 같은 실행이
+    // 밤에 다시 돌면(앞 단계 실패 뒤 재시도) prepare 의 야간 판정을 다시 받지 않는다.
+    if (add.halted === 'night') return { skipped: true, batchId, deferred: 'night' };
+    // 보관기한이 지나 멈췄으면 묶음은 이미 닫혔다 — 나간 것이 없으니 발송도 재조정도 없다.
+    if (!add.halted) {
+      send = await step.run('send', () => ops.send(batchId));
+      // 접수 실패로 닫힌 묶음은 나간 것이 없다 — 조회할 결과도, 재조정할 것도 없다.
+      if (!isRejectedDispatch(add, send)) {
+        if (prepared.simulated) {
+          reconcile = await step.run('reconcile-simulated', () => ops.reconcile(batchId));
+        }
+        await step.sendEvent('emit-dispatched', {
+          name: SMS_CAMPAIGN_DISPATCHED_EVENT,
+          data: { campaignId: prepared.campaignId, surveyId: prepared.surveyId, batchId },
+        });
       }
-      await step.sendEvent('emit-dispatched', {
-        name: SMS_CAMPAIGN_DISPATCHED_EVENT,
-        data: { campaignId: prepared.campaignId, surveyId: prepared.surveyId, batchId },
-      });
     }
   }
 
@@ -118,7 +127,7 @@ export async function runSmsBatchDispatch(
     batchId,
     campaignId: prepared.campaignId,
     simulated: prepared.simulated,
-    skippedRecipients: prepared.skipped,
+    skippedRecipients: prepared.skipped + (add?.skipped ?? 0),
     add,
     send,
     reconcile,
@@ -170,6 +179,13 @@ export async function handleSmsCampaignQueued(
     sent: result.send?.sent ?? 0,
     reconciled: result.reconcile?.updated ?? null,
   };
+  if (result.add?.halted === 'retention_expired') {
+    (logger.warn ?? logger.info)(
+      fields,
+      '문자 발송 중단 — 설문의 개인정보 보관기한이 지나 수신자를 건너뛰고 묶음을 닫았다',
+    );
+    return result;
+  }
   if (isRejectedDispatch(result.add, result.send)) {
     const rejectedRecipients =
       (result.add?.rejected ? result.add.failed : 0) + (result.send?.failed ?? 0);

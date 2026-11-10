@@ -120,6 +120,26 @@ describe('SendSingleSmsDialog — 단건 문자 발송 창', () => {
     ).toBeInTheDocument();
   });
 
+  it('발송 요청이 가는 동안에는 창이 닫히지 않는다 — 늦게 온 응답이 다시 연 창을 지우지 못하게', async () => {
+    let resolveSend: (value: unknown) => void = () => {};
+    sendMock.mockReturnValue(new Promise((resolve) => (resolveSend = resolve)));
+    const user = userEvent.setup();
+    renderDialog();
+    await openWithTemplate(user);
+
+    await user.click(sendButton());
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1));
+    // 요청 중에 Esc — 창과 고른 것이 그대로 남는다(닫혔다 다시 열려 새 요청 식별자가 생기지 않는다)
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect((screen.getByLabelText('템플릿') as HTMLSelectElement).value).toBe('tpl-1');
+
+    resolveSend({ campaignId: 'camp-1', simulated: true });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(toastSuccessMock).toHaveBeenCalledTimes(1);
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+  });
+
   it('컨택 결과가 수신거부인 대상이면 경고 한 줄을 보이되 발송은 막지 않는다', async () => {
     optionsMock.mockResolvedValue(optionsResult({ contactResult: 'contact_refused' }));
     const user = userEvent.setup();
@@ -303,6 +323,8 @@ describe('SendSingleSmsDialog — 단건 문자 발송 창', () => {
     expect(screen.getByLabelText('템플릿')).toHaveValue('tpl-1');
     expect(refreshMock).not.toHaveBeenCalled();
 
+    // 실패 문구가 뜬 직후에는 버튼이 아직 「발송 중...」일 수 있다(전이가 끝나기 전) — 켜질 때까지 기다린다.
+    await waitFor(() => expect(sendButton()).toBeEnabled());
     await user.click(sendButton());
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2));
     expect(sendMock.mock.calls[1]![0].requestId).toBe(sendMock.mock.calls[0]![0].requestId);

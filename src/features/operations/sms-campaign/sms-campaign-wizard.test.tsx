@@ -114,12 +114,12 @@ const realSend = (over: Partial<SmsSendCheck> = {}): SmsSendCheck => ({
   ...over,
 });
 
-function renderWizard(
+function wizardElement(
   sendMode: SmsWizardSendMode = { kind: 'simulated' },
-  opts: { excludedByContactResult?: number } = {},
+  opts: { excludedByContactResult?: number; unrespondedOnly?: boolean; queryClient?: QueryClient } = {},
 ) {
-  return render(
-    <QueryClientProvider client={new QueryClient()}>
+  return (
+    <QueryClientProvider client={opts.queryClient ?? new QueryClient()}>
       <SmsCampaignWizard
         surveyId="sv-1"
         templates={[template]}
@@ -131,7 +131,7 @@ function renderWizard(
           pageSize: 20,
           excludedByContactResult: opts.excludedByContactResult ?? 0,
         }}
-        currentFilter={{ unrespondedOnly: true }}
+        currentFilter={{ unrespondedOnly: opts.unrespondedOnly ?? true }}
         initialClauses={[]}
         columnCandidates={[]}
         resultCodeOptions={[]}
@@ -143,8 +143,15 @@ function renderWizard(
         previewSample={{ attrs: { 업체명: '가나상사' }, inviteUrl: 'https://s.example.kr/i/AbCdEfGhIj', resid: 1 }}
         linkPlaceholder="https://s.example.kr/i/0000000000"
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+}
+
+function renderWizard(
+  sendMode: SmsWizardSendMode = { kind: 'simulated' },
+  opts: { excludedByContactResult?: number } = {},
+) {
+  return render(wizardElement(sendMode, opts));
 }
 
 const sendButton = () => screen.getByRole('button', { name: '발송 시작' });
@@ -326,6 +333,30 @@ describe('SmsCampaignWizard', () => {
     );
     // 고른 인원은 대상 표 머리와 아래 발송 줄 두 곳에 보인다
     expect(await screen.findAllByText('3명', { selector: 'span.font-semibold' })).toHaveLength(2);
+  });
+
+  it('조건을 바꾼 뒤 늦게 온 「전체 선택」 응답은 버린다 — 앞 조건의 대상으로 선택이 바뀌지 않는다', async () => {
+    const user = userEvent.setup();
+    let resolveIds: (value: unknown) => void = () => {};
+    fetchIdsMock.mockReturnValue(new Promise((resolve) => (resolveIds = resolve)));
+    const queryClient = new QueryClient();
+    const view = render(wizardElement({ kind: 'simulated' }, { queryClient }));
+
+    // 조건 A(미응답만)로 전체 선택을 요청한 채, 조건이 B 로 바뀌고(주소가 바뀌면 같은 화면이 새 조건을
+    // 받는다) 담당자가 B 의 대상을 고른다.
+    await user.click(screen.getByRole('button', { name: /필터 결과 전체 선택/ }));
+    await waitFor(() => expect(fetchIdsMock).toHaveBeenCalledTimes(1));
+    view.rerender(wizardElement({ kind: 'simulated' }, { queryClient, unrespondedOnly: false }));
+    await selectFirst(user);
+
+    // A 의 응답이 이제야 온다
+    resolveIds({ ids: ['ct-a1', 'ct-a2', 'ct-a3'], total: 3 });
+    await waitFor(() => expect((sendButton() as HTMLButtonElement).disabled).toBe(false));
+
+    await user.click(sendButton());
+    await screen.findByRole('dialog');
+    await waitFor(() => expect(preflightMock).toHaveBeenCalledTimes(1));
+    expect(preflightMock.mock.calls[0]![0]).toMatchObject({ contactTargetIds: ['ct-1'] });
   });
 
   // ───────────────────────────────────────────────────────────────────────────

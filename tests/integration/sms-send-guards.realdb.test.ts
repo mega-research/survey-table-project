@@ -593,6 +593,97 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
     ).resolves.toMatchObject({ recipientCount: 1 });
   });
 
+  it('회차를 만든 뒤 보관기한이 지나면 발송 잡이 번호를 서비스에 넘기지 않는다 — 수신자를 건너뛰고 회차를 닫는다', async () => {
+    const gateway = createInMemorySmsGateway();
+    const surveyId = await newSurvey({ piiRetentionUntil: new Date(NOON.getTime() + 60_000) });
+    const templateId = await newTemplate(surveyId);
+    const targetIds = [
+      await newTarget(surveyId, 1, '010-0000-2021'),
+      await newTarget(surveyId, 2, '010-0000-2031'),
+    ];
+    const created = await createSmsCampaign(createInput(surveyId, templateId, targetIds), USER_ID, {
+      gateway,
+      now: NOON,
+    });
+    const batch = await loadBatch(created.campaignId);
+    const callsBefore = gateway.calls.length;
+
+    // 큐가 늦게 돌았다(유실된 발행 · 야간 보류) — 그사이 보관기한이 지났다.
+    const later = new Date(NOON.getTime() + 2 * 60_000);
+    const { step, ran, events } = dispatchStep();
+    const result = await handleSmsCampaignQueued(
+      { campaignId: created.campaignId, surveyId, batchId: batch.id },
+      step,
+      captureLogger().logger,
+      { ...dispatchOps(gateway), prepare: (batchId) => prepareSmsBatchDispatch(batchId, { now: later }) },
+    );
+
+    expect(gateway.calls.slice(callsBefore)).toEqual([]);
+    expect(ran).toEqual(['prepare']);
+    expect(events).toEqual([]);
+    expect(result).toMatchObject({ skipped: false, skippedRecipients: 2, add: null, send: null });
+    const recipients = await loadRecipients(created.campaignId);
+    expect(recipients.map((r) => [r.status, r.errorReason])).toEqual([
+      ['skipped_unsubscribed', '개인정보 보관기한 경과'],
+      ['skipped_unsubscribed', '개인정보 보관기한 경과'],
+    ]);
+    expect(await loadCampaign(created.campaignId)).toMatchObject({
+      status: 'completed',
+      sentCount: 0,
+      skippedUnsubscribedCount: 2,
+    });
+    expect((await loadBatch(created.campaignId)).stage).toBe('sent');
+  });
+
+  it('prepare 가 끝난 뒤 보관기한이 지나도 메시지를 넣는 단계가 다시 막는다 — 저장된 prepare 결과로 넘지 않는다', async () => {
+    const gateway = createInMemorySmsGateway();
+    const surveyId = await newSurvey({ piiRetentionUntil: new Date(NOON.getTime() + 60_000) });
+    const templateId = await newTemplate(surveyId);
+    const targetIds = [await newTarget(surveyId, 1, '010-0000-2041')];
+    const created = await createSmsCampaign(createInput(surveyId, templateId, targetIds), USER_ID, {
+      gateway,
+      now: NOON,
+    });
+    const batch = await loadBatch(created.campaignId);
+    await prepareSmsBatchDispatch(batch.id, { now: NOON });
+    await ensureSmsBatchGroup(batch.id, { gateway });
+
+    const later = new Date(NOON.getTime() + 2 * 60_000);
+    const add = await addSmsBatchMessages(batch.id, { gateway, now: later });
+
+    expect(add).toMatchObject({ added: 0, halted: 'retention_expired' });
+    expect(gateway.calls.filter((c) => c.method === 'addMessages')).toEqual([]);
+    expect((await loadRecipients(created.campaignId))[0]).toMatchObject({
+      status: 'skipped_unsubscribed',
+      errorReason: '개인정보 보관기한 경과',
+    });
+    expect(await loadCampaign(created.campaignId)).toMatchObject({
+      status: 'completed',
+      skippedUnsubscribedCount: 1,
+    });
+    // 닫힌 묶음이다 — 발송 단계가 다시 불려도 서비스를 부르지 않는다.
+    await expect(sendSmsBatch(batch.id, { gateway })).resolves.toMatchObject({ outcome: 'skipped' });
+    expect(gateway.calls.filter((c) => c.method === 'sendGroup')).toEqual([]);
+  });
+
+  it('가짜 회차도 발송 시점에 보관기한이 지났으면 내지 않는다', async () => {
+    const surveyId = await newSurvey({ piiRetentionUntil: new Date(NOON.getTime() + 60_000) });
+    const templateId = await newTemplate(surveyId);
+    const targetIds = [await newTarget(surveyId, 1, '010-0000-2051')];
+    const created = await createSmsCampaign(createInput(surveyId, templateId, targetIds), USER_ID, {
+      now: NOON,
+    });
+    expect(created.simulated).toBe(true);
+    const batch = await loadBatch(created.campaignId);
+
+    const prepared = await prepareSmsBatchDispatch(batch.id, {
+      now: new Date(NOON.getTime() + 2 * 60_000),
+    });
+
+    expect(prepared).toMatchObject({ pending: 0, skipped: 1 });
+    expect((await loadRecipients(created.campaignId))[0]?.status).toBe('skipped_unsubscribed');
+  });
+
   // ───────────────────────────────────────────────────────────────────────────
   // 사전 점검 — 발송 확인 창의 네 경우
   // ───────────────────────────────────────────────────────────────────────────
@@ -841,13 +932,21 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
   it('보관기한이 지난 설문의 대체 발송은 보류가 아니라 하지 않는다 — 표식을 지우고 대체 회차를 만들지 않는다', async () => {
     const { surveyId, campaignId, data, fallbackCampaigns } =
       await simulatedCampaignWithDeadFirstNumber();
-    // 회차를 만든 뒤 보관기한이 지났다.
-    await db
-      .update(surveysTable)
-      .set({ piiRetentionUntil: new Date(Date.now() - 60_000) })
-      .where(eq(surveysTable.id, surveyId));
-
-    await handleSmsCampaignQueued(data, dispatchStep().step, captureLogger().logger);
+    // 문자가 나간 뒤, 결과(없는 번호)를 조회하기 전에 보관기한이 지났다. 발송 전에 지났으면 발송 잡이
+    // 수신자를 건너뛰어 대체 발송까지 오지 않는다 — 그 경우는 「회차를 만든 뒤 보관기한이 지나면 …」.
+    await handleSmsCampaignQueued(data, dispatchStep().step, captureLogger().logger, {
+      prepare: (batchId) => prepareSmsBatchDispatch(batchId),
+      ensureGroup: (batchId) => ensureSmsBatchGroup(batchId),
+      addMessages: (batchId) => addSmsBatchMessages(batchId),
+      send: (batchId) => sendSmsBatch(batchId),
+      reconcile: async (batchId) => {
+        await db
+          .update(surveysTable)
+          .set({ piiRetentionUntil: new Date(Date.now() - 60_000) })
+          .where(eq(surveysTable.id, surveyId));
+        return reconcileSmsBatch(batchId);
+      },
+    });
 
     const [recipient] = await loadRecipients(campaignId);
     expect(recipient).toMatchObject({
@@ -932,6 +1031,66 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
     expect((await loadBatch(created.campaignId)).stage).toBe('sent');
   });
 
+  it('prepare 가 20:59 에 통과한 뒤 그룹 만들기가 실패해 밤에 다시 도는 잡은 메시지를 넣지 않고 미룬다 — 저장된 prepare 결과로 야간을 넘지 않는다', async () => {
+    const gateway = createInMemorySmsGateway();
+    const { surveyId, templateId, targetIds } = await seed(2);
+    const created = await createSmsCampaign(createInput(surveyId, templateId, targetIds), USER_ID, {
+      gateway,
+      now: kst('20:59'),
+    });
+    const batch = await loadBatch(created.campaignId);
+    const data = { campaignId: created.campaignId, surveyId, batchId: batch.id };
+    const opsAt = (now: Date): SmsDispatchOps => ({
+      ...dispatchOps(gateway),
+      prepare: (batchId) => prepareSmsBatchDispatch(batchId, { now }),
+      addMessages: (batchId) => addSmsBatchMessages(batchId, { gateway, now }),
+    });
+    // Inngest 처럼 끝난 단계의 결과를 저장해 두고, 다시 돌 때는 그 값을 그대로 돌려주는 step.
+    const memo = new Map<string, unknown>();
+    const ran: string[] = [];
+    const memoStep: SmsDispatchStep = {
+      run: async (id, callback) => {
+        if (memo.has(id)) return memo.get(id) as never;
+        ran.push(id);
+        const value = await callback();
+        memo.set(id, value);
+        return value;
+      },
+      sendEvent: async () => undefined,
+    };
+
+    // 20:59 — prepare 는 통과하고 그룹 만들기가 일시 오류로 실패한다(잡이 다시 돈다).
+    gateway.failNext('createGroup', new SmsGatewayError('unavailable', '일시 오류'));
+    await expect(
+      handleSmsCampaignQueued(data, memoStep, captureLogger().logger, opsAt(kst('20:59'))),
+    ).rejects.toBeInstanceOf(SmsGatewayError);
+    expect(ran).toEqual(['prepare', 'ensure-group']);
+
+    // 21:00 — 같은 실행의 재시도. prepare 는 저장된 결과를 쓰므로 야간 판정을 다시 받지 않는다.
+    const capture = captureLogger();
+    const result = await handleSmsCampaignQueued(data, memoStep, capture.logger, opsAt(kst('21:00')));
+
+    expect(result).toEqual({ skipped: true, batchId: batch.id, deferred: 'night' });
+    expect(gateway.calls.filter((c) => c.method === 'addMessages')).toEqual([]);
+    expect(gateway.calls.filter((c) => c.method === 'sendGroup')).toEqual([]);
+    expect(ran).not.toContain('send');
+    expect(capture.lines.some((l) => l.level === 'warn' && l.message.includes('야간'))).toBe(true);
+    // 묶음은 「만듦」 그대로 — 스위퍼가 아침에 다시 올린다.
+    expect((await loadBatch(created.campaignId)).stage).toBe('created');
+    expect((await loadRecipients(created.campaignId)).every((r) => r.status === 'queued')).toBe(true);
+
+    // 아침 8시 — 스위퍼가 다시 올린 새 실행이 보낸다(같은 그룹에 한 번만).
+    const morning = dispatchStep();
+    const sent = await handleSmsCampaignQueued(
+      data,
+      morning.step,
+      captureLogger().logger,
+      opsAt(kst('08:00')),
+    );
+    expect(sent).toMatchObject({ skipped: false, send: { outcome: 'sent', sent: 2 } });
+    expect(gateway.calls.filter((c) => c.method === 'sendGroup')).toHaveLength(1);
+  });
+
   it('가짜 회차의 발송 잡은 야간에도 돈다 — 아무에게도 가지 않는다', async () => {
     const { surveyId, templateId, targetIds } = await seed(1);
     const created = await createSmsCampaign(createInput(surveyId, templateId, targetIds), USER_ID);
@@ -1012,7 +1171,8 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
       const warn = log.find((line) => line.level === 'warn');
       expect(warn?.message).toContain('접수 실패');
       expect(warn?.fields).toMatchObject({ campaignId: created.campaignId, batchId });
-      expect(JSON.stringify(log)).not.toContain('010');
+      // 번호 모양(하이픈 있든 없든)을 본다 — 글자 `010` 만 보면 무작위 UUID 에 우연히 걸린다.
+      expect(JSON.stringify(log)).not.toMatch(/010-?0000/);
     },
   );
 
@@ -1352,6 +1512,66 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
     const campaign = await loadCampaign(created.campaignId);
     expect(campaign).toMatchObject({ status: 'completed', failedCount: 2, actualCost: 90 });
     expect(campaign.costConfirmedAt).toBeInstanceOf(Date);
+  });
+
+  it('스위퍼가 닫은 묶음의 비용 조회가 실패해도 다음 점검이 다시 확정한다 — 영영 잠정으로 남지 않는다', async () => {
+    const gateway = createInMemorySmsGateway();
+    gateway.setUnitPrice(45);
+    const { created, surveyId, batchId } = await createAndDispatch(gateway, 2);
+    for (const recipient of await loadRecipients(created.campaignId)) {
+      gateway.setResult(recipient.id, { statusCode: '3000', channel: null });
+    }
+    const sentAt = (await loadBatch(created.campaignId)).sentAt!;
+    const sweepAt = new Date(sentAt.getTime() + SMS_OVERDUE_BATCH_MS + 1000);
+
+    // 첫 점검 — 수신자는 닫았는데 과금 합계 조회가 일시 오류로 실패한다.
+    gateway.failNext('getGroup', new SmsGatewayError('unavailable', '일시 오류'));
+    const first = await closeOverdueSmsBatches(sweepAt, { gateway, surveyId });
+    expect(first).toMatchObject({ batchIds: [batchId], closed: 2 });
+    expect(await loadCampaign(created.campaignId)).toMatchObject({
+      status: 'completed',
+      actualCost: null,
+      costConfirmedAt: null,
+    });
+
+    // 다음 점검(10분 뒤) — 수신자는 다 닫혔어도 비용이 미확정인 묶음을 다시 본다.
+    const second = await closeOverdueSmsBatches(new Date(sweepAt.getTime() + 10 * 60_000), {
+      gateway,
+      surveyId,
+    });
+    expect(second).toMatchObject({ batchIds: [batchId], closed: 0, failedBatches: 0 });
+    const campaign = await loadCampaign(created.campaignId);
+    expect(campaign.actualCost).toBe(90);
+    expect(campaign.costConfirmedAt).toBeInstanceOf(Date);
+
+    // 확정된 뒤에는 더 보지 않는다.
+    const third = await closeOverdueSmsBatches(new Date(sweepAt.getTime() + 20 * 60_000), {
+      gateway,
+      surveyId,
+    });
+    expect(third.batchIds).toEqual([]);
+  });
+
+  it('비용만 남은 묶음을 다시 볼 때 가짜 회차 · 나간 문자가 없는 묶음은 훑지 않는다', async () => {
+    // 가짜 회차 — 비용이 없다.
+    const { surveyId, templateId, targetIds } = await seed(1);
+    const simulated = await createSmsCampaign(createInput(surveyId, templateId, targetIds), USER_ID, {
+      now: NOON,
+    });
+    const simulatedBatch = await loadBatch(simulated.campaignId);
+    const { step } = dispatchStep();
+    await handleSmsCampaignQueued(
+      { campaignId: simulated.campaignId, surveyId, batchId: simulatedBatch.id },
+      step,
+      captureLogger().logger,
+    );
+    const sentAt = (await loadBatch(simulated.campaignId)).sentAt!;
+
+    const swept = await closeOverdueSmsBatches(
+      new Date(sentAt.getTime() + SMS_OVERDUE_BATCH_MS + 1000),
+      { surveyId },
+    );
+    expect(swept.batchIds).toEqual([]);
   });
 
   it('대체 회차의 실제 비용은 묶음 합계다 — 묶음이 더해지면 다시 잠정이 되고 그 묶음까지 확정되면 확정이다', async () => {

@@ -204,6 +204,30 @@ describe('SmsTemplateEditForm', () => {
     expect(refreshMock).toHaveBeenCalled();
   });
 
+  it('저장 응답을 기다리는 동안 더 친 글자는 응답이 와도 지워지지 않는다', async () => {
+    const template = {
+      id: 'tpl-1',
+      name: '1차 안내',
+      title: '안내',
+      body: '본문',
+      buttonLabel: '참여하기',
+      updatedAt: new Date('2026-11-10T00:00:00Z'),
+    };
+    let resolveUpdate: (value: unknown) => void = () => {};
+    updateMock.mockReturnValue(new Promise((resolve) => (resolveUpdate = resolve)));
+    renderForm({ template });
+
+    type('본문', '본문 A');
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1));
+    // 응답이 오기 전에 담당자가 문구를 더 고친다
+    type('본문', '본문 A 에 한 줄 더');
+    resolveUpdate({ ...template, body: '본문 A' });
+
+    await waitFor(() => expect(refreshMock).toHaveBeenCalled());
+    expect((field('본문') as HTMLTextAreaElement).value).toBe('본문 A 에 한 줄 더');
+  });
+
   it('저장이 실패하면 서버 문구를 보이고 입력은 그대로 남는다', async () => {
     createMock.mockRejectedValue(new Error('본문에 문자로 보낼 수 없는 글자가 있습니다: ®'));
     renderForm();
