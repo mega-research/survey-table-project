@@ -92,6 +92,11 @@ export const mailCampaigns = pgTable(
 
     createdBy: uuid('created_by'),
     status: text('status').$type<MailCampaignStatus>().notNull().default('draft'),
+    /**
+     * 다음 순위로 보내기 (0157) — 꺼진 회차는 수신자가 반송·거부돼도 처리 대기 표식을 남기지 않아
+     * 대체 발송이 나가지 않는다. 대체 회차는 부모 값을 물려받는다. 기본 켜짐(기존 회차 그대로).
+     */
+    fallbackEnabled: boolean('fallback_enabled').notNull().default(true),
 
     // 카운터 캐시
     recipientCount: integer('recipient_count').notNull().default(0),

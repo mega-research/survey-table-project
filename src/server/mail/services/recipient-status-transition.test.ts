@@ -110,6 +110,7 @@ describe('applyRecipientTransition counter', () => {
       newStatus: 'sent',
       eventAt: new Date('2026-07-22T00:00:00Z'),
       recipientArchivedAt: null,
+      campaignFallbackEnabled: true,
     });
 
     expect(applied).toBe(true);

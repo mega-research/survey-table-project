@@ -28,6 +28,8 @@ interface FakeState {
   negativeCodes: string[];
   insertedRecipientContactIds: string[];
   insertedRecipients: Array<{ contactTargetId: string; emailSnapshot: string; emailColumnKey: string }>;
+  // mail_campaigns insert 값 — 회차에 실린 「다음 순위로 보내기」 확인용
+  insertedCampaigns: Array<Record<string, unknown>>;
   // 1순위 주소(<id>@example.com)가 반송된 컨택 — 비어 있으면 "반송 없음".
   bouncedContactIds: string[];
   // 2순위 이메일 열(email2 = <id>-2@example.com)이 있는 컨택
@@ -43,6 +45,7 @@ const state: FakeState = {
   negativeCodes: [],
   insertedRecipientContactIds: [],
   insertedRecipients: [],
+  insertedCampaigns: [],
   bouncedContactIds: [],
   secondEmailContactIds: [],
   cellOverrides: {},
@@ -188,6 +191,10 @@ const tx = {
     return {
       values(rows: Array<{ contactTargetId?: string }> | { contactTargetId?: string }) {
         const arr = Array.isArray(rows) ? rows : [rows];
+        // mail_campaigns insert 는 단일 객체에 스냅샷 열이 실린다.
+        if (!Array.isArray(rows) && 'subjectSnapshot' in rows) {
+          state.insertedCampaigns.push(rows as Record<string, unknown>);
+        }
         // mail_recipients insert 만 추적 (contactTargetId 보유 행)
         for (const r of arr) {
           if (r && typeof r === 'object' && 'contactTargetId' in r && r.contactTargetId) {
@@ -308,6 +315,7 @@ describe('createCampaign — 부정 결과코드 컨택 제외 (preflight 동기
     state.negativeCodes = ['수신거부'];
     state.insertedRecipientContactIds = [];
     state.insertedRecipients = [];
+    state.insertedCampaigns = [];
     state.bouncedContactIds = [];
     state.secondEmailContactIds = [];
     state.cellOverrides = {};
@@ -491,5 +499,46 @@ describe('createCampaign — 부정 결과코드 컨택 제외 (preflight 동기
     expect(state.insertedRecipientContactIds).toContain(idBounced);
     expect(result.queuedCount).toBe(1);
     expect(result.skippedCount).toBe(0);
+  });
+
+  it('다음 순위로 보내기를 넘기지 않으면 회차는 켜진 채로 만들어진다 — 옛 화면 요청과 같다', async () => {
+    const id = seedContact();
+
+    await createCampaign(
+      {
+        surveyId: SURVEY_ID,
+        mailTemplateId: '00000000-0000-4000-8000-000000000001',
+        title: '스위치 기본값',
+        contactTargetIds: [id],
+      },
+      USER_ID,
+      false,
+    );
+
+    expect(state.insertedCampaigns).toEqual([expect.objectContaining({ fallbackEnabled: true })]);
+  });
+
+  it('다음 순위로 보내기를 끄고 보내면 회차에 꺼짐으로 저장된다 — 단체·단건 공통', async () => {
+    for (const kind of ['bulk', 'single'] as const) {
+      state.insertedCampaigns = [];
+      const id = seedContact();
+
+      await createCampaign(
+        {
+          surveyId: SURVEY_ID,
+          mailTemplateId: '00000000-0000-4000-8000-000000000001',
+          title: '스위치 끔',
+          contactTargetIds: [id],
+          fallbackEnabled: false,
+        },
+        USER_ID,
+        false,
+        { kind },
+      );
+
+      expect(state.insertedCampaigns).toEqual([
+        expect.objectContaining({ kind, fallbackEnabled: false }),
+      ]);
+    }
   });
 });

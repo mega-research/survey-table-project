@@ -15,6 +15,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
+import { FallbackEnabledCheckbox } from '@/features/operations/mail-campaign/fallback-enabled-checkbox';
 import { type PreviewSample, renderMailPreview } from '@/lib/mail/render-preview';
 import { sanitizeRichHtml } from '@/lib/sanitize';
 import type { MailPreviewSample } from '@/shared/contracts/mail-io';
@@ -88,6 +89,8 @@ export function SendSingleMailDialog({
   const [templateId, setTemplateId] = useState('');
   const [fetchState, setFetchState] = useState<FetchState>({ status: 'idle' });
   const [sendError, setSendError] = useState<string | null>(null);
+  // 다음 순위로 보내기 — 기본 켜짐. 창을 닫으면 다시 켜짐으로 돌아간다.
+  const [fallbackEnabled, setFallbackEnabled] = useState(true);
   const [isPending, startTransition] = useTransition();
 
   // 다이얼로그 열릴 때마다 fresh 하게 샘플 fetch (닫혀 있는 동안 컨택 정보가 바뀔 수 있음)
@@ -121,6 +124,7 @@ export function SendSingleMailDialog({
       // 다음에 다시 열 때 이전 선택/에러가 남지 않도록 초기화
       setTemplateId('');
       setSendError(null);
+      setFallbackEnabled(true);
       setFetchState({ status: 'idle' });
     }
   }
@@ -163,6 +167,7 @@ export function SendSingleMailDialog({
           surveyId,
           contactTargetId,
           mailTemplateId: selected.id,
+          fallbackEnabled,
         });
         onOpenChange(false);
         router.refresh();
@@ -282,8 +287,13 @@ export function SendSingleMailDialog({
         </div>
 
         <div className="shrink-0 border-t border-gray-200 bg-gray-50 px-6 py-4">
-          <div className="flex justify-end">
-            <Button type="button" onClick={handleSend} disabled={!canSend}>
+          <div className="flex items-center justify-between gap-4">
+            <FallbackEnabledCheckbox
+              checked={fallbackEnabled}
+              onCheckedChange={setFallbackEnabled}
+              disabled={isPending}
+            />
+            <Button type="button" className="shrink-0" onClick={handleSend} disabled={!canSend}>
               {isPending ? (
                 <>
                   <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />

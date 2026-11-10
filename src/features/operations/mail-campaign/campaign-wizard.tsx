@@ -30,6 +30,7 @@ import { ContactsFilterBar } from '@/features/operations/contacts/contacts-filte
 import { FilterResetButton } from '@/features/operations/filters/filter-reset-button';
 import { HeaderFilterPopover } from '@/features/operations/filters/header-filter-popover';
 import { StatusPill } from '@/features/operations/profiles/status-pill';
+import { FallbackEnabledCheckbox } from '@/features/operations/mail-campaign/fallback-enabled-checkbox';
 import { RecipientStatusBadge } from '@/features/operations/mail-campaign/recipient-status-badge';
 import {
   PAGER_ELLIPSIS_CLASS,
@@ -126,6 +127,8 @@ export function CampaignWizard({
   const [title, setTitle] = useState<string>('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [confirmOpen, setConfirmOpen] = useState(false);
+  // 다음 순위로 보내기 — 기본 켜짐. 건드리지 않으면 지금까지와 같이 대체 발송이 나간다.
+  const [fallbackEnabled, setFallbackEnabled] = useState(true);
   const [preflightSummary, setPreflightSummary] = useState<{
     valid: number;
     unsubscribed: number;
@@ -312,6 +315,7 @@ export function CampaignWizard({
           title: title.trim(),
           contactTargetIds: Array.from(selectedIds),
           filterSnapshot: buildFilterSnapshot(currentFilter),
+          fallbackEnabled,
         });
         router.push(`/admin/surveys/${surveyId}/operations/mail/campaigns/${result.campaignId}`);
       } catch (err) {
@@ -683,6 +687,14 @@ export function CampaignWizard({
               ) : null}
             </div>
           ) : null}
+
+          <div className="border-t border-slate-200 pt-3">
+            <FallbackEnabledCheckbox
+              checked={fallbackEnabled}
+              onCheckedChange={setFallbackEnabled}
+              disabled={isPending}
+            />
+          </div>
 
           <DialogFooter>
             <Button variant="ghost" onClick={() => setConfirmOpen(false)} disabled={isPending}>

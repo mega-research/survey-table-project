@@ -48,6 +48,7 @@ const {
       status: 'sending' as CampaignStatus,
       archivedAt: null as Date | null,
       isTest: false,
+      fallbackEnabled: true,
       subjectSnapshot: 'subject',
       bodyHtmlSnapshot: '<p>body</p>',
       fromLocalSnapshot: 'noreply',
@@ -337,6 +338,7 @@ beforeEach(() => {
   state.campaign.status = 'sending';
   state.campaign.archivedAt = null;
   state.campaign.isTest = false;
+  state.campaign.fallbackEnabled = true;
   state.campaign.attachmentsSnapshot = [];
   state.campaignExists = true;
   state.surveyTestModeEnabled = false;
@@ -1054,5 +1056,19 @@ describe('dispatchCampaignChunk 안전 발송', () => {
 
     const failed = state.setPayloads.find((payload) => payload['status'] === 'failed');
     expect(failed?.['fallbackPendingAt']).toBeInstanceOf(Date);
+  });
+
+  it('다음 순위로 보내기를 끈 회차는 주소가 거부돼도 처리 대기 표식을 남기지 않는다', async () => {
+    state.campaign.fallbackEnabled = false;
+    sendRecipientMock.mockResolvedValueOnce({
+      kind: 'permanent_failure',
+      errorReason: 'invalid email',
+    });
+
+    await expect(dispatchCampaignChunk('c1', ['r1'])).resolves.toEqual({ sent: 0, failed: 1 });
+
+    const failed = state.setPayloads.find((payload) => payload['status'] === 'failed');
+    expect(failed).toBeDefined();
+    expect(failed).not.toHaveProperty('fallbackPendingAt');
   });
 });
