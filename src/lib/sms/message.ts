@@ -95,6 +95,22 @@ export function hasSmsQuoteToken(text: string): boolean {
   return false;
 }
 
+/** 테스트 회차의 제목 머리 — 받은 사람이 테스트 문자인 것을 제목에서 바로 안다 */
+export const SMS_TEST_TITLE_PREFIX = '[TEST]';
+
+const LEADING_TEST_PREFIX_PATTERN = /^(?:\[TEST\]\s*)+/;
+
+/**
+ * 테스트 회차면 제목 머리에 `[TEST]` 를 붙인다. 실제 회차의 제목은 건드리지 않는다.
+ * 이미 머리가 붙은 제목에 다시 불러도 머리는 하나다 — 회차의 제목 스냅샷과 수신자별 제목이 같은
+ * 함수를 거쳐도 겹치지 않는다. 머리(7byte)는 제목 한도(`SMS_TITLE_MAX_BYTES`)에 든다.
+ */
+export function withSmsTestPrefix(title: string, isTest: boolean): string {
+  if (!isTest) return title;
+  const rest = title.trim().replace(LEADING_TEST_PREFIX_PATTERN, '');
+  return rest ? `${SMS_TEST_TITLE_PREFIX} ${rest}` : SMS_TEST_TITLE_PREFIX;
+}
+
 /**
  * 대상 한 명에게 나갈 제목과 최종 본문. 치환 재료는 일반 명단 값(attrs)과 개인 링크뿐이다 —
  * 암호화된 명단 열 값은 넣지 않는다. 버튼 이름은 치환하지 않는다(고정 글자).
