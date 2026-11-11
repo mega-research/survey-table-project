@@ -217,7 +217,7 @@ POST   /api/webhooks/solapi                    # 솔라피 문자 결과 webhook
 | `mailFallbackSweeper`   | cron `TZ=Asia/Seoul */10 * * * *` | 대체 발송 누락·큐 미발행 복구 (10분마다)                                                       |
 | `smsCampaignDispatcher` | event `sms/campaign.queued`       | 문자 발송 묶음 하나를 보낸다 (묶음마다 동시 1 — 그룹 만들기 → 없는 수신자만 넣기 → 발송)       |
 | `smsCampaignReconciler` | event `sms/campaign.dispatched`   | 발송 뒤 5분·1시간·24시간·73시간에 결과 조회 — 끝까지 없으면 「결과 미확인」으로 닫고 비용 확정 |
-| `smsFallbackSweeper`    | cron `TZ=Asia/Seoul */10 * * * *` | 문자 대체 발송 보류분·큐 미발행 묶음·75시간 넘게 결과를 기다리는 묶음 복구 (10분마다)          |
+| `smsFallbackSweeper`    | cron `TZ=Asia/Seoul */10 * * * *` | 문자 대체 발송 보류분·큐 미발행 묶음·발송 중 멈춘 묶음·75시간 넘게 결과를 기다리는 묶음 복구 (10분마다)          |
 | `smsOptoutSync`         | cron `TZ=Asia/Seoul 30 4 * * *`   | 솔라피 080 수신거부 목록을 문자 수신거부 번호로 가져오기 (일 1회, 연결 전에는 빈 목록)         |
 
 로컬 dev: `pnpm inngest`. **Inngest 자동 sync가 끊겨 있어 함수 변경 배포 후 대시보드에서 수동 Resync 필요.**

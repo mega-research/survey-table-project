@@ -65,7 +65,7 @@
 - 없는 번호로 확정되고 회차의 스위치(`fallback_enabled`, 기본 켜짐)가 켜져 있으면 전이가 수신자에 `fallback_pending_at` 표식을 찍고, **커밋 뒤** `services/campaign-fallback.ts` 가 부모 아래 `kind='fallback'` 회차(부모당 하나 — 부분 유일 인덱스, 스냅샷 · 스위치 · 가짜 표식을 물려받음)에 수신자를 넣고 요청마다 묶음 하나를 만든다.
 - **대체 발송은 조회로 확인된 없는 번호에만 낸다.** 웹훅은 본문 서명이 없는 공유 토큰이라 웹훅만으로 정해진 없는 번호는 표식만 남는다 — **웹훅 처리에서 대체 발송을 부르지 말 것.**
 - 다음 번호(`lib/sms/fallback-number.ts`)는 쓴 열의 다음 순위 열 — 사슬에서 이미 보낸 번호 · 같은 번호 · 수신거부 번호 · 없는 번호는 건너뛴다. 시간초과 · 수신거부 · 우리 쪽 문제는 대체 발송을 일으키지 않는다.
-- **스위퍼**(`services/fallback-sweep.ts`, 10분마다)가 셋을 메운다 — 표식이 남은 수신자의 묶음을 한 번 조회 · 「만듦」에 2분 ~ 24시간 머문 묶음을 다시 큐에 · 75시간이 지났는데 결과를 기다리는 묶음을 한 번 조회한 뒤 「결과 미확인」으로 닫기(조회하지 못하면 닫지 않는다)와 수신자는 다 정해졌는데 실제 비용이 미확정인 묶음의 비용 확정.
+- **스위퍼**(`services/fallback-sweep.ts`, 10분마다)가 넷을 메운다 — 표식이 남은 수신자의 묶음을 한 번 조회 · 「만듦」에 2분 ~ 24시간 머문 묶음을 다시 큐에 · 「메시지 넣음」에 10분 넘게 머문 묶음을 다시 큐에(그룹 확인과 닫기는 발송 잡의 발송 단계가 한다 — 위 「발송」) · 75시간이 지났는데 결과를 기다리는 묶음을 한 번 조회한 뒤 「결과 미확인」으로 닫기(조회하지 못하면 닫지 않는다)와 수신자는 다 정해졌는데 실제 비용이 미확정인 묶음의 비용 확정.
 - 메일 쪽 스위치는 `mail_campaigns.fallback_enabled`(0157) — 메일 영역 문서.
 
 ## 문자 수신거부 번호
@@ -83,7 +83,7 @@
 ## 테스트
 
 - 실DB 스위트는 `tests/integration/sms-*.realdb.test.ts`. **`sms_optout_numbers` 는 전사 공통이라 같은 DB 의 다른 스위트와 섞인다** — 스위트마다 자기 번호 대역(`010-00NN-NNNN`)을 쓰고 넣은 번호를 지울 것. 다른 스위트의 대상 번호를 넣으면 그 대상이 발송에서 빠진다.
-- 실제 회차를 발송 잡으로 돌리는 테스트는 시각을 넘긴다(`prepareSmsBatchDispatch(batchId, { now })` · `addSmsBatchMessages(batchId, { gateway, now })`) — 안 그러면 밤에 빨갛다. 스위트의 `dispatchOps` 가 그 자리다.
+- 실제 회차를 발송 잡으로 돌리는 테스트는 시각을 넘긴다(`prepareSmsBatchDispatch(batchId, { now })` · `addSmsBatchMessages(batchId, { gateway, now })` · `sendSmsBatch(batchId, { gateway, now })`) — 안 그러면 밤에 빨갛다. 오래 멈춘 묶음은 묶음의 시각 열을 되돌려 만든다(JS 시계만 돌리면 DB 가 찍은 시각과 어긋난다). 스위트의 `dispatchOps` 가 그 자리다.
 - 게이트웨이는 `tests/helpers/in-memory-sms-gateway.ts`(호출 기록), 솔라피 HTTP 계약은 MSW(`msw/node`, `onUnhandledRequest: 'error'`) + `tests/fixtures/solapi/api-fixtures.ts` — **픽스처는 문서 기준이고 실측 전이다**(`.scratch/sms-channel/issues/23-live-solapi-trial.md`). 계정이 열려도 실측 전에는 운영에 env 넷을 넣지 않는다.
 - 어휘(상태 · kind · 실패 분류 · 받은 방식 · 출처)를 늘리면 배열 · 스키마 `check()` · 새 마이그레이션 · `sms-vocabulary.test.ts` 의 `LATEST_CHECK_MIGRATION` 을 같이 고친다(루트 주의사항 1).
 - 로컬에서 `pnpm inngest` 없이 보내면 회차가 「대기」에 머문다(발송 잡이 돌지 않는다).

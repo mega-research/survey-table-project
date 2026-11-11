@@ -288,8 +288,9 @@ sms_campaigns              # 문자 회차 (0158)
 └── createdAt, updatedAt  (UNIQUE surveyId+isTest+runNumber)
 
 sms_send_batches           # 발송 묶음 = 솔라피 그룹 하나 (0158). 단체 · 단건 회차는 하나, 대체 회차는 대체 발송마다 하나
-├── id, campaignId, solapiGroupId (UNIQUE)
+├── id, campaignId, solapiGroupId (UNIQUE)   # 그룹을 버리면 비워진다 — 아래
 ├── stage                  # created(만듦) → messages_added(메시지 넣음) → sent(발송함) | rejected(접수 실패), rejectReason
+│                          #   메시지를 넣은 뒤 수신거부 · 보관기한 등에 걸린 수신자가 있으면 그 그룹은 보내지 않고 버린다 — 묶음이 「만듦」으로 되돌아가고 그룹 id 가 비워진 채 새 그룹으로 다시 돈다(`src/server/sms/AGENTS.md` 「발송」)
 ├── chargedAmount          # 솔라피가 준 과금 합계 — 비용 확정 때 적는다
 └── sentAt, createdAt, updatedAt
 
