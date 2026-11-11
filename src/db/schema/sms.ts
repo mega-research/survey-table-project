@@ -178,7 +178,7 @@ export const smsSendBatches = pgTable(
     campaignId: uuid('campaign_id')
       .notNull()
       .references(() => smsCampaigns.id, { onDelete: 'cascade' }),
-    /** 솔라피 그룹 id — 만든 직후 저장한다. NULL = 아직 그룹을 만들지 않았다 */
+    /** 솔라피 그룹 id — 만든 직후 저장한다. NULL = 아직 그룹을 만들지 않았다(또는 보내지 않고 버렸다) */
     solapiGroupId: text('solapi_group_id'),
     stage: text('stage').$type<SmsSendBatchStage>().notNull().default('created'),
     /** 접수 실패(stage='rejected') 이유 */

@@ -16,6 +16,7 @@ import {
   SmsGatewayError,
   type SmsGatewayErrorKind,
   type SmsGatewayMessage,
+  isSmsGatewayGroupMissing,
   isSmsGatewayRejection,
 } from '../domain/sms-gateway';
 import {
@@ -552,7 +553,34 @@ describe('오류를 계약의 종류로 옮긴다', () => {
 
     server.resetHandlers();
     server.use(on('get', '/cash/v1/balance', () => new Response('Not Found', { status: 404 })));
-    expect((await catchGatewayError(() => gateway().getBalance())).kind).toBe('invalid_request');
+    expect((await catchGatewayError(() => gateway().getBalance())).kind).toBe('not_found');
+  });
+
+  it('서비스에 없는 그룹(404)은 조회든 발송 요청이든 `not_found` 다 — 묶음을 「접수 실패」로 닫는 재료', async () => {
+    const notFound = () =>
+      HttpResponse.json(
+        { errorCode: 'ResourceNotFound', errorMessage: '그룹을 찾을 수 없습니다.' },
+        { status: 404 },
+      );
+    server.use(
+      on('get', `/messages/v4/groups/${GROUP_ID}`, notFound),
+      on('post', `/messages/v4/groups/${GROUP_ID}/send`, notFound),
+    );
+
+    const lookup = await catchGatewayError(() => gateway().getGroup(GROUP_ID));
+    expect(lookup.kind).toBe('not_found');
+    expect(isSmsGatewayGroupMissing(lookup)).toBe(true);
+    const send = await catchGatewayError(() => gateway().sendGroup(GROUP_ID));
+    expect(isSmsGatewayGroupMissing(send)).toBe(true);
+    // 접수 거부(잔액 · 한도)와는 다른 갈래다.
+    expect(isSmsGatewayRejection(send)).toBe(false);
+
+    // 다른 오류는 「없는 그룹」이 아니다 — 닫지 않고 다시 한다.
+    server.resetHandlers();
+    server.use(on('get', `/messages/v4/groups/${GROUP_ID}`, fixtures.errorInternal));
+    expect(isSmsGatewayGroupMissing(await catchGatewayError(() => gateway().getGroup(GROUP_ID)))).toBe(
+      false,
+    );
   });
 
   it('성공 응답의 모양이 문서와 다르면 값을 짐작하지 않고 오류를 낸다', async () => {

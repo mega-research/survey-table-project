@@ -56,6 +56,8 @@ export interface InMemorySmsGateway extends SmsGateway {
   /** 만들어진 그룹 id 전부 */
   groupIds(): string[];
   isSent(groupId: string): boolean;
+  /** 그룹을 서비스에서 지운다 — 발송 요청 없이 24시간이 지나 스스로 지워진 그룹 */
+  forgetGroup(groupId: string): void;
   /** 수신자의 결과를 끝자리 규칙 대신 지정한다 */
   setResult(recipientId: string, result: { statusCode: string; channel: SmsDeliveryChannel | null }): void;
   /** 다음 메시지 넣기에서 이 수신자들을 거부한다(상태코드와 함께) */
@@ -93,7 +95,7 @@ export function createInMemorySmsGateway(): InMemorySmsGateway {
 
   function requireGroup(groupId: string): StoredGroup {
     const group = groups.get(groupId);
-    if (!group) throw new SmsGatewayError('invalid_request', '그룹을 찾을 수 없습니다', 'ResourceNotFound');
+    if (!group) throw new SmsGatewayError('not_found', '그룹을 찾을 수 없습니다', 'ResourceNotFound');
     return group;
   }
 
@@ -221,6 +223,10 @@ export function createInMemorySmsGateway(): InMemorySmsGateway {
 
     isSent(groupId) {
       return groups.get(groupId)?.sent ?? false;
+    },
+
+    forgetGroup(groupId) {
+      groups.delete(groupId);
     },
 
     setResult(recipientId, result) {

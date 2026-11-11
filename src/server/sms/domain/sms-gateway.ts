@@ -93,7 +93,7 @@ export interface SmsGateway {
   /** 그룹의 메시지 조회 — 한 쪽에 최대 `SMS_GATEWAY_LIST_PAGE` 건. 넣은 것 확인과 결과 재조정이 쓴다. */
   listGroupMessages(groupId: string, opts?: { startKey?: string }): Promise<SmsGatewayMessagePage>;
 
-  /** 그룹 조회 — 과금 합계. */
+  /** 그룹 조회 — 발송됐는가와 과금 합계. 서비스에 없는 그룹이면 `not_found` 오류를 던진다. */
   getGroup(groupId: string): Promise<SmsGatewayGroupInfo>;
 
   /** 오늘 남은 발송 한도(건). */
@@ -126,6 +126,7 @@ export const SMS_GATEWAY_LIST_PAGE = 500;
  * - auth: 키 · 서명 · 비활성 키. 다시 해도 같다
  * - rate_limited · unavailable: 잠시 뒤 다시 하면 될 수 있다(타임아웃 · 429 · 5xx · 연결 끊김)
  * - invalid_request: 요청 형식(우리 버그)
+ * - not_found: 없는 자원 — 그룹이 서비스에 없다(발송 요청이 없는 그룹은 24시간 뒤 스스로 지워진다)
  * - unknown: 표에 없는 응답
  */
 export type SmsGatewayErrorKind =
@@ -135,6 +136,7 @@ export type SmsGatewayErrorKind =
   | 'rate_limited'
   | 'unavailable'
   | 'invalid_request'
+  | 'not_found'
   | 'unknown';
 
 /**
@@ -169,6 +171,14 @@ export function isSmsGatewayBatchRejection(error: unknown): error is SmsGatewayE
     isSmsGatewayRejection(error) ||
     (error instanceof SmsGatewayError && error.code === SMS_GATEWAY_GROUP_FAILED_CODE)
   );
+}
+
+/**
+ * 그룹이 서비스에 없다는 오류인가 — 발송 요청 없이 지워진 그룹이다. 지워진 그룹은 발송된 적이 없고
+ * (발송된 그룹은 이력으로 남는다) 다시 해도 같으므로, 그 묶음은 「접수 실패」로 닫는다.
+ */
+export function isSmsGatewayGroupMissing(error: unknown): error is SmsGatewayError {
+  return error instanceof SmsGatewayError && error.kind === 'not_found';
 }
 
 /** 접수 자체가 거부된 오류인가 — 다시 해도 같으므로 묶음을 닫아야 한다. */
