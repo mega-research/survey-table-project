@@ -50,6 +50,9 @@ import {
  *  4. RCS 가 LMS 로 대체된 메시지가 원래 메시지와 같은 레코드(`replacement: true`)인가 따로 생기는가.
  *     같은 레코드로 읽었다 — 따로 생긴다면 RCS 를 켜기 전에 이 파일의 조회를 고쳐야 한다.
  *  5. 080 목록 조회의 `limit` 상한(문서에 없다 — 500 을 보낸다) · 가격과 과금 합계의 부가세 포함 여부.
+ *  6. 지워진 그룹(발송 요청 없이 24시간)을 조회 · 발송할 때의 응답. HTTP 404 로 읽어 `not_found` 로
+ *     옮긴다 — 발송 잡이 그 묶음을 「접수 실패」로 닫는 재료다. 다른 상태(400 등)로 오면 닫히지 않고
+ *     오류로 남아, 만든 지 하루가 넘은 뒤 「발송이 멈춤」으로 닫힌다.
  */
 
 export const SOLAPI_API_BASE_URL = 'https://api.solapi.com';
@@ -198,6 +201,7 @@ const ERROR_MESSAGE: Record<SmsGatewayErrorKind, string> = {
   rate_limited: '솔라피 호출이 잠시 제한되었습니다',
   unavailable: '솔라피에 연결하지 못했습니다',
   invalid_request: '솔라피가 요청을 거부했습니다',
+  not_found: '솔라피에 없는 자원입니다',
   unknown: '솔라피 응답을 읽지 못했습니다',
 };
 
@@ -224,6 +228,8 @@ function errorKindFor(status: number, code: string | null): SmsGatewayErrorKind 
   if (status === 401 || status === 403) return 'auth';
   if (status === 402) return 'insufficient_balance';
   if (status === 408 || status >= 500) return 'unavailable';
+  // 없는 자원 — 발송 요청 없이 24시간이 지나 지워진 그룹을 조회 · 발송하면 여기로 온다.
+  if (status === 404) return 'not_found';
   if (status >= 400) return 'invalid_request';
   return 'unknown';
 }

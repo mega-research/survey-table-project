@@ -25,7 +25,10 @@ export interface SmsDispatchStep {
   run: <T>(id: string, callback: () => Promise<T>) => Promise<T>;
   sendEvent: (
     id: string,
-    event: { name: typeof SMS_CAMPAIGN_DISPATCHED_EVENT; data: SmsCampaignBatchEventData },
+    event: {
+      name: typeof SMS_CAMPAIGN_DISPATCHED_EVENT | typeof SMS_CAMPAIGN_QUEUED_EVENT;
+      data: SmsCampaignBatchEventData;
+    },
   ) => Promise<unknown>;
 }
 
@@ -63,7 +66,7 @@ export type SmsDispatchRunResult =
       reconcile: SmsBatchReconcileResult | null;
     };
 
-/** 서비스가 묶음을 받지 않아 「접수 실패」로 닫혔는가 — 넣는 단계든 발송 단계든. */
+/** 문자가 나가지 않은 채 「접수 실패」로 닫혔는가 — 넣는 단계든 발송 단계든. */
 function isRejectedDispatch(
   add: SmsBatchAddResult | null,
   send: SmsBatchSendResult | null,
@@ -76,14 +79,20 @@ function isRejectedDispatch(
  *
  *   prepare → ensure-group → add-messages → send → (가짜 회차만) reconcile-simulated → emit-dispatched
  *
- * 야간 · 보관기한은 prepare 와 add-messages 두 곳이 본다 — add-messages 가 멈추면(`halted`) 발송하지
- * 않고 끝낸다(야간이면 「미룸」으로, 보관기한이면 묶음을 닫은 채로).
+ * 발송 직전 문지기는 prepare · add-messages · send 세 단계가 다 선다(`campaign-dispatch` 머리 주석) —
+ * 끝난 단계는 다시 돌지 않으므로 앞 단계의 확인이 뒤 단계의 재시도에 닿지 않는다. 문지기가 멈추면
+ * 발송하지 않고 끝낸다:
+ *  - 야간이면 「미룸」으로(아무것도 쓰지 않았다 — 스위퍼가 아침에 다시 올린다)
+ *  - 보관기한이 지났거나 그룹의 전원이 걸렸으면 묶음을 닫은 채로
+ *  - 메시지를 넣은 뒤 걸린 수신자가 있어 그 그룹을 버렸으면(`regrouped`) **같은 묶음을 다시 큐에
+ *    올린다**(`requeue-regrouped`) — 새 실행이 새 그룹을 만들어 남은 수신자만 보낸다. 묶음마다 동시
+ *    1 이라 이 실행이 끝난 뒤에 돈다. 발행이 유실돼도 묶음이 「만듦」에 있어 스위퍼가 다시 올린다.
  *
  * 가짜 회차는 결과가 바로 정해지므로 발송 직후 재조정을 한 번 돌려 상태를 채운다. 실제 발송의
  * 결과는 `sms/campaign.dispatched` 를 받는 재조정 잡과 웹훅이 채운다.
  *
- * 서비스가 묶음을 받지 않으면(잔액 · 하루 한도) 단계 함수가 묶음 · 회차를 「접수 실패」로 닫고
- * 돌려준다 — 잡은 실패하지 않고 재조정 이벤트를 내지 않은 채 끝난다.
+ * 서비스가 묶음을 받지 않으면(잔액 · 하루 한도 · 그룹이 사라짐 · 하루 넘게 멈춤) 단계 함수가 묶음 ·
+ * 회차를 「접수 실패」로 닫고 돌려준다 — 잡은 실패하지 않고 재조정 이벤트를 내지 않은 채 끝난다.
  */
 export async function runSmsBatchDispatch(
   data: SmsCampaignBatchEventData,
@@ -109,8 +118,16 @@ export async function runSmsBatchDispatch(
     // 보관기한이 지나 멈췄으면 묶음은 이미 닫혔다 — 나간 것이 없으니 발송도 재조정도 없다.
     if (!add.halted) {
       send = await step.run('send', () => ops.send(batchId));
-      // 접수 실패로 닫힌 묶음은 나간 것이 없다 — 조회할 결과도, 재조정할 것도 없다.
-      if (!isRejectedDispatch(add, send)) {
+      // 오래 멈췄던 묶음을 밤에 이어 보내지 않는다 — 아무것도 쓰지 않았고 스위퍼가 아침에 다시 올린다.
+      if (send.held === 'night') return { skipped: true, batchId, deferred: 'night' };
+      if (send.held === 'regrouped') {
+        // 걸린 수신자가 든 그룹을 버렸다 — 남은 수신자는 새 실행이 새 그룹으로 보낸다.
+        await step.sendEvent('requeue-regrouped', {
+          name: SMS_CAMPAIGN_QUEUED_EVENT,
+          data: { campaignId: prepared.campaignId, surveyId: prepared.surveyId, batchId },
+        });
+      } else if (send.outcome !== 'held' && !isRejectedDispatch(add, send)) {
+        // 문지기가 멈췄거나 접수 실패로 닫힌 묶음은 나간 것이 없다 — 조회할 결과도, 재조정할 것도 없다.
         if (prepared.simulated) {
           reconcile = await step.run('reconcile-simulated', () => ops.reconcile(batchId));
         }
@@ -127,7 +144,7 @@ export async function runSmsBatchDispatch(
     batchId,
     campaignId: prepared.campaignId,
     simulated: prepared.simulated,
-    skippedRecipients: prepared.skipped + (add?.skipped ?? 0),
+    skippedRecipients: prepared.skipped + (add?.skipped ?? 0) + (send?.skipped ?? 0),
     add,
     send,
     reconcile,
@@ -179,19 +196,44 @@ export async function handleSmsCampaignQueued(
     sent: result.send?.sent ?? 0,
     reconciled: result.reconcile?.updated ?? null,
   };
-  if (result.add?.halted === 'retention_expired') {
-    (logger.warn ?? logger.info)(
+  const warn = logger.warn ?? logger.info;
+  if (result.add?.halted === 'retention_expired' || result.send?.held === 'retention_expired') {
+    warn(
       fields,
       '문자 발송 중단 — 설문의 개인정보 보관기한이 지나 수신자를 건너뛰고 묶음을 닫았다',
+    );
+    return result;
+  }
+  // 버린 그룹의 id 는 서비스 쪽에서 그 그룹이 발송되지 않았음을 확인할 때 쓴다(번호 · 본문이 아니다).
+  const discarded = { ...fields, discardedGroupId: result.send?.discardedGroupId ?? null };
+  if (result.send?.held === 'regrouped') {
+    warn(
+      discarded,
+      '문자 발송 그룹을 버리고 다시 묶는다 — 메시지를 넣은 뒤 발송 전에 보내면 안 되는 수신자가 생겼다. 남은 수신자는 새 그룹으로 나간다',
+    );
+    return result;
+  }
+  if (result.send?.held === 'all_skipped') {
+    warn(
+      discarded,
+      '문자 발송 그룹을 버림 — 그룹의 수신자 전원이 발송 전에 걸려 보내지 않고 묶음을 닫았다',
     );
     return result;
   }
   if (isRejectedDispatch(result.add, result.send)) {
     const rejectedRecipients =
       (result.add?.rejected ? result.add.failed : 0) + (result.send?.failed ?? 0);
-    (logger.warn ?? logger.info)(
+    warn(
       { ...fields, rejectedRecipients },
-      '문자 접수 실패 — 서비스가 묶음을 받지 않아 회차를 닫았다',
+      '문자 접수 실패 — 문자가 나가지 않은 채 묶음을 닫았다(서비스가 받지 않음 · 그룹이 사라짐 · 하루 넘게 멈춤)',
+    );
+    return result;
+  }
+  if (result.send?.outcome === 'already_sent') {
+    // 발송은 됐는데 우리 표에 적히지 않았던 묶음이다 — 다시 보내지 않고 기록만 맞췄다.
+    warn(
+      fields,
+      '문자 발송 기록 복구 — 그룹은 이미 발송돼 있었다. 다시 보내지 않고 기록을 「발송함」으로 맞췄다',
     );
     return result;
   }

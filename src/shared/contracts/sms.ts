@@ -22,7 +22,9 @@ export const smsCampaignStatusValues = [
 export type SmsCampaignStatus = (typeof smsCampaignStatusValues)[number];
 
 // sms_send_batches.stage — 발송 묶음(솔라피 그룹 하나)의 단계.
-// 만듦 → 메시지 넣음 → 발송함. 접수 실패(rejected)는 발송 요청을 서비스가 거부한 것.
+// 만듦 → 메시지 넣음 → 발송함. 접수 실패(rejected)는 문자가 나가지 않은 채 닫힌 것(서비스가 발송을
+// 거부 · 발송 전에 그룹이 사라짐 · 하루 넘게 멈춤). 메시지를 넣은 뒤 발송 전에 보내면 안 되는 수신자가
+// 생기면 그 그룹을 버리고 「만듦」으로 되돌아간다(그룹 id 도 비운다 — 새 그룹으로 다시 보낸다).
 export const smsSendBatchStageValues = ['created', 'messages_added', 'sent', 'rejected'] as const;
 export type SmsSendBatchStage = (typeof smsSendBatchStageValues)[number];
 

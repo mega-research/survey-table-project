@@ -7,6 +7,7 @@ import { surveys } from '@/db/schema';
 import { smsCampaigns, smsRecipients, smsSendBatches } from '@/db/schema/sms';
 import { decryptPii } from '@/lib/crypto/aes';
 import { isSmsNightTime, isSmsRetentionExpired } from '@/lib/sms/send-availability';
+import type { SmsCampaignKind } from '@/shared/contracts/sms';
 
 import {
   SMS_GATEWAY_ADD_CHUNK,
@@ -15,6 +16,7 @@ import {
   type SmsGatewayMessage,
   type SmsGatewaySendOutcome,
   isSmsGatewayBatchRejection,
+  isSmsGatewayGroupMissing,
 } from '../domain/sms-gateway';
 import { planBatchMessages } from './dispatch-plan';
 import { getSmsGatewayFor } from './gateway';
@@ -23,14 +25,19 @@ import { completeSmsCampaignIfSettled } from './recipient-transition';
 /**
  * 발송 묶음 하나를 보낸다 — 발송 잡(`smsCampaignDispatcher`)의 단계들.
  *
- *   prepare        발송 직전 재확인 + 회차를 「발송 중」으로
+ *   prepare        발송 직전 문지기 + 회차를 「발송 중」으로
  *   ensureGroup    묶음에 그룹 id 가 없으면 그룹을 만들고 저장
- *   addMessages    그룹을 조회해 아직 없는 수신자만 넣고 메시지 id 저장
- *   send           그룹 발송(「이미 발송됨」은 성공) → 수신자 접수됨
+ *   addMessages    발송 직전 문지기 + 그룹을 조회해 아직 없는 수신자만 넣고 메시지 id 저장
+ *   send           발송 직전 문지기 + 그룹 발송(「이미 발송됨」은 성공) → 수신자 접수됨
  *
  * 잡은 단계마다 결과를 저장하고 실패한 단계부터 다시 돈다. 그래서 **어느 단계든 다시 불려도 같은
  * 결과**여야 한다 — 그룹은 묶음에 하나, 수신자는 그룹에 한 번, 발송은 그룹에 한 번.
  * 단계 함수는 묶음 id 만 받고 필요한 것은 그때 표에서 읽는다(잡이 넘긴 값을 믿지 않는다).
+ *
+ * **발송 직전 문지기는 한 곳이고(`evaluateSmsDispatchGate`) 세 단계가 다 선다.** 끝난 단계는 다시
+ * 돌지 않으므로, 앞 단계의 확인은 뒤 단계의 재시도에 닿지 않는다 — 번호를 서비스에 넘기거나 문자를
+ * 내보내는 단계는 그 단계 안에서 다시 본다. 보는 것은 다섯이다: 설문의 개인정보 보관기한 · 조사
+ * 대상 삭제 · 문자 수신거부 번호 · (대체 회차만) 응답 완료 · 야간. 상세는 아래 「발송 직전 문지기」.
  *
  * **접수 실패** — 서비스가 묶음을 통째로 받지 않으면(잔액 · 하루 한도, 또는 이유 없이 그룹을 실패로
  * 돌려줌 — `isSmsGatewayBatchRejection`)
@@ -47,7 +54,7 @@ export interface SmsDispatchDeps {
   gateway?: SmsGateway;
 }
 
-/** 발송 직전 문지기(보관기한 · 야간)가 보는 시각 — 테스트가 못박는다. 운영은 서버 시계다. */
+/** 발송 직전 문지기가 보는 시각 — 테스트가 못박는다. 운영은 서버 시계다. */
 export interface SmsDispatchClock {
   now?: Date;
 }
@@ -66,16 +73,35 @@ export const SMS_REJECT_REASON = {
   quota_exceeded: '오늘 발송 한도를 넘어 접수되지 않았습니다',
   /** 서비스가 이유를 주지 않고 그룹을 실패로 돌려줬다 */
   group_failed: '솔라피가 접수하지 않았습니다',
+  /** 발송 요청 전에 그룹이 서비스에서 지워졌다(발송 요청이 없는 그룹은 24시간 뒤 스스로 지워진다) */
+  group_missing: '발송 전에 솔라피 그룹이 지워져 보내지 못했습니다',
+  /** 「메시지 넣음」에 멈춘 채 하루가 지났다 — 이어 보내면 늦은 문자가 된다 */
+  stalled: '발송이 하루 넘게 멈춰 보내지 않았습니다',
 } as const;
+
+/**
+ * 「메시지 넣음」에 이만큼 머문 묶음은 발송 잡의 재시도가 끝난 것으로 본다(잡의 재시도는 몇 분 안에
+ * 끝난다). 스위퍼가 이런 묶음을 다시 큐에 올리고(`listStalledSendingSmsBatches`), 발송 단계는 이런
+ * 묶음을 야간에 이어 보내지 않는다 — 방금 넣은 묶음만 야간에도 하던 발송을 마친다.
+ */
+export const SMS_SENDING_STALL_MS = 10 * 60_000;
+
+/** 만든 지 이만큼 지난 묶음은 보내지 않는다 — 늦은 문자가 된다. 발송 단계가 「접수 실패」로 닫는다. */
+export const SMS_DISPATCH_MAX_AGE_MS = 24 * 60 * 60_000;
 
 interface BatchContext {
   batchId: string;
   campaignId: string;
   surveyId: string;
   simulated: boolean;
+  kind: SmsCampaignKind;
   stage: (typeof smsSendBatches.$inferSelect)['stage'];
   solapiGroupId: string | null;
   campaignStatus: (typeof smsCampaigns.$inferSelect)['status'];
+  /** 묶음을 만든 시각 — 늦은 발송을 가린다 */
+  createdAt: Date;
+  /** 묶음이 마지막으로 움직인 시각(그룹 저장 · 메시지 넣음) — 「메시지 넣음」에 얼마나 머물렀는가 */
+  updatedAt: Date;
 }
 
 async function loadBatchContext(batchId: string): Promise<BatchContext | null> {
@@ -85,9 +111,12 @@ async function loadBatchContext(batchId: string): Promise<BatchContext | null> {
       campaignId: smsCampaigns.id,
       surveyId: smsCampaigns.surveyId,
       simulated: smsCampaigns.simulated,
+      kind: smsCampaigns.kind,
       stage: smsSendBatches.stage,
       solapiGroupId: smsSendBatches.solapiGroupId,
       campaignStatus: smsCampaigns.status,
+      createdAt: smsSendBatches.createdAt,
+      updatedAt: smsSendBatches.updatedAt,
     })
     .from(smsSendBatches)
     .innerJoin(smsCampaigns, eq(smsSendBatches.campaignId, smsCampaigns.id))
@@ -111,79 +140,268 @@ function isBatchClosed(ctx: BatchContext): boolean {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 발송 직전 문지기 — 보관기한
+// 발송 직전 문지기
 // ─────────────────────────────────────────────────────────────────────────────
 //
-// 회차를 만들 때의 발송 가능 판정은 보관기한을 본다. 그런데 잡은 늦게 돌 수 있다(유실된 큐 발행을
-// 스위퍼가 다시 올림 · 야간에 미뤄져 다음 날 아침에 나감 · 대기 중에 담당자가 기한을 앞당김).
-// 그래서 **번호를 서비스에 넘기는 자리마다 지금의 기한을 다시 본다** — prepare(새 실행)와 메시지를
-// 넣는 단계(같은 실행의 재시도는 저장된 prepare 결과를 쓰므로 그 단계가 스스로 본다) 두 곳이다.
-// 지난 설문의 수신자는 보내지 않고 건너뛴다. 가짜 회차도 같다(회차 만들기의 판정과 같은 범위).
+// 회차를 만들 때의 판정(발송 가능 판정 · 번호 판정)은 그 시점의 사정만 본다. 잡은 늦게 돌고(유실된
+// 큐 발행을 스위퍼가 다시 올림 · 야간에 미뤄져 다음 날 아침에 나감), 단계 사이에서 실패해 다시 돌고,
+// 그사이 사정이 바뀐다 — 수신거부 번호가 들어오고 · 조사 대상이 지워지고 · 응답이 끝나고 · 보관기한이
+// 지난다. 그래서 **수신자를 서비스에 넘기거나 내보내는 단계마다 같은 판정을 다시 한다.**
+//
+//   보는 것                          걸리면
+//   설문의 개인정보 보관기한 경과     아직 나가지 않은 수신자 전원을 건너뜀(가짜 회차도)
+//   조사 대상이 지워짐                그 수신자를 건너뜀
+//   문자 수신거부 번호가 됨           그 수신자를 건너뜀(회차 종류를 가리지 않는다 — 단건도)
+//   대체 회차의 응답 완료             그 수신자를 건너뜀(단체 · 단건은 응답자에게 일부러 보내기도 한다)
+//   야간(실제 회차만)                 아무것도 쓰지 않고 미룸 — 스위퍼가 아침에 다시 올린다
+//
+// 단계마다 닿는 수신자가 다르다:
+//   prepare · 메시지 넣기   아직 그룹에 넣지 않은 수신자(대기)만 닫는다. 그룹에 든 수신자는 그 그룹이
+//                           이미 발송됐을 수 있어 여기서 닫지 않는다 — 발송 단계가 그룹을 조회해 정한다.
+//   발송                    그룹에 든 수신자까지 본다. 걸린 것이 있으면 먼저 그룹을 조회하고
+//                           (이미 발송된 그룹은 문지기 밖이다 — 기록만 맞춘다), 발송 전이면 그 그룹을
+//                           **보내지 않고 버린다.** 그룹에서 메시지를 빼는 길이 없으므로, 남은 수신자를
+//                           대기로 되돌리고 묶음을 「만듦」으로 돌려 새 그룹으로 다시 보낸다.
+//
+// 수신거부 대조는 수신자의 blind index 와 목록의 blind index 다(평문 없음). 걸린 수신자를 다음 순위
+// 번호로 바꿔 보내지는 않는다 — 번호를 고르는 일은 회차를 만들 때의 번호 판정이 이미 했다.
 
-async function isSurveyRetentionExpired(
+/** 문지기가 수신자를 막는 까닭 — 앞의 것이 먼저다. */
+const SMS_GATE_BLOCKS = ['retention_expired', 'target_deleted', 'opted_out', 'responded'] as const;
+type SmsGateBlock = (typeof SMS_GATE_BLOCKS)[number];
+
+const SMS_GATE_SKIP_REASON: Record<SmsGateBlock, string> = {
+  retention_expired: SMS_SKIP_REASON_RETENTION_EXPIRED,
+  target_deleted: SMS_SKIP_REASON_TARGET_DELETED,
+  opted_out: SMS_SKIP_REASON_OPTED_OUT,
+  responded: SMS_SKIP_REASON_RESPONDED,
+};
+
+/** 문지기가 보는 묶음 */
+interface SmsGateSubject {
+  batchId: string;
+  campaignId: string;
+  surveyId: string;
+  kind: SmsCampaignKind;
+}
+
+interface SmsGatedRecipient {
+  id: string;
+  /** 대기 = 아직 그룹에 넣지 않았다 · 묶음에 넣음 = 그룹에 메시지가 들어 있다 */
+  status: 'queued' | 'sending';
+  block: SmsGateBlock;
+}
+
+interface SmsDispatchGate {
+  retentionExpired: boolean;
+  /** 지금 보내면 안 되는 수신자 — 아직 나가지 않은 수신자(대기 · 묶음에 넣음) 가운데 */
+  gated: SmsGatedRecipient[];
+}
+
+/**
+ * 발송 직전 문지기의 판정 — 읽기만 한다. 묶음의 아직 나가지 않은 수신자 가운데 지금 보내면 안 되는
+ * 수신자와 그 까닭을 돌려준다. **세 단계가 이 함수 하나를 쓴다** — 보는 것을 늘리면 여기만 고친다.
+ */
+async function evaluateSmsDispatchGate(
   executor: DbOrTx,
-  surveyId: string,
+  subject: SmsGateSubject,
   now: Date,
-): Promise<boolean> {
+): Promise<SmsDispatchGate> {
   const [survey] = await executor
     .select({ piiRetentionUntil: surveys.piiRetentionUntil })
     .from(surveys)
-    .where(eq(surveys.id, surveyId))
+    .where(eq(surveys.id, subject.surveyId))
     .limit(1);
-  return isSmsRetentionExpired(survey?.piiRetentionUntil ?? null, now);
-}
+  const retentionExpired = isSmsRetentionExpired(survey?.piiRetentionUntil ?? null, now);
 
-/**
- * 묶음의 아직 나가지 않은 수신자(대기 · 묶음에 넣음) 전원을 「보관기한 경과」로 건너뛴다.
- * 호출부가 회차 행을 잠근 트랜잭션 안에서 부르고, 돌려받은 수만큼 회차의 건너뜀 건수를 올린다.
- */
-async function skipRetentionExpiredRecipients(tx: DbOrTx, batchId: string): Promise<number> {
-  const rows = await tx
-    .update(smsRecipients)
-    .set({
-      status: 'skipped_unsubscribed',
-      errorReason: SMS_SKIP_REASON_RETENTION_EXPIRED,
-      updatedAt: new Date(),
-    })
+  // 열 이름은 표 이름을 붙여 글자로 적는다 — 표 하나짜리 SELECT 의 선택 열에서는 drizzle 이 열 참조의
+  // 표 이름을 떼는데, 그러면 아래 EXISTS 안의 `phone_blind_index` 가 안쪽 표(`o`)의 열로 읽혀
+  // 「목록에 번호가 하나라도 있으면 전원이 수신거부」가 된다.
+  // 대체 발송은 응답을 받으려는 재시도다 — 대체 수신자를 넣은 뒤 응답을 마친 대상에게는 보내지 않는다.
+  const responded =
+    subject.kind === 'fallback'
+      ? sql`WHEN EXISTS (
+            SELECT 1 FROM contact_targets AS t
+             WHERE t.id = sms_recipients.contact_target_id
+               AND t.responded_at IS NOT NULL
+          ) THEN 'responded'`
+      : sql``;
+  const block = retentionExpired
+    ? sql<SmsGateBlock | null>`'retention_expired'`
+    : sql<SmsGateBlock | null>`CASE
+        WHEN sms_recipients.contact_target_id IS NULL THEN 'target_deleted'
+        WHEN EXISTS (
+          SELECT 1 FROM sms_optout_numbers AS o
+           WHERE o.phone_blind_index = sms_recipients.phone_blind_index
+        ) THEN 'opted_out'
+        ${responded}
+        ELSE NULL
+      END`;
+  const rows = await executor
+    .select({ id: smsRecipients.id, status: smsRecipients.status, block })
+    .from(smsRecipients)
     .where(
-      and(eq(smsRecipients.batchId, batchId), inArray(smsRecipients.status, ['queued', 'sending'])),
-    )
-    .returning({ id: smsRecipients.id });
-  return rows.length;
+      and(
+        eq(smsRecipients.batchId, subject.batchId),
+        inArray(smsRecipients.status, ['queued', 'sending']),
+      ),
+    );
+
+  const gated: SmsGatedRecipient[] = [];
+  for (const row of rows) {
+    if (row.block === null) continue;
+    if (row.status !== 'queued' && row.status !== 'sending') continue;
+    gated.push({ id: row.id, status: row.status, block: row.block });
+  }
+  return { retentionExpired, gated };
 }
 
 /**
- * 메시지를 넣기 직전에 보관기한이 지난 것을 알았다 — 수신자를 건너뛰고 묶음을 닫는다(한 트랜잭션,
- * 잠금 순서 회차 → 수신자). 닫힌 묶음은 어느 단계가 다시 불려도 서비스를 부르지 않는다.
- * 서비스에 만들어 둔 빈 그룹은 발송되지 않은 채 스스로 지워진다.
+ * 문지기가 고른 수신자를 건너뜀으로 닫고 회차의 건너뜀 건수를 올린다 — 실제로 바뀐 행 수만큼.
+ * 회차 행을 잠근 트랜잭션에서 부른다. 그룹에 넣었던 수신자는 메시지 id 도 지운다 — 그 메시지는
+ * 발송되지 않는다(호출부가 그 그룹을 버리거나 묶음을 닫는다).
  */
-async function closeRetentionExpiredSmsBatch(ctx: BatchContext): Promise<number> {
-  return db.transaction(async (tx) => {
-    await tx
-      .select({ id: smsCampaigns.id })
-      .from(smsCampaigns)
-      .where(eq(smsCampaigns.id, ctx.campaignId))
-      .for('update');
-    const now = new Date();
-    const skipped = await skipRetentionExpiredRecipients(tx, ctx.batchId);
+async function skipGatedSmsRecipients(
+  tx: DbOrTx,
+  campaignId: string,
+  gated: readonly SmsGatedRecipient[],
+): Promise<number> {
+  if (gated.length === 0) return 0;
+  const now = new Date();
+  let skipped = 0;
+  for (const block of SMS_GATE_BLOCKS) {
+    const ids = gated.filter((g) => g.block === block).map((g) => g.id);
+    if (ids.length === 0) continue;
+    const rows = await tx
+      .update(smsRecipients)
+      .set({
+        status: 'skipped_unsubscribed',
+        errorReason: SMS_GATE_SKIP_REASON[block],
+        solapiMessageId: null,
+        updatedAt: now,
+      })
+      .where(
+        and(inArray(smsRecipients.id, ids), inArray(smsRecipients.status, ['queued', 'sending'])),
+      )
+      .returning({ id: smsRecipients.id });
+    skipped += rows.length;
+  }
+  if (skipped > 0) {
     await tx
       .update(smsCampaigns)
       .set({
         skippedUnsubscribedCount: sql`${smsCampaigns.skippedUnsubscribedCount} + ${skipped}`,
         updatedAt: now,
       })
-      .where(eq(smsCampaigns.id, ctx.campaignId));
+      .where(eq(smsCampaigns.id, campaignId));
+  }
+  return skipped;
+}
+
+type SmsQueuedGateResult =
+  | { deferred: true }
+  | { deferred: false; retentionExpired: boolean; skipped: number };
+
+/**
+ * 아직 그룹에 넣지 않은 수신자(대기)에 문지기를 세운다 — prepare 와 메시지를 넣는 단계가 같이 쓴다.
+ * 회차 행을 잠근 트랜잭션에서 부른다.
+ *
+ * 실제 회차이고 묶음이 아직 「만듦」인데 야간이면 **아무것도 쓰지 않고** 미룬다. 보관기한이 지났으면
+ * 미루지 않는다(미뤄도 보낼 수 없다). 그룹에 이미 든 수신자는 건드리지 않는다 — 그 그룹이 발송됐는지는
+ * 발송 단계가 조회해 정한다.
+ */
+async function gateQueuedSmsRecipients(
+  tx: DbOrTx,
+  subject: SmsGateSubject & { simulated: boolean; stage: BatchContext['stage'] },
+  now: Date,
+): Promise<SmsQueuedGateResult> {
+  const gate = await evaluateSmsDispatchGate(tx, subject, now);
+  if (
+    !gate.retentionExpired &&
+    !subject.simulated &&
+    subject.stage === 'created' &&
+    isSmsNightTime(now)
+  ) {
+    return { deferred: true };
+  }
+  const skipped = await skipGatedSmsRecipients(
+    tx,
+    subject.campaignId,
+    gate.gated.filter((g) => g.status === 'queued'),
+  );
+  return { deferred: false, retentionExpired: gate.retentionExpired, skipped };
+}
+
+async function countPendingSmsRecipients(tx: DbOrTx, batchId: string): Promise<number> {
+  const [row] = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(smsRecipients)
+    .where(
+      and(eq(smsRecipients.batchId, batchId), inArray(smsRecipients.status, ['queued', 'sending'])),
+    );
+  return row?.n ?? 0;
+}
+
+interface SmsGatedSettleResult {
+  /** 이번에 건너뜀으로 닫은 수신자 */
+  skipped: number;
+  /** 아직 보낼 수신자 */
+  remaining: number;
+  retentionExpired: boolean;
+  /** 그룹을 버리고 묶음을 「만듦」으로 되돌렸다 — 남은 수신자가 새 그룹으로 나간다 */
+  regrouped: boolean;
+}
+
+/**
+ * 메시지를 넣은 뒤 문지기에 걸린 묶음을 정리한다 — 발송 단계가 **그룹이 아직 발송 전임을 확인한 뒤**
+ * 부른다. 한 트랜잭션, 잠금 순서 회차 → 수신자.
+ *
+ * 걸린 수신자를 건너뜀으로 닫는다. 그 수신자의 메시지가 든 그룹은 보낼 수 없고 그룹에서 메시지를 빼는
+ * 길도 없으므로 **그 그룹은 버린다**(발송 요청이 없는 그룹은 서비스가 스스로 지운다):
+ *  - 남은 수신자가 있으면 대기로 되돌리고(메시지 id 를 지운다) 묶음에서 그룹 id 를 떼어 「만듦」으로
+ *    돌린다. 잡이 같은 묶음을 다시 큐에 올리면 새 그룹을 만들어 남은 수신자만 넣고 보낸다. 큐 발행이
+ *    유실돼도 「만듦」에 머문 묶음은 스위퍼가 다시 올린다.
+ *  - 남은 수신자가 없으면(보관기한 경과 · 전원이 걸림) 묶음을 닫고 회차 완료를 본다.
+ * 판정은 트랜잭션 안에서 다시 한다 — 그사이 걸린 수신자가 없어졌으면 아무것도 바꾸지 않는다.
+ */
+async function settleGatedSmsBatch(ctx: BatchContext, clock: Date): Promise<SmsGatedSettleResult> {
+  return db.transaction(async (tx) => {
+    await tx
+      .select({ id: smsCampaigns.id })
+      .from(smsCampaigns)
+      .where(eq(smsCampaigns.id, ctx.campaignId))
+      .for('update');
+    const gate = await evaluateSmsDispatchGate(tx, ctx, clock);
+    const skipped = await skipGatedSmsRecipients(tx, ctx.campaignId, gate.gated);
+    if (skipped === 0) {
+      return {
+        skipped: 0,
+        remaining: await countPendingSmsRecipients(tx, ctx.batchId),
+        retentionExpired: gate.retentionExpired,
+        regrouped: false,
+      };
+    }
+
+    const now = new Date();
+    await tx
+      .update(smsRecipients)
+      .set({ status: 'queued', solapiMessageId: null, updatedAt: now })
+      .where(and(eq(smsRecipients.batchId, ctx.batchId), eq(smsRecipients.status, 'sending')));
+    const remaining = await countPendingSmsRecipients(tx, ctx.batchId);
+    const open = inArray(smsSendBatches.stage, ['created', 'messages_added']);
+    if (remaining === 0) {
+      await tx
+        .update(smsSendBatches)
+        .set({ stage: 'sent', sentAt: now, updatedAt: now })
+        .where(and(eq(smsSendBatches.id, ctx.batchId), open));
+      await completeSmsCampaignIfSettled(tx, ctx.campaignId);
+      return { skipped, remaining, retentionExpired: gate.retentionExpired, regrouped: false };
+    }
     await tx
       .update(smsSendBatches)
-      .set({ stage: 'sent', sentAt: now, updatedAt: now })
-      .where(
-        and(
-          eq(smsSendBatches.id, ctx.batchId),
-          inArray(smsSendBatches.stage, ['created', 'messages_added']),
-        ),
-      );
-    await completeSmsCampaignIfSettled(tx, ctx.campaignId);
-    return skipped;
+      .set({ stage: 'created', solapiGroupId: null, updatedAt: now })
+      .where(and(eq(smsSendBatches.id, ctx.batchId), open));
+    return { skipped, remaining, retentionExpired: gate.retentionExpired, regrouped: true };
   });
 }
 
@@ -191,8 +409,18 @@ async function closeRetentionExpiredSmsBatch(ctx: BatchContext): Promise<number>
 // 접수 실패 닫기
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** 서비스가 묶음을 받지 않은 오류 → 묶음 · 회차에 남길 한 줄 */
+function rejectReasonOf(error: SmsGatewayError): string {
+  if (error.kind === 'insufficient_balance') return SMS_REJECT_REASON.insufficient_balance;
+  if (error.kind === 'quota_exceeded') return SMS_REJECT_REASON.quota_exceeded;
+  if (isSmsGatewayGroupMissing(error)) return SMS_REJECT_REASON.group_missing;
+  return SMS_REJECT_REASON.group_failed;
+}
+
 /**
  * 서비스가 받지 않은 묶음을 닫는다 — 한 트랜잭션, 잠금 순서는 회차 → 수신자(전이와 같다).
+ * 그룹이 서비스에서 사라졌거나 하루 넘게 멈춘 묶음도 같은 모양으로 닫는다(이유 글자만 다르다) —
+ * 어느 쪽이든 문자는 나가지 않았고, 단체 회차는 「같은 대상으로 다시 보내기」가 열린다.
  *
  *  - 묶음: `stage='rejected'` + 이유. 이미 닫힌 묶음이면 아무것도 하지 않는다(다시 불려도 한 번).
  *  - 수신자: 아직 끝나지 않은 전원(대기 · 묶음에 넣음)을 `failed / platform` 으로. 건수는 실제로
@@ -202,13 +430,7 @@ async function closeRetentionExpiredSmsBatch(ctx: BatchContext): Promise<number>
  *
  * 닫은 수신자 수를 돌려준다.
  */
-async function closeRejectedSmsBatch(ctx: BatchContext, error: SmsGatewayError): Promise<number> {
-  const reason =
-    error.kind === 'insufficient_balance'
-      ? SMS_REJECT_REASON.insufficient_balance
-      : error.kind === 'quota_exceeded'
-        ? SMS_REJECT_REASON.quota_exceeded
-        : SMS_REJECT_REASON.group_failed;
+async function closeRejectedSmsBatch(ctx: BatchContext, reason: string): Promise<number> {
   return db.transaction(async (tx) => {
     const [campaign] = await tx
       .select({ id: smsCampaigns.id, kind: smsCampaigns.kind })
@@ -289,26 +511,22 @@ export interface SmsBatchPrepareResult {
 }
 
 /**
- * 발송 직전 재확인 + 회차를 「발송 중」으로. 보낼 것이 없는 묶음(이미 발송됨 · 접수 실패 · 취소된
+ * 발송 직전 문지기 + 회차를 「발송 중」으로. 보낼 것이 없는 묶음(이미 발송됨 · 접수 실패 · 취소된
  * 회차 · 없는 묶음)이면 null — 잡은 그대로 끝낸다.
+ *
+ * 문지기(`gateQueuedSmsRecipients`)는 회차를 만든 뒤 바뀐 사정을 본다 — 보관기한이 지났거나 · 조사
+ * 대상이 지워졌거나 · 그사이 문자 수신거부 번호가 됐거나(엑셀 들여오기 · 080 목록 · 다른 회차의 발송
+ * 결과) · 대체 회차에서 응답을 마친 수신자를 건너뛴다(`skipped_unsubscribed` + 이유 + 건수).
  *
  * **야간(밤 9시 ~ 아침 8시)에는 실제로 나갈 묶음을 보내지 않는다** — 회차를 만들 때의 발송 가능
  * 판정을 통과했어도 잡이 늦게 돌 수 있다(20:59 에 만든 회차 · 유실된 큐 발행을 스위퍼가 밤에 다시
  * 올림 · 밤사이 확인된 대체 발송). 아직 아무것도 넣지 않은 묶음(「만듦」)이면 손대지 않고
- * `deferred: 'night'` 로 돌려준다. 이미 메시지를 넣은 묶음은 하던 발송을 마친다(경계에서 재시도된
- * 잡 — 「메시지 넣음」에 멈춘 묶음은 다시 올려 줄 장치가 없다). 가짜 회차는 아무에게도 가지 않아 보지 않는다.
+ * `deferred: 'night'` 로 돌려준다. 가짜 회차는 아무에게도 가지 않아 보지 않는다. 이미 메시지를 넣은
+ * 묶음은 여기서 미루지 않는다 — 발송 단계가 방금 넣은 묶음인지 오래 멈춘 묶음인지 보고 정한다.
  *
- * **설문의 개인정보 보관기한이 지났으면 아직 나가지 않은 수신자 전원을 건너뛴다**(가짜 회차도) —
- * 회차를 만들 때는 기한 안이었어도 잡이 늦게 돌면 지나 있을 수 있다. 야간보다 먼저 본다(미뤄도
- * 보낼 수 없다). 같은 두 판정을 메시지를 넣는 단계가 한 번 더 본다 — 이 함수의 결과는 잡이 저장해
- * 두므로 같은 실행의 재시도에서는 다시 불리지 않는다.
- *
- * 재확인은 회차를 만든 뒤 바뀐 사정을 본다 — **조사 대상이 지워진 수신자**와 **그사이 문자
- * 수신거부 번호가 된 수신자**(엑셀 들여오기 · 080 목록 · 다른 회차의 발송 결과)를 건너뛴다.
- * 수신거부 대조는 수신자의 blind index 와 목록의 blind index 다(평문 없음). 다음 순위 번호로
- * 바꿔 보내지는 않는다 — 번호를 고르는 일은 회차를 만들 때의 번호 판정이 이미 했다.
- * **대체 회차**는 하나를 더 본다 — 대체 수신자를 넣은 뒤 응답을 끝낸 대상(`skipped_unsubscribed` +
- * 이유 + 건수). 단체 · 단건은 응답자에게 일부러 보내는 경우가 있어 응답 완료를 거르지 않는다.
+ * 이 함수는 **아직 그룹에 넣지 않은 수신자만** 닫는다. 그룹에 든 수신자(묶음에 넣음)는 그 그룹이 이미
+ * 발송됐을 수 있어 발송 단계에 맡긴다. 이 함수의 결과는 잡이 저장해 두므로 같은 실행의 재시도에서는
+ * 다시 불리지 않는다 — 그래서 같은 문지기를 메시지를 넣는 단계와 발송 단계가 다시 선다.
  */
 export async function prepareSmsBatchDispatch(
   batchId: string,
@@ -337,16 +555,19 @@ export async function prepareSmsBatchDispatch(
     if (campaign.status === 'cancelled' || campaign.status === 'rejected') return null;
     if (batch.stage === 'sent' || batch.stage === 'rejected') return null;
 
-    const clock = deps.now ?? new Date();
-    // 보관기한이 지난 설문은 야간이든 아니든 보내지 않는다 — 미루지 않고 아래에서 건너뛴다.
-    const retentionExpired = await isSurveyRetentionExpired(tx, campaign.surveyId, clock);
-
-    if (
-      !retentionExpired &&
-      !campaign.simulated &&
-      batch.stage === 'created' &&
-      isSmsNightTime(clock)
-    ) {
+    const gated = await gateQueuedSmsRecipients(
+      tx,
+      {
+        batchId,
+        campaignId: campaign.id,
+        surveyId: campaign.surveyId,
+        kind: campaign.kind,
+        simulated: campaign.simulated,
+        stage: batch.stage,
+      },
+      deps.now ?? new Date(),
+    );
+    if (gated.deferred) {
       return {
         campaignId: campaign.id,
         surveyId: campaign.surveyId,
@@ -358,91 +579,21 @@ export async function prepareSmsBatchDispatch(
     }
 
     const now = new Date();
-    const retentionSkipped = retentionExpired
-      ? await skipRetentionExpiredRecipients(tx, batchId)
-      : 0;
-    const skippedRows = await tx
-      .update(smsRecipients)
-      .set({
-        status: 'skipped_unsubscribed',
-        errorReason: SMS_SKIP_REASON_TARGET_DELETED,
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(smsRecipients.batchId, batchId),
-          eq(smsRecipients.status, 'queued'),
-          isNull(smsRecipients.contactTargetId),
-        ),
-      )
-      .returning({ id: smsRecipients.id });
-
-    const optedOutRows = await tx
-      .update(smsRecipients)
-      .set({
-        status: 'skipped_unsubscribed',
-        errorReason: SMS_SKIP_REASON_OPTED_OUT,
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(smsRecipients.batchId, batchId),
-          eq(smsRecipients.status, 'queued'),
-          sql`EXISTS (
-            SELECT 1 FROM sms_optout_numbers AS o
-             WHERE o.phone_blind_index = ${smsRecipients.phoneBlindIndex}
-          )`,
-        ),
-      )
-      .returning({ id: smsRecipients.id });
-
-    // 대체 발송은 응답을 받으려는 재시도다 — 대체 수신자를 넣은 뒤 발송 전에 응답을 마친 대상에게는
-    // 보내지 않는다. 단체 · 단건은 응답자에게 일부러 보내는 경우가 있어 거르지 않는다.
-    const respondedRows =
-      campaign.kind === 'fallback'
-        ? await tx
-            .update(smsRecipients)
-            .set({
-              status: 'skipped_unsubscribed',
-              errorReason: SMS_SKIP_REASON_RESPONDED,
-              updatedAt: now,
-            })
-            .where(
-              and(
-                eq(smsRecipients.batchId, batchId),
-                eq(smsRecipients.status, 'queued'),
-                sql`EXISTS (
-                  SELECT 1 FROM contact_targets AS t
-                   WHERE t.id = ${smsRecipients.contactTargetId}
-                     AND t.responded_at IS NOT NULL
-                )`,
-              ),
-            )
-            .returning({ id: smsRecipients.id })
-        : [];
-    const skipped =
-      retentionSkipped + skippedRows.length + optedOutRows.length + respondedRows.length;
-
+    // 이미 완료된 회차는 다시 열지 않는다 — 발송은 됐는데 묶음을 「발송함」으로 적지 못한 사이 웹훅이
+    // 수신자 전원의 결과를 먼저 적어 회차가 완료된 경우, 스위퍼가 그 묶음을 다시 올린다. 그때는 아래에서
+    // 묶음만 닫는다(보낼 수신자가 없다). 대체 회차에 묶음이 더해질 때는 넣는 쪽이 회차를 「대기」로 되돌린다.
     await tx
       .update(smsCampaigns)
       .set({
         status: 'sending',
         startedAt: sql`COALESCE(${smsCampaigns.startedAt}, now())`,
-        skippedUnsubscribedCount: sql`${smsCampaigns.skippedUnsubscribedCount} + ${skipped}`,
         updatedAt: now,
       })
-      .where(eq(smsCampaigns.id, campaign.id));
-
-    const [pendingRow] = await tx
-      .select({ n: sql<number>`count(*)::int` })
-      .from(smsRecipients)
       .where(
-        and(
-          eq(smsRecipients.batchId, batchId),
-          inArray(smsRecipients.status, ['queued', 'sending']),
-        ),
+        and(eq(smsCampaigns.id, campaign.id), inArray(smsCampaigns.status, ['queued', 'sending'])),
       );
-    const pending = pendingRow?.n ?? 0;
+
+    const pending = await countPendingSmsRecipients(tx, batchId);
 
     // 보낼 수신자가 남지 않았으면(전원 건너뜀) 묶음을 닫고 회차 완료를 본다.
     if (pending === 0) {
@@ -458,7 +609,7 @@ export async function prepareSmsBatchDispatch(
       surveyId: campaign.surveyId,
       simulated: campaign.simulated,
       pending,
-      skipped,
+      skipped: gated.skipped,
     };
   });
 }
@@ -515,7 +666,7 @@ export interface SmsBatchAddResult {
    *  - `retention_expired`: 설문의 개인정보 보관기한이 지났다. 수신자를 건너뛰고 묶음을 닫았다.
    */
   halted?: 'night' | 'retention_expired';
-  /** `retention_expired` 로 멈추며 건너뛴 수신자 수 */
+  /** 이번에 문지기가 건너뜀으로 닫은 수신자 수 — 있을 때만 */
   skipped?: number;
 }
 
@@ -596,12 +747,18 @@ async function failRecipientsOnAdd(
  * 그룹을 조회해 **아직 없는 수신자만** 넣고 메시지 id 를 저장한다.
  * 넣은 뒤 응답이 끊겨 다시 불려도, 그룹에 이미 든 수신자는 다시 넣지 않고 그 id 를 받아 적는다.
  *
- * **번호를 서비스에 넘기는 자리라 부를 때마다 발송 직전 문지기를 다시 선다.** prepare 의 결과는 잡이
- * 단계째 저장해 두므로, 20:59 에 prepare 가 통과한 뒤 앞 단계가 실패해 밤에 다시 도는 실행은 prepare 를
- * 다시 거치지 않는다 — 여기서 보지 않으면 야간 · 보관기한을 그대로 넘는다.
- *  - 보관기한이 지났으면 수신자를 건너뛰고 묶음을 닫는다(`halted: 'retention_expired'`).
- *  - 실제 회차이고 아직 발송 전 단계(「만듦」)인데 야간이면 아무것도 넣지 않고 미룬다
- *    (`halted: 'night'`). 이미 「메시지 넣음」인 묶음은 하던 발송을 마친다(prepare 와 같은 규칙).
+ * **번호를 서비스에 넘기는 자리라 부를 때마다 발송 직전 문지기를 다시 선다**(`gateQueuedSmsRecipients`
+ * — prepare 와 같은 판정). prepare 의 결과는 잡이 단계째 저장해 두므로, prepare 가 통과한 뒤 앞 단계가
+ * 실패해 다시 도는 실행은 prepare 를 다시 거치지 않는다 — 여기서 보지 않으면 그사이 들어온 수신거부
+ * 번호 · 지워진 대상 · 응답 완료 · 보관기한 · 야간을 그대로 넘는다.
+ *  - 걸린 수신자(아직 넣지 않은 것)는 건너뜀으로 닫고 나머지만 넣는다.
+ *  - 보관기한이 지났으면 아무도 더 넣지 않는다. 그룹에 든 수신자가 없으면 묶음을 닫고
+ *    `halted: 'retention_expired'`, 있으면 그 그룹이 발송됐는지를 발송 단계가 조회해 정한다.
+ *  - 실제 회차이고 아직 발송 전 단계(「만듦」)인데 야간이면 아무것도 쓰지 않고 미룬다
+ *    (`halted: 'night'`). 이미 「메시지 넣음」인 묶음은 여기서 미루지 않는다(발송 단계가 본다).
+ *
+ * 넣을 수신자가 없으면 그룹을 조회하지 않는다 — 「메시지 넣음」에 멈췄다가 다시 올라온 묶음은 그룹이
+ * 서비스에서 지워졌을 수 있고, 그 판정은 발송 단계가 한다.
  */
 export async function addSmsBatchMessages(
   batchId: string,
@@ -611,21 +768,45 @@ export async function addSmsBatchMessages(
   if (isBatchClosed(ctx)) return { added: 0, adopted: 0, failed: 0 };
 
   const clock = deps.now ?? new Date();
-  if (await isSurveyRetentionExpired(db, ctx.surveyId, clock)) {
-    const skipped = await closeRetentionExpiredSmsBatch(ctx);
-    return { added: 0, adopted: 0, failed: 0, halted: 'retention_expired', skipped };
-  }
-  if (!ctx.simulated && ctx.stage === 'created' && isSmsNightTime(clock)) {
-    return { added: 0, adopted: 0, failed: 0, halted: 'night' };
+  const gated = await db.transaction(async (tx) => {
+    await tx
+      .select({ id: smsCampaigns.id })
+      .from(smsCampaigns)
+      .where(eq(smsCampaigns.id, ctx.campaignId))
+      .for('update');
+    const result = await gateQueuedSmsRecipients(tx, ctx, clock);
+    if (result.deferred || !result.retentionExpired) return { ...result, closed: false };
+    // 보관기한이 지났다 — 그룹에 든 수신자도 없으면 여기서 묶음을 닫는다.
+    if ((await countPendingSmsRecipients(tx, batchId)) > 0) return { ...result, closed: false };
+    const now = new Date();
+    await tx
+      .update(smsSendBatches)
+      .set({ stage: 'sent', sentAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(smsSendBatches.id, batchId),
+          inArray(smsSendBatches.stage, ['created', 'messages_added']),
+        ),
+      );
+    await completeSmsCampaignIfSettled(tx, ctx.campaignId);
+    return { ...result, closed: true };
+  });
+  if (gated.deferred) return { added: 0, adopted: 0, failed: 0, halted: 'night' };
+  const skipped = gated.skipped > 0 ? { skipped: gated.skipped } : {};
+  if (gated.retentionExpired) {
+    return gated.closed
+      ? { added: 0, adopted: 0, failed: 0, halted: 'retention_expired', skipped: gated.skipped }
+      : { added: 0, adopted: 0, failed: 0, ...skipped };
   }
   if (!ctx.solapiGroupId) throw new Error('발송 묶음에 그룹이 없습니다.');
   const groupId = ctx.solapiGroupId;
   const gateway = gatewayOf(ctx, deps);
 
-  const [recipients, groupMessages, senderRow] = await Promise.all([
+  const [recipients, senderRow] = await Promise.all([
     db
       .select({
         id: smsRecipients.id,
+        status: smsRecipients.status,
         solapiMessageId: smsRecipients.solapiMessageId,
         phoneCipher: smsRecipients.phoneCipher,
         sentTitle: smsRecipients.sentTitle,
@@ -639,7 +820,6 @@ export async function addSmsBatchMessages(
         ),
       )
       .orderBy(asc(smsRecipients.id)),
-    listAllGroupMessages(gateway, groupId),
     db
       .select({ sender: smsCampaigns.senderNumberSnapshot })
       .from(smsCampaigns)
@@ -648,57 +828,69 @@ export async function addSmsBatchMessages(
   ]);
   const sender = senderRow[0]?.sender ?? '';
 
-  const plan = planBatchMessages(recipients, groupMessages);
-  await saveMessageIds(plan.toAdopt);
-
-  const byId = new Map(recipients.map((r) => [r.id, r]));
-  const failures: { recipientId: string; statusCode: string | null; reason: string | null }[] = [];
-  const messages: SmsGatewayMessage[] = [];
-  for (const recipientId of plan.toAdd) {
-    const recipient = byId.get(recipientId);
-    if (!recipient) continue;
-    let to: string;
-    try {
-      to = decryptPii(recipient.phoneCipher);
-    } catch {
-      failures.push({ recipientId, statusCode: null, reason: SMS_FAIL_REASON_NUMBER_UNREADABLE });
-      continue;
-    }
-    messages.push({
-      recipientId,
-      to,
-      from: sender,
-      subject: recipient.sentTitle,
-      text: recipient.sentBody,
-    });
-  }
-
   let added = 0;
-  for (let i = 0; i < messages.length; i += SMS_GATEWAY_ADD_CHUNK) {
-    let result: Awaited<ReturnType<SmsGateway['addMessages']>>;
-    try {
-      result = await gateway.addMessages(groupId, messages.slice(i, i + SMS_GATEWAY_ADD_CHUNK));
-    } catch (error) {
-      if (!isSmsGatewayBatchRejection(error)) throw error;
-      // 넣는 단계에서 접수가 거부됐다 — 앞 조각에서 넣은 수신자까지 묶음째 닫는다.
-      const closed = await closeRejectedSmsBatch(ctx, error);
-      return { added, adopted: plan.toAdopt.length, failed: closed, rejected: true };
-    }
-    await saveMessageIds(result.accepted);
-    added += result.accepted.length;
-    for (const rejected of result.rejected) {
-      failures.push({ recipientId: rejected.recipientId, statusCode: rejected.statusCode, reason: null });
-    }
-  }
+  let adopted = 0;
+  let failed = 0;
+  // 넣을 수신자(대기)가 있을 때만 그룹을 조회한다 — 「묶음에 넣음」 수신자는 메시지 id 까지 적혀 있다.
+  if (recipients.some((r) => r.status === 'queued')) {
+    const groupMessages = await listAllGroupMessages(gateway, groupId);
+    const plan = planBatchMessages(recipients, groupMessages);
+    await saveMessageIds(plan.toAdopt);
+    adopted = plan.toAdopt.length;
 
-  const failed = await failRecipientsOnAdd(ctx.campaignId, failures);
+    const byId = new Map(recipients.map((r) => [r.id, r]));
+    const failures: { recipientId: string; statusCode: string | null; reason: string | null }[] =
+      [];
+    const messages: SmsGatewayMessage[] = [];
+    for (const recipientId of plan.toAdd) {
+      const recipient = byId.get(recipientId);
+      if (!recipient) continue;
+      let to: string;
+      try {
+        to = decryptPii(recipient.phoneCipher);
+      } catch {
+        failures.push({ recipientId, statusCode: null, reason: SMS_FAIL_REASON_NUMBER_UNREADABLE });
+        continue;
+      }
+      messages.push({
+        recipientId,
+        to,
+        from: sender,
+        subject: recipient.sentTitle,
+        text: recipient.sentBody,
+      });
+    }
+
+    for (let i = 0; i < messages.length; i += SMS_GATEWAY_ADD_CHUNK) {
+      let result: Awaited<ReturnType<SmsGateway['addMessages']>>;
+      try {
+        result = await gateway.addMessages(groupId, messages.slice(i, i + SMS_GATEWAY_ADD_CHUNK));
+      } catch (error) {
+        if (!isSmsGatewayBatchRejection(error)) throw error;
+        // 넣는 단계에서 접수가 거부됐다 — 앞 조각에서 넣은 수신자까지 묶음째 닫는다.
+        const closed = await closeRejectedSmsBatch(ctx, rejectReasonOf(error));
+        return { added, adopted, failed: closed, rejected: true, ...skipped };
+      }
+      await saveMessageIds(result.accepted);
+      added += result.accepted.length;
+      for (const rejected of result.rejected) {
+        failures.push({
+          recipientId: rejected.recipientId,
+          statusCode: rejected.statusCode,
+          reason: null,
+        });
+      }
+    }
+
+    failed = await failRecipientsOnAdd(ctx.campaignId, failures);
+  }
 
   await db
     .update(smsSendBatches)
     .set({ stage: 'messages_added', updatedAt: new Date() })
     .where(and(eq(smsSendBatches.id, batchId), eq(smsSendBatches.stage, 'created')));
 
-  return { added, adopted: plan.toAdopt.length, failed };
+  return { added, adopted, failed, ...skipped };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -708,50 +900,37 @@ export async function addSmsBatchMessages(
 export interface SmsBatchSendResult {
   /**
    * skipped = 이미 닫힌 묶음이거나 보낼 수신자가 없어 서비스를 부르지 않았다.
-   * rejected = 서비스가 발송을 받지 않아(잔액 · 하루 한도) 묶음 · 회차를 「접수 실패」로 닫았다.
+   * rejected = 문자가 나가지 않은 채 묶음 · 회차를 「접수 실패」로 닫았다 — 서비스가 발송을 받지
+   *   않았거나(잔액 · 하루 한도) · 그룹이 서비스에서 사라졌거나 · 하루 넘게 멈춘 묶음이다.
+   * held = 발송 직전 문지기가 발송을 멈췄다(`held` 가 까닭) — 서비스에 발송을 요청하지 않았다.
    */
-  outcome: SmsGatewaySendOutcome | 'skipped' | 'rejected';
+  outcome: SmsGatewaySendOutcome | 'skipped' | 'rejected' | 'held';
   /** 이번에 「접수됨」으로 바뀐 수신자 */
   sent: number;
   /** 접수 실패로 닫은 수신자 — outcome 이 rejected 일 때만 */
   failed?: number;
+  /**
+   * 문지기가 발송을 멈춘 까닭 — outcome 이 held 일 때만.
+   *  - `retention_expired`: 설문의 개인정보 보관기한이 지났다. 수신자를 건너뛰고 묶음을 닫았다.
+   *  - `all_skipped`: 그룹의 수신자 전원이 걸렸다. 건너뛰고 묶음을 닫았다.
+   *  - `regrouped`: 걸린 수신자가 든 그룹을 버리고 묶음을 「만듦」으로 되돌렸다 — 잡이 같은 묶음을
+   *    다시 큐에 올려 남은 수신자를 새 그룹으로 보낸다.
+   *  - `night`: 「메시지 넣음」에 오래 멈췄던 묶음인데 지금이 야간이다. 아무것도 쓰지 않았다 —
+   *    스위퍼가 다시 올릴 때(아침) 나간다.
+   */
+  held?: 'retention_expired' | 'all_skipped' | 'regrouped' | 'night';
+  /** 이번에 문지기가 건너뜀으로 닫은 수신자 수 — outcome 이 held 일 때만 */
+  skipped?: number;
+  /**
+   * 보내지 않고 버린 그룹의 id — `all_skipped` · `regrouped` 일 때. 서비스 쪽에서 그 그룹이 발송되지
+   * 않았음을 확인할 때 쓰는 식별자라 로그에 싣는다(번호 · 본문이 아니다).
+   */
+  discardedGroupId?: string;
 }
 
-/**
- * 그룹을 발송하고 수신자를 「접수됨」으로 바꾼다. 「이미 발송됨」은 성공이다 — 발송은 됐는데 우리
- * 표에 적기 전에 죽은 경우라, 다시 불렸을 때 적기만 마저 한다.
- *
- * 서비스가 그룹을 접수 실패(잔액 · 하루 한도)로 돌려주면 묶음 · 회차를 「접수 실패」로 닫고 수신자
- * 전원을 「우리 쪽 문제」 실패로 적은 뒤 `outcome: 'rejected'` 를 돌려준다 — 던지지 않는다(다시 해도
- * 같아서 잡이 재시도할 이유가 없다). 그 밖의 서비스 오류는 그대로 올라간다.
- */
-export async function sendSmsBatch(
-  batchId: string,
-  deps: SmsDispatchDeps = {},
-): Promise<SmsBatchSendResult> {
-  const ctx = await requireBatchContext(batchId);
-  if (isBatchClosed(ctx)) return { outcome: 'skipped', sent: 0 };
-  if (!ctx.solapiGroupId) throw new Error('발송 묶음에 그룹이 없습니다.');
-
-  const [sendingRow] = await db
-    .select({ n: sql<number>`count(*)::int` })
-    .from(smsRecipients)
-    .where(and(eq(smsRecipients.batchId, batchId), eq(smsRecipients.status, 'sending')));
-  const hasMessages = (sendingRow?.n ?? 0) > 0;
-
-  // 넣은 메시지가 하나도 없는 그룹(전원 실패)은 보내지 않는다 — 묶음만 닫는다.
-  let outcome: SmsGatewaySendOutcome | 'skipped' = 'skipped';
-  if (hasMessages) {
-    try {
-      outcome = (await gatewayOf(ctx, deps).sendGroup(ctx.solapiGroupId)).outcome;
-    } catch (error) {
-      if (!isSmsGatewayBatchRejection(error)) throw error;
-      const failed = await closeRejectedSmsBatch(ctx, error);
-      return { outcome: 'rejected', sent: 0, failed };
-    }
-  }
-
-  const sent = await db.transaction(async (tx) => {
+/** 묶음을 「발송함」으로, 묶음에 넣은 수신자를 「접수됨」으로 적는다. 바뀐 수신자 수를 돌려준다. */
+async function markSmsBatchSent(ctx: BatchContext): Promise<number> {
+  return db.transaction(async (tx) => {
     await tx
       .select({ id: smsCampaigns.id })
       .from(smsCampaigns)
@@ -761,11 +940,16 @@ export async function sendSmsBatch(
     await tx
       .update(smsSendBatches)
       .set({ stage: 'sent', sentAt: now, updatedAt: now })
-      .where(and(eq(smsSendBatches.id, batchId), inArray(smsSendBatches.stage, ['created', 'messages_added'])));
+      .where(
+        and(
+          eq(smsSendBatches.id, ctx.batchId),
+          inArray(smsSendBatches.stage, ['created', 'messages_added']),
+        ),
+      );
     const rows = await tx
       .update(smsRecipients)
       .set({ status: 'sent', sentAt: now, updatedAt: now })
-      .where(and(eq(smsRecipients.batchId, batchId), eq(smsRecipients.status, 'sending')))
+      .where(and(eq(smsRecipients.batchId, ctx.batchId), eq(smsRecipients.status, 'sending')))
       .returning({ id: smsRecipients.id });
     await tx
       .update(smsCampaigns)
@@ -774,6 +958,118 @@ export async function sendSmsBatch(
     await completeSmsCampaignIfSettled(tx, ctx.campaignId);
     return rows.length;
   });
+}
 
-  return { outcome, sent };
+/** 그룹이 서비스에서 어떤 상태인가 — 발송됐는가 · 아직 발송 전인가 · 사라졌는가. */
+async function loadSmsGroupState(
+  gateway: SmsGateway,
+  groupId: string,
+): Promise<'sent' | 'pending' | 'missing'> {
+  try {
+    return (await gateway.getGroup(groupId)).sent ? 'sent' : 'pending';
+  } catch (error) {
+    if (isSmsGatewayGroupMissing(error)) return 'missing';
+    throw error;
+  }
+}
+
+/**
+ * 그룹을 발송하고 수신자를 「접수됨」으로 바꾼다. 「이미 발송됨」은 성공이다 — 발송은 됐는데 우리
+ * 표에 적기 전에 죽은 경우라, 다시 불렸을 때 적기만 마저 한다.
+ *
+ * **문자가 실제로 나가는 자리라 부를 때마다 발송 직전 문지기를 다시 선다.** 메시지를 넣은 뒤 발송이
+ * 일시 실패해 다시 돌거나(같은 실행의 재시도는 저장된 앞 단계 결과를 쓴다), 「메시지 넣음」에 멈췄다가
+ * 스위퍼가 다시 올린 묶음이 여기로 온다 — 그사이 수신거부 번호가 들어오고 보관기한이 지난다.
+ * 멈출 까닭이 있으면 **먼저 그룹을 조회한다**:
+ *  - 그룹이 이미 발송됐으면 문지기 밖이다. 나간 문자는 되돌릴 수 없으므로 기한 · 수신거부와 무관하게
+ *    기록만 「발송함」으로 맞추고(`already_sent`) 결과를 받는다.
+ *  - 그룹이 서비스에서 사라졌으면(발송 요청 없이 지워짐) 「접수 실패」로 닫는다.
+ *  - 발송 전이면 까닭대로 한다 — 보관기한 경과는 전원을 건너뛰고 묶음을 닫는다 · 만든 지 하루가
+ *    넘었으면 「접수 실패」로 닫는다(늦은 문자를 내지 않는다) · 걸린 수신자가 있으면 그 그룹을 버리고
+ *    남은 수신자를 다시 묶게 한다(`settleGatedSmsBatch`) · 오래 멈췄던 실제 묶음인데 야간이면 미룬다.
+ * 방금 메시지를 넣은 묶음은 야간에도 하던 발송을 마친다(발송 잡의 몇 분짜리 재시도).
+ *
+ * 서비스가 그룹을 접수 실패(잔액 · 하루 한도)로 돌려주면 묶음 · 회차를 「접수 실패」로 닫고 수신자
+ * 전원을 「우리 쪽 문제」 실패로 적은 뒤 `outcome: 'rejected'` 를 돌려준다 — 던지지 않는다(다시 해도
+ * 같아서 잡이 재시도할 이유가 없다). 그 밖의 서비스 오류는 그대로 올라간다 — 그룹 조회가 실패한
+ * 경우도 같다(아무것도 바꾸지 않는다).
+ */
+export async function sendSmsBatch(
+  batchId: string,
+  deps: SmsDispatchDeps & SmsDispatchClock = {},
+): Promise<SmsBatchSendResult> {
+  const ctx = await requireBatchContext(batchId);
+  if (isBatchClosed(ctx)) return { outcome: 'skipped', sent: 0 };
+  if (!ctx.solapiGroupId) throw new Error('발송 묶음에 그룹이 없습니다.');
+  const groupId = ctx.solapiGroupId;
+  const gateway = gatewayOf(ctx, deps);
+
+  const [sendingRow] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(smsRecipients)
+    .where(and(eq(smsRecipients.batchId, batchId), eq(smsRecipients.status, 'sending')));
+  // 넣은 메시지가 하나도 없는 그룹(전원 실패 · 전원 건너뜀)은 보내지 않는다 — 묶음만 닫는다.
+  if ((sendingRow?.n ?? 0) === 0) return { outcome: 'skipped', sent: await markSmsBatchSent(ctx) };
+
+  const clock = deps.now ?? new Date();
+  const gate = await evaluateSmsDispatchGate(db, ctx, clock);
+  const tooLate = clock.getTime() - ctx.createdAt.getTime() > SMS_DISPATCH_MAX_AGE_MS;
+  const stalled = clock.getTime() - ctx.updatedAt.getTime() > SMS_SENDING_STALL_MS;
+  const nightHold = !ctx.simulated && stalled && isSmsNightTime(clock);
+
+  if (gate.retentionExpired || gate.gated.length > 0 || tooLate || nightHold) {
+    const state = await loadSmsGroupState(gateway, groupId);
+    if (state === 'sent') return { outcome: 'already_sent', sent: await markSmsBatchSent(ctx) };
+    if (state === 'missing') {
+      const failed = await closeRejectedSmsBatch(ctx, SMS_REJECT_REASON.group_missing);
+      return { outcome: 'rejected', sent: 0, failed };
+    }
+    // 하루 넘게 멈춘 묶음 — 보관기한이 지난 설문이면 「접수 실패」가 아니라 건너뜀으로 닫는다
+    // (다시 보내도 같은 까닭으로 막힌다).
+    if (tooLate && !gate.retentionExpired) {
+      const failed = await closeRejectedSmsBatch(ctx, SMS_REJECT_REASON.stalled);
+      return { outcome: 'rejected', sent: 0, failed };
+    }
+    if (gate.gated.length > 0) {
+      const settled = await settleGatedSmsBatch(ctx, clock);
+      if (settled.remaining === 0) {
+        return settled.retentionExpired
+          ? { outcome: 'held', held: 'retention_expired', sent: 0, skipped: settled.skipped }
+          : {
+              outcome: 'held',
+              held: 'all_skipped',
+              sent: 0,
+              skipped: settled.skipped,
+              discardedGroupId: groupId,
+            };
+      }
+      // 그룹을 버렸다 — 이 그룹으로는 더 가지 않는다.
+      if (settled.regrouped) {
+        return {
+          outcome: 'held',
+          held: 'regrouped',
+          sent: 0,
+          skipped: settled.skipped,
+          discardedGroupId: groupId,
+        };
+      }
+      // 그사이 걸린 수신자가 없어졌다(아무것도 바꾸지 않았다) — 아래 판정으로 이어 간다.
+    }
+    if (tooLate) {
+      const failed = await closeRejectedSmsBatch(ctx, SMS_REJECT_REASON.stalled);
+      return { outcome: 'rejected', sent: 0, failed };
+    }
+    if (nightHold) return { outcome: 'held', held: 'night', sent: 0, skipped: 0 };
+  }
+
+  let outcome: SmsGatewaySendOutcome;
+  try {
+    outcome = (await gateway.sendGroup(groupId)).outcome;
+  } catch (error) {
+    if (!isSmsGatewayBatchRejection(error) && !isSmsGatewayGroupMissing(error)) throw error;
+    const failed = await closeRejectedSmsBatch(ctx, rejectReasonOf(error));
+    return { outcome: 'rejected', sent: 0, failed };
+  }
+
+  return { outcome, sent: await markSmsBatchSent(ctx) };
 }

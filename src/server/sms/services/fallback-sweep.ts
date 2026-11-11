@@ -8,12 +8,13 @@ import { logger } from '@/lib/logger';
 import type { SmsCampaignBatchEventData } from '../domain/sms-campaign';
 import type { SmsGateway } from '../domain/sms-gateway';
 import { confirmSmsBatchCost } from './campaign-cost';
+import { SMS_DISPATCH_MAX_AGE_MS, SMS_SENDING_STALL_MS } from './campaign-dispatch';
 import { resolveSmsFallbackGate } from './campaign-fallback';
 import { reconcileSmsBatch } from './campaign-reconcile';
 import { closeUnconfirmedSmsRecipients } from './recipient-transition';
 
 /**
- * 문자 대체 발송 정기 점검(`smsFallbackSweeper`, 10분마다)이 하는 일 셋 — 즉시 경로가 놓친 것을 메운다.
+ * 문자 대체 발송 정기 점검(`smsFallbackSweeper`, 10분마다)이 하는 일 넷 — 즉시 경로가 놓친 것을 메운다.
  *
  * 1) **처리 대기 표식이 남은 수신자** (`confirmPendingSmsFallbacks`) — 없는 번호 전이는 커밋됐는데
  *    대체 발송이 아직 나가지 않은 수신자다. 까닭은 셋이다: 웹훅만으로 정해져 조회 확인을 기다린다 ·
@@ -26,6 +27,16 @@ import { closeUnconfirmedSmsRecipients } from './recipient-transition';
  *    `sms/campaign.queued` 를 따로 낸다. 그 발행이 유실되면 묶음이 「만듦」 단계에, 회차가 「대기」에
  *    남는다(단체 · 단건 · 대체 모두). 오래 그대로인 묶음을 다시 큐에 올린다. 발송 잡은 묶음마다 동시
  *    1 이고 단계가 다시 불려도 같은 결과라 겹쳐 올려도 문자는 한 번만 나간다.
+ *
+ * 2-1) **「메시지 넣음」에 멈춘 발송 묶음** (`listStalledSendingSmsBatches`) — 메시지를 다 넣은 뒤
+ *    발송 요청이 타임아웃 · 5xx 로, 또는 발송 뒤 우리 쪽 기록이 재시도까지 다 실패하면 묶음이
+ *    「메시지 넣음」에 남는다. 2) 는 「만듦」만, 3) 은 「발송함」만 보므로 이 묶음은 따로 집는다.
+ *    **여기서는 다시 큐에 올리기만 한다** — 그룹을 조회해 이미 발송됐으면 기록을 맞추고 · 아직이면
+ *    발송 직전 문지기를 다시 거쳐 이어 보내고 · 그룹이 사라졌거나 접수 실패면 닫는 일은 전부 발송
+ *    잡의 발송 단계가 한다(`sendSmsBatch`). 묶음의 상태를 바꾸는 손이 하나(묶음마다 동시 1 인 발송
+ *    잡)여야 「발송은 됐는데 접수 실패로 닫힘」 같은 엇갈림이 없다. 야간에도 올린다 — 발송 단계가
+ *    오래 멈춘 묶음을 밤에 이어 보내지 않고 미루며(이미 발송된 그룹의 기록은 밤에도 맞춘다),
+ *    아침의 점검이 다시 올린다.
  *
  * 3) **사흘이 지났는데 결과를 기다리는 묶음** (`closeOverdueSmsBatches`) — 재조정 잡의 마지막 회차
  *    (73시간)가 실패로 끝나면 수신자가 「발송 중」에 남는다. 한 번 조회해 보고, 그래도 결과가 없는
@@ -43,7 +54,7 @@ export const SMS_SWEEP_STALL_MS = 2 * 60_000;
 export const SMS_FALLBACK_PENDING_MAX_AGE_MS = 3 * 24 * 60 * 60_000;
 
 /** 큐에 다시 올릴 묶음의 나이 상한 — 하루가 지난 묶음은 늦은 발송이 되므로 사람이 본다. */
-export const SMS_STALLED_BATCH_MAX_AGE_MS = 24 * 60 * 60_000;
+export const SMS_STALLED_BATCH_MAX_AGE_MS = SMS_DISPATCH_MAX_AGE_MS;
 
 /** 재조정 잡의 마지막 회차(73시간) + 그 재시도가 끝났다고 보는 시점. */
 export const SMS_OVERDUE_BATCH_MS = 75 * 60 * 60_000;
@@ -181,6 +192,43 @@ export async function listStalledSmsBatches(
         lt(smsSendBatches.updatedAt, stalledBefore),
         gte(smsSendBatches.createdAt, notOlderThan),
         inArray(smsCampaigns.status, ['queued', 'sending']),
+        deps.surveyId ? eq(smsCampaigns.surveyId, deps.surveyId) : undefined,
+      ),
+    )
+    .orderBy(asc(smsSendBatches.createdAt))
+    .limit(BATCH_LIMIT);
+}
+
+/**
+ * 2-1) 「메시지 넣음」에 오래 머문 발송 묶음 — 발송 잡의 재시도가 끝났는데 발송되지 않았거나, 발송은
+ * 됐는데 우리 표에 적히지 않은 묶음이다. 묶음의 `updated_at` 은 메시지를 넣을 때 마지막으로 움직인다.
+ *
+ * 하루가 넘은 묶음도 집는다(14일까지) — 그런 묶음은 발송 단계가 이어 보내지 않고, 그룹이 이미
+ * 발송됐으면 기록을 맞추고 아니면 「접수 실패」로 닫는다(그룹이 사라진 것도 그때 드러난다).
+ * 닫힌 회차(취소 · 접수 실패)의 묶음은 올리지 않는다. **완료된 회차의 묶음은 올린다** — 발송은 됐는데
+ * 묶음을 「발송함」으로 적지 못한 사이 웹훅이 수신자 전원의 결과를 먼저 적으면 회차는 완료인데 묶음만
+ * 「메시지 넣음」에 남는다(재조정도 비용 확정도 그 묶음을 보지 못한다). 발송 잡이 그 묶음을 닫는다.
+ */
+export async function listStalledSendingSmsBatches(
+  now = new Date(),
+  deps: Pick<SmsSweepDeps, 'surveyId'> = {},
+): Promise<SmsCampaignBatchEventData[]> {
+  const stalledBefore = new Date(now.getTime() - SMS_SENDING_STALL_MS);
+  const notOlderThan = new Date(now.getTime() - SMS_OVERDUE_BATCH_MAX_AGE_MS);
+  return db
+    .select({
+      campaignId: smsCampaigns.id,
+      surveyId: smsCampaigns.surveyId,
+      batchId: smsSendBatches.id,
+    })
+    .from(smsSendBatches)
+    .innerJoin(smsCampaigns, eq(smsSendBatches.campaignId, smsCampaigns.id))
+    .where(
+      and(
+        eq(smsSendBatches.stage, 'messages_added'),
+        lt(smsSendBatches.updatedAt, stalledBefore),
+        gte(smsSendBatches.createdAt, notOlderThan),
+        inArray(smsCampaigns.status, ['queued', 'sending', 'completed']),
         deps.surveyId ? eq(smsCampaigns.surveyId, deps.surveyId) : undefined,
       ),
     )

@@ -1144,6 +1144,7 @@ run('문자 다음 순위로 보내기 (real local DB)', () => {
       {
         confirmPending: () => confirmPendingSmsFallbacks(later, scope),
         listStalled: () => listStalledSmsBatches(later, scope),
+        listStalledSending: async () => [],
         closeOverdue: async () => ({ batchIds: [], closed: 0, failedBatches: 0 }),
       },
     );

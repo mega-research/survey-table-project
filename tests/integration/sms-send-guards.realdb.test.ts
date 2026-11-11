@@ -1102,7 +1102,7 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
     expect(prepared?.deferred).toBeUndefined();
   });
 
-  it('이미 메시지를 넣은 묶음은 야간이 돼도 하던 발송을 마친다 — 「메시지 넣음」에 멈춘 묶음은 다시 올려 줄 장치가 없다', async () => {
+  it('방금 메시지를 넣은 묶음은 야간이 돼도 하던 발송을 마친다 — 발송 잡의 몇 분짜리 재시도다', async () => {
     const gateway = createInMemorySmsGateway();
     const { surveyId, templateId, targetIds } = await seed(1);
     const created = await createSmsCampaign(createInput(surveyId, templateId, targetIds), USER_ID, {
@@ -1122,10 +1122,11 @@ run('문자 발송을 막는 조건과 비용 (real local DB)', () => {
     await expect(
       addSmsBatchMessages(batch.id, { gateway, now: kst('21:00') }),
     ).resolves.toEqual({ added: 0, adopted: 0, failed: 0 });
-    await expect(sendSmsBatch(batch.id, { gateway })).resolves.toMatchObject({
-      outcome: 'sent',
-      sent: 1,
-    });
+    // 발송 단계도 야간을 보지만, 방금 넣은 묶음은 미루지 않는다(오래 멈췄다가 스위퍼가 다시 올린
+    // 묶음만 아침으로 미룬다 — sms-dispatch-retry-gates.realdb).
+    await expect(
+      sendSmsBatch(batch.id, { gateway, now: kst('21:00') }),
+    ).resolves.toMatchObject({ outcome: 'sent', sent: 1 });
   });
 
   // ───────────────────────────────────────────────────────────────────────────
