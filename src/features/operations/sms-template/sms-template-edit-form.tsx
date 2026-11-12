@@ -274,7 +274,7 @@ export function SmsTemplateEditForm({ surveyId, catalog, sample, linkPlaceholder
             id={fieldId('buttonLabel')}
             noteId={noteId('buttonLabel')}
             label="버튼 이름"
-            hint="문자에서는 「버튼 이름: 개인 링크」 한 줄로 붙습니다."
+            hint="문자에서는 「버튼 이름: 개인 링크」 한 줄로 붙습니다. RCS 버튼은 브랜드 심사 뒤에 붙습니다."
             messages={messagesOf('buttonLabel')}
           >
             <Input
