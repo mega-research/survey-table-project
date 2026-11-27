@@ -80,6 +80,9 @@ const FORWARDED_EVENT_TYPES: readonly string[] = [
   REPLY_RELAY_DELIVERY_EVENT_TYPE,
 ];
 
+/** 빈 주기를 만들 때의 상한 — 잘못 넣은 요금제 시작일(먼 과거)로 끝없이 돌지 않게. 월 단위로 50년. */
+const MAX_GENERATED_CYCLES = 600;
+
 /** 확정을 권하는 시각 — 끝난 뒤 이만큼. 늦게 오는 발송 결과(웹훅)를 기다린다. */
 const CONFIRM_RECOMMENDED_DELAY_MS = 24 * 60 * 60 * 1000;
 
@@ -282,6 +285,16 @@ async function computeLiveCycles(executor: DbOrTx, now: Date): Promise<LiveCompu
     }
     return acc;
   };
+
+  // 등록한 요금제의 첫 시작일부터 지금 주기까지는 발송·수신이 하나도 없어도 주기를 만든다 — 기본료는 나가므로
+  // 빈 달도 목록·확정·엑셀에 있어야 한다(Codex 리뷰 2026-11-27). 아직 오지 않은 주기는 만들지 않는다.
+  // 요금제를 하나도 등록하지 않았으면(대체 요금제) 만들지 않는다 — 1970년부터 셀 일이 아니다.
+  if (!usingFallbackPeriod) {
+    let at = new Date(periods[0]!.startUtcMs);
+    for (let guard = 0; guard < MAX_GENERATED_CYCLES && at.getTime() <= now.getTime(); guard += 1) {
+      at = cycleFor(at).end;
+    }
+  }
 
   // 회차는 시작한 주기에 0통이어도 한 줄로 남는다(취소·전부 실패한 회차도 목록에 보이게).
   for (const c of campaignRows) {

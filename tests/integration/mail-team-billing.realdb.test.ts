@@ -282,6 +282,23 @@ run('메일 비용 팀별 정산 — 통수 세기 (mail team billing)', () => {
     });
   });
 
+  describe('발송이 없는 주기', () => {
+    it('등록한 요금제 기간의 끝난 주기는 발송·수신이 하나도 없어도 기본료만 있는 주기로 목록에 나온다', async () => {
+      // 2031-05-05 ~ 06-05 에는 아무것도 보내지도 받지도 않았다.
+      const empty = await cycleAt(new Date('2031-05-05T00:00:00Z'), new Date('2031-07-01T00:00:00Z'));
+      expect(empty.totalBillable).toBe(0);
+      expect(empty.overageCostKrw).toBe(0);
+      expect(empty.totalCostKrw).toBe(28_000);
+      expect(empty.campaigns).toEqual([]);
+      expect(empty.endsAt.toISOString()).toBe('2031-06-05T00:00:00.000Z');
+    });
+
+    it('아직 오지 않은 주기는 만들지 않는다', async () => {
+      const { cycles } = await computeCycleBreakdown({ now: new Date('2031-07-01T00:00:00Z') });
+      expect(cycles.some((c) => c.startedAt.getTime() >= new Date('2031-07-05T00:00:00Z').getTime())).toBe(false);
+    });
+  });
+
   describe('팀 몫', () => {
     it('몫을 저장하지 않은 기간은 활성 팀 균등으로 임시 계산한다', async () => {
       const first = await cycleAt(CYCLE1);
