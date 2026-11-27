@@ -161,6 +161,9 @@ function CycleNotices({ cycle }: Props) {
       <Notice key="provisional">
         <p className="font-medium">이 요금제 기간의 몫을 아직 정하지 않아 팀마다 균등으로 계산하고 있습니다.</p>
         <p className="text-amber-800">몫을 저장해야 이 주기를 정산 확정할 수 있습니다.</p>
+        <div className="pt-1">
+          <OpenTeamManageButton label="몫 정하기" tab="shares" cycleStartedAt={cycle.startedAt} />
+        </div>
       </Notice>,
     );
   }

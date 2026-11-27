@@ -38,3 +38,21 @@ export const AssignSurveysToTeamInput = z.object({
   teamId: z.string().uuid().nullable(),
 });
 export type AssignSurveysToTeamInput = z.infer<typeof AssignSurveysToTeamInput>;
+
+/**
+ * 요금제 기간 하나의 팀 몫 — 그 기간의 몫을 통째로 바꾼다. 입력에서 빠진 팀은 몫 0 이다.
+ * 합 = 포함 통수 검사는 서버가 기간 행을 잠근 채 한다(화면의 합 표시는 버튼 활성에만 쓴다).
+ */
+export const SaveTeamSharesInput = z.object({
+  periodId: z.string().uuid(),
+  shares: z
+    .array(
+      z.object({
+        teamId: z.string().uuid(),
+        shareEmails: z.number().int('몫은 정수여야 합니다.').min(0, '몫은 0 이상이어야 합니다.').max(100_000_000),
+      }),
+    )
+    .max(200)
+    .refine((shares) => new Set(shares.map((s) => s.teamId)).size === shares.length, '같은 팀이 두 번 들어 있습니다.'),
+});
+export type SaveTeamSharesInput = z.infer<typeof SaveTeamSharesInput>;

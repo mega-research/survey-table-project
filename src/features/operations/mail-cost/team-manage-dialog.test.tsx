@@ -50,6 +50,7 @@ const overview: TeamManageOverview = {
     { surveyId: 's2', title: '게임산업 만족도', createdAt: new Date('2026-09-01T00:00:00Z'), teamId: 't1', lastSentAt: new Date('2026-11-20T00:00:00Z') },
     { surveyId: 's3', title: '옛 조사', createdAt: new Date('2026-01-01T00:00:00Z'), teamId: 't9', lastSentAt: null },
   ],
+  periods: [],
 };
 
 function renderDialog(data: TeamManageOverview = overview) {

@@ -13,15 +13,16 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import type { TeamManageOverview } from '@/shared/contracts/mail-io';
+import type { TeamManageOverview, TeamSharePeriodRow } from '@/shared/contracts/mail-io';
 
+import { TeamManageSharesTab } from './team-manage-shares-tab';
 import { TeamManageSurveysTab } from './team-manage-surveys-tab';
 import { TeamManageTeamsTab } from './team-manage-teams-tab';
 
 /**
  * 메일 비용 화면의 「팀 관리」 창 (PRD §6 — CONTEXT.md 「팀 몫」·「팀별 정산」).
  *
- * 탭 셋: 팀(만들기·이름·순서·보관) · 몫(요금제 기간마다 팀 몫 — 몫 탭이 채운다) · 설문(설문 → 팀 지정).
+ * 탭 셋: 팀(만들기·이름·순서·보관) · 몫(요금제 기간마다 팀 몫) · 설문(설문 → 팀 지정).
  * 팀 지정은 이 창에서만 한다(결정 15). 창은 페이지에 하나만 두고, 요금제 버튼 옆 「팀 관리」와 주기 카드의
  * 미배정 경고 띠가 같은 창을 연다 — 그래서 열림 상태를 Provider 가 갖는다.
  * 데이터는 RSC 가 싣고(`getTeamManageOverview`), 쓰기 뒤 `router.refresh()` 로 다시 받는다.
@@ -33,6 +34,19 @@ interface OpenOptions {
   tab?: TeamManageTab;
   /** 설문 탭을 「미배정만」 거른 채로 연다 */
   unassignedOnly?: boolean;
+  /** 몫 탭을 이 주기가 든 요금제 기간으로 연다. 없으면 지금 기간 */
+  cycleStartedAt?: Date;
+}
+
+/**
+ * 주기 시작 시각이 든 요금제 기간 — 시작일이 그 날(UTC 날짜) 이전인 가장 늦은 기간.
+ * 주기 경계가 UTC 자정이라 날짜 비교로 정산 화면의 기간 판정(`findPeriodFor`)과 같아진다. 고를 탭만 정한다.
+ */
+function periodIdFor(periods: readonly TeamSharePeriodRow[], at: Date | undefined): string | undefined {
+  if (!at) return undefined;
+  const day = at.toISOString().slice(0, 10);
+  return [...periods].sort((a, b) => b.startDate.localeCompare(a.startDate)).find((p) => p.startDate <= day)
+    ?.periodId;
 }
 
 interface TeamManageContextValue {
@@ -50,12 +64,14 @@ export function TeamManageProvider({ overview, children }: ProviderProps) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<TeamManageTab>('teams');
   const [unassignedOnly, setUnassignedOnly] = useState(false);
+  const [sharesCycleStartedAt, setSharesCycleStartedAt] = useState<Date | undefined>(undefined);
   // 열 때마다 탭 안의 입력·선택을 새로 시작한다(지난번 오류 문구·선택이 남지 않게).
   const [session, setSession] = useState(0);
 
   const openTeamManage = (opts: OpenOptions = {}) => {
     setTab(opts.tab ?? 'teams');
     setUnassignedOnly(opts.unassignedOnly ?? false);
+    setSharesCycleStartedAt(opts.cycleStartedAt);
     setSession((n) => n + 1);
     setOpen(true);
   };
@@ -89,7 +105,11 @@ export function TeamManageProvider({ overview, children }: ProviderProps) {
               <TeamManageTeamsTab teams={overview.teams} />
             </TabsContent>
             <TabsContent value="shares">
-              {/* 요금제 기간마다 팀 몫 — 몫 탭(티켓 03)이 채운다. */}
+              <TeamManageSharesTab
+                teams={overview.teams}
+                periods={overview.periods}
+                defaultPeriodId={periodIdFor(overview.periods, sharesCycleStartedAt)}
+              />
             </TabsContent>
             <TabsContent value="surveys">
               <TeamManageSurveysTab

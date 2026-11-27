@@ -8,6 +8,7 @@ import {
   CreateBillingTeamInput,
   RenameBillingTeamInput,
   ReorderBillingTeamsInput,
+  SaveTeamSharesInput,
   SetBillingTeamArchivedInput,
 } from '../domain/billing-teams';
 import * as svc from '../services/billing-teams';
@@ -67,3 +68,17 @@ export const billingTeams = {
   assignSurveys,
   overview,
 };
+
+/**
+ * 요금제 기간마다 팀 몫 (`mail.billing.shares.*`) — 합 = 포함 통수 판정은 서비스가 기간 행을 잠근 채 한다.
+ * 고친 사람은 세션 사용자 id.
+ */
+const save = authed
+  .input(SaveTeamSharesInput)
+  .output(ok)
+  .handler(async ({ input, context }) => {
+    await svc.saveTeamShares(input, context.user.id);
+    return { ok: true as const };
+  });
+
+export const billingShares = { save };
