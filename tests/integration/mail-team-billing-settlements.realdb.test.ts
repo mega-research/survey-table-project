@@ -133,7 +133,7 @@ run('메일 비용 팀별 정산 — 확정과 취소 (mail team billing settlem
 
   async function confirmAt(start: Date, now: Date = AFTER_ALL) {
     const cycle = await cycleAt(start, now);
-    return confirmSettlement({ cycleKey: cycle.cycleKey, expectedTotalBillable: cycle.totalBillable }, admin, { now });
+    return confirmSettlement({ cycleKey: cycle.cycleKey, expectedFingerprint: cycle.settlementFingerprint }, admin, { now });
   }
 
   it('진행 중 주기는 확정할 수 없다(BAD_REQUEST) — 화면도 확정 버튼을 내지 않는다', async () => {
@@ -151,11 +151,11 @@ run('메일 비용 팀별 정산 — 확정과 취소 (mail team billing settlem
     await expect(confirmAt(C3)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
   });
 
-  it('화면이 보던 총 통수와 다시 계산한 값이 다르면 CONFLICT(결정 C) — 아무것도 남지 않는다', async () => {
+  it('화면이 보던 정산 지문과 다시 계산한 값이 다르면 CONFLICT(결정 C) — 아무것도 남지 않는다', async () => {
     const cycle = await cycleAt(C1);
     expect(cycle.totalBillable).toBe(6);
     await expect(
-      confirmSettlement({ cycleKey: cycle.cycleKey, expectedTotalBillable: 5 }, admin, { now: AFTER_ALL }),
+      confirmSettlement({ cycleKey: cycle.cycleKey, expectedFingerprint: 'stale-fingerprint' }, admin, { now: AFTER_ALL }),
     ).rejects.toMatchObject({ code: 'CONFLICT' });
     const rows = await db.select().from(mailBillingSettlements).where(eq(mailBillingSettlements.cycleStart, C1));
     expect(rows).toHaveLength(0);
@@ -164,7 +164,7 @@ run('메일 비용 팀별 정산 — 확정과 취소 (mail team billing settlem
   it('동시 확정 둘 중 하나만 성공하고 나머지는 CONFLICT 다', async () => {
     const cycle = await cycleAt(C1);
     expect(cycle.canConfirm).toBe(true);
-    const input = { cycleKey: cycle.cycleKey, expectedTotalBillable: cycle.totalBillable };
+    const input = { cycleKey: cycle.cycleKey, expectedFingerprint: cycle.settlementFingerprint };
     const results = await Promise.allSettled([
       confirmSettlement(input, admin, { now: AFTER_ALL }),
       confirmSettlement(input, admin, { now: AFTER_ALL }),

@@ -201,6 +201,7 @@ describe('미배정 경고 띠의 「팀 관리에서 지정」', () => {
     settlement: null,
     canConfirm: false,
     confirmRecommendedAfter: new Date('2026-12-22T00:00:00Z'),
+    settlementFingerprint: 'fp-test',
     campaigns: [],
   };
 

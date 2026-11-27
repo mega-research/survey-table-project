@@ -13,7 +13,12 @@ import {
   surveys,
   webhookEvents,
 } from '@/db/schema';
-import { REPLY_FORWARD_EVENT_TYPE, REPLY_FORWARD_SLOT_EVENT_TYPE, REPLY_RELAY_DELIVERY_EVENT_TYPE } from '@/server/mail/domain/reply-forward';
+import {
+  REPLY_FORWARD_EVENT_TYPE,
+  REPLY_FORWARD_SLOT_EVENT_TYPE,
+  REPLY_RELAY_DELIVERY_EVENT_TYPE,
+  replyRelayDeliveryId,
+} from '@/server/mail/domain/reply-forward';
 import { computeCycleBreakdown } from '@/server/mail/services/billing-cycle-summary';
 import type { MailCampaignKind, MailRecipientStatus } from '@/shared/contracts/mail';
 import type { CycleSummary } from '@/shared/contracts/mail-io';
@@ -112,7 +117,13 @@ run('메일 비용 팀별 정산 — 통수 세기 (mail team billing)', () => {
 
   async function seedRecipients(
     campaignId: string,
-    rows: Array<{ status?: MailRecipientStatus; sentAt?: Date | null; sendAttemptedAt?: Date | null }>,
+    rows: Array<{
+      status?: MailRecipientStatus;
+      sentAt?: Date | null;
+      sendAttemptedAt?: Date | null;
+      deliveredAt?: Date | null;
+      openedAt?: Date | null;
+    }>,
   ): Promise<void> {
     await db.insert(mailRecipients).values(
       rows.map((r) => ({
@@ -120,12 +131,13 @@ run('메일 비용 팀별 정산 — 통수 세기 (mail team billing)', () => {
         status: r.status ?? 'delivered',
         sentAt: r.sentAt === undefined ? null : r.sentAt,
         sendAttemptedAt: r.sendAttemptedAt ?? null,
+        deliveredAt: r.deliveredAt ?? null,
+        openedAt: r.openedAt ?? null,
       })),
     );
   }
 
-  async function seedEvent(eventType: string, receivedAt: Date): Promise<void> {
-    const id = `mtb-${randomUUID()}`;
+  async function seedEvent(eventType: string, receivedAt: Date, id = `mtb-${randomUUID()}`): Promise<void> {
     eventIds.push(id);
     await db.insert(webhookEvents).values({ id, eventType, receivedAt });
   }
@@ -175,6 +187,16 @@ run('메일 비용 팀별 정산 — 통수 세기 (mail team billing)', () => {
       for (const id of kinds) await seedRecipients(id, [{ sentAt: new Date('2031-03-14T00:00:00Z') }]);
     });
 
+    it('발송 결과 저장보다 웹훅이 먼저 와 발송·시도 시각이 비면 가장 이른 웹훅 시각으로 든다', async () => {
+      // sending → delivered 전이는 send_attempted_at 을 지우고 sent_at 은 비어 있다(recipient-status-transition).
+      const raced = await seedCampaign(surveyA, new Date('2031-04-04T23:30:00Z'));
+      await seedRecipients(raced, [
+        { status: 'opened', sentAt: null, sendAttemptedAt: null, deliveredAt: new Date('2031-04-05T00:05:00Z'), openedAt: new Date('2031-04-05T02:00:00Z') },
+      ]);
+      expect(campaignRow(await cycleAt(CYCLE1), raced)?.billableCount).toBe(0);
+      expect(campaignRow(await cycleAt(CYCLE2), raced)?.billableCount).toBe(1);
+    });
+
     it('경계를 넘겨 나간 회차는 수신자의 발송 시각대로 두 주기에 나뉜다', async () => {
       const first = await cycleAt(CYCLE1);
       const second = await cycleAt(CYCLE2);
@@ -206,19 +228,25 @@ run('메일 비용 팀별 정산 — 통수 세기 (mail team billing)', () => {
     beforeAll(async () => {
       const at = new Date('2031-04-20T03:00:00Z');
       await seedEvent(REPLY_FORWARD_EVENT_TYPE.forwarded, at); // 받은 1 + 전달 1
-      await seedEvent(REPLY_FORWARD_EVENT_TYPE.relayed, at); // 받은 1 (나간 통은 발송 기록 줄이 센다)
-      await seedEvent(REPLY_RELAY_DELIVERY_EVENT_TYPE, at); // 전달 1
-      await seedEvent(REPLY_RELAY_DELIVERY_EVENT_TYPE, at); // 전달 1
+      // 대상이 여럿인 답장 중계 — 받은 1, 나간 통은 그 알림의 발송 기록 줄마다(id 는 알림 id 에서 파생).
+      const multi = `mtb-${randomUUID()}`;
+      await seedEvent(REPLY_FORWARD_EVENT_TYPE.relayed, at, multi);
+      await seedEvent(REPLY_RELAY_DELIVERY_EVENT_TYPE, at, replyRelayDeliveryId(multi, 'a')); // 전달 1
+      await seedEvent(REPLY_RELAY_DELIVERY_EVENT_TYPE, at, replyRelayDeliveryId(multi, 'b')); // 전달 1
+      // 대상이 하나인 답장 중계는 발송 기록 줄을 쓰지 않는다 — 받은 1 + 나간 1.
+      await seedEvent(REPLY_FORWARD_EVENT_TYPE.relayed, at);
       await seedEvent(REPLY_FORWARD_EVENT_TYPE.skipped, at); // 받은 1
       await seedEvent('email.received', at); // 결과를 가르기 전의 옛 줄 — 받은 1
       await seedEvent(REPLY_FORWARD_SLOT_EVENT_TYPE, at); // 발송 전 예약 — 세지 않는다
       await seedEvent('email.delivered', at); // 수신자 상태 알림 — 세지 않는다
     });
 
-    it('받은 메일은 결과 줄마다, 나간 전달 메일은 넘김 줄과 발송 기록 줄마다 미배정으로 센다', async () => {
+    it('받은 메일은 결과 줄마다, 나간 전달 메일은 넘김 줄 · 발송 기록 줄 · 기록 줄 없는 중계마다 미배정으로 센다', async () => {
       const second = await cycleAt(CYCLE2);
-      expect(second.unassigned.receivedCount).toBe(4);
-      expect(second.unassigned.forwardedCount).toBe(3);
+      // 받은: 넘김 1 + 중계 2 + 넘기지 않음 1 + 옛 줄 1
+      expect(second.unassigned.receivedCount).toBe(5);
+      // 나간: 넘김 1 + 여럿 중계의 발송 기록 2 + 하나 중계 1
+      expect(second.unassigned.forwardedCount).toBe(4);
     });
   });
 
@@ -236,8 +264,8 @@ run('메일 비용 팀별 정산 — 통수 세기 (mail team billing)', () => {
     it('팀 없는 설문의 발송은 미배정 줄과 경고 목록에 든다', async () => {
       const second = await cycleAt(CYCLE2);
       expect(second.unassigned.surveys).toEqual([{ surveyId: surveyUnassigned, title: '팀 없는 설문', count: 2 }]);
-      // 미배정 = 설문 2 + 받은 메일 4 + 전달 3
-      expect(second.unassigned.sent).toBe(9);
+      // 미배정 = 설문 2 + 받은 메일 5 + 전달 4
+      expect(second.unassigned.sent).toBe(11);
       expect(campaignRow(second, unassignedCampaign)?.teamName).toBeNull();
     });
 

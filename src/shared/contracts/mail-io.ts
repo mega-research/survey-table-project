@@ -276,10 +276,13 @@ export interface CycleSettlementRef {
   surveys: SettledSurveyRow[];
 }
 
-/** 정산 확정 입력 — 화면이 보던 주기 총 통수를 함께 보내 서버의 재계산과 대조한다(PRD 결정 C). */
+/**
+ * 정산 확정 입력 — 화면이 보던 주기의 정산 지문(`CycleSummary.settlementFingerprint`)을 함께 보내 서버의 재계산과
+ * 대조한다(PRD 결정 C). 총 통수만 보면 설문이 다른 팀으로 옮겨 팀별 부담액이 바뀌어도 굳는다(Codex 리뷰 2026-11-27).
+ */
 export const ConfirmSettlementInput = z.object({
   cycleKey: z.string().min(1).max(64),
-  expectedTotalBillable: z.number().int().min(0),
+  expectedFingerprint: z.string().min(1).max(128),
 });
 export type ConfirmSettlementInput = z.infer<typeof ConfirmSettlementInput>;
 
@@ -317,6 +320,11 @@ export interface CycleSummary {
   canConfirm: boolean;
   /** 이 시각 뒤 확정을 권한다(끝난 뒤 24시간 — 늦은 발송 결과 대비). 막지는 않는다 */
   confirmRecommendedAfter: Date;
+  /**
+   * 정산 지문 — 주기 · 요금제 · 팀별 몫·통수·부담액 · 미배정 · 합계를 안정된 순서로 묶은 해시. 확정 창이 본 숫자와
+   * 굳는 숫자가 같은지 서버가 대조하는 재료다. 화면에 보이지 않는다.
+   */
+  settlementFingerprint: string;
   campaigns: CampaignCycleRow[];
 }
 

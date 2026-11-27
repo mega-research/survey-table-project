@@ -152,6 +152,27 @@ run('메일 비용 팀 관리 — 팀·설문 지정 (mail team billing teams)',
     expect(reordered.teams.map((t) => t.id)).toEqual(reversed);
   });
 
+  it('같은 설문 묶음을 반대 순서로 고른 일괄 지정이 동시에 와도 둘 다 끝난다(교착 없음)', async () => {
+    const left = await newTeam('순서왼팀');
+    const right = await newTeam('순서오른팀');
+    // 둘 다 이미 붙어 있어야 서로의 연결 행을 잡고 기다리는 모양이 된다.
+    await assignSurveysToTeam({ surveyIds: [surveySent, surveyOther], teamId: left }, ADMIN);
+    for (let round = 0; round < 10; round += 1) {
+      const results = await Promise.allSettled([
+        assignSurveysToTeam({ surveyIds: [surveySent, surveyOther], teamId: round % 2 ? left : right }, ADMIN),
+        assignSurveysToTeam({ surveyIds: [surveyOther, surveySent], teamId: round % 2 ? right : left }, ADMIN),
+      ]);
+      expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+      // 두 설문은 어느 한 요청의 팀으로 함께 간다(섞이지 않는다).
+      const rows = await db
+        .select({ teamId: billingTeamSurveys.teamId })
+        .from(billingTeamSurveys)
+        .where(inArray(billingTeamSurveys.surveyId, [surveySent, surveyOther]));
+      expect(new Set(rows.map((r) => r.teamId)).size).toBe(1);
+    }
+    await assignSurveysToTeam({ surveyIds: [surveySent, surveyOther], teamId: null }, ADMIN);
+  });
+
   it('같은 지정을 두 번 보내도 결과가 같다', async () => {
     const team = await newTeam('멱등팀');
     await assignSurveysToTeam({ surveyIds: [surveySent, surveyOther], teamId: team }, ADMIN);

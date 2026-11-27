@@ -13,7 +13,7 @@ import {
   mailCampaigns,
   surveys,
 } from '@/db/schema';
-import { isUniqueViolation } from '@/lib/pg-error';
+import { isUniqueViolation, retryOnTxConflict } from '@/lib/pg-error';
 import { InternalFailure } from '@/server/internal-failure';
 import type { TeamManageOverview, TeamShareEntry, TeamSharePeriodRow } from '@/shared/contracts/mail-io';
 
@@ -127,8 +127,18 @@ export async function reorderBillingTeams(input: ReorderBillingTeamsInput): Prom
  * 삭제된 설문·없는 설문이 섞이면 NOT_FOUND(창은 삭제되지 않은 설문만 보인다).
  */
 export async function assignSurveysToTeam(input: AssignSurveysToTeamInput, assignedBy: string): Promise<void> {
-  const { surveyIds, teamId } = input;
-  await db.transaction(async (tx) => {
+  const { teamId } = input;
+  // 같은 설문 묶음을 다른 순서로 고른 두 요청이 서로의 행을 기다리지 않게 id 순으로 쓴다(Codex 리뷰 2026-11-27).
+  const surveyIds = [...new Set(input.surveyIds)].sort();
+  await retryOnTxConflict(() => db.transaction(async (tx) => {
+    // 이미 붙은 연결 행을 id 순으로 먼저 잠근다 — 지정·되돌리기 모두 같은 순서로 줄을 선다.
+    await tx
+      .select({ surveyId: billingTeamSurveys.surveyId })
+      .from(billingTeamSurveys)
+      .where(inArray(billingTeamSurveys.surveyId, surveyIds))
+      .orderBy(asc(billingTeamSurveys.surveyId))
+      .for('update');
+
     const live = await tx
       .select({ id: surveys.id })
       .from(surveys)
@@ -172,7 +182,7 @@ export async function assignSurveysToTeam(input: AssignSurveysToTeamInput, assig
         // 같은 팀으로 다시 보내면 지정 시각·지정자를 바꾸지 않는다.
         setWhere: sql`${billingTeamSurveys.teamId} <> excluded.team_id`,
       });
-  });
+  }));
 }
 
 /**

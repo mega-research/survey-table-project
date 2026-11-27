@@ -79,10 +79,10 @@ function ConfirmDialog({
     setError(null);
     startTransition(async () => {
       try {
-        // 결정 C — 화면이 보던 총 통수를 함께 보낸다. 그사이 바뀌었으면 서버가 거부한다.
+        // 결정 C — 화면이 보던 정산 지문(팀별 부담액까지)을 함께 보낸다. 그사이 바뀌었으면 서버가 거부한다.
         await client.mail.billing.settlements.confirm({
           cycleKey: cycle.cycleKey,
-          expectedTotalBillable: cycle.totalBillable,
+          expectedFingerprint: cycle.settlementFingerprint,
         });
       } catch (e) {
         setError(getErrorMessage(e, '정산 확정에 실패했습니다.'));

@@ -1,4 +1,5 @@
 import { asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { createHash } from 'node:crypto';
 import 'server-only';
 
 import { type DbOrTx, db } from '@/db';
@@ -28,6 +29,7 @@ import type {
 import {
   REPLY_FORWARD_EVENT_TYPE,
   REPLY_RELAY_DELIVERY_EVENT_TYPE,
+  REPLY_RELAY_DELIVERY_ID_MARKER,
 } from '../domain/reply-forward';
 import { resolveCycleShares, settleCycle, type SettlementTeamInput } from '../domain/team-settlement';
 import {
@@ -69,7 +71,10 @@ const RECEIVED_EVENT_TYPES: readonly string[] = [
   REPLY_FORWARD_EVENT_TYPE.skipped,
 ];
 
-/** 나간 전달 메일 = 넘김 결과 줄마다 한 통 + 답장 중계 발송 기록 줄마다 한 통. */
+/**
+ * 나간 전달 메일 = 넘김 결과 줄마다 한 통 + 답장 중계 발송 기록 줄마다 한 통.
+ * 대상이 하나인 답장 중계는 발송 기록 줄을 쓰지 않는다(회신 전달과 같다) — 그 한 통은 따로 센다(`singleRelayRows`).
+ */
 const FORWARDED_EVENT_TYPES: readonly string[] = [
   REPLY_FORWARD_EVENT_TYPE.forwarded,
   REPLY_RELAY_DELIVERY_EVENT_TYPE,
@@ -178,11 +183,18 @@ async function computeLiveCycles(executor: DbOrTx, now: Date): Promise<LiveCompu
   const usingFallbackPeriod = periodRows.length === 0;
   const periodIdByStart = new Map(periodRows.map((p) => [p.startDate, p.id]));
 
-  const sentAt = sql`coalesce(${mailRecipients.sentAt}, ${mailRecipients.sendAttemptedAt}, ${mailCampaigns.startedAt})`;
+  // 발송 시각 — 발송 결과 저장보다 상태 알림이 먼저 오면(sending → delivered) 시도 시각이 지워지고 sent_at 은
+  // 비어 있다(recipient-status-transition). 그때는 가장 이른 알림 시각, 그것도 없으면 회차 시작 시각이다.
+  const sentAt = sql`coalesce(
+    ${mailRecipients.sentAt},
+    ${mailRecipients.sendAttemptedAt},
+    least(${mailRecipients.deliveredAt}, ${mailRecipients.openedAt}, ${mailRecipients.bouncedAt}, ${mailRecipients.complainedAt}),
+    ${mailCampaigns.startedAt}
+  )`;
   const sentDay = sql<string>`to_char(${sentAt} at time zone 'UTC', 'YYYY-MM-DD')`;
   const receivedDay = sql<string>`to_char(${webhookEvents.receivedAt} at time zone 'UTC', 'YYYY-MM-DD')`;
 
-  const [campaignRows, sentRows, eventRows, teamRows, mappingRows, shareRows] = await Promise.all([
+  const [campaignRows, sentRows, eventRows, singleRelayRows, teamRows, mappingRows, shareRows] = await Promise.all([
     executor
       .select({
         id: mailCampaigns.id,
@@ -220,6 +232,19 @@ async function computeLiveCycles(executor: DbOrTx, now: Date): Promise<LiveCompu
       .from(webhookEvents)
       .where(inArray(webhookEvents.eventType, [...new Set([...RECEIVED_EVENT_TYPES, ...FORWARDED_EVENT_TYPES])]))
       .groupBy(webhookEvents.eventType, receivedDay),
+    // 발송 기록 줄이 하나도 없는 중계 결과 줄 — 대상이 하나라 한 통이 나갔다. 같은 표를 두 번 읽어 별칭이 필요하다
+    // (drizzle 은 한 표 select 안의 sql 조각에서 열의 표 이름을 떼어 상관 부분질의가 엉뚱한 열에 묶인다).
+    executor.execute<{ day: string; count: number }>(sql`
+      SELECT to_char(r.received_at at time zone 'UTC', 'YYYY-MM-DD') AS day, count(*)::int AS count
+      FROM webhook_events r
+      WHERE r.event_type = ${REPLY_FORWARD_EVENT_TYPE.relayed}
+        AND NOT EXISTS (
+          SELECT 1 FROM webhook_events d
+          WHERE d.event_type = ${REPLY_RELAY_DELIVERY_EVENT_TYPE}
+            AND split_part(d.id, ${REPLY_RELAY_DELIVERY_ID_MARKER}, 1) = r.id
+        )
+      GROUP BY 1
+    `),
     executor
       .select({
         id: billingTeams.id,
@@ -272,6 +297,9 @@ async function computeLiveCycles(executor: DbOrTx, now: Date): Promise<LiveCompu
     const acc = cycleFor(utcDay(e.day));
     if (e.eventType && RECEIVED_EVENT_TYPES.includes(e.eventType)) acc.receivedCount += e.count;
     if (e.eventType && FORWARDED_EVENT_TYPES.includes(e.eventType)) acc.forwardedCount += e.count;
+  }
+  for (const r of singleRelayRows) {
+    cycleFor(utcDay(r.day)).forwardedCount += Number(r.count);
   }
 
   const campaignById = new Map(campaignRows.map((c) => [c.id, c]));
@@ -388,7 +416,7 @@ async function computeLiveCycles(executor: DbOrTx, now: Date): Promise<LiveCompu
           b.bulkCount + b.singleCount + b.fallbackCount - (a.bulkCount + a.singleCount + a.fallbackCount) ||
           a.surveyId.localeCompare(b.surveyId),
       ),
-      summary: {
+      summary: withSettlementFingerprint({
         cycleKey,
         startedAt: acc.start,
         endsAt: acc.end,
@@ -417,7 +445,7 @@ async function computeLiveCycles(executor: DbOrTx, now: Date): Promise<LiveCompu
         canConfirm: ended && shareStatus === 'saved',
         confirmRecommendedAfter: new Date(acc.end.getTime() + CONFIRM_RECOMMENDED_DELAY_MS),
         campaigns: campaignsOut,
-      },
+      }),
     });
   }
 
@@ -425,6 +453,38 @@ async function computeLiveCycles(executor: DbOrTx, now: Date): Promise<LiveCompu
 }
 
 /** 경계는 UTC 자정이라 한국 시간으로는 결제일 09:00 ~ 다음 결제일 08:59 다. */
+/**
+ * 정산 지문 — 확정 창이 본 숫자와 확정이 굳히는 숫자가 같은지 대조하는 재료(PRD 결정 C).
+ * 주기 · 요금제 · 팀별 몫·통수·넘긴 양·부담액 · 미배정(통수·받은 메일·전달·설문 목록) · 합계를 정해진 순서로
+ * 늘어놓아 해시한다. 총 통수만 보면 설문이 다른 팀으로 옮겨 부담액이 바뀌어도 굳는다(Codex 리뷰 2026-11-27).
+ * 회차 표·표시용 글자는 넣지 않는다 — 금액과 무관한 변화로 확정이 막히지 않게.
+ */
+function withSettlementFingerprint(summary: Omit<CycleSummary, 'settlementFingerprint'>): CycleSummary {
+  const material = JSON.stringify([
+    summary.cycleKey,
+    summary.endsAt.toISOString(),
+    summary.planLabel,
+    summary.monthlyFeeKrw,
+    summary.includedEmails,
+    summary.overagePer1kKrw,
+    summary.totalBillable,
+    summary.overageCount,
+    summary.overageBundles,
+    summary.overageCostKrw,
+    summary.commonOverageCostKrw,
+    [...summary.teams]
+      .sort((a, b) => a.teamId.localeCompare(b.teamId))
+      .map((t) => [t.teamId, t.share, t.sent, t.overShare, t.costKrw]),
+    summary.unassigned.sent,
+    summary.unassigned.receivedCount,
+    summary.unassigned.forwardedCount,
+    [...summary.unassigned.surveys]
+      .sort((a, b) => a.surveyId.localeCompare(b.surveyId))
+      .map((u) => [u.surveyId, u.count]),
+  ]);
+  return { ...summary, settlementFingerprint: createHash('sha256').update(material).digest('hex') };
+}
+
 function cycleLabels(start: Date, end: Date): { startLabel: string; endLabel: string } {
   return { startLabel: kstYmdHm(start), endLabel: kstYmdHm(new Date(end.getTime() - 60 * 1000)) };
 }
@@ -514,7 +574,7 @@ function snapshotSummary(
   };
 
   const end = row.cycleEnd;
-  return {
+  return withSettlementFingerprint({
     cycleKey: row.cycleStart.toISOString(),
     startedAt: row.cycleStart,
     endsAt: end,
@@ -546,7 +606,7 @@ function snapshotSummary(
     canConfirm: false,
     confirmRecommendedAfter: new Date(end.getTime() + CONFIRM_RECOMMENDED_DELAY_MS),
     campaigns: [],
-  };
+  });
 }
 
 /**

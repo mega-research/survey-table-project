@@ -58,6 +58,7 @@ const live: CycleSummary = {
   settlement: null,
   canConfirm: true,
   confirmRecommendedAfter: new Date('2026-12-22T00:00:00Z'),
+  settlementFingerprint: 'fp-test',
   campaigns: [
     campaign({ campaignId: 'c1', surveyId: 's1', surveyTitle: '형사사법포털', teamName: '1팀', billableCount: 39_000 }),
     campaign({ campaignId: 'c2', surveyId: 's1', surveyTitle: '형사사법포털', teamName: '1팀', kind: 'single', billableCount: 900 }),

@@ -12,7 +12,7 @@ import * as svc from '../services/billing-settlements';
 import { billingSettlements } from './billing-settlements';
 
 const SETTLEMENT_ID = '7231b5bc-c40e-4605-92cc-b4ded7afeff8';
-const confirmInput = { cycleKey: '2026-11-21T00:00:00.000Z', expectedTotalBillable: 52_000 };
+const confirmInput = { cycleKey: '2026-11-21T00:00:00.000Z', expectedFingerprint: 'fp-seen' };
 
 function contextFor(user: ORPCContext['user']): ORPCContext {
   return { db: {} as never, supabase: {} as never, user };
@@ -70,13 +70,13 @@ describe('billing.settlements procedures', () => {
     expect(svc.confirmSettlement).not.toHaveBeenCalled();
   });
 
-  it('cycleKey 가 비었거나 대조값이 음수면 BAD_REQUEST', async () => {
+  it('cycleKey 가 비었거나 대조 지문이 비었으면 BAD_REQUEST', async () => {
     const client = clientFor({ id: 'admin-1', email: 'a@b.com' });
     await expect(
-      client.mail.billing.settlements.confirm({ cycleKey: '', expectedTotalBillable: 1 }),
+      client.mail.billing.settlements.confirm({ cycleKey: '', expectedFingerprint: 'fp' }),
     ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     await expect(
-      client.mail.billing.settlements.confirm({ cycleKey: confirmInput.cycleKey, expectedTotalBillable: -1 }),
+      client.mail.billing.settlements.confirm({ cycleKey: confirmInput.cycleKey, expectedFingerprint: '' }),
     ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
   });
 });

@@ -100,9 +100,15 @@ export function replyForwardSlotId(eventId: string, target?: string): string {
  */
 export const REPLY_RELAY_DELIVERY_EVENT_TYPE = 'email.received:relay-sent';
 
+/**
+ * 발송 기록 줄 id 의 가운데 표식 — 앞이 알림 id 다. 메일 비용 집계가 「발송 기록 줄이 없는 중계」(대상이 하나라
+ * 기록 줄을 쓰지 않은 것)를 가려낼 때 이 표식으로 알림 id 를 되읽는다.
+ */
+export const REPLY_RELAY_DELIVERY_ID_MARKER = ':reply-relay-sent:';
+
 /** 발송 기록 줄의 id — 알림 id 와 대상 조각에서 파생한다. */
 export function replyRelayDeliveryId(eventId: string, target: string): string {
-  return `${eventId}:reply-relay-sent:to-${target}`;
+  return `${eventId}${REPLY_RELAY_DELIVERY_ID_MARKER}to-${target}`;
 }
 
 /**

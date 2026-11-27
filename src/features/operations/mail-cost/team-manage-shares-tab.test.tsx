@@ -215,6 +215,7 @@ describe('몫 미정 경고 띠의 「몫 정하기」', () => {
     settlement: null,
     canConfirm: false,
     confirmRecommendedAfter: new Date('2026-03-16T00:00:00Z'),
+    settlementFingerprint: 'fp-test',
     campaigns: [],
   };
 

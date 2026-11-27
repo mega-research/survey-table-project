@@ -49,6 +49,7 @@ const cycle: CycleSummary = {
   settlement: null,
   canConfirm: true,
   confirmRecommendedAfter: new Date('2026-12-22T00:00:00Z'),
+  settlementFingerprint: 'fp-test',
   campaigns: [],
 };
 

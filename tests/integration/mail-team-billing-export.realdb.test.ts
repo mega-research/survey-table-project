@@ -202,7 +202,7 @@ run('메일 비용 정산 엑셀 (mail team billing export)', () => {
     const { cycles } = await computeCycleBreakdown({ now: AFTER });
     const cycle = cycles.find((c) => c.cycleKey === C1.toISOString())!;
     await confirmSettlement(
-      { cycleKey: cycle.cycleKey, expectedTotalBillable: cycle.totalBillable },
+      { cycleKey: cycle.cycleKey, expectedFingerprint: cycle.settlementFingerprint },
       { id: ADMIN_ID, email: 'billing-admin@example.com' },
       { now: AFTER },
     );

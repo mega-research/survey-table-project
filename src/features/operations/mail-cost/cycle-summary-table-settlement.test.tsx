@@ -43,6 +43,7 @@ const base: CycleSummary = {
   settlement: null,
   canConfirm: true,
   confirmRecommendedAfter: new Date(ENDED.getTime() + 24 * 60 * 60 * 1000),
+  settlementFingerprint: 'fp-test',
   campaigns: [],
 };
 
@@ -113,7 +114,7 @@ describe('CycleSummaryTable — 정산 확정', () => {
 
     fireEvent.click(within(dialog).getByRole('button', { name: '확정' }));
     await waitFor(() =>
-      expect(rpc.confirm).toHaveBeenCalledWith({ cycleKey: base.cycleKey, expectedTotalBillable: 52_000 }),
+      expect(rpc.confirm).toHaveBeenCalledWith({ cycleKey: base.cycleKey, expectedFingerprint: 'fp-test' }),
     );
     await waitFor(() => expect(refresh).toHaveBeenCalled());
     expect(await screen.findByRole('status')).toHaveTextContent('정산을 확정했습니다.');
