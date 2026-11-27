@@ -1,26 +1,26 @@
-import { asc, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import 'server-only';
 
 import { db } from '@/db';
-import { billingTeamShares, billingTeamSurveys, billingTeams } from '@/db/schema';
-import type { ShareStatus } from '@/shared/contracts/mail-io';
+import { billingTeamSurveys, billingTeams } from '@/db/schema';
+import { InternalFailure } from '@/server/internal-failure';
 
 import type { SendForecastBasis } from '../domain/send-forecast';
-import { resolveCycleShares, type SettlementTeamInput } from '../domain/team-settlement';
-import { computeCycleBreakdown } from './billing-cycle-summary';
-import { cycleStartFor, findPeriodFor, toPeriodSpecs } from './billing-cycles';
+import { computeCycleSummary, listBillingPeriods } from './billing-cycle-summary';
+import { cycleStartFor, toPeriodSpecs } from './billing-cycles';
 
 /**
  * 단체 메일 발송 확인 창의 정산 예측 재료 — 지금 주기의 팀별 정산(PRD §7).
  *
- * 메일 비용 화면과 같은 `computeCycleBreakdown` 에서 지금 주기를 골라 쓴다(판정 단일화).
- * 지금 주기에 나간 메일이 한 통도 없으면 그 집계에 주기가 없다 — 그때는 보낸 통수가 전부 0 이고,
- * 몫만 그 요금제 기간에서 같은 규칙(저장한 몫 → 활성 팀 균등 → 팀 없음)으로 읽는다.
+ * 메일 비용 화면과 같은 집계·같은 정산 규칙에서 지금 주기 **하나만** 구한다(`computeCycleSummary` —
+ * 「발송 시작」마다 지금까지의 발송 기록을 전부 세지 않게). 지금 주기는 발송이 없어도 만들어진다.
  */
 export async function loadSendForecastBasis(args: { surveyId: string; now?: Date }): Promise<SendForecastBasis> {
   const now = args.now ?? new Date();
-  const [breakdown, surveyTeamRows] = await Promise.all([
-    computeCycleBreakdown({ now }),
+  const periods = toPeriodSpecs(await listBillingPeriods());
+  const currentKey = cycleStartFor(now, periods).toISOString();
+  const [current, surveyTeamRows] = await Promise.all([
+    computeCycleSummary(currentKey, { now }),
     db
       .select({ teamId: billingTeams.id, name: billingTeams.name })
       .from(billingTeamSurveys)
@@ -28,84 +28,24 @@ export async function loadSendForecastBasis(args: { surveyId: string; now?: Date
       .where(eq(billingTeamSurveys.surveyId, args.surveyId))
       .limit(1),
   ]);
-  const surveyTeam = surveyTeamRows[0] ?? null;
+  if (!current) throw new InternalFailure(`지금 주기(${currentKey})를 구하지 못했다`);
 
-  const current = breakdown.cycles.find((c) => c.isCurrent);
-  if (current) {
-    return {
-      plan: {
-        includedEmails: current.includedEmails,
-        overagePer1kKrw: current.overagePer1kKrw,
-        monthlyFeeKrw: current.monthlyFeeKrw,
-      },
-      // 팀 줄은 이미 순서대로다 — 순서는 나머지 1원 배분에만 쓰이고 예측은 팀별 금액을 싣지 않는다.
-      teams: current.teams.map((t, i) => ({
-        teamId: t.teamId,
-        name: t.name,
-        sortOrder: i,
-        share: t.share,
-        sent: t.sent,
-      })),
-      unassignedSent: current.unassigned.sent,
-      surveyTeam,
-      shareStatus: current.shareStatus,
-    };
-  }
-
-  // 지금 주기에 나간 메일이 없다 — 보낸 통수 0, 몫은 그 요금제 기간의 것.
-  const periods = toPeriodSpecs(breakdown.periods);
-  const period = findPeriodFor(cycleStartFor(now, periods), periods);
-  const periodId = breakdown.periods.find((p) => p.startDate === period.startDateLabel)?.id ?? null;
-  const { teams, shareStatus } = await loadEmptyCycleTeams(periodId, period.includedEmails);
   return {
     plan: {
-      includedEmails: period.includedEmails,
-      overagePer1kKrw: period.overagePer1kKrw,
-      monthlyFeeKrw: period.monthlyFeeKrw,
+      includedEmails: current.includedEmails,
+      overagePer1kKrw: current.overagePer1kKrw,
+      monthlyFeeKrw: current.monthlyFeeKrw,
     },
-    teams,
-    unassignedSent: 0,
-    surveyTeam,
-    shareStatus,
+    // 팀 줄은 이미 순서대로다 — 순서는 나머지 1원 배분에만 쓰이고 예측은 팀별 금액을 싣지 않는다.
+    teams: current.teams.map((t, i) => ({
+      teamId: t.teamId,
+      name: t.name,
+      sortOrder: i,
+      share: t.share,
+      sent: t.sent,
+    })),
+    unassignedSent: current.unassigned.sent,
+    surveyTeam: surveyTeamRows[0] ?? null,
+    shareStatus: current.shareStatus,
   };
-}
-
-/**
- * 보낸 통수가 0인 주기의 정산 팀과 몫 — 주기 집계에 그 주기가 없을 때(주기 첫 발송 전) 쓴다.
- * 몫 규칙은 주기 집계와 같은 `resolveCycleShares` 하나다. 보낸 통수가 0이라 보관 팀은
- * 저장한 몫이 있을 때만 든다.
- */
-async function loadEmptyCycleTeams(
-  periodId: string | null,
-  includedEmails: number,
-): Promise<{ teams: SettlementTeamInput[]; shareStatus: ShareStatus }> {
-  const [teamRows, shareRows] = await Promise.all([
-    db
-      .select({
-        id: billingTeams.id,
-        name: billingTeams.name,
-        sortOrder: billingTeams.sortOrder,
-        archivedAt: billingTeams.archivedAt,
-      })
-      .from(billingTeams)
-      .orderBy(asc(billingTeams.sortOrder), asc(billingTeams.name)),
-    periodId
-      ? db
-          .select({ teamId: billingTeamShares.teamId, shareEmails: billingTeamShares.shareEmails })
-          .from(billingTeamShares)
-          .where(eq(billingTeamShares.periodId, periodId))
-      : Promise.resolve([]),
-  ]);
-
-  const saved = new Map(shareRows.map((s) => [s.teamId, s.shareEmails]));
-  const { shareStatus, shareOf } = resolveCycleShares({
-    includedEmails,
-    saved,
-    teams: teamRows.map((t) => ({ teamId: t.id, sortOrder: t.sortOrder, archived: t.archivedAt !== null })),
-  });
-
-  const teams = teamRows
-    .filter((t) => t.archivedAt === null || shareOf(t.id) > 0)
-    .map((t) => ({ teamId: t.id, name: t.name, sortOrder: t.sortOrder, share: shareOf(t.id), sent: 0 }));
-  return { teams, shareStatus };
 }

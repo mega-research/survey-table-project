@@ -1,4 +1,4 @@
-import { asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import 'server-only';
 
@@ -82,6 +82,12 @@ const FORWARDED_EVENT_TYPES: readonly string[] = [
 
 /** 빈 주기를 만들 때의 상한 — 잘못 넣은 요금제 시작일(먼 과거)로 끝없이 돌지 않게. 월 단위로 50년. */
 const MAX_GENERATED_CYCLES = 600;
+
+/**
+ * 한 주기만 구할 때 회차를 고르는 여유 — 회차가 끝난 뒤 늦게 온 상태 알림 시각으로 세는 수신자와, 기록된
+ * 시각이 회차 시작보다 앞서는 수신자(시계 어긋남)를 덮는다.
+ */
+const LATE_EVENT_MARGIN_MS = 24 * 60 * 60 * 1000;
 
 /** 확정을 권하는 시각 — 끝난 뒤 이만큼. 늦게 오는 발송 결과(웹훅)를 기다린다. */
 const CONFIRM_RECOMMENDED_DELAY_MS = 24 * 60 * 60 * 1000;
@@ -180,10 +186,31 @@ interface LiveComputation {
  * 메일 한 통은 수신자의 실제 발송 시각(`sent_at` → `send_attempted_at` → 회차 시작)으로 주기에 든다.
  * 팀은 지금의 설문→팀 연결로 붙인다.
  */
-async function computeLiveCycles(executor: DbOrTx, now: Date): Promise<LiveComputation> {
+/**
+ * 주기 집계. `onlyCycleKey` 를 주면 그 주기 하나만 구한다 — 그 주기에 돌던 회차(그 주기가 끝난 뒤 하루 안에 시작했고,
+ * 아직 안 끝났거나 그 주기 시작 하루 전 이후에 끝난 회차)의 수신자와 그 기간의 장부 줄만 읽는다. 고른 회차 안에서도
+ * 수신자는 발송 시각이 그 주기 안인 것만 센다 — 회차를 넓게 고르는 것은 빠뜨리지 않기 위해서다. 발송 확인 창·
+ * 정산 확정·엑셀이 주기 하나를 위해 지금까지의 발송 기록을 전부 세지 않게(2026-11-27 사용자 결정).
+ * 하루 여유는 발송 시각이 비어 상태 알림 시각으로 셀 때 그 알림이 회차가 끝난 뒤 늦게 오는 경우를 덮는다.
+ * 주기 시작이 아닌 키면 빈 결과다.
+ */
+async function computeLiveCycles(
+  executor: DbOrTx,
+  now: Date,
+  onlyCycleKey?: string,
+): Promise<LiveComputation> {
   const periodRows = await listBillingPeriods(executor);
   const periods = toPeriodSpecs(periodRows);
   const usingFallbackPeriod = periodRows.length === 0;
+
+  let range: { start: Date; end: Date } | null = null;
+  if (onlyCycleKey !== undefined) {
+    const start = new Date(onlyCycleKey);
+    if (Number.isNaN(start.getTime()) || cycleStartFor(start, periods).getTime() !== start.getTime()) {
+      return { periodRows, periods, usingFallbackPeriod, teamRows: [], cycles: [] };
+    }
+    range = { start, end: nextCycleStart(start, periods) };
+  }
   const periodIdByStart = new Map(periodRows.map((p) => [p.startDate, p.id]));
 
   // 발송 시각 — 발송 결과 저장보다 상태 알림이 먼저 오면(sending → delivered) 시도 시각이 지워지고 sent_at 은
@@ -196,6 +223,16 @@ async function computeLiveCycles(executor: DbOrTx, now: Date): Promise<LiveCompu
   )`;
   const sentDay = sql<string>`to_char(${sentAt} at time zone 'UTC', 'YYYY-MM-DD')`;
   const receivedDay = sql<string>`to_char(${webhookEvents.receivedAt} at time zone 'UTC', 'YYYY-MM-DD')`;
+
+  const campaignInRange = range
+    ? and(
+        lt(mailCampaigns.startedAt, new Date(range.end.getTime() + LATE_EVENT_MARGIN_MS)),
+        or(
+          isNull(mailCampaigns.completedAt),
+          gte(mailCampaigns.completedAt, new Date(range.start.getTime() - LATE_EVENT_MARGIN_MS)),
+        ),
+      )
+    : undefined;
 
   const [campaignRows, sentRows, eventRows, singleRelayRows, teamRows, mappingRows, shareRows] = await Promise.all([
     executor
@@ -214,7 +251,7 @@ async function computeLiveCycles(executor: DbOrTx, now: Date): Promise<LiveCompu
       })
       .from(mailCampaigns)
       .innerJoin(surveys, eq(mailCampaigns.surveyId, surveys.id))
-      .where(isNotNull(mailCampaigns.startedAt))
+      .where(and(isNotNull(mailCampaigns.startedAt), campaignInRange))
       .orderBy(asc(mailCampaigns.startedAt)),
     executor
       .select({
@@ -224,7 +261,14 @@ async function computeLiveCycles(executor: DbOrTx, now: Date): Promise<LiveCompu
       })
       .from(mailRecipients)
       .innerJoin(mailCampaigns, eq(mailRecipients.campaignId, mailCampaigns.id))
-      .where(sql`${inArray(mailRecipients.status, [...BILLABLE_STATUSES])} AND ${sentAt} IS NOT NULL`)
+      .where(
+        and(
+          inArray(mailRecipients.status, [...BILLABLE_STATUSES]),
+          sql`${sentAt} IS NOT NULL`,
+          campaignInRange,
+          range ? sql`${sentAt} >= ${range.start.toISOString()}::timestamptz AND ${sentAt} < ${range.end.toISOString()}::timestamptz` : undefined,
+        ),
+      )
       .groupBy(mailRecipients.campaignId, sentDay),
     executor
       .select({
@@ -233,7 +277,12 @@ async function computeLiveCycles(executor: DbOrTx, now: Date): Promise<LiveCompu
         count: sql<number>`count(*)::int`,
       })
       .from(webhookEvents)
-      .where(inArray(webhookEvents.eventType, [...new Set([...RECEIVED_EVENT_TYPES, ...FORWARDED_EVENT_TYPES])]))
+      .where(
+        and(
+          inArray(webhookEvents.eventType, [...new Set([...RECEIVED_EVENT_TYPES, ...FORWARDED_EVENT_TYPES])]),
+          range ? and(gte(webhookEvents.receivedAt, range.start), lt(webhookEvents.receivedAt, range.end)) : undefined,
+        ),
+      )
       .groupBy(webhookEvents.eventType, receivedDay),
     // 발송 기록 줄이 하나도 없는 중계 결과 줄 — 대상이 하나라 한 통이 나갔다. 같은 표를 두 번 읽어 별칭이 필요하다
     // (drizzle 은 한 표 select 안의 sql 조각에서 열의 표 이름을 떼어 상관 부분질의가 엉뚱한 열에 묶인다).
@@ -241,6 +290,7 @@ async function computeLiveCycles(executor: DbOrTx, now: Date): Promise<LiveCompu
       SELECT to_char(r.received_at at time zone 'UTC', 'YYYY-MM-DD') AS day, count(*)::int AS count
       FROM webhook_events r
       WHERE r.event_type = ${REPLY_FORWARD_EVENT_TYPE.relayed}
+        ${range ? sql`AND r.received_at >= ${range.start.toISOString()}::timestamptz AND r.received_at < ${range.end.toISOString()}::timestamptz` : sql``}
         AND NOT EXISTS (
           SELECT 1 FROM webhook_events d
           WHERE d.event_type = ${REPLY_RELAY_DELIVERY_EVENT_TYPE}
@@ -289,7 +339,9 @@ async function computeLiveCycles(executor: DbOrTx, now: Date): Promise<LiveCompu
   // 등록한 요금제의 첫 시작일부터 지금 주기까지는 발송·수신이 하나도 없어도 주기를 만든다 — 기본료는 나가므로
   // 빈 달도 목록·확정·엑셀에 있어야 한다(Codex 리뷰 2026-11-27). 아직 오지 않은 주기는 만들지 않는다.
   // 요금제를 하나도 등록하지 않았으면(대체 요금제) 만들지 않는다 — 1970년부터 셀 일이 아니다.
-  if (!usingFallbackPeriod) {
+  if (range) {
+    cycleFor(range.start);
+  } else if (!usingFallbackPeriod) {
     let at = new Date(periods[0]!.startUtcMs);
     for (let guard = 0; guard < MAX_GENERATED_CYCLES && at.getTime() <= now.getTime(); guard += 1) {
       at = cycleFor(at).end;
@@ -299,6 +351,8 @@ async function computeLiveCycles(executor: DbOrTx, now: Date): Promise<LiveCompu
   // 회차는 시작한 주기에 0통이어도 한 줄로 남는다(취소·전부 실패한 회차도 목록에 보이게).
   for (const c of campaignRows) {
     if (!c.startedAt) continue;
+    // 한 주기만 구할 때 앞 주기에 시작한 회차는 그 주기에서 센 통수로만 든다(시작 주기 줄을 만들지 않는다).
+    if (range && (c.startedAt < range.start || c.startedAt >= range.end)) continue;
     const acc = cycleFor(c.startedAt);
     if (!acc.campaignCounts.has(c.id)) acc.campaignCounts.set(c.id, 0);
   }
@@ -511,7 +565,7 @@ export async function computeLiveCycle(
   cycleKey: string,
   now: Date,
 ): Promise<LiveCycle | null> {
-  const { cycles } = await computeLiveCycles(executor, now);
+  const { cycles } = await computeLiveCycles(executor, now, cycleKey);
   return cycles.find((c) => c.summary.cycleKey === cycleKey) ?? null;
 }
 
@@ -620,6 +674,54 @@ function snapshotSummary(
     confirmRecommendedAfter: new Date(end.getTime() + CONFIRM_RECOMMENDED_DELAY_MS),
     campaigns: [],
   });
+}
+
+/**
+ * 주기 하나의 요약 — 확정된 주기면 굳힌 숫자만 읽고(발송 기록을 세지 않는다), 아니면 그 주기 하나만 센다
+ * (`computeLiveCycles` 의 한 주기 모드). 엑셀과 단체 메일 발송 확인 창이 쓴다 — 주기 하나를 위해 지금까지의
+ * 발송 기록을 전부 세지 않는다(2026-11-27 사용자 결정). 목록 화면은 모든 주기가 필요해 `computeCycleBreakdown`.
+ * 주기 시작이 아닌 키·등록 범위 밖 키는 null.
+ */
+export async function computeCycleSummary(
+  cycleKey: string,
+  opts: { now?: Date; executor?: DbOrTx } = {},
+): Promise<CycleSummary | null> {
+  const now = opts.now ?? new Date();
+  const executor = opts.executor ?? db;
+  const start = new Date(cycleKey);
+  if (Number.isNaN(start.getTime())) return null;
+
+  const [active] = await executor
+    .select({ id: mailBillingSettlements.id })
+    .from(mailBillingSettlements)
+    .where(and(eq(mailBillingSettlements.cycleStart, start), isNull(mailBillingSettlements.cancelledAt)))
+    .limit(1);
+  if (active) {
+    const [periodRows, settlements, teamRows] = await Promise.all([
+      listBillingPeriods(executor),
+      loadActiveSettlements(executor),
+      executor
+        .select({
+          id: billingTeams.id,
+          name: billingTeams.name,
+          sortOrder: billingTeams.sortOrder,
+          archivedAt: billingTeams.archivedAt,
+        })
+        .from(billingTeams),
+    ]);
+    const snap = settlements.find((x) => x.row.id === active.id);
+    if (snap) {
+      const latestStartMs = settlements.reduce((max, x) => Math.max(max, x.row.cycleStart.getTime()), -Infinity);
+      return snapshotSummary(snap, {
+        periods: toPeriodSpecs(periodRows),
+        teamById: new Map(teamRows.map((t) => [t.id, t])),
+        isLatestConfirmed: snap.row.cycleStart.getTime() === latestStartMs,
+      });
+    }
+  }
+
+  const live = await computeLiveCycle(executor, cycleKey, now);
+  return live?.summary ?? null;
 }
 
 /**

@@ -8,9 +8,9 @@ import type { CycleSummary } from '@/shared/contracts/mail-io';
  * 정산 엑셀 라우트 — 관문(세션 + admin allowlist, 아니면 404)과 주기 고르기.
  * 숫자 자체는 `billing-settlement-workbook.test.ts` 와 실DB `mail-team-billing-export.realdb.test.ts` 가 본다.
  */
-const { authState, breakdown } = vi.hoisted(() => ({
+const { authState, summary } = vi.hoisted(() => ({
   authState: { user: null as null | { id: string } },
-  breakdown: vi.fn(),
+  summary: vi.fn(),
 }));
 
 vi.mock('@/lib/supabase/server', () => ({
@@ -20,7 +20,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }));
 vi.mock('@/server/mail/services/billing-cycle-summary', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/server/mail/services/billing-cycle-summary')>()),
-  computeCycleBreakdown: breakdown,
+  computeCycleSummary: summary,
 }));
 
 import { GET } from './route';
@@ -62,8 +62,8 @@ function get(query: string) {
 describe('GET /api/billing/mail-cost/export', () => {
   beforeEach(() => {
     authState.user = null;
-    breakdown.mockReset();
-    breakdown.mockResolvedValue({ periods: [], usingFallbackPeriod: false, cycles: [cycle] });
+    summary.mockReset();
+    summary.mockImplementation(async (key: string) => (key === cycle.cycleKey ? cycle : null));
     process.env['ADMIN_USER_IDS'] = 'admin-1';
     process.env['GUEST_SURVEY_GRANTS'] = `${GUEST_ID}:253534a5-913a-4891-a019-f9643ccea0a7`;
   });
@@ -75,14 +75,14 @@ describe('GET /api/billing/mail-cost/export', () => {
   it('로그인하지 않았으면 404 — 집계를 부르지 않는다', async () => {
     const res = await get(`?cycle=${cycle.cycleKey}`);
     expect(res.status).toBe(404);
-    expect(breakdown).not.toHaveBeenCalled();
+    expect(summary).not.toHaveBeenCalled();
   });
 
   it('관리자 목록 밖 사용자는 404', async () => {
     authState.user = { id: 'intruder' };
     const res = await get(`?cycle=${cycle.cycleKey}`);
     expect(res.status).toBe(404);
-    expect(breakdown).not.toHaveBeenCalled();
+    expect(summary).not.toHaveBeenCalled();
   });
 
   it('게스트는 관리자 목록이 비어 있어도(fail-open) 404', async () => {
@@ -90,7 +90,7 @@ describe('GET /api/billing/mail-cost/export', () => {
     authState.user = { id: GUEST_ID };
     const res = await get(`?cycle=${cycle.cycleKey}`);
     expect(res.status).toBe(404);
-    expect(breakdown).not.toHaveBeenCalled();
+    expect(summary).not.toHaveBeenCalled();
   });
 
   it('모르는 주기·주기 없는 요청은 404', async () => {

@@ -4,7 +4,7 @@ import { requireAuth } from '@/lib/auth';
 import { isAdminUserAllowed } from '@/lib/auth/admin-allowlist';
 import { isGuestUser } from '@/lib/auth/guest-grants';
 import { withRouteLogging, type RouteLogContext } from '@/lib/logger';
-import { computeCycleBreakdown } from '@/server/mail/services/billing-cycle-summary';
+import { computeCycleSummary } from '@/server/mail/services/billing-cycle-summary';
 import {
   buildSettlementWorkbook,
   settlementWorkbookFilename,
@@ -39,8 +39,8 @@ async function handleSettlementExport(request: NextRequest, ctx: RouteLogContext
   ctx.bind({ userId, cycleKey });
   if (!cycleKey) return notFound();
 
-  const { cycles } = await computeCycleBreakdown();
-  const cycle = cycles.find((c) => c.cycleKey === cycleKey);
+  // 그 주기 하나만 구한다 — 확정 주기는 굳힌 숫자만 읽고, 아니면 그 주기의 발송 기록만 센다.
+  const cycle = await computeCycleSummary(cycleKey);
   if (!cycle) return notFound();
   ctx.bind({ settled: cycle.settlement !== null });
 

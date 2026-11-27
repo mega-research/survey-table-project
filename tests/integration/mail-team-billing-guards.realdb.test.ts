@@ -14,7 +14,7 @@ import {
   surveys,
 } from '@/db/schema';
 import { createBillingPeriod, deleteLatestBillingPeriod } from '@/server/mail/services/billing';
-import { computeCycleBreakdown } from '@/server/mail/services/billing-cycle-summary';
+import { computeCycleBreakdown, computeCycleSummary } from '@/server/mail/services/billing-cycle-summary';
 import { confirmSettlement } from '@/server/mail/services/billing-settlements';
 import type { CycleSummary } from '@/shared/contracts/mail-io';
 
@@ -136,6 +136,17 @@ run('메일 비용 팀별 정산 — 확정을 지키는 장치 (mail team billi
 
     // 지문이 같으면 확정된다.
     await expect(confirm(await cycleAt(C1))).resolves.toBeDefined();
+
+    // 확정한 주기 하나를 구하면 굳힌 숫자다 — 목록의 그 주기와 같고, 그 뒤 팀을 옮겨도 그대로다.
+    const settled = await computeCycleSummary(C1.toISOString(), { now: AFTER });
+    expect(settled?.settlement).not.toBeNull();
+    expect(settled).toEqual(await cycleAt(C1));
+    await db.update(billingTeamSurveys).set({ teamId: teamThree }).where(eq(billingTeamSurveys.surveyId, surveyA));
+    try {
+      expect((await computeCycleSummary(C1.toISOString(), { now: AFTER }))?.teams).toEqual(settled?.teams);
+    } finally {
+      await db.update(billingTeamSurveys).set({ teamId: teamOne }).where(eq(billingTeamSurveys.surveyId, surveyA));
+    }
   });
 
   it('확정한 주기의 끝을 만든 요금제 행은 지울 수 없다 — 지우면 그 주기가 늘어나 뒤 발송이 스냅샷에 가려진다', async () => {

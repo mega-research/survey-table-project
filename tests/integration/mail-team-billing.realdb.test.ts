@@ -19,7 +19,7 @@ import {
   REPLY_RELAY_DELIVERY_EVENT_TYPE,
   replyRelayDeliveryId,
 } from '@/server/mail/domain/reply-forward';
-import { computeCycleBreakdown } from '@/server/mail/services/billing-cycle-summary';
+import { computeCycleBreakdown, computeCycleSummary } from '@/server/mail/services/billing-cycle-summary';
 import type { MailCampaignKind, MailRecipientStatus } from '@/shared/contracts/mail';
 import type { CycleSummary } from '@/shared/contracts/mail-io';
 
@@ -170,11 +170,12 @@ run('메일 비용 팀별 정산 — 통수 세기 (mail team billing)', () => {
         { status: 'skipped_unsubscribed' },
       ]);
 
-      // 발송 시각이 비면 시도 시각, 그것도 비면 회차 시작 시각으로 든다.
-      fallbackTimes = await seedCampaign(surveyB, new Date('2031-04-10T00:00:00Z'));
+      // 발송 시각이 비면 시도 시각, 그것도 비면 회차 시작 시각으로 든다. 회차는 경계 직전에 시작했다
+      // (발송 시도가 회차 시작보다 앞설 수는 없다).
+      fallbackTimes = await seedCampaign(surveyB, new Date('2031-04-04T23:00:00Z'));
       await seedRecipients(fallbackTimes, [
-        { sentAt: null, sendAttemptedAt: BEFORE_BOUNDARY }, // 앞 주기
-        { sentAt: null, sendAttemptedAt: null }, // 회차 시작 → 뒤 주기
+        { sentAt: null, sendAttemptedAt: AT_BOUNDARY }, // 시도 시각 → 뒤 주기
+        { sentAt: null, sendAttemptedAt: null }, // 회차 시작 → 앞 주기
       ]);
 
       // 단건·대체·테스트·보관 회차도 실제로 나간 메일이라 센다.
@@ -279,6 +280,23 @@ run('메일 비용 팀별 정산 — 통수 세기 (mail team billing)', () => {
       } finally {
         await db.delete(billingTeamSurveys).where(eq(billingTeamSurveys.surveyId, surveyUnassigned));
       }
+    });
+  });
+
+  describe('주기 하나만 구하기', () => {
+    it('주기 하나만 센 요약은 모든 주기를 센 요약의 그 주기와 똑같다 — 경계를 넘긴 회차·늦은 알림·중계 장부 포함', async () => {
+      const now = new Date('2031-07-01T00:00:00Z');
+      const { cycles } = await computeCycleBreakdown({ now });
+      const ours = cycles.filter((c) => c.startedAt.getUTCFullYear() === 2031);
+      expect(ours.length).toBeGreaterThanOrEqual(3);
+      for (const full of ours) {
+        expect(await computeCycleSummary(full.cycleKey, { now })).toEqual(full);
+      }
+    });
+
+    it('주기 시작이 아닌 키는 null 이다', async () => {
+      expect(await computeCycleSummary('2031-03-06T00:00:00.000Z')).toBeNull();
+      expect(await computeCycleSummary('아무 글자')).toBeNull();
     });
   });
 
