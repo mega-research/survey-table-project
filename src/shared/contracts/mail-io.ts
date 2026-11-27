@@ -303,3 +303,35 @@ export interface BillingPeriodRow {
   note: string | null;
   createdAt: Date;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 메일 비용 화면 「팀 관리」 창 (CONTEXT.md 「팀 몫」·「팀별 정산」)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** 정산 팀 한 줄 — 보관된 팀도 싣는다(되살리기·지난 정산 표시용). */
+export interface BillingTeamRow {
+  id: string;
+  name: string;
+  sortOrder: number;
+  /** 보관한 시각. 활성 팀이면 null */
+  archivedAt: Date | null;
+  /** 이 팀에 붙은 (삭제되지 않은) 설문 수 */
+  surveyCount: number;
+}
+
+/** 팀 지정 대상 설문 한 줄 — 삭제되지 않은 설문 전부. */
+export interface TeamManageSurveyRow {
+  surveyId: string;
+  title: string;
+  createdAt: Date;
+  /** 지정된 정산 팀. 미배정이면 null */
+  teamId: string | null;
+  /** 가장 최근 단체·단건·대체 회차를 시작한 시각. 보낸 적 없으면 null */
+  lastSentAt: Date | null;
+}
+
+/** 「팀 관리」 창이 RSC 로 받는 데이터. 요금제 기간별 몫은 몫 탭이 더한다. */
+export interface TeamManageOverview {
+  teams: BillingTeamRow[];
+  surveys: TeamManageSurveyRow[];
+}
