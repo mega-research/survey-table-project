@@ -30,7 +30,7 @@
     ├── templates                 # 템플릿 목록 → new, [mid]/edit
     └── campaigns                 # 캠페인 목록 → new, [cid]
 
-/admin/billing/mail-cost          # 메일 비용 정산
+/admin/billing/mail-cost          # 메일 비용 정산 — 주기마다 팀별 정산 표·정산 확정·엑셀, 「팀 관리」 창(팀·몫·설문). 관리자 전용 (`src/server/mail/AGENTS.md` 「메일 비용 팀별 정산」)
 /admin/file-cleanup               # R2 유예 삭제 큐 (대기/이력/취소)
 ```
 
@@ -49,6 +49,7 @@ GET    /api/surveys/[surveyId]/export          # SPSS(.sav)/엑셀 export (인�
 GET    /api/surveys/[surveyId]/export/split-preview  # 분할 export 미리보기 (basis 없으면 `hasContacts` — 다이얼로그가 Raw Data 옵션 영역을 그릴지 판단. basis + `includeNonRespondents=1` 이면 `totalRows`·`nonRespondentRows` 를 더해 반환)
 GET    /api/surveys/[surveyId]/contacts/export # 조사 대상 목록 엑셀 다운로드
 GET    /api/surveys/[surveyId]/demand-summary  # 문항 수요 집계표 엑셀 (화면의 정렬·필터를 쿼리로 받음)
+GET    /api/billing/mail-cost/export           # 메일 비용 정산 엑셀 `?cycle=<cycleKey>` (관리자 전용 — 아니면 404, 확정 주기는 스냅샷, no-store)
 POST   /api/response/segment                   # 구간 응답 저장 (sendBeacon — REST 유지)
 POST   /api/response/draft                     # 이탈 시점 임시 저장 (sendBeacon — REST 유지)
 *      /api/inngest                            # Inngest 핸들러

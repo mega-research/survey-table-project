@@ -56,3 +56,15 @@
   - 시간당 자리·큰 첨부·발송 거절·멱등 처리는 회신 전달과 같은 장치다(자리는 한 상한을 나눠 쓴다). 첨부 안내의 마지막 줄만 응답자용이다 — 발송 서비스의 수신 목록을 말하지 않는다.
 - **로그·오류 문구·Sentry 에 주소·이름·제목·본문·파일 이름을 싣지 않는다.** 발송 서비스가 돌려준 오류 문구도 주소를 담을 수 있어 분류값(`error.name`·상태 코드)만 옮긴다. 웹훅 라우트가 서비스에 넘기는 받는 주소·보낸 사람도 로그에는 싣지 않는다(식별자만). 원본 내려받기 주소는 서명된 URL 이라 그 요청만 `Sentry.suppressTracing` 안에서 보낸다 — Sentry 는 나가는 요청의 쿼리를 breadcrumb·span 에 싣고 기본 가림 목록에 서명 칸(`X-Amz-Signature`)이 없다.
 - **배포**: 마이그레이션·Inngest Resync 없음. 앱 배포 뒤 Resend 웹훅 구독에 `email.received` 를 더하고, `email.failed`·`email.suppressed`·`email.complained` 가 구독에 들어 있는지 본다(전달 메일이 닿지 못했다는 경고의 재료). **`email.received` 는 운영 웹훅 엔드포인트 하나에만 구독한다** — staging 엔드포인트가 함께 구독하면 같은 받은 메일을 두 환경이 처리하고, 중계 주소의 서명이 환경마다(서명 키가 달라) 갈려 담당자의 답장이 조용히 걸러진다.
+
+## 메일 비용 팀별 정산
+
+결제 주기의 초과 비용을 **몫을 넘긴 팀끼리 넘긴 양의 비율로** 나눈다(용어 CONTEXT.md 「결제 주기」·「팀 몫」·「팀별 정산」, 결정 ADR 0045, 스펙 `.scratch/mail-team-billing/PRD.md`). 화면은 `/admin/billing/mail-cost` 하나이고 관리자 전용이다(procedure 전부 `authed`, 엑셀 라우트는 스스로 관리자를 본다).
+
+- **금액 규칙은 순수 함수 한 곳**: `domain/team-settlement` 의 `settleCycle`(1,000통 묶음 올림 · 몫을 넘긴 팀끼리 최대 나머지 비율 · 넘긴 팀이 없는데 미배정이 넘기면 공통비) · `resolveCycleShares`(저장한 몫 → 활성 팀 균등 임시 → 팀 없음) · `equalShares`. 정산 표·주기 선택·엑셀·단체 메일 발송 확인 창(`domain/send-forecast`)이 전부 이것을 부른다 — 화면이나 다른 서비스에서 금액·몫을 다시 계산하지 말 것.
+- **통수 세기는 `services/billing-cycle-summary` 의 `computeCycleBreakdown` 하나다.** 메일 한 통은 수신자의 실제 발송 시각(`sent_at` → `send_attempted_at` → 회차 시작)으로 주기에 든다 — 회차 시작 시각으로 넣으면 결제일 경계를 넘긴 대량 발송이 통째로 앞 주기에 든다. 청구 대상은 `sent` 이상 상태(`BILLABLE_STATUSES`), 단건·대체·테스트·보관 회차도 센다. 받은 메일(회신 전달 결과 줄 셋 + 옛 `email.received`)과 나간 전달 메일(넘김 결과 줄 + 답장 중계 발송 기록 줄)은 미배정이다 — 자리 줄은 세지 않는다. 장부 종류 문자열은 회신 전달 도메인 상수에서 가져온다. 주기 경계가 UTC 자정이라 SQL 은 UTC 날짜로 묶어 세고 날짜 → 주기는 `billing-cycles` 의 `cycleStartFor` 가 한다.
+- **팀은 지금의 연결로 붙는다**(확정 전 주기는 늘 다시 계산). 정산 팀·설문 연결·몫은 0175 의 정산 전용 표다(운영에 팀 개념이 없다 — staging 승격 때 `surveys.team_id` 로 갈아탄다). 팀은 지우지 않고 보관하고, 설문 지정은 「팀 관리」 창에서만 한다(설문 편집기에 팀 칸 없음).
+- **정산 확정은 숫자를 굳힌다**(`services/billing-settlements`). 확정된 주기는 집계가 스냅샷을 읽어 돌려주고(`settlement` 채움 · 회차 표 대신 설문별 통수), 설문의 팀을 바꾸거나 설문을 지우거나 늦은 웹훅이 와도 바뀌지 않는다. 확정은 끝난 주기 · 몫 저장됨 · 화면이 보던 총 통수와 다시 계산한 값이 같을 때만 되고, 살아 있는 확정은 주기당 하나(부분 유일 인덱스)다. 취소는 지우지 않고 기록을 남기며 주기 순서로 가장 늦은 확정만 된다. 확정 있는 요금제 행은 지울 수 없다.
+- **잠금 순서**: 몫 저장 = 요금제 행 `FOR UPDATE` · 확정 = 요금제 행 `FOR SHARE` → 확정 줄 · 요금제 삭제 = 기간 행 `FOR UPDATE` → 확정 확인 · 취소 = 살아 있는 확정 줄을 `cycle_start` 순으로 `FOR UPDATE`. 새 쓰기를 더할 때 이 순서를 따를 것.
+- **발송 확인 창 예측은 관리자에게만**: `previewPreflight` 는 `scoped` 라 게스트도 부른다 — 예측 값(`billingForecast`)은 procedure 가 관리자일 때만 켠다. 예측이 실패해도 preflight 는 성공한다. 「발송 시작」마다 전역 집계를 한 번 돌므로 발송 기록이 크게 늘면 여기가 먼저 느려진다(`(status, sent_at)` 인덱스 후보).
+- **실DB 테스트**: 정산 팀이 전역이라 `tests/integration/mail-team-billing*.realdb.test.ts` 는 `tests/helpers/billing-realdb-serial` 로 차례대로 돈다. 새 정산 실DB 파일도 그 헬퍼를 맨 앞에 부르고, 아무도 쓰지 않는 먼 해의 요금제 행으로 주기를 따로 잡을 것.
