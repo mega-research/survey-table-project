@@ -32,6 +32,7 @@ import { HeaderFilterPopover } from '@/features/operations/filters/header-filter
 import { StatusPill } from '@/features/operations/profiles/status-pill';
 import { LinkClickMark } from '@/features/operations/link-click-mark';
 import { RecipientStatusBadge } from '@/features/operations/mail-campaign/recipient-status-badge';
+import { SendBillingForecast } from '@/features/operations/mail-campaign/send-billing-forecast';
 import {
   PAGER_ELLIPSIS_CLASS,
   PAGER_ITEM_CLASS,
@@ -55,6 +56,7 @@ import type { ContactResultCode } from '@/shared/contracts/contacts';
 import type { ContactAssignmentOption } from '@/shared/contracts/contacts-io';
 import type { CampaignFilterSnapshot } from '@/shared/contracts/mail';
 import type {
+  BillingForecast,
   CampaignCandidateRow,
   CampaignExclusionCounts,
   CampaignSortDir,
@@ -144,6 +146,8 @@ export function CampaignWizard({
     emailMissing: number;
     bounced: number;
     notFound: number;
+    /** 관리자에게만 오는 정산 예측 — 게스트·예측 실패면 null 이고 블록을 그리지 않는다 */
+    billingForecast: BillingForecast | null;
   } | null>(null);
 
   // "미응답자만" 토글 (별도 체크박스) — 변경 시 URL 로 push
@@ -306,6 +310,7 @@ export function CampaignWizard({
           emailMissing: result.emailMissingCount,
           bounced: result.bouncedCount,
           notFound: result.notFoundCount,
+          billingForecast: result.billingForecast,
         });
         setConfirmOpen(true);
       } catch (err) {
@@ -703,6 +708,9 @@ export function CampaignWizard({
                   {preflightSummary.valid.toLocaleString('ko-KR')}명
                 </span>
               </div>
+              {preflightSummary.billingForecast ? (
+                <SendBillingForecast forecast={preflightSummary.billingForecast} />
+              ) : null}
               {preflightSummary.unsubscribed > 0 ? (
                 <div className="text-rose-600">
                   수신거부로 제외: {preflightSummary.unsubscribed.toLocaleString('ko-KR')}명

@@ -2,6 +2,7 @@ import * as z from 'zod';
 
 import { HEADER_FILTER_VALUE_MAX_LENGTH } from '@/lib/operations/filter-shared';
 import type { CampaignFilterSnapshot } from '@/shared/contracts/mail';
+import { BillingForecastSchema } from '@/shared/contracts/mail-io';
 
 export type { CampaignFilterSnapshot };
 
@@ -132,6 +133,8 @@ export const PreviewPreflightResult = z.object({
   emailMissingCount: z.number(),
   bouncedCount: z.number(),
   notFoundCount: z.number(),
+  /** 이번 주기 정산 예측 — 관리자에게만 채운다(게스트·예측 실패는 null). 발송을 막지 않는다 */
+  billingForecast: BillingForecastSchema.nullable(),
 });
 export type PreviewPreflightResult = z.infer<typeof PreviewPreflightResult>;
 
