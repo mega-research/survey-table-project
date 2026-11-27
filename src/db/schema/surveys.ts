@@ -553,7 +553,7 @@ export const responseEditLogs = pgTable('response_edit_logs', {
 });
 
 // 이관 이력 — 배포 응답 하나가 버전을 옮겨 갈 때마다 한 줄 (CONTEXT.md 「이관 이력」, 0142).
-// 응답자 재개 이관·관리자 수정 이관이 이관과 같은 트랜잭션에서 쓴다. 실응답만 남긴다.
+// 응답자 재개 이관(`lifecycle.ts`)·관리자 수정 이관(`response-edit.ts`)이 이관과 같은 트랜잭션에서 쓴다. 실응답만 남긴다.
 // 답 두 벌은 암호문을 표식으로 바꾼 사본이다(withoutEncryptedAnswers) — 파기 스윕 대상이 아니다.
 // 가리키는 버전의 스냅샷은 정리하지 않는다(version-retention).
 export const responseMigrationHistory = pgTable(

@@ -1,3 +1,8 @@
+/**
+ * Raw 내보내기 모수 로더 — `loadRawExportRows`·`countRawExportPopulation`(CONTEXT.md 「Raw 내보내기 모수」).
+ * 순수 조각(미응답 행·정렬·명단 값 조립)은 `lib/analytics/raw-export-rows.ts` 다. 두 파일이 같은 이름이라
+ * 문장 안에서 구분되지 않던 것을 2026-09-16 에 이쪽을 개명해 갈랐다.
+ */
 import 'server-only';
 
 import { and, asc, count, eq, inArray, notExists, sql, type SQL } from 'drizzle-orm';
