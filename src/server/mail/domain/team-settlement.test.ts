@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { equalShares, settleCycle } from './team-settlement';
+import { equalShares, resolveCycleShares, settleCycle } from './team-settlement';
 
 const PLAN = { includedEmails: 50_000, overagePer1kKrw: 1_300, monthlyFeeKrw: 28_000 };
 
@@ -146,5 +146,39 @@ describe('equalShares', () => {
     const four = ['1', '3', '5', '6'].map((teamId, sortOrder) => ({ teamId, sortOrder }));
     expect([...equalShares(50_000, four).values()]).toEqual([12_500, 12_500, 12_500, 12_500]);
     expect(equalShares(50_000, []).size).toBe(0);
+  });
+});
+
+describe('resolveCycleShares — 주기의 팀 몫', () => {
+  const teams = [
+    { teamId: 'a', sortOrder: 0, archived: false },
+    { teamId: 'b', sortOrder: 1, archived: false },
+    { teamId: 'z', sortOrder: 2, archived: true },
+  ];
+
+  it('저장한 몫이 있으면 그것을 쓰고 빠진 팀은 0이다', () => {
+    const { shareStatus, shareOf } = resolveCycleShares({
+      includedEmails: 50_000,
+      saved: new Map([['a', 30_000], ['b', 20_000]]),
+      teams,
+    });
+    expect(shareStatus).toBe('saved');
+    expect([shareOf('a'), shareOf('b'), shareOf('z')]).toEqual([30_000, 20_000, 0]);
+  });
+
+  it('저장한 몫이 없으면 보관하지 않은 팀끼리 균등이다', () => {
+    const { shareStatus, shareOf } = resolveCycleShares({ includedEmails: 50_000, saved: new Map(), teams });
+    expect(shareStatus).toBe('provisional-equal');
+    expect([shareOf('a'), shareOf('b'), shareOf('z')]).toEqual([25_000, 25_000, 0]);
+  });
+
+  it('보관하지 않은 팀이 없으면 no-teams 이고 몫은 모두 0이다', () => {
+    const { shareStatus, shareOf } = resolveCycleShares({
+      includedEmails: 50_000,
+      saved: undefined,
+      teams: [{ teamId: 'z', sortOrder: 0, archived: true }],
+    });
+    expect(shareStatus).toBe('no-teams');
+    expect(shareOf('z')).toBe(0);
   });
 });
