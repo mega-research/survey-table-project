@@ -330,8 +330,33 @@ export interface TeamManageSurveyRow {
   lastSentAt: Date | null;
 }
 
-/** 「팀 관리」 창이 RSC 로 받는 데이터. 요금제 기간별 몫은 몫 탭이 더한다. */
+/** 한 팀의 몫(통). */
+export interface TeamShareEntry {
+  teamId: string;
+  shareEmails: number;
+}
+
+/** 몫 탭이 고르는 요금제 기간 한 줄 — 몫은 요금제 기간마다 팀별로 정한다(합 = 포함 통수). */
+export interface TeamSharePeriodRow {
+  periodId: string;
+  /** 요금제 시작일 "YYYY-MM-DD" */
+  startDate: string;
+  planLabel: string;
+  includedEmails: number;
+  /** 지금이 이 기간 안인가 — 몫 탭의 기본 선택 */
+  isCurrent: boolean;
+  /** 저장한 몫. 저장한 적 없으면 null(정산은 활성 팀 균등으로 임시 계산한다) */
+  savedShares: TeamShareEntry[] | null;
+  /** 지금 활성 팀의 균등 분할 — 「균등으로 채우기」 값이자 몫 미정 기간의 임시 계산 값 */
+  equalShares: TeamShareEntry[];
+  /** 이 기간 안에 살아 있는 정산 확정 주기가 있는가 */
+  hasConfirmedCycle: boolean;
+}
+
+/** 「팀 관리」 창이 RSC 로 받는 데이터. */
 export interface TeamManageOverview {
   teams: BillingTeamRow[];
   surveys: TeamManageSurveyRow[];
+  /** 요금제 기간 — 최근 시작 순 */
+  periods: TeamSharePeriodRow[];
 }
