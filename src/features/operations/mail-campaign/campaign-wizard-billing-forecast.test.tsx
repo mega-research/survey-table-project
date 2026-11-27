@@ -124,7 +124,8 @@ describe('CampaignWizard 발송 확인 창 — 정산 예측', () => {
     expect(within(dialog).getByText('이번 주기 남은 포함 통수')).toBeInTheDocument();
     expect(within(dialog).getByText('500통 넘김')).toBeInTheDocument();
 
-    await user.click(within(dialog).getByRole('button', { name: '발송 시작' }));
+    // 창은 startTransition 안에서 열려, 막 뜬 순간에는 전환이 끝나지 않아 버튼이 「발송 중…」이다 — 돌아올 때까지 기다린다.
+    await user.click(await within(dialog).findByRole('button', { name: '발송 시작' }));
     expect(h.create).toHaveBeenCalledTimes(1);
     expect(h.push).toHaveBeenCalledWith('/admin/surveys/sv-1/operations/mail/campaigns/cp-1');
   });
@@ -138,7 +139,8 @@ describe('CampaignWizard 발송 확인 창 — 정산 예측', () => {
     expect(within(dialog).getByText('실제 발송:', { exact: false })).toBeInTheDocument();
     expect(within(dialog).queryByText('이번 주기 남은 포함 통수')).not.toBeInTheDocument();
 
-    await user.click(within(dialog).getByRole('button', { name: '발송 시작' }));
+    // 창은 startTransition 안에서 열려, 막 뜬 순간에는 전환이 끝나지 않아 버튼이 「발송 중…」이다 — 돌아올 때까지 기다린다.
+    await user.click(await within(dialog).findByRole('button', { name: '발송 시작' }));
     expect(h.create).toHaveBeenCalledTimes(1);
   });
 });
