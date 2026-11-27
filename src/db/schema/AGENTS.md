@@ -272,6 +272,23 @@ mail_billing_periods       # 메일 비용 정산 (요금제+결제일 시계열
 ├── monthlyFeeKrw, includedEmails, overagePer1kKrw
 ├── note, createdBy
 └── createdAt, updatedAt
+
+# 팀별 정산 (0175 — ADR 0045, CONTEXT.md 「팀 몫」·「팀별 정산」). 운영(main)에 팀이 없어 정산 전용으로 둔다 — staging 승격 때 surveys.team_id 로 갈아탄다
+billing_teams              # 정산 팀 — 지우지 않고 archivedAt 으로 보관. name UNIQUE(보관 팀 포함)
+├── id, name, sortOrder, archivedAt, createdBy, createdAt, updatedAt
+
+billing_team_surveys       # 설문 → 팀 (surveyId PK, cascade · teamId RESTRICT). 줄이 없으면 미배정
+├── surveyId, teamId, assignedBy, assignedAt
+
+billing_team_shares        # 요금제 기간마다 팀 몫 (PK periodId+teamId, 기간 cascade). 합 = includedEmails 는 앱(몫 저장)이 기간 행을 잠그고 검사
+├── periodId, teamId, shareEmails (≥0 CHECK), updatedBy, updatedAt
+
+mail_billing_settlements   # 정산 확정 한 번 = 한 줄. 취소는 지우지 않고 cancelled* 를 채운다. 살아 있는 확정은 주기당 하나(부분 UNIQUE cycleStart WHERE cancelledAt IS NULL)
+├── id, cycleStart, cycleEnd, 그때 요금제 값(planLabel·monthlyFeeKrw·includedEmails·overagePer1kKrw)
+├── totalBillable, overageCount, overageBundles, overageCostKrw, commonOverageCostKrw
+├── confirmedBy, confirmedByEmail, confirmedAt, cancelledBy, cancelledByEmail, cancelledAt
+├── mail_billing_settlement_teams    # 확정 때 팀별 숫자 — teamId NULL = 미배정 줄, teamName 사본
+└── mail_billing_settlement_surveys  # 확정 때 설문별 통수(단체·단건·대체) — surveyId NULL = 받은 메일 줄 또는 지운 설문(SET NULL), surveyTitle 사본
 ```
 
 ### R2 파일 수명주기 (r2-lifecycle.ts)
@@ -312,6 +329,8 @@ contact_targets ─┬─ (N) contact_pii (암호화 PII)
                  └─ (1) contact_assignments [optional — 지금 맡은 컨택원, 같은 isTest]
 
 saved_questions / saved_lookups / saved_cells / question_categories (standalone)
-mail_billing_periods / webhook_events (standalone)
+mail_billing_periods ── (N) billing_team_shares · billing_teams ── (N) billing_team_surveys ── surveys
+mail_billing_settlements ── (N) mail_billing_settlement_teams · mail_billing_settlement_surveys
+webhook_events (standalone)
 r2_deletion_candidates / r2_sent_keys / r2_key_refs (standalone — 키 문자열로만 연결)
 ```

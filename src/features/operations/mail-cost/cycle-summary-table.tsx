@@ -1,9 +1,11 @@
+import { AlertTriangle } from 'lucide-react';
 import Link from 'next/link';
+import type { ReactNode } from 'react';
 
 import { Card } from '@/components/ui/card';
 import { LocalDateTime } from '@/components/ui/local-date-time';
 import { cn } from '@/lib/utils';
-import type { CycleSummary } from '@/shared/contracts/mail-io';
+import type { CycleSummary, TeamSettlementRow } from '@/shared/contracts/mail-io';
 
 import { formatInt, formatKrw } from './_format';
 
@@ -20,7 +22,13 @@ const STATUS_LABEL: Record<string, { label: string; tone: string }> = {
   cancelled: { label: '취소됨', tone: 'bg-rose-100 text-rose-700' },
 };
 
+const TH = 'px-3 py-2.5';
+const NUM = 'px-3 py-2.5 text-right tabular-nums';
+
+/** 주기 하나 — 팀별 정산 표(CONTEXT.md 「팀별 정산」)와 회차별 발송 표. */
 export function CycleSummaryTable({ cycle }: Props) {
+  // 표 이름(caption)과 스크롤 영역을 잇는 id — 주기마다 하나라 주기 키로 만든다.
+  const idBase = `cycle-${cycle.cycleKey.replace(/[^0-9]/g, '')}`;
   return (
     <Card className="overflow-hidden">
       <header className="border-b border-gray-100 bg-gray-50/60 px-5 py-4">
@@ -38,132 +46,259 @@ export function CycleSummaryTable({ cycle }: Props) {
               </span>
             )}
           </div>
-          <div className="text-sm text-gray-600">
-            누적 {formatInt(cycle.totalBillable)}건 ·{' '}
-            <span className="text-gray-500">포함 {formatInt(cycle.totalIncluded)}</span>
-            {cycle.totalOverage > 0 && (
-              <span className="ml-1 font-medium text-orange-600">
-                · 초과 {formatInt(cycle.totalOverage)}
+          <div className="text-sm text-gray-600 tabular-nums">
+            누적 {formatInt(cycle.totalBillable)}통 ·{' '}
+            <span className="text-gray-500">포함 {formatInt(cycle.includedEmails)}</span>
+            {cycle.overageCount > 0 && (
+              <span className="ml-1 font-semibold text-orange-600">
+                · 초과 {formatInt(cycle.overageCount)}통({formatInt(cycle.overageBundles)}묶음)
               </span>
             )}
           </div>
         </div>
       </header>
 
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[900px] text-sm">
+      <CycleNotices cycle={cycle} />
+
+      <TeamSettlementTable cycle={cycle} captionId={`${idBase}-teams`} />
+
+      <CampaignTable cycle={cycle} captionId={`${idBase}-campaigns`} />
+    </Card>
+  );
+}
+
+function Notice({ children }: { children: ReactNode }) {
+  return (
+    <div
+      role="note"
+      className="flex gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+    >
+      <AlertTriangle aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+      <div className="min-w-0 space-y-1">{children}</div>
+    </div>
+  );
+}
+
+/** 정산 숫자를 읽기 전에 알아야 할 것 — 미배정 설문 발송 · 몫 미정 · 공통비 · 팀 없음. */
+function CycleNotices({ cycle }: Props) {
+  const { surveys } = cycle.unassigned;
+  const notices: ReactNode[] = [];
+
+  if (cycle.shareStatus === 'no-teams') {
+    notices.push(
+      <Notice key="no-teams">
+        <p className="font-medium">아직 팀이 없어 모든 발송을 미배정으로 셉니다.</p>
+        <p className="text-amber-800">「팀 관리」에서 팀을 만들고 설문을 붙이면 팀별로 나눠 보입니다.</p>
+      </Notice>,
+    );
+  } else if (surveys.length > 0) {
+    notices.push(
+      <Notice key="unassigned">
+        <p className="font-medium">팀이 지정되지 않은 설문 {formatInt(surveys.length)}개가 보냈습니다.</p>
+        <p className="text-amber-800">
+          미배정 발송은 통수에 들지만 어느 팀에도 청구되지 않습니다 —{' '}
+          {surveys.map((s, i) => (
+            <span key={s.surveyId}>
+              {i > 0 && ', '}
+              {s.title} <span className="tabular-nums">{formatInt(s.count)}통</span>
+            </span>
+          ))}
+        </p>
+      </Notice>,
+    );
+  }
+
+  if (cycle.shareStatus === 'provisional-equal') {
+    notices.push(
+      <Notice key="provisional">
+        <p className="font-medium">이 요금제 기간의 몫을 아직 정하지 않아 팀마다 균등으로 계산하고 있습니다.</p>
+        <p className="text-amber-800">몫을 저장해야 이 주기를 정산 확정할 수 있습니다.</p>
+      </Notice>,
+    );
+  }
+
+  if (cycle.commonOverageCostKrw > 0) {
+    notices.push(
+      <Notice key="common">
+        <p className="font-medium">
+          몫을 넘긴 팀이 없는데 미배정 발송으로 포함 통수를 넘었습니다.
+        </p>
+        <p className="text-amber-800">
+          초과 비용 {formatKrw(cycle.commonOverageCostKrw)}은 공통비로 남습니다. 설문의 팀을 지정하면 다시
+          계산됩니다.
+        </p>
+      </Notice>,
+    );
+  }
+
+  if (notices.length === 0) return null;
+  return <div className="space-y-2 border-b border-gray-100 px-5 py-4">{notices}</div>;
+}
+
+function shareBalance(t: TeamSettlementRow): ReactNode {
+  if (t.overShare > 0) {
+    return <span className="font-medium text-orange-600">{formatInt(t.overShare)}통 넘김</span>;
+  }
+  return <span className="text-gray-500">{formatInt(t.share - t.sent)}통 남음</span>;
+}
+
+function TeamSettlementTable({ cycle, captionId }: Props & { captionId: string }) {
+  const { unassigned } = cycle;
+  return (
+    <section className="border-b border-gray-100">
+      <div tabIndex={0} role="region" aria-labelledby={captionId} className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-blue-500">
+        <table className="w-full min-w-[720px] text-sm">
+          <caption id={captionId} className="px-5 pt-4 pb-2 text-left text-sm font-semibold text-gray-900">
+            팀별 정산
+          </caption>
           <thead>
-            <tr className="border-b border-gray-100 bg-white text-left text-xs font-medium tracking-wide text-gray-500 uppercase">
-              <th className="px-3 py-2.5">회차</th>
-              <th className="px-3 py-2.5">설문</th>
-              <th className="px-3 py-2.5">제목</th>
-              <th className="px-3 py-2.5">발송일시</th>
-              <th className="px-3 py-2.5">상태</th>
-              <th className="px-3 py-2.5 text-right">청구수</th>
-              <th className="px-3 py-2.5 text-right">평균단가</th>
-              <th className="px-3 py-2.5 text-right">비용</th>
+            <tr className="border-b border-gray-100 text-left text-xs font-medium text-gray-500">
+              <th scope="col" className={cn(TH, 'pl-5')}>팀</th>
+              <th scope="col" className={cn(TH, 'text-right')}>몫</th>
+              <th scope="col" className={cn(TH, 'text-right')}>보낸 통수</th>
+              <th scope="col" className={cn(TH, 'text-right')}>몫 대비</th>
+              <th scope="col" className={cn(TH, 'pr-5 text-right')}>부담 금액</th>
             </tr>
           </thead>
           <tbody>
-            {cycle.campaigns.map((c) => {
-              const status = STATUS_LABEL[c.status] ?? {
-                label: c.status,
-                tone: 'bg-slate-100 text-slate-600',
-              };
-              return (
-                <tr
-                  key={c.campaignId}
-                  className="border-b border-gray-50 last:border-b-0 hover:bg-gray-50/40"
-                >
-                  <td className="px-3 py-2.5 font-medium text-gray-900 tabular-nums">
-                    {c.kind === 'single' ? '단건' : c.kind === 'fallback' ? '대체' : c.runNumber}
-                  </td>
-                  <td className="max-w-[200px] truncate px-3 py-2.5 text-gray-600">
-                    {c.archivedAt === null ? (
-                      <Link
-                        href={`/admin/surveys/${c.surveyId}/operations/mail/campaigns/${c.campaignId}`}
-                        className="hover:text-blue-600 hover:underline"
-                      >
-                        {c.surveyTitle}
-                      </Link>
-                    ) : (
-                      <span>{c.surveyTitle}</span>
-                    )}
-                  </td>
-                  <td className="max-w-[260px] px-3 py-2.5 text-gray-700">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="truncate">{c.title}</span>
-                      {c.isTest && (
-                        <span className="shrink-0 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-700">
-                          테스트
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  <td className="px-3 py-2.5 text-gray-600">
-                    <LocalDateTime value={c.startedAt} format="month-day-time" />
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <span
-                      className={cn('rounded-full px-2 py-0.5 text-xs font-medium', status.tone)}
-                    >
-                      {status.label}
-                    </span>
-                  </td>
-                  <td className="px-3 py-2.5 text-right text-gray-900 tabular-nums">
-                    {formatInt(c.billableCount)}
-                  </td>
-                  <td className="px-3 py-2.5 text-right text-gray-600 tabular-nums">
-                    {c.averageUnitPriceKrw === 0 ? (
-                      <span className="text-gray-400">0원</span>
-                    ) : (
-                      `${c.averageUnitPriceKrw.toLocaleString('ko-KR')}원`
-                    )}
-                  </td>
-                  <td
-                    className={cn(
-                      'px-3 py-2.5 text-right tabular-nums',
-                      c.costKrw === 0 ? 'text-gray-400' : 'font-medium text-gray-900',
-                    )}
-                  >
-                    {formatKrw(c.costKrw)}
-                  </td>
-                </tr>
-              );
-            })}
+            {cycle.teams.map((t) => (
+              <tr key={t.teamId} className="border-b border-gray-50">
+                <th scope="row" className={cn(TH, 'pl-5 text-left font-medium text-gray-900')}>
+                  {t.name}
+                  {t.archived && <span className="ml-2 text-xs font-normal text-gray-400">보관됨</span>}
+                </th>
+                <td className={cn(NUM, 'text-gray-600')}>{formatInt(t.share)}</td>
+                <td className={cn(NUM, 'text-gray-900')}>{formatInt(t.sent)}</td>
+                <td className={NUM}>{shareBalance(t)}</td>
+                <td className={cn(NUM, 'pr-5', t.costKrw > 0 ? 'font-semibold text-gray-900' : 'text-gray-400')}>
+                  {formatKrw(t.costKrw)}
+                </td>
+              </tr>
+            ))}
+            <tr className="border-b border-gray-50 bg-gray-50/40">
+              <th scope="row" className={cn(TH, 'pl-5 text-left font-medium text-gray-600')}>
+                미배정
+                <span className="ml-2 text-xs font-normal text-gray-400 tabular-nums">
+                  받은 메일 {formatInt(unassigned.receivedCount)} · 회신 전달 {formatInt(unassigned.forwardedCount)} 포함
+                </span>
+              </th>
+              <td className={cn(NUM, 'text-gray-400')}>—</td>
+              <td className={cn(NUM, 'text-gray-700')}>{formatInt(unassigned.sent)}</td>
+              <td className={cn(NUM, 'text-gray-400')}>—</td>
+              <td className={cn(NUM, 'pr-5', cycle.commonOverageCostKrw > 0 ? 'font-medium text-amber-700' : 'text-gray-400')}>
+                {cycle.commonOverageCostKrw > 0 ? `공통비 ${formatKrw(cycle.commonOverageCostKrw)}` : '청구 없음'}
+              </td>
+            </tr>
           </tbody>
-          <tfoot>
+          <tfoot className="text-gray-700">
             <tr className="border-t-2 border-gray-200 bg-gray-50/50">
-              <td colSpan={5} className="px-3 py-2.5 text-right text-xs font-medium text-gray-500">
-                초과분 소계
+              <th scope="row" colSpan={2} className={cn(TH, 'pl-5 text-right text-xs font-medium text-gray-500')}>
+                총 통수 · 포함 {formatInt(cycle.includedEmails)}
+              </th>
+              <td className={cn(NUM, 'font-medium text-gray-900')}>{formatInt(cycle.totalBillable)}</td>
+              <td className={NUM}>
+                {cycle.overageCount > 0 ? (
+                  <span className="text-orange-600">
+                    초과 {formatInt(cycle.overageCount)}통({formatInt(cycle.overageBundles)}묶음)
+                  </span>
+                ) : (
+                  <span className="text-gray-400">초과 없음</span>
+                )}
               </td>
-              <td className="px-3 py-2.5 text-right text-gray-700 tabular-nums">
-                {formatInt(cycle.totalOverage)}
-              </td>
-              <td />
-              <td className="px-3 py-2.5 text-right font-medium text-gray-900 tabular-nums">
-                {formatKrw(cycle.overageCostKrw)}
-              </td>
+              <td className={cn(NUM, 'pr-5')}>{formatKrw(cycle.overageCostKrw)}</td>
             </tr>
             <tr className="bg-gray-50/50">
-              <td colSpan={7} className="px-3 py-2.5 text-right text-xs font-medium text-gray-500">
-                월 구독료
-              </td>
-              <td className="px-3 py-2.5 text-right text-gray-700 tabular-nums">
-                {formatKrw(cycle.monthlyFeeKrw)}
-              </td>
+              <th scope="row" colSpan={4} className={cn(TH, 'text-right text-xs font-medium text-gray-500')}>
+                기본료(공통비)
+              </th>
+              <td className={cn(NUM, 'pr-5')}>{formatKrw(cycle.monthlyFeeKrw)}</td>
             </tr>
             <tr className="border-t border-gray-200 bg-blue-50/40">
-              <td colSpan={7} className="px-3 py-3 text-right text-sm font-semibold text-gray-900">
+              <th scope="row" colSpan={4} className="px-3 py-3 text-right text-sm font-semibold text-gray-900">
                 기간 합계
-              </td>
-              <td className="px-3 py-3 text-right text-base font-semibold text-blue-700 tabular-nums">
+              </th>
+              <td className="px-3 py-3 pr-5 text-right text-base font-semibold text-blue-700 tabular-nums">
                 {formatKrw(cycle.totalCostKrw)}
               </td>
             </tr>
           </tfoot>
         </table>
       </div>
-    </Card>
+    </section>
+  );
+}
+
+function CampaignTable({ cycle, captionId }: Props & { captionId: string }) {
+  return (
+    <div tabIndex={0} role="region" aria-labelledby={captionId} className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-blue-500">
+      <table className="w-full min-w-[900px] text-sm">
+        <caption id={captionId} className="px-5 pt-4 pb-2 text-left text-sm font-semibold text-gray-900">
+          회차별 발송
+        </caption>
+        <thead>
+          <tr className="border-b border-gray-100 bg-white text-left text-xs font-medium text-gray-500">
+            <th scope="col" className={cn(TH, 'pl-5')}>회차</th>
+            <th scope="col" className={TH}>설문</th>
+            <th scope="col" className={TH}>팀</th>
+            <th scope="col" className={TH}>제목</th>
+            <th scope="col" className={TH}>발송일시</th>
+            <th scope="col" className={TH}>상태</th>
+            <th scope="col" className={cn(TH, 'pr-5 text-right')}>이 주기 통수</th>
+          </tr>
+        </thead>
+        <tbody>
+          {cycle.campaigns.map((c) => {
+            const status = STATUS_LABEL[c.status] ?? {
+              label: c.status,
+              tone: 'bg-slate-100 text-slate-600',
+            };
+            return (
+              <tr
+                key={c.campaignId}
+                className="border-b border-gray-50 last:border-b-0 hover:bg-gray-50/40"
+              >
+                <td className={cn(TH, 'pl-5 font-medium text-gray-900 tabular-nums')}>
+                  {c.kind === 'single' ? '단건' : c.kind === 'fallback' ? '대체' : c.runNumber}
+                </td>
+                <td className={cn(TH, 'max-w-[200px] truncate text-gray-600')}>
+                  {c.archivedAt === null ? (
+                    <Link
+                      href={`/admin/surveys/${c.surveyId}/operations/mail/campaigns/${c.campaignId}`}
+                      className="hover:text-blue-600 hover:underline"
+                    >
+                      {c.surveyTitle}
+                    </Link>
+                  ) : (
+                    <span>{c.surveyTitle}</span>
+                  )}
+                </td>
+                <td className={cn(TH, 'whitespace-nowrap', c.teamName ? 'text-gray-700' : 'text-gray-400')}>
+                  {c.teamName ?? '미배정'}
+                </td>
+                <td className={cn(TH, 'max-w-[260px] text-gray-700')}>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="truncate">{c.title}</span>
+                    {c.isTest && (
+                      <span className="shrink-0 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-700">
+                        테스트
+                      </span>
+                    )}
+                  </div>
+                </td>
+                <td className={cn(TH, 'text-gray-600')}>
+                  <LocalDateTime value={c.startedAt} format="month-day-time" />
+                </td>
+                <td className={TH}>
+                  <span className={cn('rounded-full px-2 py-0.5 text-xs font-medium', status.tone)}>
+                    {status.label}
+                  </span>
+                </td>
+                <td className={cn(NUM, 'pr-5 text-gray-900')}>{formatInt(c.billableCount)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }

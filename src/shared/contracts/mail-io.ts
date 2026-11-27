@@ -177,10 +177,13 @@ export interface UnsubscribedContactRow {
 // 메일 비용 정산 화면 행 (/admin/billing/mail-cost)
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** 회차 한 줄 — 통수는 **그 주기 안에서 나간** 수신자 수다(경계를 넘긴 회차는 두 주기에 나뉜다). */
 export interface CampaignCycleRow {
   campaignId: string;
   surveyId: string;
   surveyTitle: string;
+  /** 설문이 붙은 정산 팀 이름. 미배정이면 null */
+  teamName: string | null;
   runNumber: number;
   kind: MailCampaignKind;
   title: string;
@@ -188,12 +191,50 @@ export interface CampaignCycleRow {
   startedAt: Date;
   completedAt: Date | null;
   billableCount: number;
-  includedCount: number;
-  overageCount: number;
-  costKrw: number;
-  averageUnitPriceKrw: number;
   isTest: boolean;
   archivedAt: Date | null;
+}
+
+/** 팀별 정산 한 줄 (CONTEXT.md 「팀별 정산」). */
+export interface TeamSettlementRow {
+  teamId: string;
+  name: string;
+  archived: boolean;
+  /** 이 주기의 팀 몫(통) */
+  share: number;
+  /** 이 주기에 이 팀 설문이 보낸 통수 */
+  sent: number;
+  /** 몫을 넘긴 양 — 몫 안이면 0 */
+  overShare: number;
+  /** 부담 금액(원) */
+  costKrw: number;
+}
+
+/** 미배정 — 팀 없는 설문의 발송 + 받은 메일 + 회신 전달. 통수·초과량에 들고 청구는 없다. */
+export interface UnassignedUsage {
+  /** 미배정 통수 합 */
+  sent: number;
+  /** 받은 메일 통수 */
+  receivedCount: number;
+  /** 회신 전달·답장 중계로 나간 통수 */
+  forwardedCount: number;
+  /** 이 주기에 보낸 팀 없는 설문 — 경고 목록 */
+  surveys: Array<{ surveyId: string; title: string; count: number }>;
+}
+
+/**
+ * 몫의 출처 — saved: 그 요금제 기간에 저장한 몫 · provisional-equal: 저장한 몫이 없어 활성 팀 균등으로
+ * 임시 계산(확정 불가) · no-teams: 팀이 없어 전부 미배정.
+ */
+export type ShareStatus = 'saved' | 'provisional-equal' | 'no-teams';
+
+/** 확정된 주기의 확정 기록. */
+export interface CycleSettlementRef {
+  id: string;
+  confirmedAt: Date;
+  confirmedByEmail: string | null;
+  /** 주기 순서로 가장 늦은 살아 있는 확정인가 — 이것만 취소할 수 있다 */
+  isLatestConfirmed: boolean;
 }
 
 export interface CycleSummary {
@@ -208,11 +249,22 @@ export interface CycleSummary {
   overagePer1kKrw: number;
   isCurrent: boolean;
   totalBillable: number;
-  totalIncluded: number;
-  totalOverage: number;
+  overageCount: number;
+  /** 1,000통 묶음 수(올림) */
+  overageBundles: number;
   overageCostKrw: number;
+  /** 몫을 넘긴 팀이 없어 아무 팀에도 매기지 못한 초과 비용(원) */
+  commonOverageCostKrw: number;
   monthlyFeeKrw: number;
   totalCostKrw: number;
+  teams: TeamSettlementRow[];
+  unassigned: UnassignedUsage;
+  shareStatus: ShareStatus;
+  settlement: CycleSettlementRef | null;
+  /** 끝난 주기 · 몫 저장됨 · 미확정 */
+  canConfirm: boolean;
+  /** 이 시각 뒤 확정을 권한다(끝난 뒤 24시간 — 늦은 발송 결과 대비). 막지는 않는다 */
+  confirmRecommendedAfter: Date;
   campaigns: CampaignCycleRow[];
 }
 
