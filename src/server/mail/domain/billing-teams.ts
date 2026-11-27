@@ -40,7 +40,7 @@ export const AssignSurveysToTeamInput = z.object({
 export type AssignSurveysToTeamInput = z.infer<typeof AssignSurveysToTeamInput>;
 
 /**
- * 요금제 기간 하나의 팀 몫 — 그 기간의 몫을 통째로 바꾼다. 입력에서 빠진 활성 팀은 0 으로 저장한다.
+ * 요금제 기간 하나의 팀 몫 — 그 기간의 몫을 통째로 바꾼다. 입력에서 빠진 팀은 몫 0 이다.
  * 합 = 포함 통수 검사는 서버가 기간 행을 잠근 채 한다(화면의 합 표시는 버튼 활성에만 쓴다).
  */
 export const SaveTeamSharesInput = z.object({

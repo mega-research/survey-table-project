@@ -1,6 +1,6 @@
-import { and, eq, inArray, notInArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { db } from '@/db';
 import {
@@ -31,8 +31,8 @@ const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe
  * 「팀 관리」 창의 몫 저장 (PRD §5 `billing.shares.save`) — 합 검사 · 통째 교체 · 멱등 · 빠진 팀 0 · 동시 저장.
  *
  * 정산은 전역 집계라 아무도 쓰지 않는 먼 주기(2033년, 결제일 3일)에 요금제 행을 넣고 그 주기만 본다.
- * 팀은 전역이라 다른 실DB 파일이 만든 활성 팀도 보인다 — 「빠진 활성 팀은 0」 규칙 때문에 그 팀들의 0 줄이
- * 이 기간에 생기므로, 저장할 때마다 내 팀이 아닌 줄을 바로 지운다(그 파일이 팀을 지울 때 FK 가 막지 않게).
+ * 팀은 전역이라 다른 실DB 파일이 만든 활성 팀도 보인다 — 저장은 입력한 팀의 줄만 쓰므로 그 팀들에 닿지 않고,
+ * 단언은 내 팀의 줄만 본다.
  */
 run('메일 비용 팀 관리 — 팀 몫 (mail team billing shares)', () => {
   const tag = randomUUID().slice(0, 8);
@@ -100,14 +100,6 @@ run('메일 비용 팀 관리 — 팀 몫 (mail team billing shares)', () => {
     await assignSurveysToTeam({ surveyIds: [surveyB], teamId: teamB }, ADMIN);
   });
 
-  // 다른 파일의 팀을 가리키는 0 줄은 남겨 두지 않는다(그 파일의 팀 삭제를 FK 가 막는다).
-  afterEach(async () => {
-    if (!periodId || teamIds.length === 0) return;
-    await db
-      .delete(billingTeamShares)
-      .where(and(eq(billingTeamShares.periodId, periodId), notInArray(billingTeamShares.teamId, teamIds)));
-  });
-
   afterAll(async () => {
     if (settlementIds.length > 0) {
       await db.delete(mailBillingSettlements).where(inArray(mailBillingSettlements.id, settlementIds));
@@ -115,7 +107,7 @@ run('메일 비용 팀 관리 — 팀 몫 (mail team billing shares)', () => {
     await db.delete(surveys).where(inArray(surveys.id, [surveyA, surveyB]));
     await db.delete(mailBillingPeriods).where(eq(mailBillingPeriods.id, periodId));
     if (teamIds.length > 0) {
-      // 다른 파일이 자기 기간에 내 팀의 0 줄을 만들었을 수도 있다 — 팀을 지우기 전에 걷는다.
+      // 팀을 지우기 전에 내 팀을 가리키는 몫 줄을 걷는다(FK RESTRICT).
       await db.delete(billingTeamShares).where(inArray(billingTeamShares.teamId, teamIds));
       await db.delete(billingTeamSurveys).where(inArray(billingTeamSurveys.teamId, teamIds));
       await db.delete(billingTeams).where(inArray(billingTeams.id, teamIds));
@@ -224,12 +216,26 @@ run('메일 비용 팀 관리 — 팀 몫 (mail team billing shares)', () => {
     expect(Object.fromEntries(await myShares())).toEqual({ [teamA]: 2, [teamB]: 2 });
   });
 
-  it('입력에서 빠진 활성 팀은 0 으로 저장하고, 그 기간의 줄은 통째로 바뀐다', async () => {
+  it('입력에서 빠진 팀은 몫 0 이다 — 그 기간의 줄이 통째로 바뀌고 정산은 0 으로 센다', async () => {
     await saveTeamShares({ periodId, shares: [{ teamId: teamA, shareEmails: INCLUDED }] }, ADMIN);
-    expect(Object.fromEntries(await myShares())).toEqual({ [teamA]: INCLUDED, [teamB]: 0 });
+    expect(Object.fromEntries(await myShares())).toEqual({ [teamA]: INCLUDED });
 
     const settled = await cycle();
+    expect(settled.shareStatus).toBe('saved');
     expect(settled.teams.find((t) => t.teamId === teamB)).toMatchObject({ share: 0, sent: 4, overShare: 4 });
+
+    // 0 을 적어 보내면 0 줄로 남는다(창은 보이는 팀을 전부 보낸다).
+    await saveTeamShares(
+      {
+        periodId,
+        shares: [
+          { teamId: teamA, shareEmails: INCLUDED },
+          { teamId: teamB, shareEmails: 0 },
+        ],
+      },
+      ADMIN,
+    );
+    expect(Object.fromEntries(await myShares())).toEqual({ [teamA]: INCLUDED, [teamB]: 0 });
   });
 
   it('동시에 두 저장이 와도 어느 한쪽의 몫 전체가 남는다', async () => {
@@ -270,10 +276,10 @@ run('메일 비용 팀 관리 — 팀 몫 (mail team billing shares)', () => {
         ADMIN,
       ),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
-    expect(Object.fromEntries(await myShares())).toEqual({ [teamA]: INCLUDED, [teamB]: 0 });
+    expect(Object.fromEntries(await myShares())).toEqual({ [teamA]: INCLUDED });
   });
 
-  it('보관된 팀은 입력에 넣으면 몫을 가질 수 있고, 빼면 줄이 사라진다', async () => {
+  it('보관된 팀도 입력에 넣으면 몫을 가질 수 있고, 빼면 줄이 사라진다', async () => {
     const archived = await newTeam('몫보관');
     await setBillingTeamArchived({ id: archived, archived: true });
 
@@ -287,11 +293,10 @@ run('메일 비용 팀 관리 — 팀 몫 (mail team billing shares)', () => {
       },
       ADMIN,
     );
-    expect(Object.fromEntries(await myShares())).toEqual({ [teamA]: 3, [teamB]: 0, [archived]: 1 });
+    expect(Object.fromEntries(await myShares())).toEqual({ [teamA]: 3, [archived]: 1 });
 
-    // 보관 팀은 「빠진 활성 팀」이 아니다 — 빼면 0 줄이 아니라 줄이 없다.
     await saveTeamShares({ periodId, shares: [{ teamId: teamA, shareEmails: INCLUDED }] }, ADMIN);
-    expect(Object.fromEntries(await myShares())).toEqual({ [teamA]: INCLUDED, [teamB]: 0 });
+    expect(Object.fromEntries(await myShares())).toEqual({ [teamA]: INCLUDED });
   });
 
   it('창 데이터는 기간마다 포함 통수·균등 분할·지금 기간 여부를 싣는다', async () => {

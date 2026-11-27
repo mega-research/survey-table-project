@@ -325,7 +325,8 @@ function buildSharePeriods(args: {
  * 요금제 기간 하나의 몫을 통째로 바꾼다 (PRD §5 `billing.shares.save`). 한 트랜잭션:
  * 기간 행 `FOR UPDATE` → 팀 확인 → 합 = 포함 통수 검사 → 그 기간 줄 교체.
  *
- * - 입력에서 빠진 **활성** 팀은 0 으로 저장한다(빠진 팀 = 몫 0). 보관 팀은 입력에 있을 때만 줄을 갖는다.
+ * - 입력에서 빠진 팀은 몫 0 이다 — 줄을 지운다(저장한 몫이 있는 기간에서 줄 없는 팀 = 0). 창은 보이는 팀을
+ *   전부(0 포함) 보내므로 화면에서 저장하면 활성 팀마다 줄이 생긴다.
  * - 결과 상태를 정하는 쓰기다 — 같은 요청 두 번이면 아무 줄도 바뀌지 않는다(고친 시각도 그대로).
  * - 동시에 두 저장이 오면 기간 행 잠금이 줄을 세운다 — 뒤의 것이 앞의 것을 통째로 덮어 섞이지 않는다.
  * - 확정된 주기는 스냅샷을 읽으므로 여기서 바꾼 몫은 확정 전 주기에만 반영된다.
@@ -358,10 +359,9 @@ export async function saveTeamShares(input: SaveTeamSharesInput, updatedBy: stri
       });
     }
 
+    // 입력에 없는 팀의 줄은 지운다 — 저장한 몫이 있는 기간에서 줄이 없는 팀은 몫 0 이다(정산·발송 예측의
+    // `resolveCycleShares` 가 그렇게 읽는다). 0 줄을 따로 만들지 않는 이유는 보고서 03 「결정 필요」.
     const next = new Map(input.shares.map((s) => [s.teamId, s.shareEmails]));
-    const activeTeams = await tx.select({ id: billingTeams.id }).from(billingTeams).where(isNull(billingTeams.archivedAt));
-    for (const t of activeTeams) if (!next.has(t.id)) next.set(t.id, 0);
-
     const keep = [...next.keys()];
     await tx
       .delete(billingTeamShares)
