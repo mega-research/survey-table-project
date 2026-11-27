@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils';
 import type { CycleSummary, TeamSettlementRow } from '@/shared/contracts/mail-io';
 
 import { formatInt, formatKrw } from './_format';
+import { OpenTeamManageButton } from './team-manage-dialog';
 
 interface Props {
   cycle: CycleSummary;
@@ -89,6 +90,9 @@ function CycleNotices({ cycle }: Props) {
       <Notice key="no-teams">
         <p className="font-medium">아직 팀이 없어 모든 발송을 미배정으로 셉니다.</p>
         <p className="text-amber-800">「팀 관리」에서 팀을 만들고 설문을 붙이면 팀별로 나눠 보입니다.</p>
+        <div className="pt-1">
+          <OpenTeamManageButton label="팀 관리 열기" tab="teams" />
+        </div>
       </Notice>,
     );
   } else if (surveys.length > 0) {
@@ -104,6 +108,9 @@ function CycleNotices({ cycle }: Props) {
             </span>
           ))}
         </p>
+        <div className="pt-1">
+          <OpenTeamManageButton label="팀 관리에서 지정" tab="surveys" unassignedOnly />
+        </div>
       </Notice>,
     );
   }

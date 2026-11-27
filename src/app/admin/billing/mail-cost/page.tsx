@@ -9,8 +9,10 @@ import {
 } from '@/features/operations/mail-cost/cost-disclaimer';
 import { CycleSelector } from '@/features/operations/mail-cost/cycle-selector';
 import { CycleSummaryTable } from '@/features/operations/mail-cost/cycle-summary-table';
+import { TeamManageButton, TeamManageProvider } from '@/features/operations/mail-cost/team-manage-dialog';
 import { Card } from '@/components/ui/card';
 import { computeCycleBreakdown } from '@/server/mail/services/billing-cycle-summary';
+import { getTeamManageOverview } from '@/server/mail/services/billing-teams';
 
 interface Props {
   searchParams: Promise<{ cycle?: string }>;
@@ -20,7 +22,10 @@ export default async function GlobalMailCostPage({ searchParams }: Props) {
   // 관리자 전용 화면 — 미들웨어를 통과한 무권한 세션과 게스트를 거른다.
   await requireAdminPage();
   const { cycle: cycleKey } = await searchParams;
-  const { periods, usingFallbackPeriod, cycles } = await computeCycleBreakdown();
+  const [{ periods, usingFallbackPeriod, cycles }, teamOverview] = await Promise.all([
+    computeCycleBreakdown(),
+    getTeamManageOverview(),
+  ]);
 
   const selected = cycles.find((c) => c.cycleKey === cycleKey) ?? cycles[0];
   // disclaimer 에 표시할 plan: 선택된 사이클의 plan → 없으면 가장 최근 등록된 period.
@@ -41,6 +46,8 @@ export default async function GlobalMailCostPage({ searchParams }: Props) {
         </div>
       </nav>
 
+      {/* 「팀 관리」 창은 하나 — 버튼 줄과 주기 카드의 미배정 경고 띠가 같은 창을 연다. */}
+      <TeamManageProvider overview={teamOverview}>
       <main className="mx-auto max-w-7xl space-y-6 px-6 py-8">
         {usingFallbackPeriod ? (
           <EmptyPeriodsNotice />
@@ -68,7 +75,10 @@ export default async function GlobalMailCostPage({ searchParams }: Props) {
           ) : (
             <div />
           )}
-          <BillingPeriodsDialog periods={periods} />
+          <div className="flex items-center gap-2">
+            <TeamManageButton />
+            <BillingPeriodsDialog periods={periods} />
+          </div>
         </div>
 
         {cycles.length === 0 ? (
@@ -83,6 +93,7 @@ export default async function GlobalMailCostPage({ searchParams }: Props) {
           selected && <CycleSummaryTable cycle={selected} />
         )}
       </main>
+      </TeamManageProvider>
     </div>
   );
 }

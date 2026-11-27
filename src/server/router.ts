@@ -27,6 +27,7 @@ import { save } from '@/server/survey-builder/procedures/save';
 import { surveys } from '@/server/survey-builder/procedures/surveys';
 import { testSample } from '@/server/survey-builder/procedures/test-sample';
 import { billing } from '@/server/mail/procedures/billing';
+import { billingTeams } from '@/server/mail/procedures/billing-teams';
 import { campaigns } from '@/server/mail/procedures/campaigns';
 import { preview } from '@/server/mail/procedures/preview';
 import { templates } from '@/server/mail/procedures/templates';
@@ -92,7 +93,10 @@ export const router = {
     templates,
     preview,
     campaigns,
-    billing,
+    billing: {
+      ...billing,
+      teams: billingTeams,
+    },
     unsubscribe,
   },
   surveyResponse: {
