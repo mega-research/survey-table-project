@@ -15,6 +15,8 @@ import {
 import { forecastSend } from '@/server/mail/domain/send-forecast';
 import { loadSendForecastBasis } from '@/server/mail/services/send-forecast';
 
+import { serializeBillingRealdbFiles } from '../helpers/billing-realdb-serial';
+
 const dbUrl = process.env['DATABASE_URL'] ?? '';
 const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
 const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe.skip;
@@ -26,6 +28,8 @@ const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe
  * 기간 A(2035-03-05~, 결제일 5일)는 몫을 저장하고, 기간 B(2035-09-05~)는 저장하지 않는다.
  */
 run('메일 비용 팀별 정산 — 발송 확인 창 예측 재료 (mail team billing forecast)', () => {
+  serializeBillingRealdbFiles();
+
   const surveyTeamOne = randomUUID();
   const surveyUnassigned = randomUUID();
   const teamOne = randomUUID();

@@ -32,6 +32,8 @@ vi.mock('@/lib/supabase/server', () => ({
 
 import { GET } from '@/app/api/billing/mail-cost/export/route';
 
+import { serializeBillingRealdbFiles } from '../helpers/billing-realdb-serial';
+
 /**
  * 정산 엑셀 라우트를 실DB 에 그대로 부른다 (PRD §8) — 확정 주기는 굳힌 숫자, 미확정은 지금 설정.
  *
@@ -40,6 +42,8 @@ import { GET } from '@/app/api/billing/mail-cost/export/route';
  * 요금제 2036-03-05(결제일 5일, 포함 4통, 1,000통당 1,300원) → 주기 C1 3/5~4/5.
  */
 run('메일 비용 정산 엑셀 (mail team billing export)', () => {
+  serializeBillingRealdbFiles();
+
   const C1 = new Date('2036-03-05T00:00:00Z');
   const AFTER = new Date('2036-05-01T00:00:00Z');
   const ADMIN_ID = randomUUID();

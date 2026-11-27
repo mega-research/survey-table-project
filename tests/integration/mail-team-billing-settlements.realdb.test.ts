@@ -20,6 +20,8 @@ import { computeCycleBreakdown } from '@/server/mail/services/billing-cycle-summ
 import { cancelSettlement, confirmSettlement } from '@/server/mail/services/billing-settlements';
 import type { CycleSummary } from '@/shared/contracts/mail-io';
 
+import { serializeBillingRealdbFiles } from '../helpers/billing-realdb-serial';
+
 const dbUrl = process.env['DATABASE_URL'] ?? '';
 const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
 const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe.skip;
@@ -32,6 +34,8 @@ const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe
  * 결제일 5일이라 경계는 UTC 0시(한국 09:00).
  */
 run('메일 비용 팀별 정산 — 확정과 취소 (mail team billing settlements)', () => {
+  serializeBillingRealdbFiles();
+
   const C1 = new Date('2034-03-05T00:00:00Z');
   const C2 = new Date('2034-04-05T00:00:00Z');
   const C3 = new Date('2034-08-05T00:00:00Z');

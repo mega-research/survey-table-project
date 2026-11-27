@@ -18,6 +18,8 @@ import { computeCycleBreakdown } from '@/server/mail/services/billing-cycle-summ
 import type { MailCampaignKind, MailRecipientStatus } from '@/shared/contracts/mail';
 import type { CycleSummary } from '@/shared/contracts/mail-io';
 
+import { serializeBillingRealdbFiles } from '../helpers/billing-realdb-serial';
+
 const dbUrl = process.env['DATABASE_URL'] ?? '';
 const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
 const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe.skip;
@@ -29,6 +31,8 @@ const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe
  * 요금제 행을 하나 넣고 그 주기만 본다. 결제일 5일 → 주기 경계는 2031-04-05 00:00 UTC(한국 09:00).
  */
 run('메일 비용 팀별 정산 — 통수 세기 (mail team billing)', () => {
+  serializeBillingRealdbFiles();
+
   const PERIOD_START = '2031-03-05';
   const CYCLE1 = new Date('2031-03-05T00:00:00Z');
   const CYCLE2 = new Date('2031-04-05T00:00:00Z');

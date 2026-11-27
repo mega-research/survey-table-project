@@ -22,6 +22,8 @@ import {
 } from '@/server/mail/services/billing-teams';
 import type { CycleSummary } from '@/shared/contracts/mail-io';
 
+import { serializeBillingRealdbFiles } from '../helpers/billing-realdb-serial';
+
 const dbUrl = process.env['DATABASE_URL'] ?? '';
 const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
 const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe.skip;
@@ -33,6 +35,8 @@ const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe
  * 넣고 그 주기만 본다. 팀은 전역이라 이름에 무작위 꼬리를 붙이고 끝나면 지운다.
  */
 run('메일 비용 팀 관리 — 팀·설문 지정 (mail team billing teams)', () => {
+  serializeBillingRealdbFiles();
+
   const tag = randomUUID().slice(0, 8);
   const ADMIN = randomUUID();
   const PERIOD_START = '2032-02-07';

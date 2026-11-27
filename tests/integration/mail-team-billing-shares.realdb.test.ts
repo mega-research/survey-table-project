@@ -23,6 +23,8 @@ import {
 } from '@/server/mail/services/billing-teams';
 import type { CycleSummary, TeamSharePeriodRow } from '@/shared/contracts/mail-io';
 
+import { serializeBillingRealdbFiles } from '../helpers/billing-realdb-serial';
+
 const dbUrl = process.env['DATABASE_URL'] ?? '';
 const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
 const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe.skip;
@@ -35,6 +37,8 @@ const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe
  * 단언은 내 팀의 줄만 본다.
  */
 run('메일 비용 팀 관리 — 팀 몫 (mail team billing shares)', () => {
+  serializeBillingRealdbFiles();
+
   const tag = randomUUID().slice(0, 8);
   const ADMIN = randomUUID();
   const PERIOD_START = '2033-03-03';
