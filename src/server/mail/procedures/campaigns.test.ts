@@ -91,11 +91,12 @@ describe('mail.campaigns procedures', () => {
       emailMissingCount: 0,
       bouncedCount: 0,
       notFoundCount: 0,
+      billingForecast: null,
     } as never);
     const client = createRouterClient({ campaigns }, { context: authedContext() });
     const input = { surveyId: SURVEY_ID, selectedContactIds: [CONTACT_ID] };
     const res = await client.campaigns.previewPreflight(input);
-    expect(svc.previewPreflight).toHaveBeenCalledWith(input);
+    expect(svc.previewPreflight).toHaveBeenCalledWith(input, { billingForecast: true });
     expect(res).toEqual({
       validCount: 1,
       unsubscribedCount: 0,
@@ -103,7 +104,56 @@ describe('mail.campaigns procedures', () => {
       emailMissingCount: 0,
       bouncedCount: 0,
       notFoundCount: 0,
+      billingForecast: null,
     });
+  });
+
+  it('previewPreflight — 관리자는 정산 예측을 켜서 부르고 결과의 billingForecast 를 그대로 받는다', async () => {
+    vi.stubEnv('ADMIN_USER_IDS', 'admin-1');
+    const forecast = {
+      remainingIncluded: 12_000,
+      team: { name: '1팀', remainingShare: -300 },
+      projectedOverage: 1_001,
+      projectedOverageBundles: 2,
+      projectedOverageCostKrw: 2_600,
+      shareStatus: 'saved' as const,
+    };
+    vi.mocked(svc.previewPreflight).mockResolvedValue({
+      validCount: 1,
+      unsubscribedCount: 0,
+      excludedByCodeCount: 0,
+      emailMissingCount: 0,
+      bouncedCount: 0,
+      notFoundCount: 0,
+      billingForecast: forecast,
+    });
+    const client = createRouterClient({ campaigns }, { context: authedContext() });
+    const input = { surveyId: SURVEY_ID, selectedContactIds: [CONTACT_ID] };
+    const res = await client.campaigns.previewPreflight(input);
+    expect(svc.previewPreflight).toHaveBeenCalledWith(input, { billingForecast: true });
+    expect(res.billingForecast).toEqual(forecast);
+  });
+
+  it('previewPreflight — 게스트는 정산 예측을 끄고 부른다(allowlist 가 비어 fail-open 이어도)', async () => {
+    vi.stubEnv('ADMIN_USER_IDS', '');
+    vi.stubEnv('GUEST_SURVEY_GRANTS', `guest-1:${SURVEY_ID}`);
+    vi.mocked(svc.previewPreflight).mockResolvedValue({
+      validCount: 3,
+      unsubscribedCount: 0,
+      excludedByCodeCount: 0,
+      emailMissingCount: 0,
+      bouncedCount: 0,
+      notFoundCount: 0,
+      billingForecast: null,
+    });
+    const client = createRouterClient(
+      { campaigns },
+      { context: { db: {} as never, supabase: {} as never, user: { id: 'guest-1', email: 'g@b.com' } } },
+    );
+    const input = { surveyId: SURVEY_ID, selectedContactIds: [CONTACT_ID] };
+    const res = await client.campaigns.previewPreflight(input);
+    expect(svc.previewPreflight).toHaveBeenCalledWith(input, { billingForecast: false });
+    expect(res.billingForecast).toBeNull();
   });
 
   it('보기만 하는 게스트는 자기 grant 설문이어도 sendSingle 이 FORBIDDEN — 메일이 나가지 않는다', async () => {

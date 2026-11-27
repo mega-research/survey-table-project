@@ -1,5 +1,6 @@
 import * as z from 'zod';
 
+import { isAdminUserAllowed } from '@/lib/auth/admin-allowlist';
 import { isGuestUser } from '@/lib/auth/guest-grants';
 import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 import {
@@ -66,7 +67,10 @@ const previewPreflight = scoped
   .output(PreviewPreflightResult)
   .handler(({ context, input }) => {
     assertSurveyAccess(context.user.id, input.surveyId);
-    return svc.previewPreflight(input);
+    // 정산 예측은 관리자만 본다(PRD 결정 10) — 이 procedure 는 게스트도 부른다.
+    // `authed` 와 같은 grant-first 판정: grant 보유자는 allowlist fail-open 이어도 게스트다.
+    const isAdmin = !isGuestUser(context.user.id) && isAdminUserAllowed(context.user.id);
+    return svc.previewPreflight(input, { billingForecast: isAdmin });
   });
 
 const sendSingle = scoped
