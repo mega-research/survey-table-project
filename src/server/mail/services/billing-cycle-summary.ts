@@ -22,7 +22,6 @@ import type {
   CycleSettlementRef,
   CycleSummary,
   SettledSurveyRow,
-  ShareStatus,
   TeamSettlementRow,
 } from '@/shared/contracts/mail-io';
 
@@ -30,7 +29,7 @@ import {
   REPLY_FORWARD_EVENT_TYPE,
   REPLY_RELAY_DELIVERY_EVENT_TYPE,
 } from '../domain/reply-forward';
-import { equalShares, settleCycle, type SettlementTeamInput } from '../domain/team-settlement';
+import { resolveCycleShares, settleCycle, type SettlementTeamInput } from '../domain/team-settlement';
 import {
   cycleStartFor,
   findPeriodFor,
@@ -278,7 +277,6 @@ async function computeLiveCycles(executor: DbOrTx, now: Date): Promise<LiveCompu
   const campaignById = new Map(campaignRows.map((c) => [c.id, c]));
   const teamById = new Map(teamRows.map((t) => [t.id, t]));
   const teamIdBySurvey = new Map(mappingRows.map((m) => [m.surveyId, m.teamId]));
-  const activeTeams = teamRows.filter((t) => t.archivedAt === null);
   const sharesByPeriod = new Map<string, Map<string, number>>();
   for (const s of shareRows) {
     const byTeam = sharesByPeriod.get(s.periodId) ?? new Map<string, number>();
@@ -293,22 +291,11 @@ async function computeLiveCycles(executor: DbOrTx, now: Date): Promise<LiveCompu
     // 몫 — 그 요금제 기간에 저장한 몫, 없으면 활성 팀 균등(임시), 팀이 없으면 전부 미배정.
     const periodId = periodIdByStart.get(period.startDateLabel) ?? null;
     const saved = periodId ? sharesByPeriod.get(periodId) : undefined;
-    let shareStatus: ShareStatus;
-    let shareOf: (teamId: string) => number;
-    if (saved && saved.size > 0) {
-      shareStatus = 'saved';
-      shareOf = (teamId) => saved.get(teamId) ?? 0;
-    } else if (activeTeams.length > 0) {
-      shareStatus = 'provisional-equal';
-      const equal = equalShares(
-        period.includedEmails,
-        activeTeams.map((t) => ({ teamId: t.id, sortOrder: t.sortOrder })),
-      );
-      shareOf = (teamId) => equal.get(teamId) ?? 0;
-    } else {
-      shareStatus = 'no-teams';
-      shareOf = () => 0;
-    }
+    const { shareStatus, shareOf } = resolveCycleShares({
+      includedEmails: period.includedEmails,
+      saved,
+      teams: teamRows.map((t) => ({ teamId: t.id, sortOrder: t.sortOrder, archived: t.archivedAt !== null })),
+    });
 
     const sentByTeam = new Map<string, number>();
     const unassignedBySurvey = new Map<string, { surveyId: string; title: string; count: number }>();
