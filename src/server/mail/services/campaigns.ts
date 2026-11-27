@@ -12,6 +12,7 @@ import {
 } from '@/db/schema/mail';
 import { resolveMailEmailOrder } from '@/lib/contacts/mail-email-order';
 import { inngest } from '@/lib/inngest/client';
+import { logger } from '@/lib/logger';
 import { resolveSendAddress } from '@/lib/mail/send-address';
 import { withTestPrefix } from './test-campaign';
 import { loadOperationsDataScope, lockWriteScope } from '@/server/data-scope';
@@ -29,6 +30,7 @@ import {
   loadBouncedAddresses,
 } from '@/server/read-models/send-address';
 import type { CampaignFilterSnapshot } from '@/shared/contracts/mail';
+import type { BillingForecast } from '@/shared/contracts/mail-io';
 import { InternalFailure } from '@/server/internal-failure';
 
 import type {
@@ -42,6 +44,8 @@ import type {
   ResyncCampaignInput,
   ResyncCampaignResult,
 } from '../domain/mail-campaign';
+import { forecastSend, type SendForecastBasis } from '../domain/send-forecast';
+import { loadSendForecastBasis } from './send-forecast';
 
 /**
  * 단체 메일 생성 + 발송 큐잉.
@@ -419,13 +423,37 @@ export async function fetchCandidateIds(
   };
 }
 
+function safeForecast(
+  basis: SendForecastBasis,
+  sendCount: number,
+  surveyId: string,
+): BillingForecast | null {
+  try {
+    return forecastSend(basis, sendCount);
+  } catch (err) {
+    logger.warn({ err, surveyId }, '[mail-preflight] 발송 확인 창 정산 예측 실패 — 블록 없이 진행');
+    return null;
+  }
+}
+
 /**
  * 마법사 ⑤ preflight — campaigns-read 의 preflightRecipients 를 한 번 더 노출.
+ *
+ * `billingForecast` 를 켜면(관리자만 — procedure 가 정한다) 지금 주기 정산 재료를 수신자 판정과 함께 읽어
+ * 이번 발송 `validCount` 를 더한 예측을 싣는다. 예측이 실패해도 preflight 는 성공한다(블록만 빠진다).
  */
 export async function previewPreflight(
   input: PreviewPreflightInput,
+  opts: { billingForecast: boolean },
 ): Promise<PreviewPreflightResult> {
   const { surveyId, selectedContactIds } = input;
+
+  const forecastBasis = opts.billingForecast
+    ? loadSendForecastBasis({ surveyId }).catch((err: unknown) => {
+        logger.warn({ err, surveyId }, '[mail-preflight] 발송 확인 창 정산 예측 실패 — 블록 없이 진행');
+        return null;
+      })
+    : Promise.resolve(null);
 
   const { preflightRecipients } = await import('./campaigns-read');
   const [scope, bounced] = await Promise.all([
@@ -438,7 +466,9 @@ export async function previewPreflight(
     selectedContactIds,
     bounced,
   });
+  const basis = await forecastBasis;
   return {
+    billingForecast: basis ? safeForecast(basis, result.validIds.length, surveyId) : null,
     validCount: result.validIds.length,
     unsubscribedCount: result.unsubscribedIds.length,
     excludedByCodeCount: result.excludedByCodeIds.length,

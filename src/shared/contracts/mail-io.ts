@@ -174,6 +174,30 @@ export interface UnsubscribedContactRow {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// 단체 메일 발송 확인 창의 정산 예측 (PRD §7) — 관리자에게만 채운다
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * 이번 단체 메일을 보내면 지금 주기가 어떻게 되는가. 메일 비용 화면과 같은 집계·같은 정산 규칙으로 계산한다.
+ * 막지 않는다 — 보여 주기만 한다.
+ */
+export const BillingForecastSchema = z.object({
+  /** 이번 발송 전 남은 포함 통수 — 0 에서 멈춘다 */
+  remainingIncluded: z.number(),
+  /** 이 설문의 정산 팀. 미배정 설문이면 null. `remainingShare` 가 음수면 그만큼 몫을 넘겼다 */
+  team: z.object({ name: z.string(), remainingShare: z.number() }).nullable(),
+  /** 이번 발송 뒤 주기 전체의 예상 초과 통수 */
+  projectedOverage: z.number(),
+  /** 그 초과의 1,000통 묶음 수(올림) */
+  projectedOverageBundles: z.number(),
+  /** 그 초과 비용(원) */
+  projectedOverageCostKrw: z.number(),
+  /** 몫의 출처 — `ShareStatus` 와 같은 어휘 */
+  shareStatus: z.enum(['saved', 'provisional-equal', 'no-teams']),
+});
+export type BillingForecast = z.infer<typeof BillingForecastSchema>;
+
+// ─────────────────────────────────────────────────────────────────────────────
 // 메일 비용 정산 화면 행 (/admin/billing/mail-cost)
 // ─────────────────────────────────────────────────────────────────────────────
 
