@@ -116,6 +116,30 @@ function splitByLargestRemainder(
   return floors;
 }
 
+/** 몫의 출처 — 계약 `ShareStatus` 와 같은 세 값. */
+export type CycleShareStatus = 'saved' | 'provisional-equal' | 'no-teams';
+
+/**
+ * 한 주기의 팀 몫을 정한다 — 그 요금제 기간에 저장한 몫이 있으면 그것(빠진 팀은 0), 없으면 활성 팀 균등(임시),
+ * 활성 팀도 없으면 no-teams. 메일 비용 화면의 주기 집계와 단체 메일 발송 예측이 이 한 곳을 부른다.
+ */
+export function resolveCycleShares(args: {
+  includedEmails: number;
+  saved: ReadonlyMap<string, number> | undefined;
+  teams: ReadonlyArray<{ teamId: string; sortOrder: number; archived: boolean }>;
+}): { shareStatus: CycleShareStatus; shareOf: (teamId: string) => number } {
+  const { saved } = args;
+  if (saved && saved.size > 0) {
+    return { shareStatus: 'saved', shareOf: (teamId) => saved.get(teamId) ?? 0 };
+  }
+  const active = args.teams.filter((t) => !t.archived);
+  if (active.length > 0) {
+    const equal = equalShares(args.includedEmails, active);
+    return { shareStatus: 'provisional-equal', shareOf: (teamId) => equal.get(teamId) ?? 0 };
+  }
+  return { shareStatus: 'no-teams', shareOf: () => 0 };
+}
+
 /**
  * 포함 통수를 팀 수로 균등 분할한다 — 나머지는 `sortOrder` 앞 팀부터 1통씩.
  * 몫을 저장하지 않은 요금제 기간의 임시 계산과 팀 관리 창의 「균등으로 채우기」가 함께 쓴다.

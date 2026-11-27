@@ -252,6 +252,19 @@ export interface UnassignedUsage {
  */
 export type ShareStatus = 'saved' | 'provisional-equal' | 'no-teams';
 
+/** 확정 때 굳힌 설문 한 줄 — 확정 주기의 회차 표 대신 이것을 그린다(설문을 지워도 남는다). */
+export interface SettledSurveyRow {
+  /** 확정 뒤 설문을 지웠으면 null */
+  surveyId: string | null;
+  /** 확정 때 설문 제목 */
+  title: string;
+  /** 확정 때 팀 이름. 미배정이면 null */
+  teamName: string | null;
+  bulkCount: number;
+  singleCount: number;
+  fallbackCount: number;
+}
+
 /** 확정된 주기의 확정 기록. */
 export interface CycleSettlementRef {
   id: string;
@@ -259,7 +272,22 @@ export interface CycleSettlementRef {
   confirmedByEmail: string | null;
   /** 주기 순서로 가장 늦은 살아 있는 확정인가 — 이것만 취소할 수 있다 */
   isLatestConfirmed: boolean;
+  /** 확정 때 굳힌 설문별 통수(받은 메일·회신 전달은 `unassigned` 의 두 수로 따로 남는다) */
+  surveys: SettledSurveyRow[];
 }
+
+/** 정산 확정 입력 — 화면이 보던 주기 총 통수를 함께 보내 서버의 재계산과 대조한다(PRD 결정 C). */
+export const ConfirmSettlementInput = z.object({
+  cycleKey: z.string().min(1).max(64),
+  expectedTotalBillable: z.number().int().min(0),
+});
+export type ConfirmSettlementInput = z.infer<typeof ConfirmSettlementInput>;
+
+/** 정산 확정 취소 입력. */
+export const CancelSettlementInput = z.object({
+  settlementId: z.string().uuid(),
+});
+export type CancelSettlementInput = z.infer<typeof CancelSettlementInput>;
 
 export interface CycleSummary {
   cycleKey: string;

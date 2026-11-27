@@ -1,12 +1,15 @@
-import { asc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import 'server-only';
 
-import { db } from '@/db';
+import { type DbOrTx, db } from '@/db';
 import {
   billingTeamShares,
   billingTeamSurveys,
   billingTeams,
   mailBillingPeriods,
+  mailBillingSettlementSurveys,
+  mailBillingSettlementTeams,
+  mailBillingSettlements,
   mailCampaigns,
   mailRecipients,
   surveys,
@@ -16,8 +19,9 @@ import type { MailCampaignStatus, MailRecipientStatus } from '@/shared/contracts
 import type {
   BillingPeriodRow,
   CampaignCycleRow,
+  CycleSettlementRef,
   CycleSummary,
-  ShareStatus,
+  SettledSurveyRow,
   TeamSettlementRow,
 } from '@/shared/contracts/mail-io';
 
@@ -25,7 +29,7 @@ import {
   REPLY_FORWARD_EVENT_TYPE,
   REPLY_RELAY_DELIVERY_EVENT_TYPE,
 } from '../domain/reply-forward';
-import { equalShares, settleCycle, type SettlementTeamInput } from '../domain/team-settlement';
+import { resolveCycleShares, settleCycle, type SettlementTeamInput } from '../domain/team-settlement';
 import {
   cycleStartFor,
   findPeriodFor,
@@ -74,6 +78,20 @@ const FORWARDED_EVENT_TYPES: readonly string[] = [
 /** 확정을 권하는 시각 — 끝난 뒤 이만큼. 늦게 오는 발송 결과(웹훅)를 기다린다. */
 const CONFIRM_RECOMMENDED_DELAY_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * 확정 스냅샷 표기 (mail_billing_settlement_teams · _surveys).
+ *
+ * - 팀 줄: team_id NULL 인 한 줄이 미배정(이름 `UNASSIGNED_TEAM_NAME`).
+ * - 설문 줄: team_name 이 **언제나 있다** — 팀 이름, 미배정이면 `UNASSIGNED_TEAM_NAME`. 확정 뒤 설문을 지우면
+ *   survey_id 만 NULL 이 되고 제목·팀 이름 사본은 남는다.
+ * - 장부 줄(받은 메일 · 회신 전달): survey_id·team_id·team_name 이 모두 NULL 이고 통수는 single_count 에 둔다
+ *   (한 통씩 나가는 메일이라 단건 칸). 둘은 제목으로 가른다 — team_name 이 NULL 인 줄은 장부 줄뿐이라
+ *   지운 설문의 제목이 우연히 같아도 섞이지 않는다.
+ */
+export const UNASSIGNED_TEAM_NAME = '미배정';
+export const RECEIVED_LEDGER_TITLE = '받은 메일';
+export const FORWARDED_LEDGER_TITLE = '회신 전달';
+
 export interface BillingBreakdown {
   periods: BillingPeriodRow[];
   /** mail_billing_periods 가 비어있어 fallback period 사용 중이면 true. */
@@ -81,8 +99,8 @@ export interface BillingBreakdown {
   cycles: CycleSummary[]; // 최신 순
 }
 
-export async function listBillingPeriods(): Promise<BillingPeriodRow[]> {
-  const rows = await db
+export async function listBillingPeriods(executor: DbOrTx = db): Promise<BillingPeriodRow[]> {
+  const rows = await executor
     .select({
       id: mailBillingPeriods.id,
       startDate: mailBillingPeriods.startDate,
@@ -114,15 +132,48 @@ interface CycleAccumulator {
   forwardedCount: number;
 }
 
+/** 확정 때 설문 줄로 굳힐 재료 — 지금 집계에서 설문 × 회차 종류로 접은 통수. */
+export interface LiveSurveyCount {
+  surveyId: string;
+  title: string;
+  teamId: string | null;
+  teamName: string | null;
+  bulkCount: number;
+  singleCount: number;
+  fallbackCount: number;
+}
+
+/** 확정 전 주기의 지금 계산 — 화면 요약 + 확정이 굳힐 재료. */
+export interface LiveCycle {
+  summary: CycleSummary;
+  /** 이 주기의 요금제 행 id. 요금제가 하나도 없어 임시 요금제로 계산했으면 null */
+  periodId: string | null;
+  surveyCounts: LiveSurveyCount[];
+}
+
+interface TeamRow {
+  id: string;
+  name: string;
+  sortOrder: number;
+  archivedAt: Date | null;
+}
+
+interface LiveComputation {
+  periodRows: BillingPeriodRow[];
+  periods: PeriodSpec[];
+  usingFallbackPeriod: boolean;
+  teamRows: TeamRow[];
+  cycles: LiveCycle[];
+}
+
 /**
- * 메일 비용 화면의 주기 요약 — 주기마다 팀별 정산(PRD §2·§3·§4).
+ * 주기마다 팀별 정산을 지금 설정으로 계산한다(PRD §2·§3·§4) — 확정 기록은 보지 않는다.
  *
  * 메일 한 통은 수신자의 실제 발송 시각(`sent_at` → `send_attempted_at` → 회차 시작)으로 주기에 든다.
- * 팀은 지금의 설문→팀 연결로 붙인다 — 확정 전 주기는 언제나 지금 설정으로 다시 계산한다.
+ * 팀은 지금의 설문→팀 연결로 붙인다.
  */
-export async function computeCycleBreakdown(opts: { now?: Date } = {}): Promise<BillingBreakdown> {
-  const now = opts.now ?? new Date();
-  const periodRows = await listBillingPeriods();
+async function computeLiveCycles(executor: DbOrTx, now: Date): Promise<LiveComputation> {
+  const periodRows = await listBillingPeriods(executor);
   const periods = toPeriodSpecs(periodRows);
   const usingFallbackPeriod = periodRows.length === 0;
   const periodIdByStart = new Map(periodRows.map((p) => [p.startDate, p.id]));
@@ -132,7 +183,7 @@ export async function computeCycleBreakdown(opts: { now?: Date } = {}): Promise<
   const receivedDay = sql<string>`to_char(${webhookEvents.receivedAt} at time zone 'UTC', 'YYYY-MM-DD')`;
 
   const [campaignRows, sentRows, eventRows, teamRows, mappingRows, shareRows] = await Promise.all([
-    db
+    executor
       .select({
         id: mailCampaigns.id,
         surveyId: mailCampaigns.surveyId,
@@ -150,7 +201,7 @@ export async function computeCycleBreakdown(opts: { now?: Date } = {}): Promise<
       .innerJoin(surveys, eq(mailCampaigns.surveyId, surveys.id))
       .where(isNotNull(mailCampaigns.startedAt))
       .orderBy(asc(mailCampaigns.startedAt)),
-    db
+    executor
       .select({
         campaignId: mailRecipients.campaignId,
         day: sentDay,
@@ -160,7 +211,7 @@ export async function computeCycleBreakdown(opts: { now?: Date } = {}): Promise<
       .innerJoin(mailCampaigns, eq(mailRecipients.campaignId, mailCampaigns.id))
       .where(sql`${inArray(mailRecipients.status, [...BILLABLE_STATUSES])} AND ${sentAt} IS NOT NULL`)
       .groupBy(mailRecipients.campaignId, sentDay),
-    db
+    executor
       .select({
         eventType: webhookEvents.eventType,
         day: receivedDay,
@@ -169,7 +220,7 @@ export async function computeCycleBreakdown(opts: { now?: Date } = {}): Promise<
       .from(webhookEvents)
       .where(inArray(webhookEvents.eventType, [...new Set([...RECEIVED_EVENT_TYPES, ...FORWARDED_EVENT_TYPES])]))
       .groupBy(webhookEvents.eventType, receivedDay),
-    db
+    executor
       .select({
         id: billingTeams.id,
         name: billingTeams.name,
@@ -178,8 +229,8 @@ export async function computeCycleBreakdown(opts: { now?: Date } = {}): Promise<
       })
       .from(billingTeams)
       .orderBy(asc(billingTeams.sortOrder), asc(billingTeams.name)),
-    db.select({ surveyId: billingTeamSurveys.surveyId, teamId: billingTeamSurveys.teamId }).from(billingTeamSurveys),
-    db
+    executor.select({ surveyId: billingTeamSurveys.surveyId, teamId: billingTeamSurveys.teamId }).from(billingTeamSurveys),
+    executor
       .select({
         periodId: billingTeamShares.periodId,
         teamId: billingTeamShares.teamId,
@@ -226,7 +277,6 @@ export async function computeCycleBreakdown(opts: { now?: Date } = {}): Promise<
   const campaignById = new Map(campaignRows.map((c) => [c.id, c]));
   const teamById = new Map(teamRows.map((t) => [t.id, t]));
   const teamIdBySurvey = new Map(mappingRows.map((m) => [m.surveyId, m.teamId]));
-  const activeTeams = teamRows.filter((t) => t.archivedAt === null);
   const sharesByPeriod = new Map<string, Map<string, number>>();
   for (const s of shareRows) {
     const byTeam = sharesByPeriod.get(s.periodId) ?? new Map<string, number>();
@@ -234,37 +284,28 @@ export async function computeCycleBreakdown(opts: { now?: Date } = {}): Promise<
     sharesByPeriod.set(s.periodId, byTeam);
   }
 
-  const out: CycleSummary[] = [];
+  const out: LiveCycle[] = [];
   for (const [cycleKey, acc] of cycles) {
     const { period } = acc;
 
     // 몫 — 그 요금제 기간에 저장한 몫, 없으면 활성 팀 균등(임시), 팀이 없으면 전부 미배정.
-    const periodId = periodIdByStart.get(period.startDateLabel);
+    const periodId = periodIdByStart.get(period.startDateLabel) ?? null;
     const saved = periodId ? sharesByPeriod.get(periodId) : undefined;
-    let shareStatus: ShareStatus;
-    let shareOf: (teamId: string) => number;
-    if (saved && saved.size > 0) {
-      shareStatus = 'saved';
-      shareOf = (teamId) => saved.get(teamId) ?? 0;
-    } else if (activeTeams.length > 0) {
-      shareStatus = 'provisional-equal';
-      const equal = equalShares(
-        period.includedEmails,
-        activeTeams.map((t) => ({ teamId: t.id, sortOrder: t.sortOrder })),
-      );
-      shareOf = (teamId) => equal.get(teamId) ?? 0;
-    } else {
-      shareStatus = 'no-teams';
-      shareOf = () => 0;
-    }
+    const { shareStatus, shareOf } = resolveCycleShares({
+      includedEmails: period.includedEmails,
+      saved,
+      teams: teamRows.map((t) => ({ teamId: t.id, sortOrder: t.sortOrder, archived: t.archivedAt !== null })),
+    });
 
     const sentByTeam = new Map<string, number>();
     const unassignedBySurvey = new Map<string, { surveyId: string; title: string; count: number }>();
+    const surveyCounts = new Map<string, LiveSurveyCount>();
     const campaignsOut: CampaignCycleRow[] = [];
     for (const [campaignId, count] of acc.campaignCounts) {
       const c = campaignById.get(campaignId);
       if (!c || !c.startedAt) continue;
       const teamId = teamIdBySurvey.get(c.surveyId);
+      const teamName = teamId ? (teamById.get(teamId)?.name ?? null) : null;
       if (teamId) {
         sentByTeam.set(teamId, (sentByTeam.get(teamId) ?? 0) + count);
       } else if (count > 0) {
@@ -272,11 +313,26 @@ export async function computeCycleBreakdown(opts: { now?: Date } = {}): Promise<
         u.count += count;
         unassignedBySurvey.set(c.surveyId, u);
       }
+      if (count > 0) {
+        const sc = surveyCounts.get(c.surveyId) ?? {
+          surveyId: c.surveyId,
+          title: c.surveyTitle,
+          teamId: teamId ?? null,
+          teamName,
+          bulkCount: 0,
+          singleCount: 0,
+          fallbackCount: 0,
+        };
+        if (c.kind === 'single') sc.singleCount += count;
+        else if (c.kind === 'fallback') sc.fallbackCount += count;
+        else sc.bulkCount += count;
+        surveyCounts.set(c.surveyId, sc);
+      }
       campaignsOut.push({
         campaignId: c.id,
         surveyId: c.surveyId,
         surveyTitle: c.surveyTitle,
-        teamName: teamId ? (teamById.get(teamId)?.name ?? null) : null,
+        teamName,
         runNumber: c.runNumber,
         kind: c.kind,
         title: c.title,
@@ -326,40 +382,199 @@ export async function computeCycleBreakdown(opts: { now?: Date } = {}): Promise<
 
     const ended = now.getTime() >= acc.end.getTime();
     out.push({
-      cycleKey,
-      startedAt: acc.start,
-      endsAt: acc.end,
-      // 경계는 UTC 자정이라 한국 시간으로는 결제일 09:00 ~ 다음 결제일 08:59 다.
-      startLabel: kstYmdHm(acc.start),
-      endLabel: kstYmdHm(new Date(acc.end.getTime() - 60 * 1000)),
-      planLabel: period.planLabel,
-      billingDayOfMonth: period.billingDay,
-      includedEmails: period.includedEmails,
-      overagePer1kKrw: period.overagePer1kKrw,
-      isCurrent: now.getTime() >= acc.start.getTime() && !ended,
-      totalBillable: settlement.totalBillable,
-      overageCount: settlement.overageCount,
-      overageBundles: settlement.overageBundles,
-      overageCostKrw: settlement.overageCostKrw,
-      commonOverageCostKrw: settlement.commonOverageCostKrw,
-      monthlyFeeKrw: period.monthlyFeeKrw,
-      totalCostKrw: settlement.totalCostKrw,
-      teams: teamsOut,
-      unassigned: {
-        sent: unassignedSent,
-        receivedCount: acc.receivedCount,
-        forwardedCount: acc.forwardedCount,
-        surveys: unassignedSurveys,
+      periodId,
+      surveyCounts: [...surveyCounts.values()].sort(
+        (a, b) =>
+          b.bulkCount + b.singleCount + b.fallbackCount - (a.bulkCount + a.singleCount + a.fallbackCount) ||
+          a.surveyId.localeCompare(b.surveyId),
+      ),
+      summary: {
+        cycleKey,
+        startedAt: acc.start,
+        endsAt: acc.end,
+        ...cycleLabels(acc.start, acc.end),
+        planLabel: period.planLabel,
+        billingDayOfMonth: period.billingDay,
+        includedEmails: period.includedEmails,
+        overagePer1kKrw: period.overagePer1kKrw,
+        isCurrent: now.getTime() >= acc.start.getTime() && !ended,
+        totalBillable: settlement.totalBillable,
+        overageCount: settlement.overageCount,
+        overageBundles: settlement.overageBundles,
+        overageCostKrw: settlement.overageCostKrw,
+        commonOverageCostKrw: settlement.commonOverageCostKrw,
+        monthlyFeeKrw: period.monthlyFeeKrw,
+        totalCostKrw: settlement.totalCostKrw,
+        teams: teamsOut,
+        unassigned: {
+          sent: unassignedSent,
+          receivedCount: acc.receivedCount,
+          forwardedCount: acc.forwardedCount,
+          surveys: unassignedSurveys,
+        },
+        shareStatus,
+        settlement: null,
+        canConfirm: ended && shareStatus === 'saved',
+        confirmRecommendedAfter: new Date(acc.end.getTime() + CONFIRM_RECOMMENDED_DELAY_MS),
+        campaigns: campaignsOut,
       },
-      shareStatus,
-      // 확정 기록 읽기는 정산 확정 티켓(04)이 채운다.
-      settlement: null,
-      canConfirm: ended && shareStatus === 'saved',
-      confirmRecommendedAfter: new Date(acc.end.getTime() + CONFIRM_RECOMMENDED_DELAY_MS),
-      campaigns: campaignsOut,
     });
   }
 
-  out.sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
-  return { periods: periodRows, usingFallbackPeriod, cycles: out };
+  return { periodRows, periods, usingFallbackPeriod, teamRows, cycles: out };
+}
+
+/** 경계는 UTC 자정이라 한국 시간으로는 결제일 09:00 ~ 다음 결제일 08:59 다. */
+function cycleLabels(start: Date, end: Date): { startLabel: string; endLabel: string } {
+  return { startLabel: kstYmdHm(start), endLabel: kstYmdHm(new Date(end.getTime() - 60 * 1000)) };
+}
+
+/**
+ * 확정이 굳힐 주기 하나를 지금 설정으로 계산한다. 그런 주기가 없으면 null.
+ * 확정 기록과 무관하게 언제나 다시 계산한 값이다 — 확정 서비스(billing-settlements)가 트랜잭션 안에서 부른다.
+ */
+export async function computeLiveCycle(
+  executor: DbOrTx,
+  cycleKey: string,
+  now: Date,
+): Promise<LiveCycle | null> {
+  const { cycles } = await computeLiveCycles(executor, now);
+  return cycles.find((c) => c.summary.cycleKey === cycleKey) ?? null;
+}
+
+interface ActiveSettlementSnapshot {
+  row: typeof mailBillingSettlements.$inferSelect;
+  teams: Array<typeof mailBillingSettlementTeams.$inferSelect>;
+  surveys: Array<typeof mailBillingSettlementSurveys.$inferSelect>;
+}
+
+async function loadActiveSettlements(executor: DbOrTx): Promise<ActiveSettlementSnapshot[]> {
+  const rows = await executor
+    .select()
+    .from(mailBillingSettlements)
+    .where(isNull(mailBillingSettlements.cancelledAt))
+    .orderBy(asc(mailBillingSettlements.cycleStart));
+  if (rows.length === 0) return [];
+  const ids = rows.map((r) => r.id);
+  const [teamRows, surveyRows] = await Promise.all([
+    executor.select().from(mailBillingSettlementTeams).where(inArray(mailBillingSettlementTeams.settlementId, ids)),
+    executor.select().from(mailBillingSettlementSurveys).where(inArray(mailBillingSettlementSurveys.settlementId, ids)),
+  ]);
+  return rows.map((row) => ({
+    row,
+    teams: teamRows.filter((t) => t.settlementId === row.id),
+    surveys: surveyRows.filter((s) => s.settlementId === row.id),
+  }));
+}
+
+/** 확정 스냅샷 → 화면 요약. 지금의 팀·설문·발송 기록은 보지 않는다(팀 보관 여부와 정렬만 지금 팀 표를 본다). */
+function snapshotSummary(
+  snap: ActiveSettlementSnapshot,
+  ctx: { periods: PeriodSpec[]; teamById: Map<string, TeamRow>; isLatestConfirmed: boolean },
+): CycleSummary {
+  const { row } = snap;
+  const ledger = snap.surveys.filter((s) => s.teamName === null);
+  const surveyRows = snap.surveys.filter((s) => s.teamName !== null);
+  const ledgerCount = (title: string) =>
+    ledger.filter((s) => s.surveyTitle === title).reduce((sum, s) => sum + s.bulkCount + s.singleCount + s.fallbackCount, 0);
+
+  const sortKey = (teamId: string | null) => ctx.teamById.get(teamId ?? '')?.sortOrder ?? Number.MAX_SAFE_INTEGER;
+  const teams: TeamSettlementRow[] = snap.teams
+    .filter((t): t is typeof t & { teamId: string } => t.teamId !== null)
+    .sort((a, b) => sortKey(a.teamId) - sortKey(b.teamId) || a.teamName.localeCompare(b.teamName))
+    .map((t) => ({
+      teamId: t.teamId,
+      name: t.teamName,
+      archived: ctx.teamById.get(t.teamId)?.archivedAt != null,
+      share: t.shareEmails,
+      sent: t.sentCount,
+      overShare: t.overShareCount,
+      costKrw: t.costKrw,
+    }));
+  const unassignedTeam = snap.teams.find((t) => t.teamId === null);
+
+  const surveyTotal = (s: (typeof surveyRows)[number]) => s.bulkCount + s.singleCount + s.fallbackCount;
+  const settledSurveys: SettledSurveyRow[] = [...surveyRows]
+    .sort((a, b) => surveyTotal(b) - surveyTotal(a) || a.surveyTitle.localeCompare(b.surveyTitle))
+    .map((s) => ({
+      surveyId: s.surveyId,
+      title: s.surveyTitle,
+      teamName: s.teamId === null ? null : s.teamName,
+      bulkCount: s.bulkCount,
+      singleCount: s.singleCount,
+      fallbackCount: s.fallbackCount,
+    }));
+
+  const settlementRef: CycleSettlementRef = {
+    id: row.id,
+    confirmedAt: row.confirmedAt,
+    confirmedByEmail: row.confirmedByEmail,
+    isLatestConfirmed: ctx.isLatestConfirmed,
+    surveys: settledSurveys,
+  };
+
+  const end = row.cycleEnd;
+  return {
+    cycleKey: row.cycleStart.toISOString(),
+    startedAt: row.cycleStart,
+    endsAt: end,
+    ...cycleLabels(row.cycleStart, end),
+    planLabel: row.planLabel,
+    billingDayOfMonth: findPeriodFor(row.cycleStart, ctx.periods).billingDay,
+    includedEmails: row.includedEmails,
+    overagePer1kKrw: row.overagePer1kKrw,
+    isCurrent: false,
+    totalBillable: row.totalBillable,
+    overageCount: row.overageCount,
+    overageBundles: row.overageBundles,
+    overageCostKrw: row.overageCostKrw,
+    commonOverageCostKrw: row.commonOverageCostKrw,
+    monthlyFeeKrw: row.monthlyFeeKrw,
+    totalCostKrw: row.monthlyFeeKrw + row.overageCostKrw,
+    teams,
+    unassigned: {
+      sent: unassignedTeam?.sentCount ?? 0,
+      receivedCount: ledgerCount(RECEIVED_LEDGER_TITLE),
+      forwardedCount: ledgerCount(FORWARDED_LEDGER_TITLE),
+      surveys: surveyRows
+        .filter((s) => s.teamId === null && surveyTotal(s) > 0)
+        .sort((a, b) => surveyTotal(b) - surveyTotal(a))
+        .map((s) => ({ surveyId: s.surveyId ?? s.id, title: s.surveyTitle, count: surveyTotal(s) })),
+    },
+    shareStatus: 'saved',
+    settlement: settlementRef,
+    canConfirm: false,
+    confirmRecommendedAfter: new Date(end.getTime() + CONFIRM_RECOMMENDED_DELAY_MS),
+    campaigns: [],
+  };
+}
+
+/**
+ * 메일 비용 화면의 주기 요약 — 주기마다 팀별 정산.
+ *
+ * 확정 전 주기는 언제나 지금 설정으로 다시 계산하고(결정 13), **확정된 주기는 스냅샷을 읽는다** — 확정 뒤
+ * 설문의 팀을 바꾸거나 설문을 지우거나 늦은 웹훅이 와도 숫자가 바뀌지 않는다. 확정 뒤 발송 기록이 모두
+ * 지워져 지금 집계에 없는 주기도 스냅샷으로 남는다. 회차 표는 설문 단위 스냅샷(`settlement.surveys`)이 대신한다.
+ */
+export async function computeCycleBreakdown(
+  opts: { now?: Date; executor?: DbOrTx } = {},
+): Promise<BillingBreakdown> {
+  const now = opts.now ?? new Date();
+  const executor = opts.executor ?? db;
+  const [live, settlements] = await Promise.all([computeLiveCycles(executor, now), loadActiveSettlements(executor)]);
+
+  const teamById = new Map(live.teamRows.map((t) => [t.id, t]));
+  const latestStartMs = settlements.reduce((max, s) => Math.max(max, s.row.cycleStart.getTime()), -Infinity);
+  const byKey = new Map<string, CycleSummary>(live.cycles.map((c) => [c.summary.cycleKey, c.summary]));
+  for (const snap of settlements) {
+    const summary = snapshotSummary(snap, {
+      periods: live.periods,
+      teamById,
+      isLatestConfirmed: snap.row.cycleStart.getTime() === latestStartMs,
+    });
+    byKey.set(summary.cycleKey, summary);
+  }
+
+  const cycles = [...byKey.values()].sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
+  return { periods: live.periodRows, usingFallbackPeriod: live.usingFallbackPeriod, cycles };
 }

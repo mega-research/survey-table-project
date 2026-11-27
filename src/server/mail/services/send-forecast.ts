@@ -6,7 +6,7 @@ import { billingTeamShares, billingTeamSurveys, billingTeams } from '@/db/schema
 import type { ShareStatus } from '@/shared/contracts/mail-io';
 
 import type { SendForecastBasis } from '../domain/send-forecast';
-import { equalShares, type SettlementTeamInput } from '../domain/team-settlement';
+import { resolveCycleShares, type SettlementTeamInput } from '../domain/team-settlement';
 import { computeCycleBreakdown } from './billing-cycle-summary';
 import { cycleStartFor, findPeriodFor, toPeriodSpecs } from './billing-cycles';
 
@@ -71,8 +71,8 @@ export async function loadSendForecastBasis(args: { surveyId: string; now?: Date
 }
 
 /**
- * 보낸 통수가 0인 주기의 정산 팀과 몫 — `computeCycleBreakdown` 의 몫 규칙과 같다
- * (저장한 몫이 있으면 그것, 없으면 활성 팀 균등, 팀이 없으면 no-teams). 보낸 통수가 0이라 보관 팀은
+ * 보낸 통수가 0인 주기의 정산 팀과 몫 — 주기 집계에 그 주기가 없을 때(주기 첫 발송 전) 쓴다.
+ * 몫 규칙은 주기 집계와 같은 `resolveCycleShares` 하나다. 보낸 통수가 0이라 보관 팀은
  * 저장한 몫이 있을 때만 든다.
  */
 async function loadEmptyCycleTeams(
@@ -97,24 +97,12 @@ async function loadEmptyCycleTeams(
       : Promise.resolve([]),
   ]);
 
-  const activeTeams = teamRows.filter((t) => t.archivedAt === null);
   const saved = new Map(shareRows.map((s) => [s.teamId, s.shareEmails]));
-  let shareStatus: ShareStatus;
-  let shareOf: (teamId: string) => number;
-  if (saved.size > 0) {
-    shareStatus = 'saved';
-    shareOf = (teamId) => saved.get(teamId) ?? 0;
-  } else if (activeTeams.length > 0) {
-    shareStatus = 'provisional-equal';
-    const equal = equalShares(
-      includedEmails,
-      activeTeams.map((t) => ({ teamId: t.id, sortOrder: t.sortOrder })),
-    );
-    shareOf = (teamId) => equal.get(teamId) ?? 0;
-  } else {
-    shareStatus = 'no-teams';
-    shareOf = () => 0;
-  }
+  const { shareStatus, shareOf } = resolveCycleShares({
+    includedEmails,
+    saved,
+    teams: teamRows.map((t) => ({ teamId: t.id, sortOrder: t.sortOrder, archived: t.archivedAt !== null })),
+  });
 
   const teams = teamRows
     .filter((t) => t.archivedAt === null || shareOf(t.id) > 0)
