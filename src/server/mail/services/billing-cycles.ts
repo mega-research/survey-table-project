@@ -1,5 +1,9 @@
 /**
- * 사이클 경계 계산 — KST(Asia/Seoul) 고정. 순수 함수만 모았다(server-only 의존성 없음).
+ * 사이클 경계 계산 — 순수 함수만 모았다(server-only 의존성 없음).
+ *
+ * 경계는 **UTC 자정**이다. Resend 사용량은 결제일 UTC 0시(한국 시간 오전 9시)에 초기화되므로
+ * 한국 자정으로 자르면 결제일 0~9시 발송분이 앞 주기로 잘못 들어간다. 화면 표시는 한국 시간이다
+ * (`kstYmd`·`kstYmdHm`) — 경계는 UTC, 보여 주기는 KST.
  *
  * Period 시계열을 받아 임의 시각이 어느 사이클에 속하는지, 그 사이클의 다음 시작은 언제인지 계산한다.
  * 요금제 변경/결제일 변경이 사이클 경계에 미치는 영향을 한 곳에서 처리.
@@ -8,9 +12,9 @@
 export const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
 export interface PeriodSpec {
-  /** KST 자정의 UTC ms — 이 시각부터 이 period 가 적용됨 (포함). */
+  /** 시작일 UTC 자정의 ms — 이 시각부터 이 period 가 적용됨 (포함). */
   startUtcMs: number;
-  /** "YYYY-MM-DD" (KST). 디버깅·표시용. */
+  /** "YYYY-MM-DD" — 시작일(UTC 날짜). 디버깅·표시용. */
   startDateLabel: string;
   /** 매달 결제일 (1~28). */
   billingDay: number;
@@ -32,7 +36,7 @@ export interface PeriodInputRow {
 
 /** Period 등록이 0건일 때 사용할 fallback (모든 금액 0, 결제일 15, 포함량 0 → 비용 0 표시). */
 export const FALLBACK_PERIOD: PeriodSpec = {
-  startUtcMs: Date.UTC(1970, 0, 1) - KST_OFFSET_MS,
+  startUtcMs: Date.UTC(1970, 0, 1),
   startDateLabel: '1970-01-01',
   billingDay: 15,
   planLabel: '미등록',
@@ -46,7 +50,7 @@ export function toPeriodSpecs(rows: readonly PeriodInputRow[]): PeriodSpec[] {
   // 입력은 startDate ASC 정렬되어 있다고 가정. 방어적으로 sort.
   const sorted = [...rows].sort((a, b) => a.startDate.localeCompare(b.startDate));
   return sorted.map((r) => ({
-    startUtcMs: parseDateToKstMidnightUtcMs(r.startDate),
+    startUtcMs: parseDateToUtcMidnightMs(r.startDate),
     startDateLabel: r.startDate,
     billingDay: r.billingDayOfMonth,
     planLabel: r.planLabel,
@@ -69,10 +73,9 @@ export function findPeriodFor(at: Date, periods: readonly PeriodSpec[]): PeriodS
 
 export function cycleStartFor(at: Date, periods: readonly PeriodSpec[]): Date {
   const period = findPeriodFor(at, periods);
-  const kst = new Date(at.getTime() + KST_OFFSET_MS);
-  const y = kst.getUTCFullYear();
-  const m = kst.getUTCMonth();
-  const d = kst.getUTCDate();
+  const y = at.getUTCFullYear();
+  const m = at.getUTCMonth();
+  const d = at.getUTCDate();
 
   let cy = y;
   let cm = m;
@@ -83,7 +86,7 @@ export function cycleStartFor(at: Date, periods: readonly PeriodSpec[]): Date {
       cy -= 1;
     }
   }
-  let cycleUtcMs = Date.UTC(cy, cm, period.billingDay) - KST_OFFSET_MS;
+  let cycleUtcMs = Date.UTC(cy, cm, period.billingDay);
 
   // 사이클 시작이 적용 period 의 startDate 보다 이르면 → period.startDate 가 사이클 시작 (transition).
   if (cycleUtcMs < period.startUtcMs) {
@@ -94,21 +97,20 @@ export function cycleStartFor(at: Date, periods: readonly PeriodSpec[]): Date {
 
 export function nextCycleStart(cycleStart: Date, periods: readonly PeriodSpec[]): Date {
   const period = findPeriodFor(cycleStart, periods);
-  const kst = new Date(cycleStart.getTime() + KST_OFFSET_MS);
-  const y = kst.getUTCFullYear();
-  const m = kst.getUTCMonth();
-  const d = kst.getUTCDate();
+  const y = cycleStart.getUTCFullYear();
+  const m = cycleStart.getUTCMonth();
+  const d = cycleStart.getUTCDate();
 
   // 이번 사이클의 다음 사이클 시작 = (next month, period.billingDay).
   // 단, cycleStart 가 transition 으로 day !== billingDay 인 경우는
   //   cycleStart 이후 가장 가까운 period.billingDay 가 다음 사이클 시작.
   let nextUtcMs: number;
   if (d === period.billingDay) {
-    nextUtcMs = Date.UTC(y, m + 1, period.billingDay) - KST_OFFSET_MS;
+    nextUtcMs = Date.UTC(y, m + 1, period.billingDay);
   } else if (d < period.billingDay) {
-    nextUtcMs = Date.UTC(y, m, period.billingDay) - KST_OFFSET_MS;
+    nextUtcMs = Date.UTC(y, m, period.billingDay);
   } else {
-    nextUtcMs = Date.UTC(y, m + 1, period.billingDay) - KST_OFFSET_MS;
+    nextUtcMs = Date.UTC(y, m + 1, period.billingDay);
   }
 
   // 다음 period 가 cycleStart ~ nextUtcMs 사이에 시작하면 그 period.startDate 가 사이클 종료.
@@ -121,9 +123,9 @@ export function nextCycleStart(cycleStart: Date, periods: readonly PeriodSpec[])
   return new Date(nextUtcMs);
 }
 
-function parseDateToKstMidnightUtcMs(yyyymmdd: string): number {
+function parseDateToUtcMidnightMs(yyyymmdd: string): number {
   const [y, m, d] = yyyymmdd.split('-').map((s) => parseInt(s, 10));
-  return Date.UTC(y!, (m ?? 1) - 1, d ?? 1) - KST_OFFSET_MS;
+  return Date.UTC(y!, (m ?? 1) - 1, d ?? 1);
 }
 
 export function kstYmd(at: Date): string {
@@ -132,4 +134,12 @@ export function kstYmd(at: Date): string {
   const m = String(kst.getUTCMonth() + 1).padStart(2, '0');
   const d = String(kst.getUTCDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+/** 한국 시간 "YYYY-MM-DD HH:mm" — UTC 자정 경계를 한국 시각으로 보여 줄 때 쓴다. */
+export function kstYmdHm(at: Date): string {
+  const kst = new Date(at.getTime() + KST_OFFSET_MS);
+  const hh = String(kst.getUTCHours()).padStart(2, '0');
+  const mm = String(kst.getUTCMinutes()).padStart(2, '0');
+  return `${kstYmd(at)} ${hh}:${mm}`;
 }

@@ -10,7 +10,7 @@ import { type AllocatorInputCampaign, allocateCycleCosts } from './billing-alloc
 import {
   cycleStartFor,
   findPeriodFor,
-  kstYmd,
+  kstYmdHm,
   nextCycleStart,
   toPeriodSpecs,
 } from './billing-cycles';
@@ -196,8 +196,9 @@ export async function computeCycleBreakdown(): Promise<BillingBreakdown> {
       cycleKey,
       startedAt: group.startedAt,
       endsAt: group.endsAt,
-      startLabel: kstYmd(group.startedAt),
-      endLabel: kstYmd(new Date(group.endsAt.getTime() - 24 * 60 * 60 * 1000)),
+      // 경계는 UTC 자정이라 한국 시간으로는 결제일 09:00 ~ 다음 결제일 08:59 다.
+      startLabel: kstYmdHm(group.startedAt),
+      endLabel: kstYmdHm(new Date(group.endsAt.getTime() - 60 * 1000)),
       planLabel: group.planLabel,
       billingDayOfMonth: group.billingDay,
       includedEmails: group.includedEmails,
