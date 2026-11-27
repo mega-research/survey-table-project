@@ -7,6 +7,8 @@ import { db } from '@/db';
 import { mailBillingPeriods } from '@/db/schema/mail-billing';
 import { InternalFailure } from '@/server/internal-failure';
 
+import { assertNoActiveSettlementSince } from './billing-settlements';
+
 import type {
   CreateBillingPeriodInput,
   MailBillingPeriod,
@@ -58,27 +60,34 @@ export async function createBillingPeriod(
 
 /**
  * 가장 최근 행만 삭제 허용. 중간 행 삭제는 과거 사이클 정합성을 깨므로 거부.
+ * 그 기간에 살아 있는 정산 확정이 있어도 거부한다(PRD 결정 E) — 확정 뒤 기간 경계가 바뀌면 화면의 주기 목록과
+ * 확정 주기가 어긋난다. 기간 행을 FOR UPDATE 로 잠가, 같은 행을 FOR SHARE 로 잡는 확정과 줄을 세운다.
  */
 export async function deleteLatestBillingPeriod(id: string): Promise<void> {
-  const target = await db
-    .select({ id: mailBillingPeriods.id, startDate: mailBillingPeriods.startDate })
-    .from(mailBillingPeriods)
-    .where(eq(mailBillingPeriods.id, id))
-    .limit(1);
-  if (target.length === 0) {
-    throw new ORPCError('NOT_FOUND', { message: '대상 요금제를 찾을 수 없습니다.' });
-  }
+  await db.transaction(async (tx) => {
+    const target = await tx
+      .select({ id: mailBillingPeriods.id, startDate: mailBillingPeriods.startDate })
+      .from(mailBillingPeriods)
+      .where(eq(mailBillingPeriods.id, id))
+      .limit(1)
+      .for('update');
+    if (target.length === 0) {
+      throw new ORPCError('NOT_FOUND', { message: '대상 요금제를 찾을 수 없습니다.' });
+    }
 
-  const newer = await db
-    .select({ id: mailBillingPeriods.id })
-    .from(mailBillingPeriods)
-    .where(gt(mailBillingPeriods.startDate, target[0]!.startDate))
-    .limit(1);
-  if (newer.length > 0) {
-    throw new ORPCError('CONFLICT', {
-      message: '더 최근의 요금제가 존재합니다. 가장 최근 행부터 차례로 삭제해주세요.',
-    });
-  }
+    const newer = await tx
+      .select({ id: mailBillingPeriods.id })
+      .from(mailBillingPeriods)
+      .where(gt(mailBillingPeriods.startDate, target[0]!.startDate))
+      .limit(1);
+    if (newer.length > 0) {
+      throw new ORPCError('CONFLICT', {
+        message: '더 최근의 요금제가 존재합니다. 가장 최근 행부터 차례로 삭제해주세요.',
+      });
+    }
 
-  await db.delete(mailBillingPeriods).where(eq(mailBillingPeriods.id, id));
+    await assertNoActiveSettlementSince(tx, target[0]!.startDate);
+
+    await tx.delete(mailBillingPeriods).where(eq(mailBillingPeriods.id, id));
+  });
 }

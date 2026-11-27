@@ -8,6 +8,8 @@ import { cn } from '@/lib/utils';
 import type { CycleSummary, TeamSettlementRow } from '@/shared/contracts/mail-io';
 
 import { formatInt, formatKrw } from './_format';
+import { SettledSurveyTable } from './settled-survey-table';
+import { SettlementActions } from './settlement-actions';
 import { OpenTeamManageButton } from './team-manage-dialog';
 
 interface Props {
@@ -41,11 +43,7 @@ export function CycleSummaryTable({ cycle }: Props) {
             <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
               {cycle.planLabel}
             </span>
-            {cycle.isCurrent && (
-              <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-700">
-                진행 중
-              </span>
-            )}
+            <CycleStatusBadge cycle={cycle} />
           </div>
           <div className="text-sm text-gray-600 tabular-nums">
             누적 {formatInt(cycle.totalBillable)}통 ·{' '}
@@ -57,15 +55,50 @@ export function CycleSummaryTable({ cycle }: Props) {
             )}
           </div>
         </div>
+        <div className="mt-2 flex justify-end empty:hidden">
+          <SettlementActions cycle={cycle} confirmEarly={isBeforeConfirmRecommended(cycle)} />
+        </div>
       </header>
 
       <CycleNotices cycle={cycle} />
 
       <TeamSettlementTable cycle={cycle} captionId={`${idBase}-teams`} />
 
-      <CampaignTable cycle={cycle} captionId={`${idBase}-campaigns`} />
+      {cycle.settlement ? (
+        <SettledSurveyTable cycle={cycle} captionId={`${idBase}-surveys`} />
+      ) : (
+        <CampaignTable cycle={cycle} captionId={`${idBase}-campaigns`} />
+      )}
     </Card>
   );
+}
+
+/**
+ * 끝난 지 24시간이 안 됐는가 — 화면(RSC)이 요청마다 한 번 그리므로 그때의 시각으로 본다. 확정을 막지는 않는다.
+ */
+function isBeforeConfirmRecommended(cycle: CycleSummary): boolean {
+  return Date.now() < cycle.confirmRecommendedAfter.getTime();
+}
+
+/** 주기 상태 — 진행 중 · 끝남 · 확정(확정한 사람 이메일 · 시각). */
+function CycleStatusBadge({ cycle }: Props) {
+  if (cycle.settlement) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">
+        확정
+        {cycle.settlement.confirmedByEmail && <span className="font-normal">· {cycle.settlement.confirmedByEmail}</span>}
+        <span className="font-normal tabular-nums">
+          · <LocalDateTime value={cycle.settlement.confirmedAt} format="month-day-time" />
+        </span>
+      </span>
+    );
+  }
+  if (cycle.isCurrent) {
+    return (
+      <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-700">진행 중</span>
+    );
+  }
+  return <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600">끝남</span>;
 }
 
 function Notice({ children }: { children: ReactNode }) {
@@ -131,8 +164,10 @@ function CycleNotices({ cycle }: Props) {
           몫을 넘긴 팀이 없는데 미배정 발송으로 포함 통수를 넘었습니다.
         </p>
         <p className="text-amber-800">
-          초과 비용 {formatKrw(cycle.commonOverageCostKrw)}은 공통비로 남습니다. 설문의 팀을 지정하면 다시
-          계산됩니다.
+          초과 비용 {formatKrw(cycle.commonOverageCostKrw)}은 공통비로 남습니다.{' '}
+          {cycle.settlement
+            ? '확정된 주기라 설문의 팀을 바꿔도 이 숫자는 그대로입니다 — 다시 계산하려면 확정을 취소하세요.'
+            : '설문의 팀을 지정하면 다시 계산됩니다.'}
         </p>
       </Notice>,
     );
