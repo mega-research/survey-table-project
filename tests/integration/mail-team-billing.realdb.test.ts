@@ -253,10 +253,15 @@ run('메일 비용 팀별 정산 — 통수 세기 (mail team billing)', () => {
   describe('팀 몫', () => {
     it('몫을 저장하지 않은 기간은 활성 팀 균등으로 임시 계산한다', async () => {
       const first = await cycleAt(CYCLE1);
-      // 포함 4통을 활성 팀 둘이 2통씩 — 1팀 6통은 4통 넘김, 3팀 1통은 몫 안.
+      // 팀은 전역이라 병렬로 도는 다른 실DB 파일의 팀도 활성 팀으로 든다 — 몇 팀이든 성립하는 것만 본다:
+      // 포함 4통을 활성 팀끼리 나눠 합이 4이고, 팀마다 넘긴 양 = 보낸 통수 − 몫이다.
       expect(first.shareStatus).toBe('provisional-equal');
-      expect(teamRow(first, teamOne)).toMatchObject({ share: 2, overShare: 4, costKrw: 1_300 });
-      expect(teamRow(first, teamThree)).toMatchObject({ share: 2, overShare: 0, costKrw: 0 });
+      const active = first.teams.filter((t) => !t.archived);
+      expect(active.reduce((sum, t) => sum + t.share, 0)).toBe(4);
+      const one = teamRow(first, teamOne)!;
+      expect(one.sent).toBe(6);
+      expect(one.overShare).toBe(Math.max(0, 6 - one.share));
+      expect(one.costKrw).toBeGreaterThan(0);
       expect(first.canConfirm).toBe(false);
     });
 
