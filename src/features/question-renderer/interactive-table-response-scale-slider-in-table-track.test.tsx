@@ -136,6 +136,9 @@ const rows: TableRow[] = [
   ),
 ];
 
+/** 「개선 의견」 입력칸 열을 뺀 같은 표 — 행의 응답 묶음이 슬라이더 하나뿐이다 */
+const scaleOnlyRows: TableRow[] = rows.map((row) => ({ ...row, cells: row.cells.slice(0, -1) }));
+
 const satGroups = (tableRows: TableRow[], more: Partial<ChoiceGroup> = {}): ChoiceGroup[] =>
   tableRows.map((row) => ({
     id: `g-sat-${row.id}`,
@@ -411,10 +414,10 @@ describe('표 문항 격자 — 한 행에 묶음 둘 · 슬라이더가 아닌 
     expect(ariaReferenceTexts(sat, 'aria-labelledby')).toEqual(['r1 지원', '메가 만족도']);
   });
 
-  it('슬라이더 묶음이 하나뿐인 행은 묶음 이름을 덧붙이지 않는다 — 옆의 묶음이 슬라이더가 아니어도', () => {
+  it('옆의 묶음이 슬라이더가 아니어도 응답 묶음이 여럿인 행은 묶음 이름을 덧붙인다 — 행 단위 배치의 슬라이더와 같은 기준', () => {
     draw({ tableColumns: twoColumns, tableRows: twoRows, choiceGroups: twoGroups(false) });
     const sat = within(sliderOf('g-sat-r1')!.parentElement!).getByRole('radiogroup');
-    expect(ariaReferenceTexts(sat, 'aria-labelledby')).toEqual(['r1 지원']);
+    expect(ariaReferenceTexts(sat, 'aria-labelledby')).toEqual(['r1 지원', '만족도']);
   });
 });
 
@@ -594,13 +597,24 @@ describe('표 문항 격자 — 필수 강조 · 잠금 · 낭독 이름', () =>
   });
 
   it('라디오 묶음의 이름은 그 행의 제목 칸이다 — 문서에 실제로 있는 요소를 가리킨다', () => {
-    draw();
-    for (const row of rows.slice(0, 2)) {
+    // 응답 묶음이 슬라이더 하나뿐인 표(「개선 의견」 입력칸 열이 없다) — 행 제목만으로 족하다
+    draw({ tableColumns: columns.slice(0, -1), tableRows: scaleOnlyRows });
+    for (const row of scaleOnlyRows.slice(0, 2)) {
       const group = within(mergedCell(`${row.id}-sat0`)!).getByRole('radiogroup');
       expect(resolveAriaReferences(group, 'aria-labelledby')).toEqual([gridCell(`${row.id}-item`)]);
       expect(ariaReferenceTexts(group, 'aria-labelledby')).toEqual([row.label]);
       expect(group).not.toHaveAttribute('aria-label');
       expect(screen.getByRole('radiogroup', { name: row.label })).toBe(group);
+    }
+  });
+
+  it('같은 행에 입력칸이 있으면 이름은 「행 제목, 묶음 이름」이다 — 행 단위 배치의 슬라이더와 같은 기준', () => {
+    draw();
+    for (const row of rows.slice(0, 2)) {
+      const group = within(mergedCell(`${row.id}-sat0`)!).getByRole('radiogroup');
+      expect(resolveAriaReferences(group, 'aria-labelledby')[0]).toBe(gridCell(`${row.id}-item`));
+      expect(ariaReferenceTexts(group, 'aria-labelledby')).toEqual([row.label, '만족도']);
+      expect(group).not.toHaveAttribute('aria-label');
     }
   });
 
@@ -619,14 +633,14 @@ describe('표 문항 격자 — 필수 강조 · 잠금 · 낭독 이름', () =>
     );
     const groups = screen.getAllByRole('radiogroup');
     expect(groups).toHaveLength(4);
-    // 문서에 같은 id 가 둘이면 던진다
-    for (const group of groups) expect(resolveAriaReferences(group, 'aria-labelledby')).toHaveLength(1);
+    // 문서에 같은 id 가 둘이면 던진다(가리키는 것은 행 제목 칸과 묶음 이름 — 입력칸이 같은 행에 있다)
+    for (const group of groups) expect(resolveAriaReferences(group, 'aria-labelledby')).toHaveLength(2);
   });
 
   it('제목 칸이 없는 행은 글자 이름으로 받는다 — 행 라벨', () => {
-    // 구분 열이 없는 표 — 행 라벨만 있다
-    const bare = rows.slice(0, 2).map((row) => ({ ...row, cells: row.cells.slice(1) }));
-    draw({ tableColumns: columns.slice(1), tableRows: bare, extra: { mobileDrilldownOmitLeadingColumns: 0 } });
+    // 구분 열이 없는 표 — 행 라벨만 있다(응답 묶음은 슬라이더 하나뿐)
+    const bare = rows.slice(0, 2).map((row) => ({ ...row, cells: row.cells.slice(1, -1) }));
+    draw({ tableColumns: columns.slice(1, -1), tableRows: bare, extra: { mobileDrilldownOmitLeadingColumns: 0 } });
     const group = within(mergedCell('r1-sat0')!).getByRole('radiogroup');
     expect(group).not.toHaveAttribute('aria-labelledby');
     expect(group).toHaveAttribute('aria-label', '1) 주차/접근성');
@@ -756,7 +770,7 @@ describe('표 문항 격자 — 행이 많은 표(가상화 본문)', () => {
     expect(gridCell('m57-sat1')).toBeNull();
     expect(radiosIn(merged)).toHaveLength(6);
     const group = within(merged).getByRole('radiogroup');
-    expect(resolveAriaReferences(group, 'aria-labelledby')).toEqual([gridCell('m57-item')]);
+    expect(resolveAriaReferences(group, 'aria-labelledby')[0]).toBe(gridCell('m57-item'));
   });
 
   it('가상화 본문의 트랙을 눌러도 같은 응답 키 · 값이 쓰인다', () => {

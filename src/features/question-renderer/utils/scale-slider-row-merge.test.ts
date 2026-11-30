@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { buildMobileRowWiseOriginalModel } from '@/features/question-renderer/utils/mobile-row-wise-original';
+import { projectRowWiseSliderLayouts } from '@/features/question-renderer/utils/row-scale-bars';
 import {
   type PlanRowSliderMergesInput,
   planRowSliderMerges,
@@ -413,5 +415,151 @@ describe('planTableSliderMerges — 표의 행마다', () => {
       ungroupedSelectionType: null,
     });
     expect(plans.size).toBe(0);
+  });
+});
+
+describe('planRowSliderMerges — 그 행에 응답 묶음이 여럿인가(낭독 이름에 묶음 이름을 덧붙이는 기준)', () => {
+  // 구분 | 중요도 5칸 | 의견 | 만족도 5칸
+  const columns = [col('item', '구분'), ...scaleCols('a'), col('memo', '의견'), ...scaleCols('b')];
+  const blanks = (prefix: string) => CIRC.map((_, n) => text(`${prefix}${n}`, ''));
+  const rowOf = (cells: TableCell[]): TableRow => ({ id: 'r1', label: '1) 주차', cells });
+  const sharesRow = (row: TableRow, more: Partial<PlanRowSliderMergesInput> = {}) =>
+    plan({ row, columns, choiceGroups: [group('g-imp'), group('g-sat')], ...more })!.sharesRow;
+
+  it('슬라이더 묶음 하나뿐인 행은 아니다 — 옆의 글자 칸은 응답 묶음이 아니다', () => {
+    const row = rowOf([
+      text('title', '1) 주차'),
+      ...scale('imp', 'g-imp'),
+      text('unit', '점'),
+      ...blanks('pad'),
+    ]);
+    expect(sharesRow(row)).toBe(false);
+  });
+
+  it('슬라이더 묶음이 둘이면 여럿이다', () => {
+    const row = rowOf([
+      text('title', '1) 주차'),
+      ...scale('imp', 'g-imp'),
+      text('unit', ''),
+      ...scale('sat', 'g-sat'),
+    ]);
+    expect(sharesRow(row)).toBe(true);
+  });
+
+  it('슬라이더가 아닌 보기 묶음이 옆에 있어도 여럿이다 — 행 단위 배치에서 그 묶음은 원본 조각이다', () => {
+    const row = rowOf([
+      text('title', '1) 주차'),
+      ...scale('imp', 'g-imp'),
+      text('unit', ''),
+      ...scale('sat', 'g-sat'),
+    ]);
+    const result = plan({ row, columns, choiceGroups: [group('g-imp'), plainGroup('g-sat')] })!;
+    expect(result.merges).toHaveLength(1);
+    expect(result.sharesRow).toBe(true);
+  });
+
+  it('입력칸이 같은 행에 있으면 여럿이다', () => {
+    const row = rowOf([
+      text('title', '1) 주차'),
+      ...scale('imp', 'g-imp'),
+      input('memo'),
+      ...blanks('pad'),
+    ]);
+    expect(sharesRow(row)).toBe(true);
+  });
+
+  it('앞쪽 열 제외 안에 놓인 입력칸은 세지 않는다 — 행 단위 배치에서 조각 밖(행 제목 아래)에 그려진다', () => {
+    const row = rowOf([
+      input('other'),
+      ...scale('imp', 'g-imp'),
+      text('unit', ''),
+      ...blanks('pad'),
+    ]);
+    const title = { authoredColumns: columns, omitLeadingAuthoredColumns: 1 };
+    expect(sharesRow(row, { title })).toBe(false);
+    // 앞쪽 열 제외가 없는 표에서는 그 입력칸도 행의 조각이다
+    expect(sharesRow(row, { title: { ...title, omitLeadingAuthoredColumns: 0 } })).toBe(true);
+  });
+
+  it('병합하지 못해 원본 칸으로 남은 슬라이더 묶음도 응답 묶음으로 센다', () => {
+    // 만족도 묶음의 끝 칸이 세로 병합이라 병합 계획에서 빠진다 — 그래도 그 행의 응답 묶음은 둘이다
+    const row = rowOf([
+      text('title', '1) 주차'),
+      ...scale('imp', 'g-imp'),
+      text('unit', ''),
+      ...scale('sat', 'g-sat').map((cell) => (cell.id === 'sat4' ? { ...cell, rowspan: 2 } : cell)),
+    ]);
+    const result = plan({ row, columns, choiceGroups: [group('g-imp'), group('g-sat')] })!;
+    expect(result.merges.map((merge) => merge.startCellId)).toEqual(['imp0']);
+    expect(result.sharesRow).toBe(true);
+  });
+
+  it('행 단위 배치(넓은 화면)가 같은 행을 조각 여럿으로 나누는지와 같은 답이다 — 배치에 따라 이름이 갈리지 않는다', () => {
+    const tableRows: TableRow[] = [
+      // 슬라이더 둘 + 입력칸
+      {
+        id: 'both',
+        label: '둘 다',
+        cells: [text('both-t', '둘 다'), ...scale('both-a', 'g-both-a'), input('both-m'), ...scale('both-b', 'g-both-b')],
+      },
+      // 슬라이더 하나 + 슬라이더가 아닌 묶음
+      {
+        id: 'mixed',
+        label: '섞임',
+        cells: [text('mixed-t', '섞임'), ...scale('mixed-a', 'g-mixed-a'), text('mixed-m', ''), ...scale('mixed-b', 'g-mixed-b')],
+      },
+      // 슬라이더 하나뿐
+      {
+        id: 'alone',
+        label: '혼자',
+        cells: [text('alone-t', '혼자'), ...scale('alone-a', 'g-alone-a'), text('alone-m', '점'), ...blanks('alone-p')],
+      },
+      // 제목 열 자리에 입력칸(「기타」 행) + 슬라이더 하나
+      {
+        id: 'other',
+        label: '기타',
+        cells: [input('other-t'), ...scale('other-a', 'g-other-a'), text('other-m', ''), ...blanks('other-p')],
+      },
+    ];
+    const choiceGroups = [
+      group('g-both-a'),
+      group('g-both-b'),
+      group('g-mixed-a'),
+      plainGroup('g-mixed-b'),
+      group('g-alone-a'),
+      group('g-other-a'),
+    ];
+    const omitLeadingAuthoredColumns = 1;
+
+    const rowWise = projectRowWiseSliderLayouts(
+      buildMobileRowWiseOriginalModel({
+        authoredColumns: columns,
+        authoredRows: tableRows,
+        visibleColumns: columns,
+        displayRows: tableRows,
+        hideColumnLabels: false,
+        settings: { omitLeadingAuthoredColumns },
+        answerableCellTypes: ['choice_opt', 'input'],
+      }),
+      choiceGroups,
+      null,
+      { wide: true },
+    );
+    const plans = planTableSliderMerges({
+      columns,
+      headerGrid: undefined,
+      rows: tableRows,
+      choiceGroups,
+      ungroupedSelectionType: null,
+      title: { authoredColumns: columns, omitLeadingAuthoredColumns },
+    });
+
+    const expected = Object.fromEntries(
+      tableRows.map((row) => [row.id, (rowWise.get(row.id)?.segments?.length ?? 0) > 1]),
+    );
+    expect(expected).toEqual({ both: true, mixed: true, alone: false, other: false });
+    expect(Object.fromEntries(tableRows.map((row) => [row.id, plans.get(row.id)?.sharesRow]))).toEqual(
+      expected,
+    );
   });
 });
