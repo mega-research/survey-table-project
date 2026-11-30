@@ -44,7 +44,7 @@ src/
 │   │   │                       # + sidebar(로고·메뉴)·team-switcher(팀 전환+메가리서치)·sidebar-profile(프로필·로그아웃)
 │   │   │                       # + sidebar-menu(순수 메뉴 판정 — 미배치는 프로필만)
 │   │   │                       # + sidebar-group-tree(설문 그룹 3단계 트리 — 협업 그룹은 아래에 평평하게). 범위 전환 시 쿠키 기록
-│   │   │                       # + 전체 캐시 무효화 + router.refresh 를 한 곳에서 처리한다
+│   │   │                       # + 전체 캐시 stale 처리(재조회·RSC 갱신 없음)를 한 곳에서 한다
 │   │   │                       # + sidebar-participation-tree(**실사팀 범위만** — 「설문 목록」·그룹 트리 대신 「참여 중」 →
 │   │   │                       #   소유 팀 줄(?team=) → 폴더·미분류(?ungrouped=1). 수치는 participation-tree 순수 계산이
 │   │   │                       #   응답 수 없는 요약 조회 read.listSummaries 에서 센다 — 서버가 목록과 같은 범위 조건, 0139)
