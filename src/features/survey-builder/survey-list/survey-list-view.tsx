@@ -10,6 +10,7 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-quer
 import { Folder, FolderPlus, ListPlus, Loader2, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { SkeletonFrame } from '@/components/loading/skeleton-frame';
 import { ListPagination } from '@/components/ui/list-pagination';
 import { LOGIN_PATH } from '@/lib/auth/protected-paths';
 import { cn } from '@/lib/utils';
@@ -66,8 +67,10 @@ import {
   SubgroupSection,
 } from './groups/subgroup-section';
 import { ListToolbar } from './list-toolbar';
+import { placeholderIsOtherView } from './list-view-switch';
 import { keepKnownTagIds } from './personal-tags';
 import { SurveyCard } from './survey-card';
+import { SurveyCardGridSkeleton } from './survey-list-skeleton';
 import {
   addTagFilter,
   applyTrashAccess,
@@ -186,6 +189,10 @@ export function SurveyListView() {
   // 쿠키가 접힌 경우(해산된 팀 등) 팀 A 의 그룹 목록으로 팀 B 의 설문을 좁히게 된다.
   // 이전 조건의 결과를 흐리게 보이는 동안(범위 전환 직후 포함)에는 그 결과의 범위를 믿지 않는다.
   const resolvedScope = (isPlaceholderData ? null : data?.scope) ?? contextScope ?? null;
+  // 이전 결과가 다른 자리(팀·그룹·팀 좁힘)의 것이면 카드 자리를 뼈대로, 같은 자리 안 조건 변경이면 흐리게 둔다.
+  const switchingView =
+    isPlaceholderData &&
+    placeholderIsOtherView(queryClient, data, { scope: requestedScope, query });
   const teamScopeId = resolvedScope?.kind === 'team' ? resolvedScope.teamId : null;
   const {
     data: groups,
@@ -697,6 +704,11 @@ export function SurveyListView() {
           {scope.kind === 'none' ? (
             // 셸 밖 트리에서 서버가 미배치로 해석한 경우 — FLOW 9-1 문구로 안내한다.
             <NoTeamEmptyState />
+          ) : switchingView ? (
+            // 다른 자리로 옮기는 중 — 이전 카드·빈 화면 안내는 옮겨 가는 곳의 것이 아니다. 그룹 머리는 이미 새 자리다.
+            <SkeletonFrame label="설문을 불러오는 중">
+              <SurveyCardGridSkeleton />
+            </SkeletonFrame>
           ) : mineEmpty !== null ? (
             // 「내 설문」은 비었는데 같은 조건으로 팀 전체에는 있다 — 「설문이 없다」로 읽히지 않게 먼저 본다.
             <MineEmptyState teamWideTotal={mineEmpty} onShowTeam={() => changeWhose('team')} />
@@ -728,12 +740,13 @@ export function SurveyListView() {
           ) : (
             <>
               {/* 넓은 화면에서도 3열이 상한이다 — 폭에 맞춰 열을 늘리면(4~5열) 카드가 촘촘해 읽기 어렵다.
-                  조건을 바꾸는 동안에는 이전 결과를 흐리게 남긴다(빈 화면 깜빡임 없음). */}
+                  조건을 바꾸는 동안에는 이전 결과를 흐리게 남긴다(빈 화면 깜빡임 없음). 흐림은 0.15초 뒤 시작한다 —
+                  빨리 오는 결과에 깜빡이지 않게. 지연은 흐려질 때만 걸어 결과가 오면 바로 걷힌다. */}
               <div
                 aria-busy={isPlaceholderData}
                 className={cn(
                   'grid grid-cols-1 gap-6 transition-opacity md:grid-cols-2 xl:grid-cols-3',
-                  isPlaceholderData && 'pointer-events-none opacity-50',
+                  isPlaceholderData && 'pointer-events-none opacity-50 delay-150',
                 )}
               >
                 {items.map((survey) =>
