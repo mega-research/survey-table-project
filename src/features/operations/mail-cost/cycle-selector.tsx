@@ -63,7 +63,7 @@ export function CycleSelector({ options, value }: Props) {
         if (value !== null) handleChange(value);
       }}
     >
-      <SelectTrigger className="w-[400px]">
+      <SelectTrigger className="w-[480px]">
         <SelectValue placeholder="기간을 선택하세요" />
       </SelectTrigger>
       <SelectContent>
