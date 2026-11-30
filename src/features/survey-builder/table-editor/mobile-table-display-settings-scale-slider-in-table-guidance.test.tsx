@@ -205,21 +205,38 @@ describe('MobileTableDisplaySettings — 배치 안내는 표 배치 판정의 �
 });
 
 describe('MobileTableDisplaySettings — 표 안 슬라이더를 켠 표의 행 단위 배치 설정 입력', () => {
-  it.each<MobileTableDisplayMode>(['auto', 'original', 'row-cards', 'row-wise-scale'])(
-    '표시 방식 %s: 모바일의 행 단위 배치가 읽으므로 입력 칸을 숨기지 않는다',
+  const WEB_TITLE = '웹의 표에서는 앞쪽 열 수로 슬라이더의 이름이 될 행 제목을 고릅니다';
+  const MOBILE_ROW_WISE = '모바일의 행 단위 배치가 이 두 값을 읽습니다.';
+  const MOBILE_CARDS_IGNORE = '모바일의 「행 단위 그룹 카드」는 이 두 값을 읽지 않습니다.';
+  /** 두 입력 칸 위의 도움말 한 줄 */
+  const settingsNote = () => screen.getByTestId('scale-slider-row-settings-note');
+
+  it.each(MOBILE_TABLE_DISPLAY_MODES)(
+    '표시 방식 %s: 켠 표는 두 입력 칸을 숨기지 않는다',
     (mode) => {
       render(
         <MobileTableDisplaySettings mode={mode} {...base} scaleSlider={DRAWN} scaleSliderInTable />,
       );
       expect(screen.getByLabelText('상세에서 제외할 앞쪽 열 수')).toHaveValue(1);
       expect(screen.getByLabelText('상세에서 반복할 헤더 행')).toBeInTheDocument();
-      expect(screen.getByText('모바일의 행 단위 배치도 이 두 값을 읽습니다.')).toBeInTheDocument();
-      // 웹은 격자라 「웹 포함」이라고 하지 않는다
-      expect(screen.queryByText(/웹 포함/)).toBeNull();
     },
   );
 
-  it('「행 단위 그룹 카드」: 어느 폭도 행 단위 배치가 아니라 입력 칸이 없다', () => {
+  it.each<MobileTableDisplayMode>(['auto', 'original', 'row-cards', 'row-wise-scale'])(
+    '표시 방식 %s: 모바일의 행 단위 배치가 두 값을 읽고, 웹의 표는 앞쪽 열 수로 행 제목을 고른다고 적는다',
+    (mode) => {
+      render(
+        <MobileTableDisplaySettings mode={mode} {...base} scaleSlider={DRAWN} scaleSliderInTable />,
+      );
+      expect(settingsNote()).toHaveTextContent(MOBILE_ROW_WISE);
+      expect(settingsNote()).toHaveTextContent(WEB_TITLE);
+      expect(settingsNote()).not.toHaveTextContent('읽지 않습니다');
+      // 웹은 격자라 「웹 포함」이라고 하지 않는다
+      expect(settingsNote()).not.toHaveTextContent('웹 포함');
+    },
+  );
+
+  it('「행 단위 그룹 카드」: 칸은 보이고, 모바일의 카드는 두 값을 읽지 않는다고 사실대로 적는다', () => {
     render(
       <MobileTableDisplaySettings
         mode="row-group-cards"
@@ -228,8 +245,33 @@ describe('MobileTableDisplaySettings — 표 안 슬라이더를 켠 표의 행 
         scaleSliderInTable
       />,
     );
+    expect(screen.getByLabelText('상세에서 제외할 앞쪽 열 수')).toHaveValue(1);
+    expect(screen.getByLabelText('상세에서 반복할 헤더 행')).toBeInTheDocument();
+    expect(settingsNote()).toHaveTextContent(WEB_TITLE);
+    expect(settingsNote()).toHaveTextContent(MOBILE_CARDS_IGNORE);
+    // 그 카드가 값을 읽는다고 말하지 않는다
+    expect(settingsNote()).not.toHaveTextContent('모바일의 행 단위 배치');
+  });
+
+  it('슬라이더로 그려지는 행이 없는 표는 켜 두어도 칸을 늘리지 않는다 — 화면이 바뀌지 않는다', () => {
+    render(
+      <MobileTableDisplaySettings
+        mode="row-group-cards"
+        {...base}
+        scaleSlider={{ enabled: true, hasSliderRow: false }}
+        scaleSliderInTable
+      />,
+    );
     expect(screen.queryByLabelText('상세에서 제외할 앞쪽 열 수')).toBeNull();
-    expect(screen.queryByLabelText('상세에서 반복할 헤더 행')).toBeNull();
+    expect(screen.queryByTestId('scale-slider-row-settings-note')).toBeNull();
+  });
+
+  it('끈 표의 도움말은 지금 그대로다', () => {
+    render(<MobileTableDisplaySettings mode="row-group-cards" {...base} scaleSlider={DRAWN} />);
+    expect(settingsNote()).toHaveTextContent(
+      '척도 슬라이더의 행 단위 배치(웹 포함)도 이 두 값을 읽습니다.',
+    );
+    expect(settingsNote()).not.toHaveTextContent('행 제목을 고릅니다');
   });
 });
 
