@@ -12,6 +12,7 @@ import { getSurveyListWithCounts } from '@/server/survey-builder/services/survey
 import { WorkScopeError } from '@/server/work-scope';
 import { surveyCardTitle } from '@/shared/contracts/survey-builder-io';
 import { WORK_SCOPE_COOKIE } from '@/shared/contracts/workspace';
+import { WorkScopeRenderGuard } from '@/shared/lib/work-scope-render-guard';
 
 // 라이브 응답 수를 보여주는 대시보드. 빌드 타임 prerender(static) 대상이 되면
 // 프로덕션 DB에 카운트 쿼리를 실행하다 statement_timeout 으로 빌드가 실패한다.
@@ -46,6 +47,8 @@ export default async function AnalyticsListPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
+      {/* 이 목록은 범위 쿠키로 그린다 — 팀을 바꾼 뒤 뒤로 가기로 돌아오면 그 전 팀의 숫자가 되살아나지 않게 맞춘다. */}
+      <WorkScopeRenderGuard renderedWith={requestedScope} />
       {/* 헤더 */}
       <header className="border-b border-gray-200 bg-white">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">

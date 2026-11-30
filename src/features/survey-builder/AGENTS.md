@@ -16,6 +16,9 @@ src/features/
 │   │   │                       # **목록 안 이동은 얕은 주소 변경이다**(shared/lib/shallow-navigation — 조건 변경 pushShallowUrl·replaceShallowUrl,
 │   │   │                       #   같은 경로 링크 ShallowLink: 사이드바 그룹·참여 트리·브레드크럼·하위 그룹 줄). router.push 로 가면 서버가 페이지
 │   │   │                       #   (관문 + 첫 목록 미리 받기)를 다 그릴 때까지 화면이 멈춘다 — 목록은 주소로 스스로 조회하고 이전 결과를 흐리게 남긴다
+│   │   │                       #   서버 화면이 덤으로 하던 일 셋은 목록이 진다: 세션을 잃으면 지금 주소를 실어 로그인으로 · 오류는 「다시 시도」 ·
+│   │   │                       #   카드가 모르는 태그 id 를 받으면 내 태그를 다시 읽기. 팀 전환도 서버 화면을 새로 그리지 않으므로 범위 쿠키로
+│   │   │                       #   서버에서 그리는 화면(/analytics)은 shared/lib/work-scope-render-guard 를 함께 그려 뒤로 가기 복원을 맞춘다
 │   │   │                       # 표시 규칙만 순수 함수로 남는다(personal-tags·search-suggest) ·버튼 노출 근사(survey-list-capability — 판정은 서버)
 │   │   │   └── groups/         # 설문 그룹 UI — 3단계 중첩 (.pen FLOW 2 · pencil/설문그룹_3단계_시안 G1~G4, ADR-0038)
 │   │   │                       # 그룹 화면: group-view-header(브레드크럼·제목 옆 하위 포함 건수) · subgroup-section(하위 그룹 폴더 줄 + ⋯ 메뉴
