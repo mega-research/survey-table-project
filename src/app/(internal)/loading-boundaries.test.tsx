@@ -13,6 +13,9 @@ import ProfileLoading from './profile/loading';
 import ReassignmentLoading from './reassignment/loading';
 import SurveyReassignLoading from './reassignment/surveys/[surveyId]/loading';
 import SurveyListLoading from './surveys/(list)/loading';
+import ConsoleContactsLoading from './surveys/[id]/operations/contacts/loading';
+import ConsoleTabLoading from './surveys/[id]/operations/loading';
+import ConsoleProfilesLoading from './surveys/[id]/operations/profiles/loading';
 import TeamDetailLoading from './teams/[teamId]/loading';
 import TeamsLoading from './teams/loading';
 import UsersLoading from './users/loading';
@@ -25,6 +28,9 @@ const BOUNDARIES: [string, ComponentType, string][] = [
   ['재배치 센터', ReassignmentLoading, '재배치 목록을 불러오는 중'],
   ['단건 재배치', SurveyReassignLoading, '설문 재배치 정보를 불러오는 중'],
   ['프로필', ProfileLoading, '프로필을 불러오는 중'],
+  ['콘솔 탭 본문', ConsoleTabLoading, '탭 내용을 불러오는 중'],
+  ['콘솔 조사 대상 본문', ConsoleContactsLoading, '탭 내용을 불러오는 중'],
+  ['콘솔 응답 내역 본문', ConsoleProfilesLoading, '탭 내용을 불러오는 중'],
 ];
 
 describe('내부 화면 로딩 경계', () => {

@@ -6,6 +6,11 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/surveys/sv-1/operations/overview',
 }));
 
+// 누른 자리 표시는 자리만 본다 — 동작은 link-pending-indicator.test 가 본다.
+vi.mock('@/components/loading/link-pending-indicator', () => ({
+  LinkPendingIndicator: () => <i data-testid="pending-slot" />,
+}));
+
 import { OperationsTabStrip } from '@/features/operations/operations-tab-strip';
 import { surveyCapabilityValues, type SurveyCapability } from '@/shared/contracts/workspace';
 import {
@@ -151,5 +156,20 @@ describe('OperationsTabStrip — capability 가 탭을 정한다', () => {
     const links = await contactsMenuLinks();
     expect(links).not.toContain('외주 담당 범위');
     expect(links).not.toContain('컨택원 관리');
+  });
+});
+
+describe('OperationsTabStrip — 누른 자리 표시 (화면 사이 이동 로딩 티켓 03)', () => {
+  it('내부 콘솔의 탭 링크(진척 보고·쿼터)에 표시 자리가 붙는다', () => {
+    renderStrip(ALL, { hasSurveyDocument: true });
+    for (const name of ['진척 보고', '쿼터', '문항 수요']) {
+      const link = screen.getByRole('link', { name });
+      expect(link.querySelector('[data-testid="pending-slot"]')).not.toBeNull();
+    }
+  });
+
+  it('외부 링크 콘솔(internalShell=false)에는 붙이지 않는다 — 이번 범위 밖', () => {
+    renderStrip(LINK_CAPABILITIES, { internalShell: false, hasQuota: true });
+    expect(document.querySelector('[data-testid="pending-slot"]')).toBeNull();
   });
 });

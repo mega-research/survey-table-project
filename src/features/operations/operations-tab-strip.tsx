@@ -1,8 +1,11 @@
 'use client';
 
+import { createContext, useContext } from 'react';
+
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
+import { LinkPendingIndicator } from '@/components/loading/link-pending-indicator';
 import {
   NavigationMenu,
   NavigationMenuContent,
@@ -139,6 +142,7 @@ export function OperationsTabStrip({
   const isDemandActive = pathname.startsWith(demandHref);
 
   return (
+    <InternalShellContext.Provider value={internalShell}>
     <div className="border-b border-gray-200 bg-white">
       <NavigationMenu className="mx-auto max-w-7xl justify-start px-6">
         <NavigationMenuList
@@ -191,6 +195,7 @@ export function OperationsTabStrip({
               )}
             >
               진척 보고
+              {internalShell && <LinkPendingIndicator className="text-blue-600" />}
             </Link>
           </NavigationMenuItem>
           )}
@@ -280,6 +285,7 @@ export function OperationsTabStrip({
                 )}
               >
                 문항 수요
+                <LinkPendingIndicator className="text-blue-600" />
               </Link>
             </NavigationMenuItem>
           )}
@@ -297,12 +303,14 @@ export function OperationsTabStrip({
                 )}
               >
                 {internalShell ? '쿼터' : '쿼터 현황'}
+                {internalShell && <LinkPendingIndicator className="text-blue-600" />}
               </Link>
             </NavigationMenuItem>
           )}
         </NavigationMenuList>
       </NavigationMenu>
     </div>
+    </InternalShellContext.Provider>
   );
 }
 
@@ -312,18 +320,27 @@ interface SubLinkProps {
   children: React.ReactNode;
 }
 
+/**
+ * 펼침 메뉴 안의 탭 링크. 누른 자리 표시(A안)는 내부 콘솔에서만 — 외부 링크 콘솔(`/fw`)은 이번 범위 밖이라 그대로다
+ * (화면 사이 이동 로딩 그릴링 Q1). 메뉴가 닫혀 표시가 안 보여도 본문 뼈대(operations 로딩 경계)가 진행을 알린다.
+ */
 function SubLink({ href, active, children }: SubLinkProps) {
+  const internalShell = useContext(InternalShellContext);
   return (
     <Link
       href={href}
       aria-current={active ? 'page' : undefined}
       className={cn(
-        'block rounded px-3 py-2 text-sm',
+        'flex items-center justify-between gap-2 rounded px-3 py-2 text-sm',
         active ? 'bg-blue-50 font-medium text-blue-700' : 'text-slate-700 hover:bg-slate-50',
       )}
     >
       {children}
+      {internalShell && <LinkPendingIndicator className="text-blue-600" />}
     </Link>
   );
 }
+
+/** 이 탭 줄이 내부 콘솔에 서 있는가 — 펼침 메뉴 속 링크까지 prop 을 일일이 내리지 않으려고. */
+const InternalShellContext = createContext(false);
 
