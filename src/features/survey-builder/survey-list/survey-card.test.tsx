@@ -8,6 +8,11 @@ import type { PersonalTagItem } from '@/shared/contracts/workspace-io';
 
 import { type CardTagging, SurveyCard } from './survey-card';
 
+// 누른 자리 표시는 자리만 본다 — 동작은 link-pending-indicator.test 가 본다.
+vi.mock('@/components/loading/link-pending-indicator', () => ({
+  LinkPendingIndicator: () => <i data-testid="pending-slot" />,
+}));
+
 function item(over: Partial<SurveyListItem> = {}): SurveyListItem {
   return {
     id: 's-1',
@@ -280,5 +285,18 @@ describe('SurveyCard — 하위 그룹 경로 줄', () => {
   it('경로가 비었으면 줄이 없다 — 직접 담긴 설문과 그 밖의 목록', () => {
     renderCard(item(), undefined, undefined, []);
     expect(screen.queryByText(/담긴 하위 그룹/)).toBeNull();
+  });
+});
+
+describe('SurveyCard — 누른 자리 표시 (화면 사이 이동 로딩 티켓 02)', () => {
+  it('갈 곳이 있는 동작 버튼(수정·현황 등)마다 표시 자리가 붙고, 비활성 버튼에는 없다', () => {
+    renderCard(item());
+    const links = screen.getAllByRole('link').filter((a) => a.querySelector('[data-testid="pending-slot"]'));
+    const hrefs = links.map((a) => a.getAttribute('href'));
+    expect(hrefs).toContain('/surveys/s-1/edit');
+    expect(hrefs.some((h) => h?.startsWith('/surveys/s-1/operations'))).toBe(true);
+    for (const disabled of document.querySelectorAll('[aria-disabled]')) {
+      expect(disabled.querySelector('[data-testid="pending-slot"]')).toBeNull();
+    }
   });
 });

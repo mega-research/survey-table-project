@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
@@ -11,13 +11,19 @@ import { cn } from '@/lib/utils';
  */
 export function SkeletonBlock({
   className,
+  style,
   surface = 'card',
 }: {
   className?: string;
+  /** 탭 이름처럼 덩어리마다 폭이 다를 때만. */
+  style?: CSSProperties;
   surface?: 'card' | 'page';
 }) {
   return (
-    <Skeleton className={cn(surface === 'page' ? 'bg-[#E6E8EC]' : 'bg-[#ECEDF1]', className)} />
+    <Skeleton
+      className={cn(surface === 'page' ? 'bg-[#E6E8EC]' : 'bg-[#ECEDF1]', className)}
+      {...(style ? { style } : {})}
+    />
   );
 }
 

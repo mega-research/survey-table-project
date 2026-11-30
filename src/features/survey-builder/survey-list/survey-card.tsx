@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { LinkPendingIndicator } from '@/components/loading/link-pending-indicator';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -546,12 +547,14 @@ function CardActionLink({
     <Link
       href={href}
       className={cn(
-        'flex h-9 flex-1 items-center justify-center gap-[5px] rounded-[9px] border border-[#E5E5EA] text-[13px] text-[#374151] transition-colors',
+        'relative flex h-9 flex-1 items-center justify-center gap-[5px] rounded-[9px] border border-[#E5E5EA] text-[13px] text-[#374151] transition-colors',
         'hover:bg-[#F5F5F7]',
       )}
     >
       {icon}
       {label}
+      {/* 누른 자리 표시(A안) — 가운데 맞춘 글자를 밀지 않게 버튼 오른쪽 끝에 겹친다. */}
+      <LinkPendingIndicator className="absolute right-2 text-[#2E4FCE]" />
     </Link>
   );
 }

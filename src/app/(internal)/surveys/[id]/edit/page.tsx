@@ -25,6 +25,7 @@ import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { TestModeControl } from '@/features/operations/test-mode-control';
 import { CompletionMessageModal } from '@/features/survey-builder/completion-message-modal';
+import { EditorSkeleton } from '@/features/survey-builder/editor-skeleton';
 import { useSurveySync } from '@/features/survey-builder/hooks/use-survey-sync';
 import { ImportExportLibraryModal } from '@/features/survey-builder/import-export-library-modal';
 import { publishConfirmMessage } from '@/features/survey-builder/lib/publish-confirm-message';
@@ -339,16 +340,9 @@ export default function EditSurveyPage({ params }: EditSurveyPageProps) {
     addPreparedQuestion(question);
   };
 
-  // 로딩 상태
+  // 로딩 상태 — 들어오는 동안의 뼈대(설문 화면 로딩 경계)와 같은 조각이라 뼈대 → 편집기 한 번만 바뀐다.
   if (isSurveyLoading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-gray-50">
-        <div className="text-center">
-          <div className="mx-auto mb-4 h-16 w-16 animate-spin rounded-full border-4 border-blue-500 border-t-transparent"></div>
-          <p className="text-gray-600">설문을 불러오는 중...</p>
-        </div>
-      </div>
-    );
+    return <EditorSkeleton />;
   }
 
   // 설문을 찾을 수 없는 경우
