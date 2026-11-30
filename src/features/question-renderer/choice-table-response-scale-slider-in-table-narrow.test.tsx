@@ -401,25 +401,62 @@ describe.each(KINDS)('보기 소스 표 — 표 안 슬라이더를 켠 좁은 �
     for (const radio of radiosIn(barOf('r1')!)) expect(radio).toBeDisabled();
   });
 
-  it('구간 띠의 색은 슬라이더의 긍정 방향을 따른다 — 긍정이 왼쪽이면 왼쪽 끝이 긍정이다', () => {
-    const right = draw(make({ memo: false }));
-    const rightSides = stripSidesOf(barOf('r1')!);
-    expect(rightSides[0]).toBe('negative');
-    expect(rightSides.at(-1)).toBe('positive');
+  /** 긍정 방향을 정한 같은 표(입력칸 열 없음) */
+  const directed = (direction: 'positive-right' | 'positive-left') =>
+    make === grouped
+      ? grouped({ memo: false }, { scaleSlider: direction })
+      : ungrouped({ memo: false, extra: { scaleSlider: direction } });
+
+  it('구간 띠의 색은 슬라이더의 긍정 방향을 따른다 — 눈금만의 한가운데가 중립이고 척도 밖 칸은 쪽이 없다', () => {
+    // 눈금 5칸(매우 불만족 … 매우 만족) + 척도 밖 한 칸(이용한 적 없음)
+    const right = draw(directed('positive-right'));
+    expect(stripSidesOf(barOf('r1')!)).toEqual([
+      'negative',
+      'negative',
+      'neutral',
+      'positive',
+      'positive',
+      'neutral',
+    ]);
     right.unmount();
 
-    const leftQuestion =
-      make === grouped
-        ? grouped({ memo: false }, { scaleSlider: 'positive-left' })
-        : ungrouped({ memo: false, extra: { scaleSlider: 'positive-left' } });
     for (const mode of ['row-wise-scale', 'row-group-cards'] as const) {
-      const left = draw({ ...leftQuestion, mobileTableDisplayMode: mode });
-      const leftSides = stripSidesOf(barOf('r1')!);
-      expect(leftSides[0], mode).toBe('positive');
-      expect(leftSides.at(-1), mode).toBe('negative');
+      const left = draw({ ...directed('positive-left'), mobileTableDisplayMode: mode });
+      expect(stripSidesOf(barOf('r1')!), mode).toEqual([
+        'positive',
+        'positive',
+        'neutral',
+        'negative',
+        'negative',
+        'neutral',
+      ]);
       left.unmount();
     }
   });
+
+  it.each(['positive-right', 'positive-left'] as const)(
+    '%s: 띠의 쪽이 PC 의 머리글 쪽 색과 같다 — 기기에 따라 같은 칸의 색이 달라지지 않는다',
+    (direction) => {
+      // PC — 머리글 칸의 쪽 표식(쪽이 없는 칸은 표식이 없다)
+      viewportWidth = DESKTOP;
+      const desktop = draw(directed(direction));
+      const headerSides = [...NAMES, '이용한 적 없음'].map(
+        (label) =>
+          within(screen.getByRole('grid'))
+            .getAllByRole('columnheader')
+            .find((header) => header.textContent === label)!
+            .getAttribute('data-scale-side'),
+      );
+      desktop.unmount();
+      expect(headerSides.slice(0, 5).every((side) => side !== null)).toBe(true);
+      expect(headerSides[5]).toBeNull();
+
+      // 휴대폰 — 막대의 띠. 머리글에 쪽이 없는 칸(척도 밖)은 중립이다
+      viewportWidth = PHONE;
+      draw(directed(direction));
+      expect(stripSidesOf(barOf('r1')!)).toEqual(headerSides.map((side) => side ?? 'neutral'));
+    },
+  );
 });
 
 describe('보기 소스 표 — 표 안 슬라이더를 켠 좁은 화면의 13눈금 척도', () => {

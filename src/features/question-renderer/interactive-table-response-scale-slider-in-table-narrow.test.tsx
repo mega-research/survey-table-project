@@ -428,30 +428,63 @@ describe('표 문항 — 슬라이더를 대신하는 막대의 필수 강조 ·
 });
 
 describe('표 문항 — 슬라이더를 대신하는 막대의 구간 띠 색 방향', () => {
-  it('긍정이 오른쪽이면 왼쪽 끝이 부정, 오른쪽 끝이 긍정이다', () => {
+  it('긍정이 오른쪽이면 왼쪽이 부정, 오른쪽이 긍정이다 — 눈금만의 한가운데(「보통」)가 중립이고 척도 밖 칸은 쪽이 없다', () => {
     draw({ tableColumns: scaleOnlyColumns, tableRows: scaleOnlyRows });
-    const sides = stripSides('g-sat-r1');
-    expect(sides[0]).toBe('negative');
-    expect(sides.at(-1)).toBe('positive');
+    // 눈금 5칸(매우 불만족 … 매우 만족) + 척도 밖 한 칸(이용한 적 없음)
+    expect(stripSides('g-sat-r1')).toEqual([
+      'negative',
+      'negative',
+      'neutral',
+      'positive',
+      'positive',
+      'neutral',
+    ]);
   });
 
-  it('긍정이 왼쪽이면 뒤집힌다 — 왼쪽 끝이 긍정이다', () => {
-    const right = draw({ tableColumns: scaleOnlyColumns, tableRows: scaleOnlyRows });
-    const rightSides = stripSides('g-sat-r1');
-    right.unmount();
-
+  it('긍정이 왼쪽이면 뒤집힌다 — 왼쪽이 긍정이고, 가운데와 척도 밖 칸은 그대로다', () => {
     draw({
       tableColumns: scaleOnlyColumns,
       tableRows: scaleOnlyRows,
       satGroup: { scaleSlider: 'positive-left' },
     });
-    const leftSides = stripSides('g-sat-r1');
-    expect(leftSides[0]).toBe('positive');
-    expect(leftSides.at(-1)).toBe('negative');
-    const flip = (side: string | null) =>
-      side === 'negative' ? 'positive' : side === 'positive' ? 'negative' : side;
-    expect(leftSides).toEqual(rightSides.map(flip));
+    expect(stripSides('g-sat-r1')).toEqual([
+      'positive',
+      'positive',
+      'neutral',
+      'negative',
+      'negative',
+      'neutral',
+    ]);
   });
+
+  it.each(['positive-right', 'positive-left'] as const)(
+    '%s: 띠의 쪽이 PC 의 머리글 쪽 색과 같다 — 기기에 따라 같은 칸의 색이 달라지지 않는다',
+    (direction) => {
+      const props = {
+        tableColumns: scaleOnlyColumns,
+        tableRows: scaleOnlyRows,
+        satGroup: { scaleSlider: direction },
+      };
+      // PC — 머리글 칸의 쪽 표식(쪽이 없는 칸은 표식이 없다)
+      viewportWidth = DESKTOP;
+      const desktop = draw(props);
+      const headerSides = [...NAMES, '이용한 적 없음'].map(
+        (label) =>
+          within(screen.getByRole('grid'))
+            .getAllByRole('columnheader')
+            .find((header) => header.textContent === label)!
+            .getAttribute('data-scale-side'),
+      );
+      desktop.unmount();
+      expect(headerSides.slice(0, 5).every((side) => side !== null)).toBe(true);
+      expect(headerSides[5]).toBeNull();
+
+      // 휴대폰 — 막대의 띠. 머리글에 쪽이 없는 칸(척도 밖)은 중립이다
+      viewportWidth = PHONE;
+      draw(props);
+      expect(stripSides('g-sat-r1')).toEqual(headerSides.map((side) => side ?? 'neutral'));
+    },
+  );
 
   it('「행 단위 그룹 카드」의 막대도 방향을 따른다', () => {
     draw({

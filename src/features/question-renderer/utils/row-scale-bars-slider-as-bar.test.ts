@@ -128,7 +128,7 @@ describe('projectRowSliderLayout — 슬라이더 묶음을 막대로', () => {
     expect(bar.model.bandDirection).toBe('positive-right');
   });
 
-  it('막대의 모델은 보기 모양이 척도 막대인 묶음의 것과 같다 — 방향만 더 실린다', () => {
+  it('막대의 모델은 보기 모양이 척도 막대인 묶음의 것과 같다 — 방향과 띠 색만 더 실린다', () => {
     const sat = satCells(7);
     const asBar = barOf(projectRowSliderLayout(input(sat, { sliderAsBar: true })).segments);
     const scaleBarGroup: ChoiceGroup = { ...USE, id: 'g-sat', label: '만족도', mobileScaleBar: true };
@@ -136,7 +136,13 @@ describe('projectRowSliderLayout — 슬라이더 묶음을 막대로', () => {
       projectRowSliderLayout(input(sat, { choiceGroups: [USE, scaleBarGroup] })).segments,
     );
     expect(plain.model).not.toHaveProperty('bandDirection');
-    expect(asBar.model).toEqual({ ...plain.model, bandDirection: 'positive-right' });
+    expect(plain.model).not.toHaveProperty('bandTones');
+    const { bandDirection, bandTones, ...rest } = asBar.model;
+    expect(rest).toEqual(plain.model);
+    expect(bandDirection).toBe('positive-right');
+    // 띠 색은 칸마다 · 구간마다 하나씩 실린다(쪽의 근거는 choice-group-scale-bar-band-direction 테스트가 본다)
+    expect(bandTones!.cells).toHaveLength(sat.length);
+    expect(bandTones!.bands).toHaveLength(asBar.model.bands.length);
   });
 
   it('긍정 방향이 왼쪽인 묶음은 그 방향을 막대에 싣는다', () => {
@@ -216,6 +222,15 @@ describe('projectRowSliderLayout — 슬라이더 묶음을 막대로', () => {
       'na',
     ]);
     expect(bar.model.cells.at(-1)!.text).toBe('모름');
+    // 띠의 쪽은 눈금만으로 가른다 — 가운데 눈금이 중립이고 척도 밖 칸은 쪽이 없다(슬라이더와 같다)
+    expect(bar.model.bandTones!.cells.map((tone) => tone.side)).toEqual([
+      'negative',
+      'negative',
+      'neutral',
+      'positive',
+      'positive',
+      'neutral',
+    ]);
   });
 
   it('슬라이더가 아닌 묶음은 제 보기 모양 그대로다 — 척도 막대 묶음의 막대에는 방향이 실리지 않는다', () => {
@@ -227,6 +242,7 @@ describe('projectRowSliderLayout — 슬라이더 묶음을 막대로', () => {
     const [use, sat] = layout.segments!;
     if (use?.kind !== 'bar' || sat?.kind !== 'bar') throw new Error('막대 조각이 아니다');
     expect(use.bar.model).not.toHaveProperty('bandDirection');
+    expect(use.bar.model).not.toHaveProperty('bandTones');
     expect(sat.bar.model.bandDirection).toBe('positive-right');
   });
 
@@ -276,6 +292,7 @@ describe('projectRowSliderLayout — 그룹 없는 묶음(문항 설정의 방�
     );
     expect(kinds(layout.segments)).toEqual(['bar:run:sat0']);
     expect(barOf(layout.segments).model).not.toHaveProperty('bandDirection');
+    expect(barOf(layout.segments).model).not.toHaveProperty('bandTones');
   });
 });
 
