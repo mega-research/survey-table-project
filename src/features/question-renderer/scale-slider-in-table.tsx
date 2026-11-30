@@ -13,7 +13,7 @@ import {
   SCALE_SLIDER_WRAP_CLASS,
 } from '@/features/question-renderer/scale-slider-style';
 import type { ScaleSliderOffScaleChoice } from '@/features/question-renderer/utils/scale-slider';
-import { resolveNearestScaleSliderTickByCenters } from '@/features/question-renderer/utils/scale-slider-drag';
+import { resolveScaleSliderTickByColumns } from '@/features/question-renderer/utils/scale-slider-drag';
 import { cn } from '@/lib/utils';
 
 /**
@@ -44,9 +44,11 @@ import { cn } from '@/lib/utils';
  *   어느 경우에도 그대로다. 고른 눈금의 글자는 굵고 쪽 색이다(색을 못 봐도 굵기로 구별된다).
  * - **세로선**은 표의 것 그대로 눈금 열과 척도 밖 열 사이, 척도 밖 열끼리에만 긋는다. 눈금 열끼리는 긋지
  *   않는다(트랙이 한 줄로 이어진다). 병합 칸의 바깥 선은 호스트가 긋는다.
- * - **포인터 자리 → 눈금**: 손짓 때마다 눈금 열의 실제 가운데를 재서 가장 가까운 눈금을 고른다(같은 폭 전제를
- *   쓰지 않는다 — utils/scale-slider-drag 의 `resolveNearestScaleSliderTickByCenters`). 누르기와 끌기가 같은
- *   판정을 쓴다. 척도 밖 열은 트랙 밖이라 손짓을 받지 않고 체크(라벨)가 받는다.
+ * - **포인터 자리 → 눈금**: 손짓 때마다 눈금 열의 실제 자리(왼쪽 · 오른쪽 끝)를 재서 **포인터가 든 열**의
+ *   눈금을 고른다(같은 폭 전제를 쓰지 않는다 — utils/scale-slider-drag 의 `resolveScaleSliderTickByColumns`).
+ *   「가장 가까운 열 가운데」가 아니다 — 열 폭이 서로 다른 표에서 넓은 열의 가장자리를 눌러도 옆 열의 눈금이
+ *   골라지지 않는다. 누르기와 끌기가 같은 판정을 쓰고, 끌기만 누를 수 없는 눈금을 건너뛴다(열 가운데 거리로
+ *   가장 가까운 누를 수 있는 눈금). 척도 밖 열은 트랙 밖이라 손짓을 받지 않고 체크(라벨)가 받는다.
  * - **눈금 앞의 척도 밖 보기**(`leadingOffScaleCount`): 모델의 `offScale` 은 행 순서라 앞에 붙었는지 뒤에
  *   붙었는지를 싣지 않는다. 호스트가 「눈금 앞에 선 수」를 주면 그만큼을 앞 열에 그리고 화살표 순서도 따른다.
  * - **바탕은 흰색이다.** 저작한 칸 배경색 · 글자색은 트랙 칸에 적용하지 않는다(쪽 색과 섞이면 답의 색을 읽을
@@ -124,16 +126,16 @@ export const ScaleSliderInTable = React.memo(function ScaleSliderInTable({
   const count = ticks.length;
 
   // 규칙(상태 · 손짓 · 키보드 · 라디오 묶음 · 잠금 · 낭독 이름)은 두 얼굴이 함께 쓰는 훅이 맡는다.
-  // 이 얼굴이 답하는 것은 포인터 자리의 눈금이다 — 눈금 열의 실제 가운데에서 가장 가까운 눈금
+  // 이 얼굴이 답하는 것은 포인터 자리의 눈금이다 — 눈금 열의 실제 자리를 재서 포인터가 든 열의 눈금
   const slider = useScaleSlider({
     ...core,
     leadingOffScaleCount,
     locateTick: (track, clientX, isTickEnabled) =>
-      resolveNearestScaleSliderTickByCenters({
+      resolveScaleSliderTickByColumns({
         x: clientX,
-        centers: [...track.querySelectorAll('[data-scale-slider-tick]')].map((column) => {
-          const rect = column.getBoundingClientRect();
-          return rect.left + rect.width / 2;
+        columns: [...track.querySelectorAll('[data-scale-slider-tick]')].map((column) => {
+          const { left, right } = column.getBoundingClientRect();
+          return { left, right };
         }),
         isTickEnabled,
       }),
