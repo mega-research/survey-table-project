@@ -31,8 +31,10 @@ import { cn } from '@/lib/utils';
 import { HeaderCell, TableCell, TableColumn, TableRow } from '@/types/survey';
 import { getCellBackgroundStyle, getCellTextClassName, getCellTextStyle } from '@/utils/cell-style';
 import { type CellOutlineEdges, outlineBoxShadow } from './utils/choice-group-outline';
+import type { RowSliderMerge, RowSliderMergePlan } from './utils/scale-slider-row-merge';
 
 import { PreviewCell } from './cells';
+import { ScaleSliderMergedCell, tableSliderRowTitleIdOf } from './scale-slider-merged-cell';
 import { HEADER_SCROLL_CLASS, TableScrollControls } from './table-scroll-controls';
 
 // text-base: rowgroup 컨테이너의 text-sm 상속을 끊는다 — 척도형(라디오/체크박스/랭킹)
@@ -43,6 +45,31 @@ const HEADER_CELL_CLASS =
   'flex items-center justify-center border-r border-b border-gray-400 bg-gray-50 px-4 py-3 text-center text-base font-medium whitespace-pre-wrap';
 
 const EMPTY_LABEL = <span className="text-sm text-gray-400 italic" />;
+
+/**
+ * **칸 대신 병합 칸을 그리는 길** — 표 안 슬라이더 전용(CONTEXT.md 「표 안 슬라이더」). 보기 소스 표의 호스트만
+ * 넘긴다. `renderCell` 은 칸의 내용만 덮어 그려 열 걸침을 바꿀 수 없어서, 슬라이더 묶음의 칸들을 한 칸으로
+ * 합치는 자리는 이 길로 받는다.
+ *
+ * - 격자는 행의 병합 계획(utils/scale-slider-row-merge)대로 **묶음의 첫 칸 자리에 병합 칸 하나를 걸쳐 그리고
+ *   묶음의 나머지 칸은 그리지 않는다.** 계획에 없는 칸 · 계획이 없는 행은 원본 칸 그대로다.
+ * - 병합 칸(scale-slider-merged-cell)은 원본 칸과 같이 격자 본문의 직계 자식이다 — 표의 열 선을 안쪽으로
+ *   물려준다(subgrid). 그 안에 그릴 표 안 트랙은 선택 쓰기가 호스트의 것이라 호스트가 그린다(`renderTrack`).
+ * - **좌측 고정 열 수는 격자만 안다**(스크롤 뷰포트 폭을 재서 정한다). 그래서 계획을 값이 아니라 함수로 받아
+ *   그 수를 넘겨 부른다 — 고정 열 안에서 시작하는 묶음을 병합하지 않는 규칙은 계획 한 곳에 있다.
+ * - 계획이 고른 행 제목 칸에는 낭독 이름이 가리킬 id 를 단다(병합이 선 행에만).
+ */
+export interface TablePreviewSliderTrackCells {
+  /**
+   * 좌측 고정 열 수를 받아 행 id → 병합 계획을 낸다. 표의 구조가 바뀔 때만 새 함수여야 한다(격자가 이 참조로
+   * 계획을 메모한다)
+   */
+  planMerges: (stickyColumnCount: number) => ReadonlyMap<string, RowSliderMergePlan>;
+  /** 병합 칸 안에 그릴 표 안 트랙 하나(`ScaleSliderInTable`) — 병합 칸의 유일한 자식이 된다 */
+  renderTrack: (merge: RowSliderMerge, plan: RowSliderMergePlan, row: TableRow) => React.ReactNode;
+  /** 행 제목 칸 id 의 범위 — 호스트가 트랙에 넘기는 `ariaLabelledBy` 와 같은 범위여야 한다 */
+  titleIdScope: string;
+}
 
 interface TablePreviewProps {
   tableTitle?: string | undefined;
@@ -97,6 +124,11 @@ interface TablePreviewProps {
    * `resolveHeaderOverflowDirections`.
    */
   headerOverflow?: ReadonlyMap<string, HeaderOverflowDirection> | undefined;
+  /**
+   * 칸 대신 병합 칸을 그리는 길 — 표 안 슬라이더를 그리는 호스트(보기 소스 표)만 넘긴다. 넘기지 않으면 모든
+   * 칸이 종전대로 원본 칸이다(`TablePreviewSliderTrackCells`).
+   */
+  sliderTrackCells?: TablePreviewSliderTrackCells | undefined;
 }
 
 /** 좁은 칸 모드의 머리 칸 — 좌우 여백과 글자 크기를 줄인다(46px 칸에 16px 여백이면 글자 자리가 14px 뿐이다) */
@@ -141,6 +173,7 @@ export const TablePreview = React.memo(function TablePreview({
   align = 'center',
   narrowCells = false,
   headerOverflow,
+  sliderTrackCells,
 }: TablePreviewProps) {
   const alignClass = align === 'start' ? undefined : 'mx-auto';
   // 화면 폭에 맞춰 줄이기는 패드 폭에서만 — 데스크톱은 지정한 px 그대로, 휴대폰은 모바일 표시 방식
@@ -217,6 +250,15 @@ export const TablePreview = React.memo(function TablePreview({
       scrollViewportWidth > 0 ? scrollViewportWidth * STICKY_MAX_VIEWPORT_RATIO : undefined;
     return computeStickyLeftColumns(columns, rows, maxStickyWidth, stickyColumnCount);
   }, [columns, rows, scrollViewportWidth, stickyColumnCount, fitToWidth, narrowCells]);
+  const stickyCount = stickyInfo?.stickyColCount ?? 0;
+
+  // 표 안 슬라이더의 행 병합 계획 — 고정 열 수가 정해진 뒤에 받는다(고정 열 안에서 시작하는 묶음은 계획에 없다).
+  // 길을 넘기지 않은 사용처는 계획이 없어 아래 본문이 종전과 같은 칸을 그린다.
+  const planSliderMerges = sliderTrackCells?.planMerges;
+  const sliderMergePlans = useMemo(
+    () => planSliderMerges?.(stickyCount),
+    [planSliderMerges, stickyCount],
+  );
 
   const gridContainerStyle = useMemo<React.CSSProperties>(
     () => ({ display: 'grid', ...resolveTableGridSizing(columns, fitToWidth) }),
@@ -238,7 +280,6 @@ export const TablePreview = React.memo(function TablePreview({
   }
 
   const minHeight = stickyInfo && stickyInfo.stickyColCount > 0 ? HEADER_ROW_MIN_HEIGHT : undefined;
-  const stickyCount = stickyInfo?.stickyColCount ?? 0;
 
   // 좁은 칸 모드의 머리 칸 — 여백·글자 크기, 그리고 넘길 방향이 정해진 칸은 넘김 클래스
   const narrowHeaderClass = (headerId: string) => {
@@ -454,9 +495,26 @@ export const TablePreview = React.memo(function TablePreview({
                   )}
                   style={gridContainerStyle}
                 >
-                  {rows.map((row) =>
-                    row.cells.map((cell, cellIndex) => {
+                  {rows.map((row) => {
+                    const sliderMergePlan = sliderMergePlans?.get(row.id);
+                    return row.cells.map((cell, cellIndex) => {
                       if (cell.isHidden || cell._isContinuation) return null;
+                      // 표 안 슬라이더 — 묶음의 첫 칸 자리에 병합 칸을 걸쳐 그리고 나머지 칸은 건너뛴다.
+                      // 줄은 원본 칸과 같이 자동 배치다(걸친 열 뒤의 칸이 같은 줄에 이어 선다).
+                      const sliderMerge = sliderMergePlan?.mergeByCellId.get(cell.id);
+                      if (sliderTrackCells && sliderMergePlan && sliderMerge) {
+                        if (sliderMerge.startCellId !== cell.id) return null;
+                        return (
+                          <ScaleSliderMergedCell
+                            key={`${row.id}:${cell.id}`}
+                            merge={sliderMerge}
+                            rowId={row.id}
+                            gridRow={undefined}
+                          >
+                            {sliderTrackCells.renderTrack(sliderMerge, sliderMergePlan, row)}
+                          </ScaleSliderMergedCell>
+                        );
+                      }
                       const col = cellIndex + 1;
                       const cs = cell.colspan || 1;
                       const rs = cell.rowspan || 1;
@@ -488,6 +546,16 @@ export const TablePreview = React.memo(function TablePreview({
                       return (
                         <div
                           key={`${row.id}:${cell.id}`}
+                          // 표 안 슬라이더의 행 제목 칸 — 그 행 트랙의 낭독 이름이 가리킨다(병합이 선 행에만)
+                          id={
+                            sliderTrackCells
+                              ? tableSliderRowTitleIdOf(
+                                  sliderMergePlan,
+                                  cell,
+                                  sliderTrackCells.titleIdScope,
+                                )
+                              : undefined
+                          }
                           className={cn(
                             'min-w-0 bg-white',
                             // 좁은 칸 모드 — 46px 안팎의 칸에 컨트롤과 번호가 들어가게 좌우 여백을 줄인다
@@ -524,8 +592,8 @@ export const TablePreview = React.memo(function TablePreview({
                           })()}
                         </div>
                       );
-                    }),
-                  )}
+                    });
+                  })}
                 </div>
               </div>
               {/* 우측 페이드 — 잘린 셀 내용 위로 깔려 "오른쪽에 더 있다"를 알린다 */}

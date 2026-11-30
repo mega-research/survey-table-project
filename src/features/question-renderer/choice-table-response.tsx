@@ -87,7 +87,14 @@ import { MobileOriginalRowTable } from './mobile-original-row-table';
 import { OptionTextInput } from './option-text-input';
 import { OptionTextInputStack, type OptionTextStackEntry } from './option-text-input-stack';
 import { ScaleSlider } from './scale-slider';
+import { ScaleSliderInTable } from './scale-slider-in-table';
+import { scaleSliderRowTitleId } from './scale-slider-merged-cell';
 import { collectInCellOptionTextIds } from './utils/option-text-in-cell';
+import {
+  type RowSliderMerge,
+  type RowSliderMergePlan,
+  planTableSliderMerges,
+} from './utils/scale-slider-row-merge';
 import { ValidationIssueBanner } from './validation-issue-banner';
 
 // useSyncExternalStore 안정 참조 — 원본이 undefined 를 줄 때 쓰는 고정 빈 맵
@@ -144,6 +151,15 @@ interface ChoiceTableResponseProps {
  *   가져가지 않고 원본 표(격자) 그대로다 — 격자 전용 장치도 원본 표와 같이 적용된다. 좁은 폭의 배치는 꺼진
  *   표와 같다. 그 판정도 같은 한 곳이 하고, 슬라이더 묶음을 무엇으로 그릴지(슬라이더 · 표 안 트랙 · 척도
  *   막대)도 그 결과(`sliderGroupShape`)에 실려 있다 — 문항의 설정 값과 폭을 여기서 따로 조합하지 않는다.
+ * - **표 안 트랙**(`sliderGroupShape === 'in-table-track'`)은 격자 컴포넌트의 「칸 대신 병합 칸을 그리는」 길
+ *   (`TablePreview` 의 `sliderTrackCells`)로 그린다. 어느 칸을 합칠지는 행 병합 계획
+ *   (utils/scale-slider-row-merge — 표 문항과 같은 순수 함수)이 정하고, 재료는 격자가 실제로 그리는 열 · 행 ·
+ *   머리글(보이는 격자의 투영)이다. 그룹 없는 라디오 표는 문항 설정의 방향을 그 계획에 넘긴다. 좌측 고정 열
+ *   수는 격자만 알아 격자가 넘겨 부른다 — 고정 열 안에서 시작하는 묶음은 계획에 없고 원본 칸으로 남는다.
+ *   병합 칸 안의 트랙(`ScaleSliderInTable`)에는 행 단위 배치의 슬라이더와 같은 선택 · 토글 · 칸 단위 비활성 ·
+ *   필수 강조를 잇는다. 낭독 이름은 격자의 그 행 제목 칸이고, 그 행에 응답 묶음이 여럿이면 그룹 이름을
+ *   덧붙인다(계획의 `sharesRow` — 행 단위 배치와 같은 기준). 트랙이 된 묶음에는 상세 기재 보기가 없다(있으면
+ *   투영이 폴백을 내 그 행은 원본 칸이다) — 표 아래 상세 기재 줄 · 보기 칸 안 상세 기재는 원본 표 그대로다.
  * - **표시 방식별 분기는 그 판정이 낸 「지금 유효한 표시 방식」(`activeMode`)만 견준다** — 문항의 저작
  *   값을 직접 읽으면 슬라이더가 가져간 화면에 그 방식의 전용 장치가 샌다.
  * - **선택 쓰기는 이 호스트의 기존 토글이다.** 그룹 표는 그룹 맵에 보기 칸 id, 그룹 없는 표는 보기 칸 id
@@ -1419,12 +1435,37 @@ function ChoiceTableResponseBody({
   // 행 단위 배치로 가져간 화면에서 저작 값을 직접 읽으면 그 방식의 전용 장치가 샌다
   // (scale-slider-table-layout 머리 주석). 넓은 화면의 원본 표면 null 이다. 문항 카드(group-step-item)도
   // 같은 판정(resolveChoiceTableRenderedDisplay)으로 이 값을 읽는다.
-  const { activeMode } = resolveRenderedTableDisplayWithSliderShape({
+  const { activeMode, sliderGroupShape } = resolveRenderedTableDisplayWithSliderShape({
     hasSliderRow: hasScaleSliderRow,
     narrow: isMobile,
     mobileMode: resolveMobileTableDisplayMode(question),
     inTable: question.scaleSliderInTable === true,
   });
+  // 표 안 슬라이더 — 원본 표(격자)의 행마다 「슬라이더 묶음의 칸들을 어느 자리에서 몇 열 걸친 병합 칸으로
+  // 그리는가」. 묶음의 모양이 표 안 트랙일 때만 격자에 넘긴다(설정 값과 폭을 여기서 다시 조합하지 않는다).
+  // 재료는 격자가 실제로 그리는 열 · 행 · 머리글(보이는 격자의 투영)이고, 행 제목 · 응답 묶음 수는 행 단위
+  // 배치와 같은 설정(앞쪽 열 제외 수 · 보기 칸 라벨)으로 판정한다. 좌측 고정 열 수는 격자가 넘겨 부른다.
+  // (그룹 없는 묶음의 방향은 문항에서 다시 읽는다 — 바깥 변수로 받으면 React Compiler 가 이 메모를 보존하지 못한다.)
+  const drawsInTableTrack = sliderGroupShape === 'in-table-track';
+  const sliderTitleIdScope = useId();
+  const planSliderMerges = useCallback(
+    (stickyColumnCount: number) =>
+      planTableSliderMerges({
+        columns: rowWiseLayout.columns,
+        headerGrid: rowWiseLayout.headerGrid,
+        rows: rowWiseLayout.rows,
+        choiceGroups: question.choiceGroups ?? EMPTY_CHOICE_GROUPS,
+        ungroupedSelectionType: resolveUngroupedSelectionType(question.type),
+        ungroupedSliderDirection: resolveChoiceTableQuestionSliderDirection(question),
+        stickyColumnCount,
+        title: {
+          authoredColumns: question.tableColumns ?? EMPTY_COLUMNS,
+          omitLeadingAuthoredColumns: question.mobileDrilldownOmitLeadingColumns ?? 1,
+          resolveChoiceLabel,
+        },
+      }),
+    [question, resolveChoiceLabel, rowWiseLayout],
+  );
   // 행별 원본 · 행별 척도 — 같은 시트 구조, 행 본문만 다르다. 슬라이더의 행 단위 배치도 이 시트다.
   const usesRowWiseSheet = activeMode !== null && isRowWiseMobileTableDisplayMode(activeMode);
   const rowWiseOriginalModel = useMemo(() => {
@@ -1568,6 +1609,43 @@ function ChoiceTableResponseBody({
     );
 
   /**
+   * 표 안 트랙 하나 — 격자가 그린 병합 칸의 유일한 자식이다. 선택 · 토글 · 칸 단위 비활성 · 필수 강조는 행 단위
+   * 배치의 슬라이더(아래 `renderScaleSlider`)와 같은 계산이라 응답 키 · 값이 끈 표와 같다. 낭독 이름은 격자의
+   * 그 행 제목 칸(격자가 같은 id 를 단다)이고, 그 행에 응답 묶음이 여럿일 때만 그룹 이름을 덧붙인다.
+   */
+  const renderSliderTrack = (merge: RowSliderMerge, plan: RowSliderMergePlan, row: TableRow) => {
+    const { slider } = merge;
+    const selected = slider.cells.find((c) => getChoiceCellState(c).checked)?.id;
+    const groupLabel = slider.group?.label ?? '';
+    const disabledIds = slider.cells
+      .filter((c) => getChoiceCellState(c).disabled)
+      .map((c) => c.id);
+    return (
+      <ScaleSliderInTable
+        questionId={question.id}
+        sliderId={slider.key}
+        model={slider.model}
+        // 머리글이 이름을 보인다 — 화면에는 그리지 않고 낭독 이름에만 잇는다
+        label={plan.sharesRow ? substituteTokens(groupLabel, attrs, quotes) : ''}
+        ariaLabelledBy={
+          plan.title.cellId
+            ? scaleSliderRowTitleId(sliderTitleIdScope, plan.title.cellId)
+            : undefined
+        }
+        // 제목 칸이 격자에 없는 행 — 가리킬 요소가 없어 글자로 넘긴다(제목 글자도 없으면 그룹 이름)
+        ariaLabel={(plan.sharesRow ? groupLabel || plan.title.text : plan.title.text) || groupLabel}
+        invalid={slider.cells.some((c) => unfilledGroupCellIds.has(c.id))}
+        selectedChoiceId={selected}
+        onToggleChoice={(cellId) => toggle(cellId, cellId !== selected)}
+        // 칸 단위 비활성만 넘긴다 — 잠금은 fieldset disabled 가 한다
+        {...(disabledIds.length > 0 ? { disabledChoiceIds: new Set(disabledIds) } : {})}
+        leadingOffScaleCount={merge.leadingOffScaleCount}
+        inputIdScope={row.id}
+      />
+    );
+  };
+
+  /**
    * 데스크톱 표. rowWiseLayout 선언 **뒤에** 둔다 — 훅보다 앞에 두면 React Compiler 가
    * 이 컴포넌트의 수동 메모이제이션을 보존하지 못해 최적화를 통째로 건너뛴다.
    */
@@ -1588,6 +1666,16 @@ function ChoiceTableResponseBody({
         fitTableToWidth={question.fitTableToWidth ?? false}
         applyCellBackground={!isMobile}
         renderCell={(cell) => renderCell(cell)}
+        // 표 안 트랙 — 슬라이더 묶음의 칸들을 병합 칸 하나로(묶음의 모양이 표 안 트랙일 때만 이 길을 넘긴다)
+        {...(drawsInTableTrack
+          ? {
+              sliderTrackCells: {
+                planMerges: planSliderMerges,
+                renderTrack: renderSliderTrack,
+                titleIdScope: sliderTitleIdScope,
+              },
+            }
+          : {})}
       />
       <OptionTextInputStack questionId={question.id} entries={tableBelowEntries} />
       {counter}
