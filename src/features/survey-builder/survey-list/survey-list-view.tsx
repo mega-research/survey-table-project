@@ -19,6 +19,11 @@ import {
   type SurveyListWhose,
 } from '@/shared/contracts/survey-builder-io';
 import type { PersonalTagItem } from '@/shared/contracts/workspace-io';
+import {
+  ShallowLink,
+  pushShallowUrl,
+  replaceShallowUrl,
+} from '@/shared/lib/shallow-navigation';
 import { surveyListPageQueryOptions, surveyListScopeParam } from '@/shared/lib/survey-list-queries';
 import { useWorkScopeOptional } from '@/shared/lib/work-scope-context';
 import { internalOperationsPaths } from '@/utils/operations-paths';
@@ -129,10 +134,15 @@ export function SurveyListView() {
   /**
    * 조건을 주소에 올린다. 치는 칸(검색·상세 검색)은 replace — 글자마다 뒤로 가기 기록이 쌓이지
    * 않게. 고르는 칸(목록 상태·정렬·페이지·휴지통·검색 칩)은 push — 뒤로 가기가 직전 조건으로 돌아간다.
+   *
+   * **서버 화면 이동이 아니라 주소만 바꾼다**(`shallow-navigation`). 목록은 주소를 읽어 RPC 로 스스로 조회하고 이전
+   * 결과를 흐리게 남기므로, `router` 로 가면 서버가 페이지(관문 + 목록 미리 받기)를 다시 그릴 때까지 아무 변화 없이
+   * 기다리게 된다(staging 11/30 「그룹 이동이 느리다」). 스크롤은 그대로 둔다(종전 `scroll: false`).
    */
   function navigateTo(next: SurveyListPageQuery, mode: 'push' | 'replace' = 'push') {
     if (next === urlQuery) return;
-    router[mode](surveyListHref(next), { scroll: false });
+    if (mode === 'push') pushShallowUrl(surveyListHref(next));
+    else replaceShallowUrl(surveyListHref(next));
   }
 
   /** 조건을 바꿔 주소에 올린다. 페이지가 아닌 조건이 바뀌면 1페이지로 돌아간다. */
@@ -144,8 +154,8 @@ export function SurveyListView() {
   const staleTagChips = urlQuery !== parsedQuery;
   useEffect(() => {
     if (!staleTagChips) return;
-    router.replace(surveyListHref(urlQuery), { scroll: false });
-  }, [staleTagChips, urlQuery, router]);
+    replaceShallowUrl(surveyListHref(urlQuery));
+  }, [staleTagChips, urlQuery]);
 
   // 내 태그 목록이 오기 전에는 검색 칩이 걸린 조회를 미룬다 — 지워진 태그 칩이면 서버가 거부해
   // 오류 화면이 번쩍인다. 서버 페이지가 미리 받은 목록이 있으면 그것을 그대로 보인다.
@@ -211,8 +221,8 @@ export function SurveyListView() {
     if (prevScopeKeyRef.current === scopeKey) return;
     prevScopeKeyRef.current = scopeKey;
     setAdvancedOpen(false);
-    router.replace('/surveys', { scroll: false });
-  }, [scopeKey, router]);
+    replaceShallowUrl('/surveys');
+  }, [scopeKey]);
 
   // 검색 칩이 걸린 조회가 실패하면 내 태그 목록을 다시 읽는다 — 다른 탭에서 지운 태그가 아직 이
   // 탭의 목록에 남아 있으면(목록은 1분 동안 다시 읽지 않는다) 서버가 거부한다. 다시 읽은 목록에서
@@ -278,8 +288,10 @@ export function SurveyListView() {
     if (!groupMissing) return;
     const lastPath = lastGroupPathRef.current;
     const wasViewing = lastPath.at(-1)?.id === requestedGroupId;
-    router.replace(wasViewing ? resolveGroupFallbackHref(lastPath, groupList) : '/surveys');
-  }, [groupMissing, requestedGroupId, groupList, router]);
+    replaceShallowUrl(wasViewing ? resolveGroupFallbackHref(lastPath, groupList) : '/surveys');
+    // 다른 그룹 화면으로 옮겨 가는 것이라 맨 위에서 시작한다(종전 router.replace 의 기본 스크롤과 같다).
+    window.scrollTo(0, 0);
+  }, [groupMissing, requestedGroupId, groupList]);
 
   // 팀 좁힘은 서버가 실제로 건 경우에만 제목을 바꾼다 — 지목한 팀 설문이 없으면 좁히지 않는다.
   const activeTeam = data?.activeTeam ?? null;
@@ -516,9 +528,9 @@ export function SurveyListView() {
       {requestedGroupId !== null && groupsError && !showLoading && !error && (
         <div className="py-24 text-center text-[13.5px] text-[#6E6E73]">
           그룹을 불러올 수 없습니다.{' '}
-          <Link href="/surveys" className="text-[#2E4FCE] hover:underline">
+          <ShallowLink href="/surveys" className="text-[#2E4FCE] hover:underline">
             전체 목록으로
-          </Link>
+          </ShallowLink>
         </div>
       )}
 

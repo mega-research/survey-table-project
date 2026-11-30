@@ -8,7 +8,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type {
   SurveyListPageItem,
@@ -28,12 +28,13 @@ const G_H1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4';
 const G_FOREIGN = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa5';
 
 let searchParams = new URLSearchParams();
-const routerReplace = vi.fn();
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: routerReplace }),
+  useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
   usePathname: () => '/surveys',
   useSearchParams: () => searchParams,
 }));
+// 목록 안의 주소 정리는 서버 화면 이동이 아니라 주소만 바꾼다(`shallow-navigation`) — 그 자리를 본다.
+let historyReplace: ReturnType<typeof vi.spyOn>;
 
 const listPageCall = vi.fn();
 const groupsCall = vi.fn();
@@ -142,6 +143,8 @@ function renderGroupScreen(
   q: string | null = null,
 ) {
   searchParams = new URLSearchParams({ group: groupId, ...(q ? { q } : {}) });
+  // 브라우저 주소도 같은 자리에 둔다 — 얕은 이동은 지금 주소와 같으면 아무것도 하지 않는다.
+  window.history.pushState(null, '', `/surveys?${searchParams.toString()}`);
   groupsCall.mockResolvedValue(groups);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
@@ -172,8 +175,13 @@ async function breadcrumb(): Promise<(string | null)[]> {
     .map((li) => li.textContent);
 }
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 beforeEach(() => {
-  routerReplace.mockReset();
+  historyReplace = vi.spyOn(window.history, 'replaceState');
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
   listPageCall.mockReset();
   listPageCall.mockResolvedValue(EMPTY_PAGE);
   groupsCall.mockReset();
@@ -449,7 +457,7 @@ describe('그룹 삭제 — 내용물이 한 단계 위로 올라간다 (티켓 
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(removeGroupCall).toHaveBeenCalledWith({ groupId: G_2026 });
     // 지운 것은 지금 보고 있는 그룹이 아니다 — 화면은 그대로다.
-    expect(routerReplace).not.toHaveBeenCalled();
+    expect(historyReplace).not.toHaveBeenCalled();
   });
 
   it('보고 있던 그룹이 지워지면 그 위 그룹 화면으로 간다', async () => {
@@ -464,7 +472,9 @@ describe('그룹 삭제 — 내용물이 한 단계 위로 올라간다 (티켓 
     );
     await queryClient.invalidateQueries({ queryKey: surveyGroupKeys.all });
 
-    await waitFor(() => expect(routerReplace).toHaveBeenCalledWith(`/surveys?group=${G_LEE}`));
+    await waitFor(() =>
+      expect(historyReplace).toHaveBeenCalledWith(null, '', `/surveys?group=${G_LEE}`),
+    );
   });
 
   it('보고 있던 최상위 그룹이 지워지면 설문 목록으로 간다', async () => {
@@ -478,12 +488,12 @@ describe('그룹 삭제 — 내용물이 한 단계 위로 올라간다 (티켓 
     );
     await queryClient.invalidateQueries({ queryKey: surveyGroupKeys.all });
 
-    await waitFor(() => expect(routerReplace).toHaveBeenCalledWith('/surveys'));
+    await waitFor(() => expect(historyReplace).toHaveBeenCalledWith(null, '', '/surveys'));
   });
 
   it('처음부터 없는 그룹 주소는 전처럼 설문 목록으로 정리한다', async () => {
     renderGroupScreen('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
 
-    await waitFor(() => expect(routerReplace).toHaveBeenCalledWith('/surveys'));
+    await waitFor(() => expect(historyReplace).toHaveBeenCalledWith(null, '', '/surveys'));
   });
 });

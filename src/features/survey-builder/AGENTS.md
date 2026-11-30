@@ -13,6 +13,9 @@ src/features/
 │   │   │                       # 툴바(검색창 search-combobox — 검색 칩·자동완성 · 즐겨찾기 · 「# 태그」 tag-filter-menu · 상세 검색
 │   │   │                       # · 보는 자리 「팀 전체 | 내 설문」 whose-toggle · 목록 상태 세그먼트·자주 쓰는 태그 한 줄 quick-tag-row·정렬)·카드(별·태그 줄)·태그 창 tag-picker(+ tag-edit-panel) · 공용 태그 꼴 personal-tag-label (페이지네이션은 components/ui/list-pagination)
 │   │   │                       # 거르기·정렬·페이지는 서버(read.listPage) — 조건의 정본은 주소(survey-list-url 이 주소 ↔ 조건 변환, 휴지통 적용 applyTrashAccess)
+│   │   │                       # **목록 안 이동은 얕은 주소 변경이다**(shared/lib/shallow-navigation — 조건 변경 pushShallowUrl·replaceShallowUrl,
+│   │   │                       #   같은 경로 링크 ShallowLink: 사이드바 그룹·참여 트리·브레드크럼·하위 그룹 줄). router.push 로 가면 서버가 페이지
+│   │   │                       #   (관문 + 첫 목록 미리 받기)를 다 그릴 때까지 화면이 멈춘다 — 목록은 주소로 스스로 조회하고 이전 결과를 흐리게 남긴다
 │   │   │                       # 표시 규칙만 순수 함수로 남는다(personal-tags·search-suggest) ·버튼 노출 근사(survey-list-capability — 판정은 서버)
 │   │   │   └── groups/         # 설문 그룹 UI — 3단계 중첩 (.pen FLOW 2 · pencil/설문그룹_3단계_시안 G1~G4, ADR-0038)
 │   │   │                       # 그룹 화면: group-view-header(브레드크럼·제목 옆 하위 포함 건수) · subgroup-section(하위 그룹 폴더 줄 + ⋯ 메뉴

@@ -2,13 +2,13 @@
 
 import { useMemo, useState } from 'react';
 
-import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Folder, Inbox, Users } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
+import { ShallowLink } from '@/shared/lib/shallow-navigation';
 import { surveyGroupListQueryOptions } from '@/shared/lib/survey-group-queries';
 import { surveySummaryListQueryOptions } from '@/shared/lib/survey-list-queries';
 
@@ -63,7 +63,7 @@ export function SidebarParticipationTree({ teamId }: { teamId: string }) {
 
   return (
     <div className="flex flex-col gap-[3px]">
-      <Link
+      <ShallowLink
         href="/surveys"
         className={cn(
           'flex items-center gap-2 rounded-lg px-2.5 py-[8px] text-[13.5px] font-semibold text-white transition-colors',
@@ -75,7 +75,7 @@ export function SidebarParticipationTree({ teamId }: { teamId: string }) {
         <span className="rounded-full bg-white/15 px-2 py-px text-[11px] font-semibold">
           {surveys.length}
         </span>
-      </Link>
+      </ShallowLink>
 
       {tree.map((team) => {
         const color = teamColor(team.teamId);
@@ -89,7 +89,7 @@ export function SidebarParticipationTree({ teamId }: { teamId: string }) {
                 teamActive ? 'bg-white/16' : open ? 'bg-white/[0.06]' : 'hover:bg-white/10',
               )}
             >
-              <Link
+              <ShallowLink
                 href={`/surveys?team=${team.teamId}`}
                 title={team.teamName}
                 className="flex min-w-0 flex-1 items-center gap-2 py-[7px] pr-1 pl-2.5"
@@ -104,7 +104,7 @@ export function SidebarParticipationTree({ teamId }: { teamId: string }) {
                   {team.teamName}
                 </span>
                 <span className="shrink-0 text-[11px] text-white/60">{team.surveyCount}</span>
-              </Link>
+              </ShallowLink>
               <button
                 type="button"
                 aria-label={`${team.teamName} ${open ? '접기' : '펼치기'}`}
@@ -167,7 +167,7 @@ function FolderLink({
   icon: React.ReactNode;
 }) {
   return (
-    <Link
+    <ShallowLink
       href={href}
       title={label}
       className={cn(
@@ -180,6 +180,6 @@ function FolderLink({
       <span className={cn(!active && 'text-white/60')}>{icon}</span>
       <span className="flex-1 truncate">{label}</span>
       <span className="shrink-0 text-[11px] text-white/45">{count}</span>
-    </Link>
+    </ShallowLink>
   );
 }

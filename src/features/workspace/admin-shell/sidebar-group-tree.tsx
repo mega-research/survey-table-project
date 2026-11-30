@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 
-import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 
 import { useQuery } from '@tanstack/react-query';
@@ -10,6 +9,7 @@ import { ChevronDown, ChevronRight, Folder, FolderOpen } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import type { SurveyGroupListItem } from '@/shared/contracts/workspace-io';
+import { ShallowLink } from '@/shared/lib/shallow-navigation';
 import { surveyGroupListQueryOptions } from '@/shared/lib/survey-group-queries';
 import {
   type SurveyGroupTreeNode,
@@ -174,7 +174,7 @@ function GroupBranch({
                 // 화살표가 없는 줄도 같은 자리를 비워 폴더가 형제와 한 줄로 선다.
                 <span aria-hidden className="w-5 shrink-0" />
               )}
-              <Link
+              <ShallowLink
                 href={`/surveys?group=${group.id}`}
                 title={group.name}
                 aria-current={active ? 'page' : undefined}
@@ -185,7 +185,7 @@ function GroupBranch({
                 />
                 <span className="min-w-0 flex-1 truncate">{group.name}</span>
                 <span className="shrink-0 text-[11px] text-white/45">{group.surveyCount}</span>
-              </Link>
+              </ShallowLink>
             </div>
             {open && (
               <GroupBranch
@@ -206,7 +206,7 @@ function GroupBranch({
 /** 협업 그룹 줄 — 이름 아래에 소유 팀. 트리에 서지 않으므로 화살표도 들여쓰기도 없다. */
 function CollabGroupLink({ group, active }: { group: SurveyGroupListItem; active: boolean }) {
   return (
-    <Link
+    <ShallowLink
       href={`/surveys?group=${group.id}`}
       title={`${group.name} · ${group.foreignTeamName}`}
       aria-current={active ? 'page' : undefined}
@@ -225,6 +225,6 @@ function CollabGroupLink({ group, active }: { group: SurveyGroupListItem; active
         </span>
       </span>
       <span className="shrink-0 text-[11px] text-white/45">{group.surveyCount}</span>
-    </Link>
+    </ShallowLink>
   );
 }

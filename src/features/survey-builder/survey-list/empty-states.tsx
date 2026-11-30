@@ -4,6 +4,8 @@ import Link from 'next/link';
 
 import { FileText, FolderOpen, Plus, Search, Trash2, UsersRound, X } from 'lucide-react';
 
+import { ShallowLink } from '@/shared/lib/shallow-navigation';
+
 /**
  * 팀 미배치 빈 상태 (.pen FLOW 9-1) — 조회 자체를 하지 않는다.
  *
@@ -120,12 +122,12 @@ export function EmptyGroupState() {
         위의 「설문 담기」로 미분류 설문을 넣거나, 설문 카드의 「그룹 이동」으로 단건씩 옮길 수
         있습니다.
       </p>
-      <Link
+      <ShallowLink
         href="/surveys"
         className="mt-1 h-9 rounded-[9px] border border-[#E5E5EA] bg-white px-4 text-[13px] leading-9 font-medium text-[#374151] hover:bg-[#F5F5F7]"
       >
         전체 목록으로
-      </Link>
+      </ShallowLink>
     </div>
   );
 }

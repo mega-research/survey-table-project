@@ -1,7 +1,5 @@
 'use client';
 
-import Link from 'next/link';
-
 import { Ellipsis, Folder, FolderInput, Pencil, Trash2 } from 'lucide-react';
 
 import {
@@ -11,6 +9,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { ShallowLink } from '@/shared/lib/shallow-navigation';
 
 import type { GroupScreenSubgroup } from './group-screen';
 import { groupHref } from './group-view-header';
@@ -54,13 +53,13 @@ export function SubgroupSection({
             <Folder aria-hidden className="h-5 w-5 shrink-0 text-[#2743AE]" />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               {/* after 가 줄 전체를 덮어 어디를 눌러도 들어간다. ⋯ 단추만 그 위에 선다. */}
-              <Link
+              <ShallowLink
                 href={groupHref(group.id)}
                 title={group.name}
                 className="truncate text-[15px] font-semibold text-[#1C1C1E] outline-none after:absolute after:inset-0 after:rounded-[14px]"
               >
                 {group.name}
-              </Link>
+              </ShallowLink>
               <p className="truncate text-[12.5px] text-[#6E6E73] tabular-nums">
                 설문 {group.surveyCount}
                 {subgroupCount > 0 && ` · 하위 그룹 ${subgroupCount}`}

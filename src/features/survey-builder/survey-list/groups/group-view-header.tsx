@@ -1,8 +1,8 @@
 'use client';
 
-import Link from 'next/link';
-
 import { ChevronRight, FolderOpen } from 'lucide-react';
+
+import { ShallowLink } from '@/shared/lib/shallow-navigation';
 
 /** 브레드크럼 한 칸 — 그룹 목록의 줄이 이 모양을 만족한다. */
 interface GroupPathStep {
@@ -46,20 +46,20 @@ export function GroupViewHeader({
       <nav aria-label="그룹 위치">
         <ol className="flex min-w-0 items-center gap-1 text-[13px] text-[#6E6E73]">
           <li className="shrink-0">
-            <Link href="/surveys" className="hover:text-[#1C1C1E] hover:underline">
+            <ShallowLink href="/surveys" className="hover:text-[#1C1C1E] hover:underline">
               설문 목록
-            </Link>
+            </ShallowLink>
           </li>
           {ancestors.map((step) => (
             <li key={step.id} className="flex min-w-0 items-center gap-1">
               <ChevronRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-[#C7C7CC]" />
-              <Link
+              <ShallowLink
                 href={groupHref(step.id)}
                 title={step.name}
                 className="max-w-[220px] truncate hover:text-[#1C1C1E] hover:underline"
               >
                 {step.name}
-              </Link>
+              </ShallowLink>
             </li>
           ))}
           <li className="flex min-w-0 items-center gap-1">

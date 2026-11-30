@@ -10,7 +10,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type {
   SurveyListPageItem,
@@ -164,7 +164,13 @@ function renderList(groupId: string | null) {
   return Object.assign(view, { queryClient, goToGroup });
 }
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 beforeEach(() => {
+  // 보던 그룹이 지워지면 위 그룹 화면으로 옮기며 맨 위로 올린다 — jsdom 에는 스크롤이 없다.
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
   listPageCall.mockReset();
   listPageCall.mockResolvedValue(page([]));
   groupsCall.mockReset();

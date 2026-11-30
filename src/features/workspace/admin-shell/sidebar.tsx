@@ -2,13 +2,13 @@
 
 import type { ReactNode } from 'react';
 
-import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
 import { Building2, FileText, Menu, UserRound, Users } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import type { TeamRole } from '@/shared/contracts/workspace';
+import { ShallowLink } from '@/shared/lib/shallow-navigation';
 import { useWorkScope } from '@/shared/lib/work-scope-context';
 
 import { SidebarGroupTree } from './sidebar-group-tree';
@@ -151,7 +151,7 @@ function SidebarMenuLink({
   collapsed: boolean;
 }) {
   return (
-    <Link
+    <ShallowLink
       href={href}
       title={label}
       className={cn(
@@ -164,6 +164,6 @@ function SidebarMenuLink({
     >
       {icon}
       {!collapsed && <span className="flex-1 truncate">{label}</span>}
-    </Link>
+    </ShallowLink>
   );
 }
