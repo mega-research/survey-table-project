@@ -18,8 +18,8 @@ import { ChoiceTableResponse } from './choice-table-response';
  * (CONTEXT.md 「표 안 슬라이더」).
  *
  * 행마다 타일 줄을 그리지 않는 대신 머리글의 척도 칸이 부정 붉은색 · 중립 회색 · 긍정 푸른색 바탕을 입는다.
- * 보기 그룹이 있는 표는 그룹의 방향을, 그룹 없는 라디오 표는 문항 설정의 방향을 따른다. 저작자가 준 머리글
- * 배경색이 이기고, 꺼진 표 · 좁은 화면 · 트랙이 서지 않은 표의 머리글은 그대로다.
+ * 보기 그룹이 있는 표는 그룹의 방향을, 그룹 없는 라디오 표는 문항 설정의 방향을 따른다. 쪽 색은 저작자가 준
+ * 머리글 배경색을 이기고, 꺼진 표 · 좁은 화면 · 트랙이 서지 않은 표의 머리글은 그대로다.
  *
  * 어느 칸이 어느 쪽인지의 규칙은 `utils/scale-slider-header-sides.test.ts` 가 본다. 여기서는 이 호스트의 격자
  * (`TablePreview`)가 그 결과를 머리글에 입히는지만 본다 — 쪽은 머리글 칸의 표식(`data-scale-side`)으로 읽는다.
@@ -286,15 +286,15 @@ describe('보기 소스 표 머리글 — 척도 칸의 쪽 색(넓은 화면 + 
     expect(sidesByLabel()).toMatchObject({ '매우 불만족': 'negative', '매우 만족': 'positive' });
   });
 
-  it('저작자가 배경색을 준 열 머리글은 그 색 그대로다 — 쪽 색 · 표식이 없다', () => {
+  it('저작자가 배경색을 준 열 머리글도 쪽 색을 입는다 — 저작 배경은 입히지 않는다', () => {
     const authored = columns.map((column) =>
       column.id === 's4' ? { ...column, backgroundColor: '#FFF7CC' } : column,
     );
     draw(grouped({ tableColumns: authored }));
     const header = headerOf('매우 만족');
-    expect(header).not.toHaveAttribute('data-scale-side');
-    expect(header.style.backgroundColor).toBe('rgb(255, 247, 204)');
-    expect(classesOf(header)).not.toContain('bg-blue-50');
+    expect(header).toHaveAttribute('data-scale-side', 'positive');
+    expect(header.style.backgroundColor).toBe('');
+    expect(classesOf(header)).toContain('bg-blue-50');
     expect(headerOf('만족')).toHaveAttribute('data-scale-side', 'positive');
   });
 });
@@ -365,16 +365,17 @@ describe('보기 소스 표 머리글 — 다단 머리글(제목 줄 · 구간 
     expect(sidesByLabel()).toMatchObject({ 불만족: 'positive', 보통: 'neutral', 만족: 'negative' });
   });
 
-  it('저작자가 배경색을 준 머리글 칸은 그 색 그대로다 — 쪽 색 · 표식이 없다', () => {
+  it('저작자가 배경색을 준 머리글 칸도 쪽 색을 입는다 — 쪽이 없는 칸은 저작 배경 그대로다', () => {
     const authored = headerGrid.map((line) =>
-      line.map((cell) => (cell.id === 'h-neg' ? { ...cell, backgroundColor: '#FFF7CC' } : cell)),
+      line.map((cell) => ({ ...cell, backgroundColor: '#FFF7CC' })),
     );
     draw(banded({ tableHeaderGrid: authored }));
     const header = headerOf('불만족');
-    expect(header).not.toHaveAttribute('data-scale-side');
-    expect(header.style.backgroundColor).toBe('rgb(255, 247, 204)');
-    expect(classesOf(header)).not.toContain('bg-red-50');
+    expect(header).toHaveAttribute('data-scale-side', 'negative');
+    expect(header.style.backgroundColor).toBe('');
+    expect(classesOf(header)).toContain('bg-red-50');
     expect(headerOf('만족')).toHaveAttribute('data-scale-side', 'positive');
+    expect(headerOf('구분').style.backgroundColor).toBe('rgb(255, 247, 204)');
   });
 });
 

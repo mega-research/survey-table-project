@@ -10,7 +10,7 @@ import { InteractiveTableResponse } from './interactive-table-response';
  * 표 문항 — 「표 안 슬라이더」를 켠 넓은 화면의 **머리글 쪽 색**(CONTEXT.md 「표 안 슬라이더」).
  *
  * 행마다 타일 줄을 그리지 않는 대신 머리글의 척도 칸이 부정 붉은색 · 중립 회색 · 긍정 푸른색 바탕을 입는다.
- * 방향을 뒤집으면 색도 뒤집히고, 저작자가 준 머리글 배경색이 이긴다. 꺼진 표 · 좁은 화면 · 트랙이 서지 않은
+ * 방향을 뒤집으면 색도 뒤집히고, 쪽 색이 저작자가 준 머리글 배경색을 이긴다. 꺼진 표 · 좁은 화면 · 트랙이 서지 않은
  * 표의 머리글은 그대로다.
  *
  * 어느 칸이 어느 쪽인지의 규칙은 `utils/scale-slider-header-sides.test.ts` 가 본다. 여기서는 호스트의 머리글이
@@ -309,30 +309,30 @@ describe('표 문항 머리글 — 다단 머리글(제목 줄 · 구간 줄 · 
     expect(sidesByLabel()).toMatchObject({ 불만족: 'positive', 보통: 'neutral', 만족: 'negative' });
   });
 
-  it('저작자가 배경색을 준 머리글 칸은 그 색 그대로다 — 쪽 색 · 표식이 없다', () => {
+  it('저작자가 배경색을 준 머리글 칸도 쪽 색을 입는다 — 쪽이 없는 칸은 저작 배경 그대로다', () => {
     const authored = headerGrid.map((line) =>
-      line.map((cell) => (cell.id === 'h-neg' ? { ...cell, backgroundColor: '#FFF7CC' } : cell)),
+      line.map((cell) => ({ ...cell, backgroundColor: '#FFF7CC' })),
     );
     drawBands({ tableHeaderGrid: authored });
     const header = headerOf('불만족');
-    expect(header).not.toHaveAttribute('data-scale-side');
-    expect(header.style.backgroundColor).toBe('rgb(255, 247, 204)');
-    expect(classesOf(header)).not.toContain('bg-red-50');
-    // 다른 칸은 그대로 쪽 색을 입는다
+    expect(header).toHaveAttribute('data-scale-side', 'negative');
+    expect(header.style.backgroundColor).toBe('');
+    expect(classesOf(header)).toContain('bg-red-50');
     expect(headerOf('만족')).toHaveAttribute('data-scale-side', 'positive');
+    expect(headerOf('구분').style.backgroundColor).toBe('rgb(255, 247, 204)');
   });
 });
 
 describe('표 문항 머리글 — 저작 배경색(열 정의의 머리글)', () => {
-  it('열 머리글에 배경색을 준 칸은 그 색 그대로다', () => {
+  it('열 머리글에 배경색을 준 칸도 쪽 색을 입는다 — 저작 배경은 입히지 않는다', () => {
     const authored = columns.map((column) =>
       column.id === 's4' ? { ...column, backgroundColor: '#FFF7CC' } : column,
     );
     draw({ columns: authored });
     const header = headerOf('매우 만족');
-    expect(header).not.toHaveAttribute('data-scale-side');
-    expect(header.style.backgroundColor).toBe('rgb(255, 247, 204)');
-    expect(classesOf(header)).not.toContain('bg-blue-50');
+    expect(header).toHaveAttribute('data-scale-side', 'positive');
+    expect(header.style.backgroundColor).toBe('');
+    expect(classesOf(header)).toContain('bg-blue-50');
     expect(headerOf('만족')).toHaveAttribute('data-scale-side', 'positive');
   });
 });

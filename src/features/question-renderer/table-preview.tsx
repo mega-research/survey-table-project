@@ -321,15 +321,16 @@ export const TablePreview = React.memo(function TablePreview({
     if (tableHeaderGrid && tableHeaderGrid.length > 0) {
       return expandHeaderGrid(tableHeaderGrid).map(
         ({ cell, startCol, colSpan, rowSpan, gridColumn, gridRow }) => {
+          // 쪽 색이 정해진 칸은 저작 배경색을 입히지 않는다 — 쪽 색이 이긴다(scale-slider-header-sides)
+          const scaleSide = headerScaleSides.get(cell.id);
           const style: React.CSSProperties = {
             gridRow,
             gridColumn,
             minHeight,
             ...getHeaderCellStickyStyle(startCol, colSpan, stickyInfo),
-            ...getCellBackgroundStyle(cell),
+            ...(scaleSide ? undefined : getCellBackgroundStyle(cell)),
             ...getCellTextStyle(cell),
           };
-          const scaleSide = headerScaleSides.get(cell.id);
 
           return (
             <div
@@ -358,14 +359,14 @@ export const TablePreview = React.memo(function TablePreview({
       const startCol = colIdx + 1;
       const cs = column.colspan || 1;
 
+      const scaleSide = headerScaleSides.get(column.id);
       const style: React.CSSProperties = {
         gridColumn: cs > 1 ? `${startCol} / span ${cs}` : startCol,
         minHeight,
         ...getHeaderCellStickyStyle(startCol, cs, stickyInfo),
-        ...getCellBackgroundStyle(column),
+        ...(scaleSide ? undefined : getCellBackgroundStyle(column)),
         ...getCellTextStyle(column),
       };
-      const scaleSide = headerScaleSides.get(column.id);
 
       return (
         <div

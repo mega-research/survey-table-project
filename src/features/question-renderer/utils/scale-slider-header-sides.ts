@@ -1,5 +1,4 @@
 import type { HeaderCell, TableColumn } from '@/types/survey';
-import { getCellBackgroundStyle } from '@/utils/cell-style';
 
 import { expandHeaderGrid } from './expand-header-grid';
 import type { ScaleSliderSide } from './scale-slider';
@@ -35,8 +34,10 @@ import type { RowSliderMerge } from './scale-slider-row-merge';
  *   - 행의 쪽은 그 행에서 덮는 첫 열과 끝 열의 자리 평균의 부호다 — 한 열짜리 칸은 그 열의 쪽, 여러 열을 덮는
  *     칸(구간)은 구간의 가운데 자리의 쪽(모델의 구간 쪽과 같은 규칙). 짝수 눈금의 가운데 두 칸을 덮는 「보통」은
  *     중립이다.
- *   - **저작자가 배경색을 준 칸은 없음이다**(칸마다 · 「전체 헤더 스타일」 어느 쪽으로 줬든 같은 필드다) —
- *     저작한 색이 이긴다. 머리글 렌더가 배경을 입히는 것과 같은 판정(`getCellBackgroundStyle`)으로 본다.
+ *   - **저작자가 준 배경색은 보지 않는다** — 쪽이 정해진 칸은 쪽 색이 저작 배경색을 이긴다(호스트가 그 칸의
+ *     저작 배경을 입히지 않는다). 한글 원문에서 옮긴 표는 머리글마다 회색(`#F2F2F2`)이 박혀 있어, 저작 색이
+ *     이기면 표 안 슬라이더를 켜도 쪽 색이 하나도 서지 않는다(2026-11-30 사용자 결정). 쪽이 없는 칸(질문 ·
+ *     「모름」 · 제목 줄)은 저작 색 그대로다.
  * - 머리글은 행의 답에 따라 변하지 않는다 — 구조에만 의존하는 순수 함수라 호스트가 메모한다.
  */
 
@@ -76,7 +77,6 @@ interface HeaderPlacement {
   first: number;
   /** 덮는 끝 열(0부터) */
   last: number;
-  authoredBackground: boolean;
 }
 
 /** 격자가 그리는 머리글 칸 — 두 호스트의 머리글 렌더와 같은 조건으로 가른다 */
@@ -89,7 +89,6 @@ function placeHeaders(
       id: cell.id,
       first: startCol - 1,
       last: startCol - 1 + colSpan - 1,
-      authoredBackground: getCellBackgroundStyle(cell) !== undefined,
     }));
   }
   const placements: HeaderPlacement[] = [];
@@ -99,7 +98,6 @@ function placeHeaders(
       id: column.id,
       first: index,
       last: index + (column.colspan || 1) - 1,
-      authoredBackground: getCellBackgroundStyle(column) !== undefined,
     });
   });
   return placements;
@@ -139,7 +137,6 @@ export function resolveHeaderScaleSides(
 
   const sides = new Map<string, ScaleSliderSide>();
   for (const header of placeHeaders(input.columns, input.headerGrid)) {
-    if (header.authoredBackground) continue;
     const { first, last } = header;
     let coversOffScale = false;
     for (let column = first; column <= last; column++) {
