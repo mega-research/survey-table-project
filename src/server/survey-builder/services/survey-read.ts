@@ -59,6 +59,7 @@ import {
   type SurveyListWhose,
   defaultSurveyListWhose,
   normalizeSurveyStatus,
+  remembersSurveyListWhose,
 } from '@/shared/contracts/survey-builder-io';
 import type { SurveyAnchorSnapshot } from '@/shared/contracts/survey-document';
 import type { VariableDef } from '@/shared/contracts/template-variables';
@@ -263,17 +264,27 @@ export async function listSurveyPage(
   const base = { scope, teams, canSeeSystemScope: subject.isSuperadmin, deletedCount };
 
   const { scope: _requested, deleted, whose: requestedWhose, ...query } = input;
-  // 보는 자리 — 주소에 있으면 그것, 없으면 계정에 저장된 마지막 선택, 그것도 없으면 역할 기본값.
+  // 보는 자리 — 주소에 있으면 그것. 없으면 내 소속 팀의 첫 화면에서만 계정에 저장된 마지막 선택,
+  // 그것도 없으면 역할 기본값. 그룹 안·다른 팀은 팀 전체로 연다(`remembersSurveyListWhose`).
   // 휴지통은 언제나 팀 전체다(내 설문이라는 자리가 없다).
+  const remembers = remembersSurveyListWhose({
+    scopeKind: scope.kind,
+    isMemberOfScopeTeam: scope.kind === 'team' && subject.activeTeamIds.includes(scope.teamId),
+    groupId: query.groupId,
+    narrowedTeamId: query.teamId,
+  });
   const whose: SurveyListWhose = deleted
     ? 'team'
     : (requestedWhose ??
-      (await loadSavedSurveyListWhose(subject.userId)) ??
-      defaultSurveyListWhose({
-        isSuperadmin: subject.isSuperadmin,
-        isLeaderOfScopeTeam: scope.kind === 'team' && subject.leaderTeamIds.includes(scope.teamId),
-        scopeKind: scope.kind,
-      }));
+      (remembers
+        ? ((await loadSavedSurveyListWhose(subject.userId)) ??
+          defaultSurveyListWhose({
+            isSuperadmin: subject.isSuperadmin,
+            isLeaderOfScopeTeam:
+              scope.kind === 'team' && subject.leaderTeamIds.includes(scope.teamId),
+            scopeKind: scope.kind,
+          }))
+        : 'team'));
   let source: SurveyListSource;
   if (deleted) {
     source = { kind: 'deleted', viewerId: subject.userId };

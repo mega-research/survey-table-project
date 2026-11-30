@@ -350,6 +350,27 @@ describe.skipIf(!isLocalDb)('설문 목록 페이지 조회 (real local DB)', ()
       }
     });
 
+    it('저장된 「내 설문」은 내 소속 팀의 첫 화면에서만 — 그룹을 열거나 다른 팀이면 팀 전체로 연다', async () => {
+      try {
+        await setSurveyListWhose(VIEWER_ID, { whose: 'mine' });
+        expect((await listSurveyPage(viewer, query({ whose: null }))).whose).toBe('mine');
+        // 그룹 안 — 주소에 없으면 풀린다. 주소에 적으면 그 화면에서는 잇는다.
+        expect((await listSurveyPage(viewer, query({ whose: null, groupId: GROUP_A }))).whose).toBe('team');
+        expect((await listSurveyPage(viewer, query({ whose: 'mine', groupId: GROUP_A }))).whose).toBe('mine');
+        // 팀 좁힘(다른 팀의 설문)도 풀린다.
+        expect((await listSurveyPage(viewer, query({ whose: null, teamId: TEAM_B }))).whose).toBe('team');
+
+        // 슈퍼어드민이 소속이 아닌 팀을 고르면 저장값이 있어도 팀 전체다.
+        await setSurveyListWhose(SUPERADMIN_ID, { whose: 'mine' });
+        expect((await listSurveyPage(superadmin, query({ whose: null, scope: TEAM_B }))).whose).toBe('team');
+      } finally {
+        await db
+          .update(usersTable)
+          .set({ surveyListWhose: null })
+          .where(inArray(usersTable.id, [VIEWER_ID, SUPERADMIN_ID]));
+      }
+    });
+
     it('한 번 고르면 계정에 남아 주소 없는 조회가 그 자리로 열린다 — 역할 기본값보다 앞선다', async () => {
       try {
         await setSurveyListWhose(VIEWER_ID, { whose: 'team' });

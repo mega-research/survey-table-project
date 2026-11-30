@@ -229,6 +229,28 @@ export function defaultSurveyListWhose(viewer: {
   return viewer.isSuperadmin || viewer.isLeaderOfScopeTeam ? 'team' : 'mine';
 }
 
+/**
+ * 주소에 보는 자리가 없을 때 저장된 선택·역할 기본값을 쓰는 자리인가 — **내 소속 팀의 첫 화면**뿐이다.
+ *
+ * 그룹을 열거나(`group`), 다른 팀으로 옮기면(슈퍼어드민이 고른 남의 팀, 실사팀의 팀 좁힘 `team`)
+ * 「내 설문」이 풀리고 팀 전체로 연다(2026-11-30 사용자 — 그룹·팀을 옮겨도 내 설문이 따라와 남의
+ * 그룹·팀이 빈 화면으로 보였다). 그 자리에서 다시 고르면 주소(`mine=1`)가 그 화면 안에서만 잇는다 —
+ * 그룹 링크·팀 전환은 주소 없이 새로 열기 때문이다.
+ */
+export function remembersSurveyListWhose(view: {
+  scopeKind: 'team' | 'system' | 'none';
+  isMemberOfScopeTeam: boolean;
+  groupId: string | null;
+  narrowedTeamId: string | null;
+}): boolean {
+  return (
+    view.scopeKind === 'team' &&
+    view.isMemberOfScopeTeam &&
+    view.groupId === null &&
+    view.narrowedTeamId === null
+  );
+}
+
 /** 정렬 — 방향은 값마다 고정(최신 수정·생성은 최신 먼저, 제목은 가나다, 응답은 많은 순). */
 export const surveyListSortValues = ['updatedAt', 'createdAt', 'title', 'responses'] as const;
 export type SurveyListSortBy = (typeof surveyListSortValues)[number];
