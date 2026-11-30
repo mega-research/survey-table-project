@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 import { Info } from 'lucide-react';
 
+import type { ScaleBarIssue } from '@/features/survey-builder/lib/scale-bar-diagnostics';
 import type { ScaleSliderIssue } from '@/features/survey-builder/lib/scale-slider-diagnostics';
 
 import { ScaleBarIssueAlert } from './scale-bar-issue-alert';
@@ -15,6 +16,12 @@ import { ScaleBarIssueAlert } from './scale-bar-issue-alert';
  * - 무엇을 보일지는 진단(scale-slider-diagnostics)이 정한다. 이 조각은 판정하지 않는다.
  * - **경고는 「켰는데 그려지지 않는 것」에만 쓴다.** 그려지긴 하는데 알아 둘 것(행 단위 배치로 바뀜 · 휴대폰의
  *   좁은 타일 · 답이 문항에 하나)은 안내 줄이다 — 막는 일이 아니라 낭독기에 끼어들지 않는다.
+ * - **표 안 슬라이더**(「PC 에서는 표 그대로 두기」, CONTEXT.md 「표 안 슬라이더」)를 켠 표에만 나오는 경고가 둘
+ *   있다 — 휴대폰에서 막대로 못 그리는 묶음(`ScaleSliderBarFallbackAlert`)과 좌측 고정 열 때문에 PC 에서 트랙이
+ *   서지 않는 행(`ScaleSliderStickyTrackAlert`). 둘 다 「켰는데 그 모양으로 그려지지 않는 것」이라 경고 상자다.
+ *   판정은 진단(scale-slider-in-table-diagnostics)이, 켠 표에서만 보일지는 부르는 쪽(모바일 표시 방식 설정)이
+ *   표 배치 판정의 결과로 정한다. 막대 폴백의 이유 문구는 척도 막대 진단의 것 그대로이고, 여기서는 「휴대폰에서
+ *   원본 표 조각으로 그려진다」는 머리만 붙인다.
  * - 문구에 이모지를 쓰지 않는다.
  */
 
@@ -47,6 +54,39 @@ export function ScaleSliderIssueAlert({ kind, issues, drawsNothing }: ScaleSlide
       title={issues.length > 0 ? TABLE_FALLBACK_TITLE : TABLE_NO_TARGET_TITLE}
       issues={issues}
       footnote={drawsNothing ? TABLE_DRAWS_NOTHING : undefined}
+    />
+  );
+}
+
+/** 표 안 슬라이더를 켠 표의 휴대폰 — 슬라이더 자리에 서는 막대를 못 그린 행은 원본 표 조각이다 */
+const IN_TABLE_BAR_FALLBACK_TITLE =
+  '휴대폰에서는 척도 막대로 그릴 수 없는 행이 있어 그 행의 척도는 원본 표 조각으로 그려집니다.';
+const IN_TABLE_STICKY_TITLE = 'PC 에서 슬라이더가 아니라 원본 칸으로 그려지는 행이 있습니다.';
+const IN_TABLE_STICKY_MESSAGE =
+  '좌측 고정 열이 척도 열까지 들어와 있습니다. 「좌측 고정 열」의 수를 줄여 주세요.';
+
+interface ScaleSliderBarFallbackAlertProps {
+  /** 슬라이더로는 그려지는데 막대로는 못 그리는 묶음 — 이유별 문구와 행(diagnoseSliderBarFallbacks) */
+  issues: readonly ScaleBarIssue[];
+}
+
+/** 표 안 슬라이더를 켠 표의 휴대폰 막대 폴백 경고 — 문제가 없으면 아무것도 그리지 않는다 */
+export function ScaleSliderBarFallbackAlert({ issues }: ScaleSliderBarFallbackAlertProps) {
+  return <ScaleBarIssueAlert title={IN_TABLE_BAR_FALLBACK_TITLE} issues={issues} />;
+}
+
+interface ScaleSliderStickyTrackAlertProps {
+  /** 좌측 고정 열 때문에 PC 에서 트랙이 서지 않는 행의 이름(diagnoseStickyBlockedSliderTracks) */
+  rowLabels: readonly string[];
+}
+
+/** 표 안 슬라이더를 켠 표의 좌측 고정 열 경고 — 해당 행이 없으면 아무것도 그리지 않는다 */
+export function ScaleSliderStickyTrackAlert({ rowLabels }: ScaleSliderStickyTrackAlertProps) {
+  if (rowLabels.length === 0) return null;
+  return (
+    <ScaleBarIssueAlert
+      title={IN_TABLE_STICKY_TITLE}
+      issues={[{ reason: 'sticky-columns', message: IN_TABLE_STICKY_MESSAGE, rowLabels }]}
     />
   );
 }
