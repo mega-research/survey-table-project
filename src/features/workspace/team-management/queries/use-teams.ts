@@ -65,19 +65,34 @@ export function useAssignableUsers(teamId: string, query: string) {
   });
 }
 
+/**
+ * 팀 생성·이름 변경 — 아래 팀 종류 지정과 같은 이유로 `router.refresh()` 가 함께 있어야 한다.
+ *
+ * 사이드바 팀 스위처와 「새 설문 만들기」의 팀 선택은 레이아웃이 RSC props 로 내려준 팀 목록을 쓴다. 무효화만
+ * 하면 관리 화면에는 새 팀·새 이름이 보이는데 스위처에서는 새로고침 전까지 고를 수 없거나 옛 이름이다. 예전에는
+ * 팀을 한 번 바꾸면 범위 전환의 refresh 가 이것을 덮었는데, 그 refresh 를 걷었다(staging 11/30 · Codex 리뷰).
+ */
 export function useCreateTeam() {
   const queryClient = useQueryClient();
+  const router = useRouter();
   return useMutation({
     mutationFn: (input: CreateTeamInput) => client.workspace.teams.create(input),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: teamKeys.all }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: teamKeys.all });
+      router.refresh();
+    },
   });
 }
 
 export function useRenameTeam() {
   const queryClient = useQueryClient();
+  const router = useRouter();
   return useMutation({
     mutationFn: (input: RenameTeamInput) => client.workspace.teams.rename(input),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: teamKeys.all }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: teamKeys.all });
+      router.refresh();
+    },
   });
 }
 
