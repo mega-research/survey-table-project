@@ -398,12 +398,13 @@ function HeaderCells({
       ({ cell, startCol, colSpan, rowSpan, gridColumn, gridRow }) => {
         const scaleSide = scaleSides?.get(cell.id);
         const scaleSideClass = scaleSide && SCALE_SLIDER_HEADER_TINT_CLASS[scaleSide];
+        // 쪽 색이 정해진 칸은 저작 배경색을 입히지 않는다 — 쪽 색이 이긴다(scale-slider-header-sides)
         const style: React.CSSProperties = {
           gridRow,
           gridColumn,
           minHeight,
           ...getHeaderCellStickyStyle(startCol, colSpan, stickyInfo),
-          ...getCellBackgroundStyle(cell),
+          ...(scaleSide ? undefined : getCellBackgroundStyle(cell)),
           ...getCellTextStyle(cell),
         };
 
@@ -502,15 +503,14 @@ function HeaderCells({
       );
     }
 
+    const scaleSide = scaleSides?.get(column.id);
     const style: React.CSSProperties = {
       gridColumn: cs > 1 ? `${startCol} / span ${cs}` : startCol,
       minHeight,
       ...getHeaderCellStickyStyle(startCol, cs, stickyInfo),
-      ...getCellBackgroundStyle(column),
+      ...(scaleSide ? undefined : getCellBackgroundStyle(column)),
       ...getCellTextStyle(column),
     };
-
-    const scaleSide = scaleSides?.get(column.id);
 
     return (
       <div

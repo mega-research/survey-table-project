@@ -447,29 +447,63 @@ describe('resolveHeaderScaleSides — 색을 입히지 않는 칸', () => {
     expect(sidesOf(table)).toEqual({ 'h-mid': 'neutral' });
   });
 
-  it('저작자가 배경색을 준 머리글 칸은 없다 — 머리글 격자의 칸', () => {
+  it('저작자가 배경색을 준 머리글 칸도 쪽이 정해진다 — 쪽 색이 이긴다(머리글 격자의 칸)', () => {
     const table: TableInput = {
       columns: plainColumns(4),
       rows: [scaleRow('r1', { count: 3 })],
       headerGrid: [
         [
-          head('h-item', '구분'),
+          head('h-item', '구분', 1, 1, { backgroundColor: '#F2F2F2' }),
           head('h-neg', '불만', 1, 1, { backgroundColor: '#FFF7CC' }),
           head('h-mid', '보통'),
           head('h-pos', '만족'),
         ],
       ],
     };
-    expect(sidesOf(table)).toEqual({ 'h-mid': 'neutral', 'h-pos': 'positive' });
+    // 쪽이 없는 칸(구분)은 배경색이 있어도 없음 그대로다
+    expect(sidesOf(table)).toEqual({ 'h-neg': 'negative', 'h-mid': 'neutral', 'h-pos': 'positive' });
   });
 
-  it('저작자가 배경색을 준 머리글 칸은 없다 — 열 정의의 머리글', () => {
+  it('저작자가 배경색을 준 머리글 칸도 쪽이 정해진다 — 열 정의의 머리글', () => {
     const columns = plainColumns(4).map((column) =>
       column.id === 'c3' ? { ...column, backgroundColor: '#FFF7CC' } : column,
     );
     expect(sidesOf({ columns, rows: [scaleRow('r1', { count: 3 })] })).toEqual({
       c1: 'negative',
       c2: 'neutral',
+      c3: 'positive',
+    });
+  });
+
+  it('한글 원문에서 옮긴 10점 표 — 두 칸씩 덮는 다섯 구간이 전부 회색이어도 쪽이 서고 「보통」은 중립이다', () => {
+    // 「번호 | 질 문 | ⑩ … ①」, 머리글 「질 문(2칸) | 매우 만족 | 만족 | 보통 | 불만족 | 매우 불만족」(각 2칸)
+    const gray = { backgroundColor: '#F2F2F2' };
+    const columns = [col('n'), ...plainColumns(11)];
+    const row = (id: string): TableRow => {
+      const base = scaleRow(id, { count: 10 });
+      return { ...base, cells: [text(`${id}-no`, '1'), ...base.cells] };
+    };
+    const table: TableInput = {
+      columns,
+      rows: [row('r1'), row('r2')],
+      direction: 'positive-left',
+      headerGrid: [
+        [
+          head('h-q', '질 문', 2, 1, gray),
+          head('h-1', '매우 만족', 2, 1, gray),
+          head('h-2', '만족', 2, 1, gray),
+          head('h-3', '보통', 2, 1, gray),
+          head('h-4', '불만족', 2, 1, gray),
+          head('h-5', '매우 불만족', 2, 1, gray),
+        ],
+      ],
+    };
+    expect(sidesOf(table)).toEqual({
+      'h-1': 'positive',
+      'h-2': 'positive',
+      'h-3': 'neutral',
+      'h-4': 'negative',
+      'h-5': 'negative',
     });
   });
 });
