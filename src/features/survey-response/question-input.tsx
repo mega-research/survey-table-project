@@ -441,6 +441,7 @@ function QuestionInputControl({
             : {})}
           mobileDrilldownReverseColumns={question.mobileDrilldownReverseColumns}
           mobileDrilldownColumnsPerView={question.mobileDrilldownColumnsPerView}
+          scaleSliderInTable={question.scaleSliderInTable}
           {...(question.mobileItemCardBlockColumns != null
             ? { mobileItemCardBlockColumns: question.mobileItemCardBlockColumns }
             : {})}

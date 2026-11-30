@@ -1,11 +1,12 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 import { Check } from 'lucide-react';
 
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import {
   formatItemCardBlockColumns,
   normalizeItemCardBlockColumns,
@@ -69,6 +70,14 @@ interface MobileTableDisplaySettingsProps {
    */
   scaleSlider?: TableScaleSliderSummary | undefined;
   /**
+   * 표 안 슬라이더(「PC 에서는 표 그대로 두기」, CONTEXT.md 「표 안 슬라이더」) — 문항 값과 그 쓰기.
+   * `onScaleSliderInTableChange` 를 넘긴 호출자에게만, 그리고 이 표에 척도 슬라이더가 켜져 있을 때만
+   * (`scaleSlider.enabled` — 배치 안내와 같은 조건) 스위치를 보인다. 슬라이더를 걷으면 스위치만 사라지고 값은
+   * 남는다. 끄기는 false 를 올린다(null 이 아니다). 값은 `onChange` 와 따로 흐른다.
+   */
+  scaleSliderInTable?: boolean | undefined;
+  onScaleSliderInTableChange?: ((next: boolean) => void) | undefined;
+  /**
    * 조각 좌우 반전 · 조각 한 화면 칸 수 — 원본 행 상세 설정의 나머지 둘. `onPieceChange` 를 넘긴 호출자에게만
    * 입력 칸을 보인다(앞쪽 열 제외 수 · 반복 헤더 범위와 같은 자리, 같은 조건). 값은 `onChange` 와 따로 흐른다 —
    * 한쪽을 고칠 때 다른 쪽 값이 옛 값으로 다시 쓰이지 않게.
@@ -84,9 +93,10 @@ interface MobileTableDisplaySettingsProps {
 
 /**
  * 척도 슬라이더가 켜진 표의 배치 안내 — 응답 화면의 표 배치 판정(좁은 화면 기준) 결과마다 한 줄.
- * 넓은 화면은 그려지는 행이 있으면 언제나 행 단위 배치다.
+ * 넓은 화면은 그려지는 행이 있으면 언제나 행 단위 배치다. 격자(`grid`)는 표 안 슬라이더를 켠 넓은 화면의
+ * 배치라 좁은 화면 기준의 이 표에는 줄이 없다.
  */
-const SLIDER_LAYOUT_LEADS: Readonly<Record<ScaleSliderTableLayout, string>> = {
+const SLIDER_LAYOUT_LEADS: Readonly<Record<Exclude<ScaleSliderTableLayout, 'grid'>, string>> = {
   'row-wise': '척도 슬라이더가 켜져 있어 웹과 모바일 모두 행 단위로 그려집니다.',
   'row-group-cards':
     '척도 슬라이더가 켜져 있어 모바일은 「행 단위 그룹 카드」 안에서, 웹은 행 단위로 그려집니다.',
@@ -160,11 +170,14 @@ export function MobileTableDisplaySettings({
   hasChoiceGroups = false,
   rowScaleBarIssues = [],
   scaleSlider,
+  scaleSliderInTable = false,
+  onScaleSliderInTableChange,
   pieceReverseColumns = false,
   pieceColumnsPerView = null,
   pieceIssues,
   onPieceChange,
 }: MobileTableDisplaySettingsProps) {
+  const inTableSwitchId = useId();
   const isChoiceSourceTable = questionType === 'radio' || questionType === 'checkbox';
   const visibleOptions = OPTIONS.filter((option) => {
     if (option.value === 'row-cards') return isChoiceSourceTable;
@@ -183,14 +196,16 @@ export function MobileTableDisplaySettings({
   });
   // 척도 슬라이더가 켜진 표 — 응답 화면과 같은 표 배치 판정으로 좁은 화면·넓은 화면의 배치를 읽는다.
   // 꺼진 표(재료 없음 · enabled 거짓)는 null 이라 아래 안내·입력 조건이 전부 지금 화면 그대로다.
-  const sliderLayout =
-    scaleSlider?.enabled === true
-      ? resolveScaleSliderTableLayout({
-          hasSliderRow: scaleSlider.hasSliderRow,
-          narrow: true,
-          mobileMode: mode,
-        })
-      : null;
+  const sliderEnabled = scaleSlider?.enabled === true;
+  const narrowSliderLayout = sliderEnabled
+    ? resolveScaleSliderTableLayout({
+        hasSliderRow: scaleSlider.hasSliderRow,
+        narrow: true,
+        mobileMode: mode,
+      })
+    : null;
+  // 좁은 화면 판정은 격자를 내지 않는다(위 SLIDER_LAYOUT_LEADS) — 타입만 좁힌다
+  const sliderLayout = narrowSliderLayout === 'grid' ? null : narrowSliderLayout;
   // 넓은 화면의 행 단위 배치는 고른 표시 방식과 무관하게 앞쪽 열 제외 수 · 반복 헤더 범위를 읽는다
   const sliderDrawsRowWiseOnWide =
     scaleSlider?.enabled === true &&
@@ -312,6 +327,17 @@ export function MobileTableDisplaySettings({
           );
         })}
       </div>
+      {sliderEnabled && onScaleSliderInTableChange ? (
+        // 표 안 슬라이더 — 배치 안내와 같은 조건(슬라이더가 켜진 표)에서만 보인다. 끄기는 false 다.
+        <div className="flex max-w-xl items-center justify-between gap-3">
+          <Label htmlFor={inTableSwitchId}>PC 에서는 표 그대로 두기</Label>
+          <Switch
+            id={inTableSwitchId}
+            checked={scaleSliderInTable}
+            onCheckedChange={onScaleSliderInTableChange}
+          />
+        </div>
+      ) : null}
       {sliderLayout !== null ? (
         <div data-testid="scale-slider-layout-note" className="space-y-1">
           <ScaleSliderInfoNote>{SLIDER_LAYOUT_LEADS[sliderLayout]}</ScaleSliderInfoNote>

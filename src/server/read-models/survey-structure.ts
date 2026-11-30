@@ -194,6 +194,8 @@ export function mapQuestionRow(q: QuestionRow): QuestionType {
     ...(q.collapseAttachToPrevious ? { collapseAttachToPrevious: true } : {}),
     ...(q.distinctGroup != null ? { distinctGroup: q.distinctGroup } : {}),
     ...(q.scaleSlider != null ? { scaleSlider: q.scaleSlider } : {}),
+    // 꺼진 값(기본)은 싣지 않는다 — 기존 문항의 스냅샷·빌더 모양이 그대로다
+    ...(q.scaleSliderInTable ? { scaleSliderInTable: true } : {}),
     ...(q.sumConstraints != null
       ? { sumConstraints: q.sumConstraints as NonNullable<QuestionType['sumConstraints']> }
       : {}),

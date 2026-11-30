@@ -736,6 +736,12 @@ export function DynamicTableEditor(props: DynamicTableEditorProps) {
               hasChoiceGroups={(mobileTableQuestion.choiceGroups?.length ?? 0) > 0}
               rowScaleBarIssues={rowScaleBarIssues}
               scaleSlider={scaleSliderSummary}
+              scaleSliderInTable={mobileTableQuestion.scaleSliderInTable === true}
+              onScaleSliderInTableChange={(next) => {
+                if (!editingQuestionId) return;
+                // 끌 때도 키를 지우지 않고 false 를 적는다 — 부분 수정은 없는 키를 「그대로 두기」로 읽는다
+                silentUpdateQuestion(editingQuestionId, { scaleSliderInTable: next });
+              }}
               mode={mobileTableDisplayMode}
               omitLeadingColumns={mobileDrilldownOmitLeadingColumns}
               columnCount={currentColumns.length}

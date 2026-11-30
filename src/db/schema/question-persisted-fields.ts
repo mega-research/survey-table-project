@@ -50,6 +50,7 @@ export const PERSISTED_QUESTION_FIELDS = [
   'collapseAttachToPrevious',
   'distinctGroup',
   'scaleSlider',
+  'scaleSliderInTable',
   'piiEncrypted',
   'tableValidationRules',
   'sumConstraints',
