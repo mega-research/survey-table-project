@@ -36,6 +36,9 @@ import {
  *   고정)가 원본 표와 똑같이 적용된다 — 호스트는 기존 격자 분기를 그대로 탄다.
  * - **호스트는 모양을 직접 조합하지 않는다 — 판정이 낸 값만 읽는다**(`resolveRenderedTableDisplayWithSliderShape`).
  *   슬라이더 묶음을 그리지 않는 자리(문항 카드)는 모양 없는 `resolveRenderedTableDisplay` 를 읽는다.
+ *   모양마다 넘기는 자리가 다르다 — `in-table-track` 은 격자의 병합 계획(scale-slider-row-merge), `scale-bar` 는
+ *   행 배치 투영과 그룹 카드 섹션 투영의 「슬라이더 묶음을 막대로」(`sliderAsBar` — row-scale-bars ·
+ *   choice-group-section-view), `slider` 는 그 두 투영의 기본이다.
  * - 「그려지는 행이 없음」은 설정이 없거나, 설정은 있는데 모든 행이 폴백인 경우다. 그때는 넓은 화면에 원본
  *   표를 그대로 그린다 — 못 그리는 표를 행 조각으로 흩어 놓지 않는다.
  * - **그려지는 행은 표의 구조로 판정한다**(`tableHasScaleSliderRow` — 저작한 행·열·헤더). 응답에 따라

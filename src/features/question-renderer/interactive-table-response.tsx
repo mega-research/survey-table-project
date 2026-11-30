@@ -692,7 +692,9 @@ interface InteractiveTableResponseProps {
   mobileItemCardBlockColumns?: number[] | null | undefined;
   /**
    * 표 안 슬라이더 — 척도 슬라이더로 그려지는 행이 있는 표를 넓은 화면에서 행 단위 배치로 바꾸지 않고 원본 표
-   * 그대로 둔다(문항 설정, 기본 꺼짐). 읽는 자리는 표 배치 판정 하나다(scale-slider-table-layout).
+   * 그대로 둔다(문항 설정, 기본 꺼짐). 좁은 화면은 배치가 꺼진 표와 같고 슬라이더가 서던 자리에 척도 막대를
+   * 그린다. 읽는 자리는 표 배치 판정 하나다(scale-slider-table-layout) — 호스트는 그 판정이 낸 배치와 슬라이더
+   * 묶음의 모양만 읽어 격자(표 안 트랙) · 행 배치 투영 · 그룹 카드(슬라이더 묶음을 막대로)에 넘긴다.
    */
   scaleSliderInTable?: boolean | undefined;
   /** 헤더·좌측 열 sticky 동작 활성화. 기본 true. 빌더 프리뷰 등에서 끌 수 있음 */
@@ -1554,6 +1556,9 @@ function InteractiveTableResponseBody({
   // 슬라이더의 행 단위 배치는 고른 표시 방식과 무관하게 「행별 척도」와 같이 그린다. 넓은 폭에서는
   // 슬라이더가 아닌 보기 그룹을 제 보기 모양(세로 타일·척도 막대) 대신 원본 조각으로 낸다.
   const rowWiseWide = !isMobileView;
+  // 표 안 슬라이더를 켠 표의 좁은 화면 — 슬라이더가 서던 자리에 척도 막대를 그린다. 표 배치 판정이 낸 모양만
+  // 읽는다(설정 값과 폭을 여기서 다시 조합하지 않는다). 행 배치와 그룹 카드가 같은 값을 받는다.
+  const sliderAsBar = sliderGroupShape === 'scale-bar';
   const rowScaleLayouts = useMemo(
     () =>
       activeMode === 'row-wise-scale'
@@ -1561,10 +1566,10 @@ function InteractiveTableResponseBody({
             rowWiseOriginalModel,
             choiceGroups ?? [],
             resolveUngroupedSelectionType('table'),
-            { wide: rowWiseWide },
+            { wide: rowWiseWide, sliderAsBar },
           )
         : new Map<string, RowSliderLayout>(),
-    [activeMode, choiceGroups, rowWiseOriginalModel, rowWiseWide],
+    [activeMode, choiceGroups, rowWiseOriginalModel, rowWiseWide, sliderAsBar],
   );
 
   // 셀 게이팅 컨트롤러 정의 탐색용 표 전체 셀 — 조건부로 숨은 행의 컨트롤러도 정의는 찾을 수
@@ -1909,7 +1914,8 @@ function InteractiveTableResponseBody({
                         </RowTileSection>
                       );
                     }}
-                    // 표 문항의 막대는 늘 보기 그룹 막대다(그룹 없는 보기 칸은 후보가 아니다)
+                    // 표 문항의 막대는 늘 보기 그룹 막대다(그룹 없는 보기 칸은 후보가 아니다).
+                    // 슬라이더를 대신하는 막대(표 안 슬라이더의 좁은 화면)도 같은 배선이다 — 띠 색의 방향은 모델이 싣고 온다
                     renderScaleBar={(bar, rowQuestion, { inputIdScope, sharesRow }) =>
                       bar.group ? (
                         <TableChoiceGroupScaleBar
@@ -2003,6 +2009,7 @@ function InteractiveTableResponseBody({
                   onChange={mergedOnChange}
                   errorCellIds={errorCellIds}
                   dynamicGroupPicker={dynamicGroupPicker}
+                  sliderAsBar={sliderAsBar}
                 />
               ) : activeMode === 'item-cards' ? (
                 <MobileItemCards

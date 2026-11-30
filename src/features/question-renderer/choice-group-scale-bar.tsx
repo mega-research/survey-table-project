@@ -82,6 +82,11 @@ interface ChoiceGroupScaleBarProps {
  * 왼쪽 붉은색 · 가운데 회색 · 오른쪽 파란색이고 양끝 구간은 짙게, 고른 칸의 구간은 가장 짙게 칠한다
  * (resolveScaleBarBandTones). 막대 아래 양끝·가운데 라벨은 검정 글자다.
  *
+ * **슬라이더를 대신하는 막대**(「표 안 슬라이더」를 켠 표의 좁은 화면, CONTEXT.md 「표 안 슬라이더」)는 모델이
+ * 슬라이더의 긍정 방향을 싣고 온다(`model.bandDirection`) — 띠의 쪽이 그 방향을 따라, 긍정이 왼쪽이면 왼쪽이
+ * 파란색이다. 그런 막대의 띠에만 쪽 표식(`data-band-side` — 머리글 칸의 `data-scale-side` 와 다른 이름이다)을
+ * 단다. 방향이 없는 막대(보기 모양 「척도 막대」·「행별 척도」)는 색도 마크업도 그대로다. 고른 칸의 채움과 선택값 표시의 색은 방향과 무관하다.
+ *
  * 그리기만 한다. 판정(그릴지·무엇을 쓸지)은 투영이 끝냈고, 선택 읽기·쓰기는 호출부가 세로 타일과
  * 같은 채널로 넘긴다 — 응답 모양·저장·검증은 무변경이다. 표 문항(__choiceGroups)과 보기 소스 표
  * (그룹 맵)는 응답 모양이 달라 채널을 주입받는다.
@@ -132,7 +137,9 @@ export const ChoiceGroupScaleBar = React.memo(function ChoiceGroupScaleBar({
     ? model.bands
     : model.cells.map((_, index) => ({ label: '', start: index, span: 1 }));
   const selectedStrip = hasHeaderBands ? selectedBand : selectedIndex >= 0 ? selectedIndex : null;
-  const bandTones = resolveScaleBarBandTones(stripBands, count);
+  // 슬라이더를 대신하는 막대만 방향을 싣고 온다 — 없으면 띠는 지금처럼 왼쪽이 부정이다
+  const bandTones = resolveScaleBarBandTones(stripBands, count, model.bandDirection);
+  const marksBandSides = model.bandDirection !== undefined;
   const hasAnchors = left !== undefined || middle !== undefined || right !== undefined;
   const hasLegend = model.cells.some((cell) => cell.legendLabel !== undefined);
   const idPrefix = inputIdScope ? `${inputIdScope}-` : '';
@@ -227,6 +234,7 @@ export const ChoiceGroupScaleBar = React.memo(function ChoiceGroupScaleBar({
             {stripBands.map((band, bandIndex) => (
               <div
                 key={`${band.start}-${band.label}`}
+                {...(marksBandSides ? { 'data-band-side': bandTones[bandIndex]!.side } : {})}
                 className={cn(
                   'h-1 rounded-full',
                   bandToneClass(bandTones[bandIndex]!, bandIndex === selectedStrip),

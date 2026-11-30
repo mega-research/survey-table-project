@@ -162,6 +162,12 @@ interface ChoiceTableResponseProps {
  *   투영이 폴백을 내 그 행은 원본 칸이다) — 표 아래 상세 기재 줄 · 보기 칸 안 상세 기재는 원본 표 그대로다.
  *   머리글의 쪽 색은 이 호스트가 아니라 격자가 입힌다 — 트랙이 실제로 선 행(그 계획)은 격자만 갖고 있다
  *   (utils/scale-slider-header-sides).
+ * - **척도 막대**(`sliderGroupShape === 'scale-bar'` — 켠 표의 좁은 화면)는 슬라이더가 서던 자리에 선다. 행
+ *   배치 투영과 그룹 카드의 섹션 투영에 「슬라이더 묶음을 막대로」(`sliderAsBar`)를 넘기면 슬라이더로 그려지는
+ *   묶음이 막대 조각 · 막대 섹션으로 오고, 막대로 못 그리는 묶음(13눈금)은 원본 조각 · 원본 한 줄로 온다 —
+ *   그리는 것은 기존 막대 배선 그대로다(선택 · 토글 · 칸 단위 비활성 · 필수 강조 · 낭독). 띠 색의 방향은 막대
+ *   모델이 싣고 온다. 그룹 없는 라디오 표의 그룹 카드는 그룹 없는 막대 섹션(`ungrouped-scale-bar`)을 그룹 없는
+ *   슬라이더와 같은 키 · 같은 이름 규칙으로 그린다.
  * - **표시 방식별 분기는 그 판정이 낸 「지금 유효한 표시 방식」(`activeMode`)만 견준다** — 문항의 저작
  *   값을 직접 읽으면 슬라이더가 가져간 화면에 그 방식의 전용 장치가 샌다.
  * - **선택 쓰기는 이 호스트의 기존 토글이다.** 그룹 표는 그룹 맵에 보기 칸 id, 그룹 없는 표는 보기 칸 id
@@ -887,6 +893,8 @@ function ChoiceTableResponseBody({
     rows: readonly TableRow[],
     /** 행 단위 그룹 카드 — 카드 안을 보기 그룹(축)별 섹션으로 나누고 구분 셀을 제목·설명으로 항상 보인다 */
     grouped = false,
+    /** 슬라이더 묶음을 막대로 — 표 배치 판정이 낸 모양이 척도 막대일 때(그룹 카드의 섹션만 읽는다) */
+    sliderAsBar = false,
   ) => (
     <div className={perRow ? 'space-y-3' : 'space-y-2'}>
       {rows.flatMap((row, rowIndex) => {
@@ -997,6 +1005,7 @@ function ChoiceTableResponseBody({
                   row,
                   groupCells: cells,
                   ungroupedSliderDirection,
+                  sliderAsBar,
                 });
                 // 「다음」을 누른 뒤 미충족 필수 그룹은 섹션을 붉게 두른다 — 데스크톱 표의
                 // 보기 그룹 외곽선과 같은 판정(unfilledGroupCellIds)이라 어긋나지 않는다.
@@ -1115,15 +1124,20 @@ function ChoiceTableResponseBody({
                                 narrow
                                 inputIdScope={row.id}
                               />
-                            ) : view.kind === 'scale-bar' ? (
+                            ) : view.kind === 'scale-bar' || view.kind === 'ungrouped-scale-bar' ? (
                               // 막대는 머리 줄에 섹션 제목과 선택값 표시를 나란히 둔다. 쓰기는 세로
-                              // 타일과 같은 이 문항의 보기 선택 쓰기 — 그룹 맵에 원래 보기 칸 id
+                              // 타일과 같은 이 문항의 보기 선택 쓰기 — 그룹 맵에 원래 보기 칸 id.
+                              // 슬라이더를 대신하는 막대(표 안 슬라이더의 좁은 화면)도 같은 배선이다. 그룹 없는
+                              // 섹션의 막대(문항 설정으로 켠 슬라이더 자리)는 그룹 없는 슬라이더와 같이 머리를
+                              // 비우고 카드 제목을 이름으로 쓰며, 키는 행 단위 배치의 그룹 없는 묶음과 같다.
                               <ChoiceGroupScaleBar
                                 questionId={question.id}
-                                barId={view.group.id}
+                                barId={
+                                  view.kind === 'scale-bar' ? view.group.id : `run:${cells[0]!.id}`
+                                }
                                 model={view.model}
-                                label={sectionLabel}
-                                ariaLabel={view.group.label}
+                                label={view.kind === 'scale-bar' ? sectionLabel : ''}
+                                ariaLabel={view.kind === 'scale-bar' ? view.group.label : cardLabel}
                                 invalid={unfilled}
                                 selectedCellId={selectedInGroup}
                                 onToggleCell={(cellId) => toggle(cellId, cellId !== selectedInGroup)}
@@ -1142,8 +1156,12 @@ function ChoiceTableResponseBody({
                             ) : null}
                             {view.kind === 'scale-slider' ||
                             view.kind === 'ungrouped-scale-slider' ||
-                            view.kind === 'scale-bar' ? null : view.kind === 'original-line' ? (
-                              <div data-testid={`choice-group-original-line-${groupId}`}>
+                            view.kind === 'scale-bar' ||
+                            view.kind === 'ungrouped-scale-bar' ? null : view.kind ===
+                              'original-line' ? (
+                              // 그룹 없는 섹션의 원본 한 줄은 막대를 못 그린 슬라이더 자리에만 선다(13눈금) —
+                              // 표식 · 범위의 그룹 자리는 섹션과 같이 'none' 이다
+                              <div data-testid={`choice-group-original-line-${groupId ?? 'none'}`}>
                                 <MobileOriginalRowTable
                                   columns={view.line.columns}
                                   rows={[view.line.row]}
@@ -1151,9 +1169,9 @@ function ChoiceTableResponseBody({
                                   headerGrid={view.line.headerGrid}
                                   hideColumnLabels={!view.line.showColumnHeader}
                                   choiceControlType={group?.type === 'checkbox' ? 'checkbox' : 'radio'}
-                                  instanceScope={`${row.id}-${groupId}`}
+                                  instanceScope={`${row.id}-${groupId ?? 'none'}`}
                                   renderCell={(cell) =>
-                                    renderSelectedRowCell(cell, `${row.id}-${groupId}`)
+                                    renderSelectedRowCell(cell, `${row.id}-${groupId ?? 'none'}`)
                                   }
                                 />
                               </div>
@@ -1515,6 +1533,9 @@ function ChoiceTableResponseBody({
   // 슬라이더가 아닌 보기 그룹을 제 보기 모양(세로 타일·척도 막대) 대신 원본 조각으로 낸다.
   const rowWiseWide = !isMobile;
   const projectsRowScaleLayouts = activeMode === 'row-wise-scale';
+  // 표 안 슬라이더를 켠 표의 좁은 화면 — 슬라이더가 서던 자리에 척도 막대를 그린다. 표 배치 판정이 낸 모양만
+  // 읽는다(설정 값과 폭을 여기서 다시 조합하지 않는다). 행 배치와 그룹 카드의 섹션이 같은 값을 받는다.
+  const sliderAsBar = sliderGroupShape === 'scale-bar';
   const rowScaleLayouts = useMemo(
     () =>
       projectsRowScaleLayouts
@@ -1525,10 +1546,11 @@ function ChoiceTableResponseBody({
             {
               wide: rowWiseWide,
               ungroupedSliderDirection: resolveChoiceTableQuestionSliderDirection(question),
+              sliderAsBar,
             },
           )
         : new Map<string, RowSliderLayout>(),
-    [projectsRowScaleLayouts, question, rowWiseOriginalModel, rowWiseWide],
+    [projectsRowScaleLayouts, question, rowWiseOriginalModel, rowWiseWide, sliderAsBar],
   );
 
   const confirmDynamicRows = (rowIds: string[]) => {
@@ -1720,7 +1742,8 @@ function ChoiceTableResponseBody({
             );
           }}
           renderScaleBar={(bar, rowQuestion, { inputIdScope, sharesRow }) => {
-            // 쓰기는 세로 타일·원본 조각과 같은 이 문항의 보기 선택 쓰기 — 원래 보기 칸 id
+            // 쓰기는 세로 타일·원본 조각과 같은 이 문항의 보기 선택 쓰기 — 원래 보기 칸 id.
+            // 슬라이더를 대신하는 막대(표 안 슬라이더의 좁은 화면)도 같은 배선이다 — 띠 색의 방향은 모델이 싣고 온다
             const selected = bar.cells.find((c) => getChoiceCellState(c).checked)?.id;
             const groupLabel = bar.group?.label ?? '';
             return (
@@ -1817,6 +1840,7 @@ function ChoiceTableResponseBody({
         activeMode !== 'auto',
         rowWiseLayout.rows,
         activeMode === 'row-group-cards',
+        sliderAsBar,
       ),
     );
   }

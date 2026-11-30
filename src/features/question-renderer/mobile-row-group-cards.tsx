@@ -48,6 +48,11 @@ interface MobileRowGroupCardsProps {
   errorCellIds?: Set<string> | undefined;
   /** 동적 행 그룹 선택 버튼 목록 — 호스트가 만들어 카드 목록 위에 둔다 */
   dynamicGroupPicker?: ReactNode;
+  /**
+   * 슬라이더 묶음을 막대로 — 「표 안 슬라이더」를 켠 표의 좁은 화면. 호스트가 표 배치 판정이 낸 모양
+   * (`sliderGroupShape === 'scale-bar'`)을 그대로 넘긴다. 넘기지 않으면 슬라이더 섹션은 슬라이더다.
+   */
+  sliderAsBar?: boolean | undefined;
 }
 
 const CONTROL_CELL_TYPES = new Set<TableCell['type']>(DEFAULT_TABLE_ANSWERABLE_CELL_TYPES);
@@ -71,6 +76,10 @@ function isVisible(cell: TableCell): boolean {
  * 잇는다(행 단위 배치의 행 제목·오류 문구와 같은 구실). **슬라이더가 없는 카드의 마크업은 그대로다** — id 도
  * 문구도 더하지 않는다.
  *
+ * 「표 안 슬라이더」를 켠 표(`sliderAsBar`, CONTEXT.md 「표 안 슬라이더」)는 슬라이더가 서던 섹션에 척도 막대를
+ * 그린다 — 섹션 투영이 막대(못 그리면 원본 한 줄)를 내므로 기존 막대 · 원본 한 줄 배선이 그대로 그린다. 그때는
+ * 슬라이더 섹션이 없어 카드 제목의 id 도 낭독용 오류 문구도 생기지 않는다(척도 막대 묶음의 카드와 같다).
+ *
  * 값은 ChoiceOptCell 이 `__choiceGroups` 에 쓴다 — 데스크톱 셀과 같은 컴포넌트의 타일 변형이라
  * 단독 선택·표 전체 범위·상세기재 규칙이 한 곳이다. 슬라이더·막대도 같은 그룹 선택 쓰기를 탄다. 보기 셀이 없는 행(설명 행)은 카드가 되지
  * 않는다. 표시 조건·동적 행은 호스트가 displayRows 로 이미 걸러 넘긴다.
@@ -86,6 +95,7 @@ export const MobileRowGroupCards = React.memo(function MobileRowGroupCards({
   onChange,
   errorCellIds,
   dynamicGroupPicker,
+  sliderAsBar = false,
 }: MobileRowGroupCardsProps) {
   const attrs = useContactAttrs();
   const quotes = useAnswerQuotes();
@@ -141,6 +151,7 @@ export const MobileRowGroupCards = React.memo(function MobileRowGroupCards({
         hideColumnLabels,
         row,
         groupCells: cells,
+        sliderAsBar,
       });
       // 「다음」을 누른 뒤 미충족 필수 그룹은 섹션을 붉게 두른다 — 위반 셀 집합은 데스크톱
       // 표의 보기 그룹 외곽선과 같은 판정(collectUnfilledChoiceGroupCellIds)에서 온다.
@@ -228,7 +239,8 @@ export const MobileRowGroupCards = React.memo(function MobileRowGroupCards({
                       inputIdScope={row.id}
                     />
                   ) : view.kind === 'scale-bar' ? (
-                    // 막대는 머리 줄에 섹션 제목과 선택값 표시를 나란히 둔다
+                    // 막대는 머리 줄에 섹션 제목과 선택값 표시를 나란히 둔다. 슬라이더를 대신하는 막대도
+                    // 같은 배선이다 — 띠 색의 방향은 모델이 싣고 온다
                     <TableChoiceGroupScaleBar
                       questionId={questionId}
                       group={group}
