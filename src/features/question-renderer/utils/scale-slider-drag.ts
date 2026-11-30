@@ -3,10 +3,16 @@
  * (CONTEXT.md 「척도 슬라이더」). 컴포넌트는 이 함수들을 부르기만 한다.
  *
  * ── 배선과 규칙 ──
- * - **순수 함수다.** DOM 을 읽지 않는다 — 트랙의 왼쪽 자리와 폭은 부르는 쪽이 재서 넘긴다
- *   (`getBoundingClientRect`). jsdom 은 배치를 계산하지 않으므로 컴포넌트 테스트는 그 값을 직접 준다.
- * - **트랙은 눈금 수만큼 같은 폭의 칸으로 나뉘고 눈금은 칸마다 한가운데에 선다.** 타일 줄이 같은 열 틀을
- *   써서 눈금이 타일 한 장의 가운데 아래에 온다. 그래서 「가장 가까운 눈금」은 포인터가 든 칸의 눈금이다.
+ * - **순수 함수다.** DOM 을 읽지 않는다 — 트랙의 왼쪽 자리와 폭(표 안 트랙은 눈금 열마다의 가운데 자리)은
+ *   부르는 쪽이 재서 넘긴다(`getBoundingClientRect`). jsdom 은 배치를 계산하지 않으므로 컴포넌트 테스트는 그
+ *   값을 직접 준다.
+ * - **눈금 자리의 전제가 얼굴마다 다르다 — 함수도 둘이다.**
+ *   - 타일 줄 얼굴(`resolveNearestScaleSliderTick`): 트랙은 눈금 수만큼 같은 폭의 칸으로 나뉘고 눈금은 칸마다
+ *     한가운데에 선다. 타일 줄이 같은 열 틀을 써서 눈금이 타일 한 장의 가운데 아래에 온다. 그래서 「가장 가까운
+ *     눈금」은 포인터가 든 칸의 눈금이다.
+ *   - 표 안 트랙 얼굴(`resolveNearestScaleSliderTickByCenters`): 눈금은 표의 열 가운데에 서고 열 폭은 서로
+ *     다를 수 있다. 같은 폭 전제를 쓰지 않고, 부르는 쪽이 잰 **열 가운데 자리**에서 가장 가까운 눈금을 고른다.
+ *     같은 폭 열에서는 두 함수의 답이 같다(칸 경계가 곧 두 가운데의 한가운데다).
  * - 두 눈금 사이 정확히 한가운데(칸 경계)는 **오른쪽 눈금**이다. 트랙 밖은 양끝 눈금으로 붙는다.
  * - 눈금 사이 값은 없다 — 결과는 언제나 눈금 자리(0부터)다.
  * - **누를 수 없는 눈금은 건너뛴다**(`isTickEnabled`). 포인터가 든 칸의 눈금을 누를 수 없으면 양쪽의 누를 수
@@ -65,6 +71,50 @@ export function resolveNearestScaleSliderTick(
   if (right >= tickCount) return left;
   const centerOf = (index: number) => trackLeft + ((index + 0.5) * trackWidth) / tickCount;
   return x - centerOf(left) < centerOf(right) - x ? left : right;
+}
+
+export interface ResolveNearestScaleSliderTickByCentersInput {
+  /** 포인터의 가로 자리(`clientX`) */
+  x: number;
+  /** 눈금 열 가운데의 가로 자리 — 눈금 순서 그대로, x 와 같은 좌표계. 왼쪽에서 오른쪽으로 늘어야 한다 */
+  centers: readonly number[];
+  /**
+   * 누를 수 있는 눈금인가 — 주면 누를 수 없는 눈금을 건너뛰고 포인터에서 가장 가까운 누를 수 있는 눈금을
+   * 돌려준다. 안 주면 모든 눈금이 누를 수 있는 것이다.
+   */
+  isTickEnabled?: ((index: number) => boolean) | undefined;
+}
+
+/**
+ * 열 가운데 자리에서 포인터에 가장 가까운 눈금의 자리(0부터) — 표 안 트랙의 판정이다. 열 폭이 서로 달라도
+ * 맞는다. 두 가운데에서 똑같이 멀면 오른쪽 눈금이고, 양끝 밖은 양끝 눈금으로 붙는다.
+ *
+ * 열 자리를 알 수 없으면 null — 그 포인터는 눈금을 고르지 않는다. 배치 전(화면에 없는 요소)에는 모든 열이
+ * 같은 자리로 재지므로 **가운데가 왼쪽에서 오른쪽으로 늘지 않으면** 잰 값이 아니라고 본다(첫 눈금으로
+ * 떨어뜨리면 누르지 않은 답이 찍힌다). `isTickEnabled` 를 줬는데 누를 수 있는 눈금이 하나도 없을 때도 null 이다.
+ */
+export function resolveNearestScaleSliderTickByCenters(
+  input: ResolveNearestScaleSliderTickByCentersInput,
+): number | null {
+  const { x, centers, isTickEnabled } = input;
+  if (!Number.isFinite(x) || centers.length === 0) return null;
+  for (let i = 0; i < centers.length; i += 1) {
+    const center = centers[i]!;
+    if (!Number.isFinite(center)) return null;
+    if (i > 0 && center <= centers[i - 1]!) return null;
+  }
+  let nearest: number | null = null;
+  let nearestDistance = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < centers.length; i += 1) {
+    if (isTickEnabled && !isTickEnabled(i)) continue;
+    const distance = Math.abs(x - centers[i]!);
+    // 똑같이 멀면 뒤(오른쪽) 눈금이 이긴다 — 같은 폭 트랙의 칸 경계와 같은 규칙이다
+    if (distance <= nearestDistance) {
+      nearest = i;
+      nearestDistance = distance;
+    }
+  }
+  return nearest;
 }
 
 export type ScaleSliderGesture = 'press' | 'drag';
