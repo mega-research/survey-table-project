@@ -1,9 +1,8 @@
-import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 
 import { resolvePostLoginDestination } from '@/lib/auth/account-home';
+import { readRequestSessionUser } from '@/lib/auth/request-session';
 import { sanitizeRedirectPath } from '@/lib/auth/safe-redirect';
-import { readSessionUser } from '@/lib/auth/session';
 import { isActiveUser } from '@/shared/contracts/auth';
 
 import { LoginForm } from './login-form';
@@ -29,7 +28,7 @@ export default async function AdminLoginPage({ searchParams }: PageProps) {
   const { redirect: redirectTo } = await searchParams;
 
   // active 세션 보유자는 목적지로 보낸다 (만료·폐기 쿠키면 세션 null → 폼 표시).
-  const user = await readSessionUser(await headers());
+  const user = await readRequestSessionUser();
   if (user && isActiveUser(user.status)) {
     redirect(resolvePostLoginDestination(user.userType, sanitizeRedirectPath(redirectTo)));
   }

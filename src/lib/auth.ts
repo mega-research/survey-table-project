@@ -1,6 +1,4 @@
-import { headers } from 'next/headers';
-
-import { readSessionUser } from '@/lib/auth/session';
+import { readRequestSessionUser } from '@/lib/auth/request-session';
 import { isActiveUser, isInternalUser } from '@/shared/contracts/auth';
 import type { AuthUser } from '@/shared/contracts/auth';
 
@@ -14,7 +12,7 @@ import type { AuthUser } from '@/shared/contracts/auth';
  * 자기 가드(oRPC scoped 등)로 열리며 유형별 라우팅은 티켓 05 소관이다.
  */
 export async function requireAuth(): Promise<AuthUser> {
-  const user = await readSessionUser(await headers());
+  const user = await readRequestSessionUser();
   if (!user || !isActiveUser(user.status) || !isInternalUser(user.userType)) {
     throw new Error('인증이 필요합니다.');
   }
@@ -30,7 +28,7 @@ export async function requireAuth(): Promise<AuthUser> {
  * export·업로드가 열린다.
  */
 export async function requireActiveAccount(): Promise<AuthUser> {
-  const user = await readSessionUser(await headers());
+  const user = await readRequestSessionUser();
   if (!user || !isActiveUser(user.status)) {
     throw new Error('인증이 필요합니다.');
   }
@@ -41,7 +39,7 @@ export async function requireActiveAccount(): Promise<AuthUser> {
  * 현재 사용자 조회 — 인증되지 않으면 null 반환. 계정 상태는 걸러내지 않는다.
  */
 export async function getCurrentUser(): Promise<AuthUser | null> {
-  return readSessionUser(await headers());
+  return readRequestSessionUser();
 }
 
 /**

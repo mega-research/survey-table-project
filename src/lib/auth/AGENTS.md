@@ -12,6 +12,10 @@
   30일 세션 + 하루 1회 사용 시 연장, `disableSignUp`(공개 가입 없음)·`autoSignIn` 없음·이메일 비밀번호
   재설정 없음(분실은 슈퍼어드민이 새 임시 비밀번호를 지정). sign-in 전 비활성 상태(active 외)를 차단하며
   실패 응답은 미존재 계정과 바디·타이밍까지 동일(더미 해시). 시드는 `pnpm auth:seed`.
+- **화면(RSC)은 세션을 요청당 한 번 읽는다** — `request-session.ts` 의 `readRequestSessionUser`(React `cache`). 레이아웃·페이지 관문·
+  `isExternalViewer`·운영 레이아웃이 나란히 물어도 Better Auth 조회(세션 → 사용자, DB 2회)는 한 번이고 같은 사용자 객체를 나눠 받는다
+  — 권한 판정 캐시(`loadPageSurveyCapabilities`)가 그 객체를 키로 찾는다. 요청 사이에는 들고 있지 않아 폐기·퇴사가 다음 요청에
+  반영되고, 렌더 밖(Route Handler·RPC 컨텍스트)에서는 캐시가 걸리지 않는다. 매핑·안전 기본값은 `session.ts` 의 `readSessionUser` 한 곳이다.
 - **세션 폐기는 표식으로 경합까지 닫는다.** 재설정·상태 전이는 세션을 지우면서
   `users.sessions_revoked_at`(0114)을 갱신하고, 로그인은 시작 시점의 값을 읽어뒀다가 세션을
   만들기 직전에 다시 읽어 다르면 생성을 취소한다(`lib/auth/session-revocation.ts`).

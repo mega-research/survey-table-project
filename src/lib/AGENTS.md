@@ -15,7 +15,7 @@ src/
 │   ├── auth/ + auth.ts         # 인증 어댑터 + 가드. server.ts=Better Auth 인스턴스 · client.ts=브라우저 authClient
 │   │                           # · safe-redirect=로그인 복귀 경로 정제 · protected-paths=proxy/레이아웃 공용 AUTH_PAGES
 │   │                           # · require-admin-page · external-viewer(비내부 계정 → 데이터 파티션)
-│   │                           # auth.ts=requireAuth/requireActiveAccount/getCurrentUser
+│   │                           # auth.ts=requireAuth/requireActiveAccount/getCurrentUser — 셋 다 요청 단위 판독 request-session 을 지난다
 │   │                           # (구 guest-grants=env grant 게스트는 티켓 21 이 걷었다)
 │   ├── rate-limit/             # Upstash 2단 레이트리밋 + 신뢰 IP 추출
 │   ├── logger/                 # pino + Axiom transport, redact, route/context 로깅

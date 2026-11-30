@@ -23,25 +23,13 @@ vi.mock('next/headers', () => ({
   headers: async () => new Headers({ 'x-request-path': '/surveys/s1/operations/contacts' }),
 }));
 vi.mock('@/lib/auth', () => ({ requireAuth }));
-vi.mock('./survey-access', () => {
-  class SurveyAccessError extends Error {
-    constructor(public readonly reason: 'not_found' | 'forbidden') {
-      super(reason);
-      this.name = 'SurveyAccessError';
-    }
-  }
-  return {
-    SurveyAccessError,
-    assertSurveyCapability: vi.fn(),
-    loadSurveyCapabilities: vi.fn(),
-  };
+// 판정 조회만 대역으로 바꾼다 — 거부 사유(denialReasonFor)와 오류 모양은 코어 그대로다.
+vi.mock('./survey-access', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./survey-access')>();
+  return { ...actual, loadSurveyCapabilities: vi.fn() };
 });
 
-import {
-  SurveyAccessError,
-  assertSurveyCapability,
-  loadSurveyCapabilities,
-} from './survey-access';
+import { SurveyAccessError, loadSurveyCapabilities } from './survey-access';
 import {
   assertSurveyCapabilityPage,
   assertSurveyConsolePageAccess,
@@ -60,26 +48,36 @@ describe('assertSurveyCapabilityPage', () => {
   });
 
   it('관문을 통과하면 그대로 지나간다', async () => {
-    vi.mocked(assertSurveyCapability).mockResolvedValue(undefined);
+    vi.mocked(loadSurveyCapabilities).mockResolvedValue(
+      new Set(['survey.view', 'operations.view'] as const),
+    );
     await expect(
       assertSurveyCapabilityPage(internalViewer, SURVEY_ID, 'operations.view'),
     ).resolves.toBeUndefined();
     expect(notFound).not.toHaveBeenCalled();
   });
 
-  it.each(['not_found', 'forbidden'] as const)(
-    '%s 거부는 사유 불문 notFound 로 접는다',
-    async (reason) => {
-      vi.mocked(assertSurveyCapability).mockRejectedValueOnce(new SurveyAccessError(reason));
-      await expect(
-        assertSurveyCapabilityPage(internalViewer, SURVEY_ID, 'contacts.view'),
-      ).rejects.toThrow('NEXT_NOT_FOUND');
-      expect(notFound).toHaveBeenCalledTimes(1);
-    },
-  );
+  it('없는 설문은 notFound 로 접는다', async () => {
+    vi.mocked(loadSurveyCapabilities).mockRejectedValueOnce(new SurveyAccessError('not_found'));
+    await expect(
+      assertSurveyCapabilityPage(internalViewer, SURVEY_ID, 'contacts.view'),
+    ).rejects.toThrow('NEXT_NOT_FOUND');
+    expect(notFound).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['볼 수 없는 설문(not_found)', new Set<never>()],
+    ['보이지만 그 작업 권한이 없는 설문(forbidden)', new Set(['survey.view'] as const)],
+  ])('%s도 사유 불문 notFound 로 접는다', async (_label, capabilities) => {
+    vi.mocked(loadSurveyCapabilities).mockResolvedValue(capabilities);
+    await expect(
+      assertSurveyCapabilityPage(internalViewer, SURVEY_ID, 'contacts.view'),
+    ).rejects.toThrow('NEXT_NOT_FOUND');
+    expect(notFound).toHaveBeenCalledTimes(1);
+  });
 
   it('판정 이외의 예외는 그대로 던진다 — DB 장애를 404 로 접지 않는다', async () => {
-    vi.mocked(assertSurveyCapability).mockRejectedValueOnce(new Error('connection lost'));
+    vi.mocked(loadSurveyCapabilities).mockRejectedValueOnce(new Error('connection lost'));
     await expect(
       assertSurveyCapabilityPage(internalViewer, SURVEY_ID, 'survey.view'),
     ).rejects.toThrow('connection lost');

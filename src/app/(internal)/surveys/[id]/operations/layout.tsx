@@ -10,7 +10,7 @@ import { OperationsTabStrip } from '@/features/operations/operations-tab-strip';
 import { ShareSettingsButton } from '@/features/survey-builder/sharing/share-settings-button';
 import { requirePageUser } from '@/lib/auth/require-page-user';
 import { getControlState } from '@/server/operations/services/control';
-import { loadSurveyCapabilities } from '@/server/survey-access';
+import { loadPageSurveyCapabilities } from '@/server/page-survey-access';
 import { getSurveyById } from '@/server/survey-builder/services/survey-read';
 
 interface LayoutProps {
@@ -36,7 +36,8 @@ export default async function OperationsLayout({ children, params }: LayoutProps
   const viewer = await requirePageUser();
   const [control, capabilities, documentRows, ownerRows, teamRows] = await Promise.all([
     getControlState(surveyId),
-    loadSurveyCapabilities(viewer, surveyId),
+    // `[id]` 레이아웃의 관문이 같은 요청에서 이미 판정했다 — 요청 단위 캐시가 그 결과를 돌려준다.
+    loadPageSurveyCapabilities(viewer, surveyId),
     // 조사표가 붙은 설문에서만 '문항 수요' 탭을 낸다 — 다른 설문에는 쓸 일이 없다.
     db
       .select({ id: surveyDocuments.id })

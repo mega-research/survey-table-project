@@ -1,9 +1,8 @@
-import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 
 import { QueryProvider } from '@/components/providers/query-provider';
 import { accountHomePath } from '@/lib/auth/account-home';
-import { readSessionUser } from '@/lib/auth/session';
+import { readRequestSessionUser } from '@/lib/auth/request-session';
 import { isActiveUser, isInternalUser } from '@/shared/contracts/auth';
 
 // TanStack Query 는 관리자 화면만 쓴다. 공개 응답 페이지(/survey, /i, /preview, /unsubscribe)는
@@ -14,7 +13,7 @@ import { isActiveUser, isInternalUser } from '@/shared/contracts/auth';
 // **각 페이지의 requireAdminPage 가 막아야 한다** — 루트·상세 모두 그 가드를 갖고 있다.
 // (2026-08-26 이전에는 루트에 그 호출이 없어 이 주석이 사실이 아니었다.)
 export default async function AnalyticsLayout({ children }: { children: React.ReactNode }) {
-  const user = await readSessionUser(await headers());
+  const user = await readRequestSessionUser();
   if (!user || !isActiveUser(user.status)) {
     redirect('/login');
   }

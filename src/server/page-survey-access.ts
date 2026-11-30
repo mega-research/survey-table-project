@@ -1,5 +1,7 @@
 import 'server-only';
 
+import { cache } from 'react';
+
 import { notFound } from 'next/navigation';
 
 import { requirePageUser } from '@/lib/auth/require-page-user';
@@ -8,10 +10,26 @@ import type { SurveyCapability } from '@/shared/contracts/workspace';
 
 import {
   type Actor,
-  assertSurveyCapability,
+  denialReasonFor,
   loadSurveyCapabilities,
   SurveyAccessError,
 } from './survey-access';
+
+/**
+ * 화면 하나를 그리는 동안의 권한 집합 — 요청 안에서 한 번만 판정한다.
+ *
+ * 설문 콘솔에 처음 들어오면 `[id]` 레이아웃(survey.view) · 운영 레이아웃(헤더·탭이 그릴 것) · 페이지 관문이 나란히
+ * 같은 판정을 묻는다(주체 로드 + 설문·참여 조회 = DB 2회씩, staging 11/30). 같은 약속을 나눠 갖게 한다.
+ * React `cache` 는 인자 동일성으로 찾는다 — 주체는 요청 단위로 캐시된 세션 사용자(`readRequestSessionUser`)
+ * 그 객체라 레이아웃과 페이지가 같은 키를 쓴다.
+ *
+ * 요청 사이에는 들고 있지 않는다 — 초대를 뺀 뒤의 다음 요청은 새로 판정한다(`loadSurveyAccess` 머리의 「캐시를
+ * 두면 초대를 뺀 직후에도 잠깐 통과하는 창」은 요청을 넘는 캐시 이야기다). 렌더 밖에서는 걸리지 않는다.
+ */
+export const loadPageSurveyCapabilities = cache(
+  (actor: Actor, surveyId: string): Promise<ReadonlySet<SurveyCapability>> =>
+    loadSurveyCapabilities(actor, surveyId),
+);
 
 /**
  * 설문 capability 관문의 RSC 페이지 어댑터 — rpc-survey-access 의 페이지 짝 (티켓 09).
@@ -21,20 +39,22 @@ import {
  * 설문의 존재를 알려주지 않는 쪽이 기본값이다. 이 접기가 페이지마다 인라인으로 늘면
  * 한 표면만 사유를 흘리게 되므로 여기로 모은다.
  *
- * generateMetadata 와 본문이 같은 관문을 지나야 하는 페이지는 이 함수를 감싼 자기 헬퍼를
- * React cache() 로 묶어 요청당 판정을 1회로 줄인다(분석 페이지 2종 참조).
+ * 판정은 요청 단위 캐시(`loadPageSurveyCapabilities`)를 지나고 거부 사유는 코어의 `denialReasonFor` 가 정한다 —
+ * 레이아웃이 이미 같은 설문을 판정했으면 그 결과를 쓴다.
  */
 export async function assertSurveyCapabilityPage(
   actor: Actor,
   surveyId: string,
   capability: SurveyCapability,
 ): Promise<void> {
+  let capabilities: ReadonlySet<SurveyCapability>;
   try {
-    await assertSurveyCapability(actor, surveyId, capability);
+    capabilities = await loadPageSurveyCapabilities(actor, surveyId);
   } catch (error) {
     if (error instanceof SurveyAccessError) notFound();
     throw error;
   }
+  if (denialReasonFor(capabilities, capability)) notFound();
 }
 
 /**
@@ -72,7 +92,7 @@ export async function assertSurveyConsolePageAccess(
   // 관문과 같은 조회 하나다 — 거부 사유 접기(notFound)는 아래 `has` 검사가 대신한다.
   let capabilities: ReadonlySet<SurveyCapability>;
   try {
-    capabilities = await loadSurveyCapabilities(user, surveyId);
+    capabilities = await loadPageSurveyCapabilities(user, surveyId);
   } catch (error) {
     if (error instanceof SurveyAccessError) notFound();
     throw error;

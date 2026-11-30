@@ -5,7 +5,7 @@ import { QueryProvider } from '@/components/providers/query-provider';
 import { AdminShell } from '@/features/workspace/admin-shell/admin-shell';
 import { accountHomePath } from '@/lib/auth/account-home';
 import { ACCOUNT_PAGES, AUTH_PAGES } from '@/lib/auth/protected-paths';
-import { readSessionUser } from '@/lib/auth/session';
+import { readRequestSessionUser } from '@/lib/auth/request-session';
 import { getActiveTeamMemberships } from '@/server/read-models/team-memberships';
 import { listActiveTeams } from '@/server/read-models/teams';
 import { resolveWorkScopeFor } from '@/server/work-scope';
@@ -32,7 +32,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
 
   // proxy 를 거치지 않아 경로를 모르는 호출(테스트 등)은 페이지 자체 가드에 맡긴다.
   if (pathname !== '' && !AUTH_PAGES.has(pathname)) {
-    const user = await readSessionUser(requestHeaders);
+    const user = await readRequestSessionUser();
     if (!user) {
       redirect(`/login?redirect=${encodeURIComponent(pathname)}`);
     }
