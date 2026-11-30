@@ -256,7 +256,7 @@ export function DynamicTableEditor(props: DynamicTableEditorProps) {
       useMultiRowHeader,
     ],
   );
-  // 표 안 슬라이더(「PC 에서는 표 그대로 두기」)를 켠 표에만 생기는 경고 둘 — 휴대폰에서 막대로 못 그리는 묶음과,
+  // 표 안 슬라이더(「웹에서는 표 그대로 두기」)를 켠 표에만 생기는 경고 둘 — 휴대폰에서 막대로 못 그리는 묶음과,
   // 좌측 고정 열 때문에 PC 에서 트랙이 서지 않는 행. 켜졌는지 · 어느 배치인지는 진단이 응답 화면과 같은 표 배치
   // 판정으로 가르므로 여기서는 문항 값과 편집 중인 표 구조를 그대로 넘긴다(꺼진 표는 둘 다 빈 목록이다).
   const scaleSliderInTable = mobileTableQuestion?.scaleSliderInTable === true;

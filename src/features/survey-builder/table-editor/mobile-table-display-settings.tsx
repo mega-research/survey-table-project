@@ -76,7 +76,7 @@ interface MobileTableDisplaySettingsProps {
    */
   scaleSlider?: TableScaleSliderSummary | undefined;
   /**
-   * 표 안 슬라이더(「PC 에서는 표 그대로 두기」, CONTEXT.md 「표 안 슬라이더」) — 문항 값과 그 쓰기.
+   * 표 안 슬라이더(「웹에서는 표 그대로 두기」, CONTEXT.md 「표 안 슬라이더」) — 문항 값과 그 쓰기.
    * `onScaleSliderInTableChange` 를 넘긴 호출자에게만, 그리고 이 표에 척도 슬라이더가 켜져 있을 때만
    * (`scaleSlider.enabled` — 배치 안내와 같은 조건) 스위치를 보인다. 슬라이더를 걷으면 스위치만 사라지고 값은
    * 남는다. 끄기는 false 를 올린다(null 이 아니다). 값은 `onChange` 와 따로 흐른다.
@@ -128,13 +128,17 @@ const SLIDER_LAYOUT_LEADS: Readonly<Record<Exclude<ScaleSliderTableLayout, 'grid
     '척도 슬라이더가 켜져 있지만 슬라이더로 그릴 수 있는 행이 없어 화면이 바뀌지 않습니다. 이유는 슬라이더를 켠 자리(보기 칸 편집의 보기 모양 · 문항 설정)의 경고에 있습니다.',
 };
 
-/** 넓은 화면이 격자의 표 안 트랙이고 좁은 화면이 척도 막대인 표(표 안 슬라이더 켜짐)의 첫 문장 */
+/**
+ * 넓은 화면이 격자의 표 안 트랙이고 좁은 화면이 척도 막대인 표(표 안 슬라이더 켜짐)의 첫 문장.
+ * 이 카드의 글자는 넓은 화면을 「웹」, 좁은 화면을 「모바일」로 부른다(기존 문구 · 설정 이름 「모바일 표시 방식」과
+ * 같은 용어 — 「PC · 휴대폰」으로 섞어 쓰지 않는다).
+ */
 const IN_TABLE_SHAPE_LEAD =
-  '척도 슬라이더가 켜져 있어 PC 에서는 표를 그대로 두고 척도 칸만 슬라이더로, 휴대폰에서는 척도 막대로 그립니다.';
-/** 그 뒤에 잇는 휴대폰의 배치 — 좁은 화면의 배치마다 한 문장 */
+  '척도 슬라이더가 켜져 있어 웹에서는 표를 그대로 두고 척도 칸만 슬라이더로, 모바일에서는 척도 막대로 그립니다.';
+/** 그 뒤에 잇는 모바일의 배치 — 좁은 화면의 배치마다 한 문장 */
 const IN_TABLE_NARROW_LAYOUT_LEADS: Readonly<Record<'row-wise' | 'row-group-cards', string>> = {
-  'row-wise': '휴대폰의 막대는 행 단위로 그려집니다.',
-  'row-group-cards': '휴대폰의 막대는 「행 단위 그룹 카드」 안에서 그려집니다.',
+  'row-wise': '모바일의 막대는 행 단위로 그려집니다.',
+  'row-group-cards': '모바일의 막대는 「행 단위 그룹 카드」 안에서 그려집니다.',
 };
 
 /** 배치 안내의 첫 줄 — 넓은 화면 · 좁은 화면의 판정 결과로 고른다 */
@@ -388,7 +392,7 @@ export function MobileTableDisplaySettings({
         // 설명 줄은 켜고 끄는 것과 무관하게 늘 보이는 글자라 스위치의 설명으로 바로 잇는다.
         <div className="max-w-xl space-y-1.5">
           <div className="flex items-center justify-between gap-3">
-            <Label htmlFor={inTableSwitchId}>PC 에서는 표 그대로 두기</Label>
+            <Label htmlFor={inTableSwitchId}>웹에서는 표 그대로 두기</Label>
             <Switch
               id={inTableSwitchId}
               aria-describedby={`${inTableSwitchId}-help`}
@@ -397,7 +401,7 @@ export function MobileTableDisplaySettings({
             />
           </div>
           <p id={`${inTableSwitchId}-help`} className="text-xs text-gray-500">
-            끄면 PC 에서도 행마다 타일 줄과 트랙으로 그립니다.
+            끄면 웹에서도 행마다 타일 줄과 트랙으로 그립니다.
           </p>
         </div>
       ) : null}
@@ -422,7 +426,7 @@ export function MobileTableDisplaySettings({
               ) : null}
               {wideSlider.layout === 'grid' ? (
                 <li>
-                  PC 의 표에는 좌측 고정 열 · 화면 폭에 맞춰 표 줄이기 같은 표 설정이 그대로 적용되고,
+                  웹의 표에는 좌측 고정 열 · 화면 폭에 맞춰 표 줄이기 같은 표 설정이 그대로 적용되고,
                   슬라이더로 그릴 수 없는 행은 그 행만 원본 칸으로 보입니다.
                 </li>
               ) : null}
@@ -493,7 +497,7 @@ export function MobileTableDisplaySettings({
             <p className="text-xs text-gray-600 sm:col-span-2">
               {wideDrawsRowWise
                 ? '척도 슬라이더의 행 단위 배치(웹 포함)도 이 두 값을 읽습니다.'
-                : '휴대폰의 행 단위 배치도 이 두 값을 읽습니다.'}
+                : '모바일의 행 단위 배치도 이 두 값을 읽습니다.'}
             </p>
           ) : null}
           <div className="space-y-1.5">

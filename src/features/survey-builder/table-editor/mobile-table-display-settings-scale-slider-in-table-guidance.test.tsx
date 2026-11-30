@@ -13,8 +13,8 @@ import {
 } from '@/types/mobile-table-display';
 
 /**
- * 표 안 슬라이더(「PC 에서는 표 그대로 두기」)의 빌더 안내 — 스위치 설명 줄, 켰을 때 바뀌는 배치 안내, 켠 표에만
- * 나오는 경고 둘(휴대폰 막대 폴백 · 좌측 고정 열)(CONTEXT.md 「표 안 슬라이더」).
+ * 표 안 슬라이더(「웹에서는 표 그대로 두기」)의 빌더 안내 — 스위치 설명 줄, 켰을 때 바뀌는 배치 안내, 켠 표에만
+ * 나오는 경고 둘(모바일 막대 폴백 · 좌측 고정 열)(CONTEXT.md 「표 안 슬라이더」).
  *
  * 안내 문구는 응답 화면과 같은 표 배치 판정의 결과(넓음 · 좁음의 배치 × 모양)를 따른다. 꺼진 표의 문구는
  * 기존 안내 테스트(`mobile-table-display-settings-scale-slider.test.tsx`)가 그대로 지킨다.
@@ -30,14 +30,14 @@ const base = {
 };
 const DRAWN = { enabled: true, hasSliderRow: true };
 const note = () => screen.getByTestId('scale-slider-layout-note');
-const inTableSwitch = () => screen.getByRole('switch', { name: 'PC 에서는 표 그대로 두기' });
+const inTableSwitch = () => screen.getByRole('switch', { name: '웹에서는 표 그대로 두기' });
 
 const IN_TABLE_LEAD =
-  'PC 에서는 표를 그대로 두고 척도 칸만 슬라이더로, 휴대폰에서는 척도 막대로 그립니다.';
-const NARROW_ROW_WISE = '휴대폰의 막대는 행 단위로 그려집니다.';
-const NARROW_GROUP_CARDS = '휴대폰의 막대는 「행 단위 그룹 카드」 안에서 그려집니다.';
-const BAR_ALERT = /휴대폰에서는 척도 막대로 그릴 수 없는 행이 있어 .*원본 표 조각으로 그려집니다/;
-const STICKY_ALERT = /PC 에서 슬라이더가 아니라 원본 칸으로 그려지는 행이 있습니다/;
+  '웹에서는 표를 그대로 두고 척도 칸만 슬라이더로, 모바일에서는 척도 막대로 그립니다.';
+const NARROW_ROW_WISE = '모바일의 막대는 행 단위로 그려집니다.';
+const NARROW_GROUP_CARDS = '모바일의 막대는 「행 단위 그룹 카드」 안에서 그려집니다.';
+const BAR_ALERT = /모바일에서는 척도 막대로 그릴 수 없는 행이 있어 .*원본 표 조각으로 그려집니다/;
+const STICKY_ALERT = /웹에서 슬라이더가 아니라 원본 칸으로 그려지는 행이 있습니다/;
 
 const barIssues: ScaleBarIssue[] = [
   {
@@ -55,14 +55,14 @@ describe('MobileTableDisplaySettings — 표 안 슬라이더 스위치의 설�
       <MobileTableDisplaySettings mode="auto" {...base} scaleSlider={DRAWN} scaleSliderInTable={on} />,
     );
     expect(inTableSwitch()).toHaveAccessibleDescription(
-      '끄면 PC 에서도 행마다 타일 줄과 트랙으로 그립니다.',
+      '끄면 웹에서도 행마다 타일 줄과 트랙으로 그립니다.',
     );
-    expect(screen.getByText('끄면 PC 에서도 행마다 타일 줄과 트랙으로 그립니다.')).toBeVisible();
+    expect(screen.getByText('끄면 웹에서도 행마다 타일 줄과 트랙으로 그립니다.')).toBeVisible();
   });
 });
 
 describe('MobileTableDisplaySettings — 표 안 슬라이더를 켠 표의 배치 안내', () => {
-  it('PC 는 표 + 척도 칸만 슬라이더, 휴대폰은 척도 막대라고 알린다', () => {
+  it('웹은 표 + 척도 칸만 슬라이더, 모바일은 척도 막대라고 알린다', () => {
     render(
       <MobileTableDisplaySettings mode="auto" {...base} scaleSlider={DRAWN} scaleSliderInTable />,
     );
@@ -72,7 +72,7 @@ describe('MobileTableDisplaySettings — 표 안 슬라이더를 켠 표의 배�
     expect(note()).not.toHaveTextContent('웹과 모바일 모두 행 단위로 그려집니다');
   });
 
-  it('「행 단위 그룹 카드」를 고른 표는 휴대폰의 막대가 그 카드 안에 선다고 알린다', () => {
+  it('「행 단위 그룹 카드」를 고른 표는 모바일의 막대가 그 카드 안에 선다고 알린다', () => {
     render(
       <MobileTableDisplaySettings
         mode="row-group-cards"
@@ -98,18 +98,18 @@ describe('MobileTableDisplaySettings — 표 안 슬라이더를 켠 표의 배�
     expect(note()).not.toHaveTextContent('표를 그대로 두고');
   });
 
-  it('PC 의 표에는 표 설정이 그대로 적용된다고 알리고, 웹의 행 단위 배치 이야기는 하지 않는다', () => {
+  it('웹의 표에는 표 설정이 그대로 적용된다고 알리고, 웹의 행 단위 배치 이야기는 하지 않는다', () => {
     render(
       <MobileTableDisplaySettings mode="auto" {...base} scaleSlider={DRAWN} scaleSliderInTable />,
     );
     expect(note()).toHaveTextContent(
-      'PC 의 표에는 좌측 고정 열 · 화면 폭에 맞춰 표 줄이기 같은 표 설정이 그대로 적용되고',
+      '웹의 표에는 좌측 고정 열 · 화면 폭에 맞춰 표 줄이기 같은 표 설정이 그대로 적용되고',
     );
     expect(note()).toHaveTextContent('슬라이더로 그릴 수 없는 행은 그 행만 원본 칸으로 보입니다');
     expect(note()).not.toHaveTextContent('웹의 행 단위 배치에는');
   });
 
-  it('휴대폰이 고른 표시 방식 대신 「행별 척도」처럼 그려진다는 안내는 끈 표와 같은 조건이다', () => {
+  it('모바일이 고른 표시 방식 대신 「행별 척도」처럼 그려진다는 안내는 끈 표와 같은 조건이다', () => {
     const { rerender } = render(
       <MobileTableDisplaySettings mode="original" {...base} scaleSlider={DRAWN} scaleSliderInTable />,
     );
@@ -174,7 +174,7 @@ describe('MobileTableDisplaySettings — 배치 안내는 표 배치 판정의 �
     // 넓은 화면 — 격자의 표 안 트랙이면 「표를 그대로」, 행 단위 배치의 슬라이더면 「웹은 행 단위」
     if (wide.sliderGroupShape === 'in-table-track') {
       expect(wide.layout).toBe('grid');
-      expect(note()).toHaveTextContent('PC 에서는 표를 그대로 두고 척도 칸만 슬라이더로');
+      expect(note()).toHaveTextContent('웹에서는 표를 그대로 두고 척도 칸만 슬라이더로');
       expect(note()).not.toHaveTextContent('웹의 행 단위 배치에는');
     } else {
       expect(wide.layout).toBe('row-wise');
@@ -184,7 +184,7 @@ describe('MobileTableDisplaySettings — 배치 안내는 표 배치 판정의 �
 
     // 좁은 화면의 모양 — 척도 막대일 때만 막대를 말한다
     if (narrow.sliderGroupShape === 'scale-bar') {
-      expect(note()).toHaveTextContent('휴대폰에서는 척도 막대로 그립니다');
+      expect(note()).toHaveTextContent('모바일에서는 척도 막대로 그립니다');
     } else {
       expect(narrow.sliderGroupShape).toBe('slider');
       expect(note()).not.toHaveTextContent('척도 막대로 그립니다');
@@ -206,15 +206,15 @@ describe('MobileTableDisplaySettings — 배치 안내는 표 배치 판정의 �
 
 describe('MobileTableDisplaySettings — 표 안 슬라이더를 켠 표의 행 단위 배치 설정 입력', () => {
   it.each<MobileTableDisplayMode>(['auto', 'original', 'row-cards', 'row-wise-scale'])(
-    '표시 방식 %s: 휴대폰의 행 단위 배치가 읽으므로 입력 칸을 숨기지 않는다',
+    '표시 방식 %s: 모바일의 행 단위 배치가 읽으므로 입력 칸을 숨기지 않는다',
     (mode) => {
       render(
         <MobileTableDisplaySettings mode={mode} {...base} scaleSlider={DRAWN} scaleSliderInTable />,
       );
       expect(screen.getByLabelText('상세에서 제외할 앞쪽 열 수')).toHaveValue(1);
       expect(screen.getByLabelText('상세에서 반복할 헤더 행')).toBeInTheDocument();
-      expect(screen.getByText('휴대폰의 행 단위 배치도 이 두 값을 읽습니다.')).toBeInTheDocument();
-      // PC 는 격자라 「웹 포함」이라고 하지 않는다
+      expect(screen.getByText('모바일의 행 단위 배치도 이 두 값을 읽습니다.')).toBeInTheDocument();
+      // 웹은 격자라 「웹 포함」이라고 하지 않는다
       expect(screen.queryByText(/웹 포함/)).toBeNull();
     },
   );
@@ -233,8 +233,8 @@ describe('MobileTableDisplaySettings — 표 안 슬라이더를 켠 표의 행 
   });
 });
 
-describe('MobileTableDisplaySettings — 휴대폰 막대 폴백 경고', () => {
-  it('켠 표: 「휴대폰에서는 원본 표 조각」 맥락과 함께 이유 · 행 이름을 보인다', () => {
+describe('MobileTableDisplaySettings — 모바일 막대 폴백 경고', () => {
+  it('켠 표: 「모바일에서는 원본 표 조각」 맥락과 함께 이유 · 행 이름을 보인다', () => {
     render(
       <MobileTableDisplaySettings
         mode="auto"
@@ -267,7 +267,7 @@ describe('MobileTableDisplaySettings — 휴대폰 막대 폴백 경고', () => 
     ).toBeTruthy();
   });
 
-  it('끈 표에는 나오지 않는다 — 휴대폰도 슬라이더다', () => {
+  it('끈 표에는 나오지 않는다 — 모바일도 슬라이더다', () => {
     render(
       <MobileTableDisplaySettings
         mode="auto"
@@ -310,7 +310,7 @@ describe('MobileTableDisplaySettings — 휴대폰 막대 폴백 경고', () => 
 describe('MobileTableDisplaySettings — 좌측 고정 열 경고', () => {
   const rows = ['주차 편의', '추천 의향'];
 
-  it('켠 표: 고정 열이 척도 열까지 들어와 PC 에서 원본 칸으로 그려지는 행을 알리고 고칠 곳을 적는다', () => {
+  it('켠 표: 고정 열이 척도 열까지 들어와 웹에서 원본 칸으로 그려지는 행을 알리고 고칠 곳을 적는다', () => {
     render(
       <MobileTableDisplaySettings
         mode="auto"
@@ -326,7 +326,7 @@ describe('MobileTableDisplaySettings — 좌측 고정 열 경고', () => {
     expect(alert).toHaveTextContent('(행: 주차 편의, 추천 의향)');
   });
 
-  it('끈 표에는 나오지 않는다 — PC 가 행 단위 배치라 고정 열을 쓰지 않는다', () => {
+  it('끈 표에는 나오지 않는다 — 웹이 행 단위 배치라 고정 열을 쓰지 않는다', () => {
     render(
       <MobileTableDisplaySettings
         mode="auto"
