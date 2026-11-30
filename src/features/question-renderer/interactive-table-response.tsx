@@ -126,10 +126,10 @@ import { HEADER_SCROLL_CLASS, TableScrollControls, getScrollBehavior } from './t
 import { OptionTextBelowTable } from './option-text-below-table';
 import { StagedRowsButtons } from './staged-rows-buttons';
 import { TableChoiceGroupScaleSlider } from './table-choice-group-scale-slider';
+import { tableSliderRowTitleIdOf } from './scale-slider-merged-cell';
 import {
   isSliderMergeInvalid,
   renderTableSliderTrackCell,
-  tableSliderRowTitleIdOf,
 } from './table-choice-group-scale-slider-in-table';
 import { type RowSliderMergePlan, planTableSliderMerges } from './utils/scale-slider-row-merge';
 import {

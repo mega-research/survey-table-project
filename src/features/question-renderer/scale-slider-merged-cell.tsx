@@ -3,12 +3,16 @@
 import type React from 'react';
 
 import { SCALE_SLIDER_IN_TABLE_CELL_CLASS } from '@/features/question-renderer/scale-slider-in-table';
-import type { RowSliderMerge } from '@/features/question-renderer/utils/scale-slider-row-merge';
+import type {
+  RowSliderMerge,
+  RowSliderMergePlan,
+} from '@/features/question-renderer/utils/scale-slider-row-merge';
 import {
   getCellBorderClasses,
   getGridCellAria,
 } from '@/features/question-renderer/utils/table-grid-utils';
 import { cn } from '@/lib/utils';
+import type { TableCell } from '@/types/survey';
 
 /**
  * 표 안 슬라이더의 **병합 칸** — 원본 표(격자)에서 슬라이더 묶음의 대상 칸 전체를 걸친 격자 칸 하나
@@ -79,4 +83,16 @@ export function ScaleSliderMergedCell({
  */
 export function scaleSliderRowTitleId(scope: string, cellId: string): string {
   return `${scope}-slider-row-title-${cellId}`;
+}
+
+/**
+ * 이 칸이 그 행의 제목 칸이면 달 id — 병합이 없는 행 · 제목 칸이 아닌 칸은 undefined(id 를 달지 않는다).
+ * 병합 칸을 그리는 격자(표 문항의 본문 둘 · 보기 소스 표의 격자 컴포넌트)가 원본 칸마다 부른다.
+ */
+export function tableSliderRowTitleIdOf(
+  plan: Pick<RowSliderMergePlan, 'title'> | undefined,
+  cell: Pick<TableCell, 'id'>,
+  titleIdScope: string,
+): string | undefined {
+  return plan?.title.cellId === cell.id ? scaleSliderRowTitleId(titleIdScope, cell.id) : undefined;
 }

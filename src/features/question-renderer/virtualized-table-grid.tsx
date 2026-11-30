@@ -35,10 +35,10 @@ import type { TableColumn, TableRow } from '@/types/survey';
 import { getCellBackgroundStyle, getCellTextStyle } from '@/utils/cell-style';
 
 import { InteractiveCell } from './cells';
+import { tableSliderRowTitleIdOf } from './scale-slider-merged-cell';
 import {
   isSliderMergeInvalid,
   renderTableSliderTrackCell,
-  tableSliderRowTitleIdOf,
 } from './table-choice-group-scale-slider-in-table';
 import type { RowSliderMergePlan } from './utils/scale-slider-row-merge';
 

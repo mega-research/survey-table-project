@@ -206,15 +206,6 @@ export function renderTableSliderTrackCell({
   );
 }
 
-/** 이 칸이 그 행의 제목 칸이면 달 id — 병합이 없는 행 · 제목 칸이 아닌 칸은 undefined(id 를 달지 않는다) */
-export function tableSliderRowTitleIdOf(
-  plan: RowSliderMergePlan | undefined,
-  cell: TableCell,
-  titleIdScope: string,
-): string | undefined {
-  return plan?.title.cellId === cell.id ? scaleSliderRowTitleId(titleIdScope, cell.id) : undefined;
-}
-
 /** 묶음의 칸이 오류 칸 집합에 하나라도 있는가 — 필수 강조의 판정 */
 export function isSliderMergeInvalid(
   merge: RowSliderMerge,
