@@ -223,13 +223,15 @@ describe('보기 소스 표 머리글 — 척도 칸의 쪽 색(넓은 화면 + 
     });
   });
 
-  it('쪽의 바탕색을 입는다 — 부정 붉은색 · 중립 회색 · 긍정 푸른색, 머리글의 기본 바탕을 덮는다', () => {
+  it('쪽의 바탕색을 입는다 — 부정 붉은색 · 중립 진한 회색 · 긍정 푸른색, 머리글의 기본 바탕을 덮는다', () => {
     draw(grouped());
     expect(classesOf(headerOf('매우 불만족'))).toContain('bg-red-50');
     expect(classesOf(headerOf('매우 불만족'))).not.toContain('bg-gray-50');
     expect(classesOf(headerOf('매우 만족'))).toContain('bg-blue-50');
     expect(classesOf(headerOf('매우 만족'))).not.toContain('bg-gray-50');
-    expect(classesOf(headerOf('보통'))).toContain('bg-gray-50');
+    // 중립은 머리글의 기본 바탕(gray-50)보다 진한 회색이라 쪽 없는 칸과 구별된다
+    expect(classesOf(headerOf('보통'))).toContain('bg-gray-200');
+    expect(classesOf(headerOf('보통'))).not.toContain('bg-gray-50');
     expect(classesOf(headerOf('구분'))).toContain('bg-gray-50');
     expect(classesOf(headerOf('이용한 적 없음'))).toContain('bg-gray-50');
   });
