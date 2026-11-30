@@ -85,6 +85,21 @@ interface QueuedFallback {
  * 도중에 실패하면 트랜잭션째 되돌려져 표식이 남고, 정기 점검이 다시 부른다.
  */
 async function queueRecipientFallback(sourceRecipientId: string): Promise<QueuedFallback | null> {
+  // 결과코드·반송 주소는 잠그기 전에 읽는다 — 아래 트랜잭션은 회차 행을 잠근 채로 전역 db 에 연결을 하나 더
+  // 요청하면 안 된다. 같은 회차를 기다리는 발송 작업자(청크 안 동시 4건)·웹훅이 운영 풀(5)을 다 쥐고 있으면
+  // 잠금을 쥔 쪽이 연결을 못 얻어 서로 기다린다(2026-11-30 Codex 리뷰). 미리 읽은 값이 잠금 순간과 몇 ms
+  // 어긋날 수 있지만, 그 사이 새로 반송된 주소는 그 반송의 대체 처리가 따로 다룬다.
+  const [pre] = await db
+    .select({ surveyId: mailCampaigns.surveyId })
+    .from(mailRecipients)
+    .innerJoin(mailCampaigns, eq(mailCampaigns.id, mailRecipients.campaignId))
+    .where(eq(mailRecipients.id, sourceRecipientId));
+  if (!pre) return null;
+  const [{ negative: negativeCodes }, bounced] = await Promise.all([
+    getResultCodeStatuses(pre.surveyId),
+    loadBouncedAddresses(pre.surveyId),
+  ]);
+
   return db.transaction(async (tx) => {
     const [ref] = await tx
       .select({ campaignId: mailRecipients.campaignId })
@@ -115,9 +130,10 @@ async function queueRecipientFallback(sourceRecipientId: string): Promise<Queued
       .where(eq(mailRecipients.id, sourceRecipientId))
       .for('update');
     if (!parent || !source || source.campaignId !== parent.id) return null;
+    if (parent.surveyId !== pre.surveyId) return null;
     if (source.fallbackPendingAt === null) return null;
 
-    const queued = await planRecipientFallback(tx, parent, source);
+    const queued = await planRecipientFallback(tx, parent, source, { negativeCodes, bounced });
     await tx
       .update(mailRecipients)
       .set({ fallbackPendingAt: null })
@@ -141,12 +157,14 @@ async function planRecipientFallback(
   tx: DbTransaction,
   parent: typeof mailCampaigns.$inferSelect,
   source: FallbackSource,
+  /** 잠그기 전에 읽은 값 — 이 함수는 `tx` 밖의 연결을 쓰지 않는다(queueRecipientFallback 주석). */
+  preread: { negativeCodes: string[]; bounced: Awaited<ReturnType<typeof loadBouncedAddresses>> },
 ): Promise<QueuedFallback | null> {
   if (!source.contactTargetId || source.archivedAt !== null) return null;
   if (!triggersFallback(source.status as MailRecipientStatus)) return null;
   if (parent.archivedAt !== null || parent.status === 'cancelled') return null;
 
-  const { negative: negativeCodes } = await getResultCodeStatuses(parent.surveyId);
+  const { negativeCodes, bounced } = preread;
   const [contact] = await tx
     .select({
       id: contactTargets.id,
@@ -186,10 +204,7 @@ async function planRecipientFallback(
 
   // 다음 순위 주소 — 발송(createCampaign)과 같은 순서·같은 후보 칸·같은 규칙(복호화 실패·반송 칸 건너뜀).
   const order = await loadMailEmailOrder(parent.surveyId, parent.isTest, tx);
-  const [candidates, bounced] = await Promise.all([
-    loadSendAddressCells(tx, contact.id, order),
-    loadBouncedAddresses(parent.surveyId),
-  ]);
+  const candidates = await loadSendAddressCells(tx, contact.id, order);
   const next = pickFallbackAddress({
     candidates,
     usedColumnKey: source.emailColumnKey,

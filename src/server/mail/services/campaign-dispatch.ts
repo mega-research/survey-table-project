@@ -718,26 +718,33 @@ export const DISPATCH_CONCURRENCY = 4;
  */
 async function runWithDispatchConcurrency<T>(
   items: readonly T[],
-  deliver: (item: T) => Promise<'sent' | 'failed' | 'none' | 'cancelled'>,
+  deliver: (item: T, stop: () => void) => Promise<'sent' | 'failed' | 'none' | 'cancelled'>,
 ): Promise<{ sent: number; failed: number; cancelled: boolean }> {
   let sent = 0;
   let failed = 0;
   let cancelled = false;
+  // 오류를 잡은 작업자가 정리(lease 해제)를 기다리기 **전에** 세운다 — 그 사이 다른 작업자가 새 수신자를
+  // 인수하지 않게(Codex 리뷰). 던진 오류는 정리가 끝난 뒤 errors 에 쌓인다.
+  let stopping = false;
+  const stop = () => {
+    stopping = true;
+  };
   // 작업자 클로저가 채운다 — 배열로 두는 것은 TS 가 클로저 밖에서 null 로 좁혀 두는 것을 피하려는 것이다.
   const errors: unknown[] = [];
   let next = 0;
 
   const worker = async () => {
-    while (!cancelled && errors.length === 0 && next < items.length) {
+    while (!cancelled && !stopping && errors.length === 0 && next < items.length) {
       const item = items[next];
       next += 1;
       if (item === undefined) continue;
       try {
-        const outcome = await deliver(item);
+        const outcome = await deliver(item, stop);
         if (outcome === 'sent') sent += 1;
         else if (outcome === 'failed') failed += 1;
         else if (outcome === 'cancelled') cancelled = true;
       } catch (error) {
+        stopping = true;
         errors.push(error);
       }
     }
@@ -749,6 +756,9 @@ async function runWithDispatchConcurrency<T>(
   if (errors.length > 0) throw errors[0];
   return { sent, failed, cancelled };
 }
+
+/** 이보다 오래 걸린 청크만 시간을 남긴다 — 동시 발송이면 50건에 약 6초다. 매 청크 남기면 Axiom 전송이 요청마다 붙는다. */
+const SLOW_CHUNK_MS = 15_000;
 
 /**
  * Inngest dispatcher 의 'send-chunk' step. 청크 1개 처리:
@@ -903,6 +913,7 @@ export async function dispatchCampaignChunk(
   // recipient마다 lease를 인수한 직후 고정 idempotency key로 단건 발송한다.
   const deliverOne = async (
     proposed: (typeof proposedSends)[number],
+    stop: () => void,
   ): Promise<'sent' | 'failed' | 'none' | 'cancelled'> => {
     const claim = await claimRecipientDeliveryWithWait(
       campaignId,
@@ -947,7 +958,16 @@ export async function dispatchCampaignChunk(
         ...(attachments !== undefined ? { attachments } : {}),
       });
     } catch (error) {
-      await releaseRecipientLease(proposed.recipientId, claim.leaseToken);
+      stop();
+      try {
+        await releaseRecipientLease(proposed.recipientId, claim.leaseToken);
+      } catch (releaseError) {
+        // 해제 실패는 lease 만료(DELIVERY_LEASE_MS) 뒤 재시도가 다시 인수한다 — 원래 발송 오류를 덮지 않는다.
+        logger.warn(
+          { err: releaseError, campaignId, recipientId: proposed.recipientId },
+          '[mail-dispatch] 발송 오류 뒤 lease 해제 실패',
+        );
+      }
       throw error;
     }
 
@@ -965,19 +985,23 @@ export async function dispatchCampaignChunk(
     return 'failed';
   };
 
-  const { sent, failed, cancelled } = await runWithDispatchConcurrency(proposedSends, deliverOne);
-  logger.info(
-    {
-      campaignId,
-      recipients: recipientIds.length,
-      sent,
-      failed,
-      cancelled,
-      durationMs: Date.now() - chunkStartedAt,
-    },
-    '[mail-dispatch] 발송 청크 처리',
-  );
-  if (cancelled) return { sent, failed, cancelled: true };
+  let outcome: 'done' | 'cancelled' | 'error' = 'error';
+  let counts = { sent: 0, failed: 0, cancelled: false };
+  try {
+    counts = await runWithDispatchConcurrency(proposedSends, deliverOne);
+    outcome = counts.cancelled ? 'cancelled' : 'done';
+  } finally {
+    const durationMs = Date.now() - chunkStartedAt;
+    if (durationMs >= SLOW_CHUNK_MS) {
+      // 발송 건수의 정본은 회차 카운터다 — 이 줄은 느린 청크를 찾는 용도라 던진 청크의 건수는 0 으로 남는다.
+      logger.warn(
+        { campaignId, recipients: recipientIds.length, ...counts, outcome, durationMs },
+        '[mail-dispatch] 느린 발송 청크',
+      );
+    }
+  }
+  const { sent, failed } = counts;
+  if (counts.cancelled) return { sent, failed, cancelled: true };
 
   // 전건 failed(message_id 없음)로 끝나면 webhook이 도착하지 않아 finalize가 영영
   // 실행되지 않는다. 청크 처리 후 종료 조건(queued_count=0 AND sent_count=0)을 직접 판정해
