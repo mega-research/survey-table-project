@@ -2,8 +2,7 @@
 
 import { useState } from 'react';
 
-import { Loader2 } from 'lucide-react';
-
+import { Spinner } from '@/components/ui/spinner';
 import type { FieldworkOrgListItem } from '@/shared/contracts/workspace-io';
 
 import { FieldworkOrgCard } from './fieldwork-org-card';
@@ -54,7 +53,7 @@ export function FieldworkOrgsView({ createOpen, onCreateOpenChange, onIssueAccou
 
       {isLoading && (
         <div className="flex items-center justify-center gap-2 rounded-[11px] border border-[#E5E5EA] bg-white py-10 text-[13px] text-[#6E6E73]">
-          <Loader2 className="h-4 w-4 animate-spin" />
+          <Spinner aria-hidden />
           협력 업체를 불러오는 중...
         </div>
       )}

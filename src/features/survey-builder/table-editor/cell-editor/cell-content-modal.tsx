@@ -16,6 +16,7 @@ import {
 import { toast } from 'sonner';
 import { useShallow } from 'zustand/react/shallow';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -1309,7 +1310,7 @@ export function CellContentModal({
           <Button onClick={handleSave} disabled={isSaving}>
             {isSaving ? (
               <div className="flex items-center space-x-2">
-                <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-white"></div>
+                <Spinner aria-hidden className="text-white" />
                 <span>저장 중...</span>
               </div>
             ) : (

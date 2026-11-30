@@ -4,6 +4,7 @@ import { useState } from 'react';
 
 import { AlertCircle, Lock, Mail } from 'lucide-react';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -114,7 +115,7 @@ export function LoginForm({ redirectTo }: LoginFormProps) {
           >
             {isLoading ? (
               <span className="flex items-center gap-2">
-                <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+                <Spinner aria-hidden />
                 로그인 중...
               </span>
             ) : (

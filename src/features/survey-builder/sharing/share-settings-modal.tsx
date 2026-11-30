@@ -2,8 +2,9 @@
 
 import { useState } from 'react';
 
-import { ArrowRightLeft, Loader2, Lock, Users } from 'lucide-react';
+import { ArrowRightLeft, Lock, Users } from 'lucide-react';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { getErrorMessage } from '@/lib/get-error-message';
 import {
@@ -216,7 +217,7 @@ export function ShareSettingsModal({
                 disabled={!canManageAccess || setVisibility.isPending}
                 className="flex h-[34px] items-center gap-1.5 rounded-[9px] bg-[#2E4FCE] px-4 text-[13px] font-semibold text-white hover:bg-[#2743AE] disabled:bg-[#E5E7EB] disabled:text-[#9CA3AF]"
               >
-                {setVisibility.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {setVisibility.isPending && <Spinner aria-hidden className="size-3.5" />}
                 저장
               </button>
             </div>

@@ -3,8 +3,9 @@
 import { useState } from 'react';
 
 import { ORPCError } from '@orpc/client';
-import { ArrowDown, ArrowUp, Loader2 } from 'lucide-react';
+import { ArrowDown, ArrowUp} from 'lucide-react';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { getErrorMessage } from '@/lib/get-error-message';
 import { CLIENT_RESPONSE_FIRST_COLUMN_KEY } from '@/shared/contracts/workspace';
@@ -59,7 +60,7 @@ export function ClientResponseColumnsDialog({ surveyId, onClose }: Props) {
 
         {isPending ? (
           <div className="flex items-center gap-2 py-6 text-[12px] text-[#9CA3AF]">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <Spinner aria-hidden className="size-3.5" />
             불러오는 중…
           </div>
         ) : isError || !data ? (
@@ -222,7 +223,7 @@ function ColumnsEditor({
           onClick={() => void submit()}
           className="flex h-9 items-center gap-1.5 rounded-[8px] bg-[#3b82f6] px-3 text-[13px] font-medium text-white transition-colors hover:bg-[#2563eb] disabled:bg-[#9CA3AF]"
         >
-          {save.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          {save.isPending && <Spinner aria-hidden className="size-3.5" />}
           저장
         </button>
       </div>

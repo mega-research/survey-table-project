@@ -4,9 +4,11 @@ import { useState } from 'react';
 
 import Link from 'next/link';
 
-import { ArrowLeft, Loader2, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { SkeletonBlock, SkeletonFrame } from '@/components/loading/skeleton-frame';
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import {
@@ -77,6 +79,27 @@ function NoticeRow({ colSpan, children }: { colSpan: number; children: React.Rea
     <tr>
       <td colSpan={colSpan} className="px-3 py-10 text-center text-sm text-gray-400">
         {children}
+      </td>
+    </tr>
+  );
+}
+
+/**
+ * 표 줄 자리 뼈대 — 머리 줄은 그대로 두고 줄 자리만 채운다. 표 안이라 낭독 틀을 한 칸짜리 줄 안에 둔다.
+ */
+function SkeletonTableRows({ columns }: { columns: number }) {
+  return (
+    <tr>
+      <td colSpan={columns} className="p-0">
+        <SkeletonFrame label="목록을 불러오는 중">
+          {Array.from({ length: 4 }, (_, row) => (
+            <div key={row} className="flex items-center gap-4 border-t border-gray-100 px-3 py-3 first:border-t-0">
+              {Array.from({ length: columns }, (_, col) => (
+                <SkeletonBlock key={col} className={col === 0 ? 'h-3.5 flex-[2]' : 'h-3.5 flex-1'} />
+              ))}
+            </div>
+          ))}
+        </SkeletonFrame>
       </td>
     </tr>
   );
@@ -157,9 +180,7 @@ export default function FileCleanupPage() {
               </thead>
               <tbody>
                 {pendingQuery.isLoading ? (
-                  <NoticeRow colSpan={6}>
-                    <Loader2 className="mx-auto h-5 w-5 animate-spin text-gray-300" />
-                  </NoticeRow>
+                  <SkeletonTableRows columns={6} />
                 ) : pendingQuery.error ? (
                   <NoticeRow colSpan={6}>대기 목록을 불러올 수 없습니다.</NoticeRow>
                 ) : pending.length === 0 ? (
@@ -193,7 +214,7 @@ export default function FileCleanupPage() {
                           onClick={() => handleCancel(row.id)}
                         >
                           {cancellingId === row.id ? (
-                            <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
+                            <Spinner aria-hidden className="mr-1 size-3.5" />
                           ) : (
                             <X className="mr-1 h-3.5 w-3.5" />
                           )}
@@ -250,9 +271,7 @@ export default function FileCleanupPage() {
               </thead>
               <tbody>
                 {historyQuery.isLoading ? (
-                  <NoticeRow colSpan={5}>
-                    <Loader2 className="mx-auto h-5 w-5 animate-spin text-gray-300" />
-                  </NoticeRow>
+                  <SkeletonTableRows columns={5} />
                 ) : historyQuery.error ? (
                   <NoticeRow colSpan={5}>이력을 불러올 수 없습니다.</NoticeRow>
                 ) : history.length === 0 ? (

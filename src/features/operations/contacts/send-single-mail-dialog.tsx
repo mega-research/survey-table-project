@@ -4,8 +4,9 @@ import { useEffect, useMemo, useState, useTransition } from 'react';
 
 import { useRouter } from 'next/navigation';
 
-import { AlertTriangle, Loader2, Send } from 'lucide-react';
+import { AlertTriangle, Send } from 'lucide-react';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -233,7 +234,7 @@ export function SendSingleMailDialog({
 
           {fetchState.status === 'loading' && (
             <div className="flex items-center justify-center gap-2 py-10 text-sm text-gray-500">
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Spinner aria-hidden />
               <span>수신자 정보를 불러오는 중...</span>
             </div>
           )}
@@ -288,7 +289,7 @@ export function SendSingleMailDialog({
             <Button type="button" onClick={handleSend} disabled={!canSend}>
               {isPending ? (
                 <>
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  <Spinner aria-hidden className="mr-1.5 size-3.5" />
                   발송 중...
                 </>
               ) : (

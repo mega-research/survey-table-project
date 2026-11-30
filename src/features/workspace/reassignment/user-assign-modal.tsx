@@ -2,8 +2,7 @@
 
 import { useState } from 'react';
 
-import { Loader2 } from 'lucide-react';
-
+import { Spinner } from '@/components/ui/spinner';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -165,7 +164,7 @@ export function UserAssignModal({ user, onClose }: Props) {
               disabled={!canAssign}
               className="flex items-center gap-1.5 rounded-lg bg-[#2E4FCE] px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-[#2743AE] disabled:cursor-not-allowed disabled:bg-[#E5E7EB] disabled:text-[#9CA3AF]"
             >
-              {assign.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}배정
+              {assign.isPending && <Spinner aria-hidden className="size-3.5" />}배정
             </button>
           </div>
         </form>

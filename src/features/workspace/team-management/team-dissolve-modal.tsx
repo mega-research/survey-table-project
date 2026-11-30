@@ -2,8 +2,9 @@
 
 import { useState } from 'react';
 
-import { FileText, Globe, Loader2, TriangleAlert, Users } from 'lucide-react';
+import { FileText, Globe, TriangleAlert, Users } from 'lucide-react';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { getErrorMessage } from '@/lib/get-error-message';
@@ -115,7 +116,7 @@ export function TeamDissolveModal({ team, onClose, onDissolved }: Props) {
               disabled={!canDissolve || dissolveTeam.isPending}
               className="flex items-center gap-1.5 rounded-lg bg-[#EF4444] px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-[#DC2626] disabled:cursor-not-allowed disabled:bg-[#E5E7EB] disabled:text-[#9CA3AF]"
             >
-              {dissolveTeam.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}팀 해산
+              {dissolveTeam.isPending && <Spinner aria-hidden className="size-3.5" />}팀 해산
             </button>
           </div>
         </form>

@@ -18,21 +18,32 @@ export function SurveyListSkeleton() {
             <SkeletonBlock surface="page" className="h-[42px] w-40 rounded-[9px]" />
           </div>
         </div>
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center gap-2">
-            <SkeletonBlock surface="page" className="h-10 flex-1 rounded-[10px]" />
-            <SkeletonBlock surface="page" className="h-10 w-24 rounded-[10px]" />
-            <SkeletonBlock surface="page" className="h-10 w-20 rounded-[10px]" />
-            <SkeletonBlock surface="page" className="h-10 w-24 rounded-[10px]" />
-          </div>
-          <div className="flex items-center gap-2">
-            <SkeletonBlock surface="page" className="h-9 w-36 rounded-[10px]" />
-            <SkeletonBlock surface="page" className="h-9 w-64 rounded-[10px]" />
-          </div>
-        </div>
-        <SurveyCardGridSkeleton />
+        <SurveyListBodyBlocks />
       </div>
     </SkeletonFrame>
+  );
+}
+
+/**
+ * 머리 아래(툴바 두 줄 + 카드 격자) — 화면 안 첫 로딩은 머리가 이미 서 있어 이 부분만 쓴다. 바깥 틀은 쓰는 쪽이 준다.
+ */
+export function SurveyListBodyBlocks() {
+  return (
+    <div className="flex flex-col gap-[18px]">
+      <div className="flex flex-col gap-3">
+        <div className="flex items-center gap-2">
+          <SkeletonBlock surface="page" className="h-10 flex-1 rounded-[10px]" />
+          <SkeletonBlock surface="page" className="h-10 w-24 rounded-[10px]" />
+          <SkeletonBlock surface="page" className="h-10 w-20 rounded-[10px]" />
+          <SkeletonBlock surface="page" className="h-10 w-24 rounded-[10px]" />
+        </div>
+        <div className="flex items-center gap-2">
+          <SkeletonBlock surface="page" className="h-9 w-36 rounded-[10px]" />
+          <SkeletonBlock surface="page" className="h-9 w-64 rounded-[10px]" />
+        </div>
+      </div>
+      <SurveyCardGridSkeleton />
+    </div>
   );
 }
 

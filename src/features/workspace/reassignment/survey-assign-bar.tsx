@@ -2,8 +2,9 @@
 
 import { useState } from 'react';
 
-import { CheckSquare, Loader2 } from 'lucide-react';
+import { CheckSquare} from 'lucide-react';
 
+import { Spinner } from '@/components/ui/spinner';
 import { getErrorMessage } from '@/lib/get-error-message';
 
 import {
@@ -68,7 +69,7 @@ export function SurveyAssignBar({ surveyIds, onAssigned }: Props) {
             disabled={!canAssign}
             className="flex h-[38px] items-center gap-1.5 rounded-[9px] bg-[#2E4FCE] px-4 text-[13px] font-semibold text-white hover:bg-[#2743AE] disabled:cursor-not-allowed disabled:bg-[#E5E7EB] disabled:text-[#9CA3AF]"
           >
-            {assign.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}일괄 배치
+            {assign.isPending && <Spinner aria-hidden className="size-3.5" />}일괄 배치
           </button>
         </div>
       </div>

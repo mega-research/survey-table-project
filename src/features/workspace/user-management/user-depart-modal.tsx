@@ -2,8 +2,9 @@
 
 import { useState } from 'react';
 
-import { Loader2, TriangleAlert } from 'lucide-react';
+import { TriangleAlert } from 'lucide-react';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { getErrorMessage } from '@/lib/get-error-message';
 import type { UserListItem } from '@/shared/contracts/auth-io';
@@ -155,7 +156,7 @@ export function UserDepartModal({ user, onClose }: UserDepartModalProps) {
             disabled={isPending || !preview.isSuccess}
             className="flex h-[34px] items-center gap-1.5 rounded-[9px] bg-[#B91C1C] px-4 text-[13px] font-semibold text-white hover:bg-[#991B1B] disabled:bg-[#E5E7EB] disabled:text-[#9CA3AF]"
           >
-            {isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            {isPending && <Spinner aria-hidden className="size-3.5" />}
             퇴사 처리
           </button>
         </div>

@@ -21,6 +21,12 @@
 - **Checkbox·Switch**: span(`role=checkbox|switch`) + 숨은 input 이다. 콜백은 `(checked, eventDetails)`. 형제 `<Label htmlFor>` 는 숨은 input 에 이어져 누르면 켜진다.
 - 상태 속성은 Base UI 것이다 — `data-checked`·`data-popup-open`·`data-highlighted`·`data-active`, CSS 변수는 `--anchor-width`·`--available-height`·`--transform-origin`.
 
+## 로딩 표시
+
+- **화면 사이 이동은 로딩 경계, 진행 표시는 공식 부품이다.** 뼈대는 `loading/skeleton-frame`(`SkeletonFrame` = 0.15초 뒤 나타남 + 「불러오는 중」 한 번 + 낭독되지 않는 블록, `SkeletonBlock` = 공식 `ui/skeleton` 에 이 레포 회색), 누른 링크의 표시는 `loading/link-pending-indicator`(Next `useLinkStatus` — 링크 **안에** 둔다), 버튼·글줄의 회전 표시는 `ui/spinner` 하나다. 크기만 쓰는 쪽이 `size-*` 로 준다.
+- 공식 Spinner 는 영어 「Loading」 라벨을 단다 — 옆에 글자가 있으면 `aria-hidden`, 글자 없는 버튼이면 한국어 `aria-label` 을 준다. 손으로 짠 `animate-spin` 은 `tests/repo/no-hand-rolled-spinner` 가 막는다(응답자 화면만 허용).
+- 화면 안 첫 데이터 로딩은 들어오는 동안의 뼈대와 **같은 조각**을 그린다 — 뼈대 → 스피너 → 내용으로 두 번 바뀌지 않게. 동작 줄이기에서는 블록이 멈추고 Spinner 는 느리게 돈다(`globals.css` `.loading-appear`).
+
 ## 테스트
 
 - 메뉴·팝업은 누른 **다음 틱**에 열리고 Dialog 의 첫 포커스도 다음 틱에 옮겨진다 — 클릭 직후 `getBy*` 대신 `findBy*`, Dialog 에 타이핑하기 전에는 포커스가 창 안에 든 것을 기다린다(`user-rehire-modal.test.tsx`).

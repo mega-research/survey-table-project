@@ -3,8 +3,6 @@
 import { useState } from 'react';
 
 import { ORPCError } from '@orpc/client';
-import { Loader2 } from 'lucide-react';
-
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -14,6 +12,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { getErrorMessage } from '@/lib/get-error-message';
 import { SurveyGroupRemoveConflict } from '@/shared/contracts/workspace-io';
@@ -111,7 +110,7 @@ export function GroupDeleteDialog({ group, teamId, onClose }: GroupDeleteDialogP
                 disabled={removeGroup.isPending}
                 onClick={handleDelete}
               >
-                {removeGroup.isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                {removeGroup.isPending && <Spinner aria-hidden className="mr-1.5 size-3.5" />}
                 삭제
               </Button>
             </AlertDialogFooter>

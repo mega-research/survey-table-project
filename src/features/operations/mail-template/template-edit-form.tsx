@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 
-import { CheckCircle2, Loader2 } from 'lucide-react';
+import { CheckCircle2} from 'lucide-react';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
@@ -230,7 +231,7 @@ export function TemplateEditForm({ surveyId, fromDomain, catalog, template, curr
           <Button type="button" onClick={onSave} disabled={!canSave}>
             {pending ? (
               <>
-                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                <Spinner aria-hidden className="mr-1.5 size-3.5" />
                 저장 중...
               </>
             ) : isUploading ? (

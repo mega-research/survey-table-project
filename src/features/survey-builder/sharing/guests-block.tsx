@@ -2,8 +2,9 @@
 
 import { useEffect, useState } from 'react';
 
-import { Check, Loader2, Search } from 'lucide-react';
+import { Check, Search } from 'lucide-react';
 
+import { Spinner } from '@/components/ui/spinner';
 import { getErrorMessage } from '@/lib/get-error-message';
 import { cn } from '@/lib/utils';
 import {
@@ -115,7 +116,7 @@ export function GuestsBlock({ surveyId }: GuestsBlockProps) {
             className="h-full w-full bg-transparent text-[12px] text-[#1C1C1E] placeholder:text-[#9CA3AF] focus:outline-none"
           />
           {candidates.isFetching && (
-            <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#9CA3AF]" />
+            <Spinner aria-hidden className="size-3 shrink-0 text-[#9CA3AF]" />
           )}
         </div>
 

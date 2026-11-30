@@ -11,12 +11,12 @@ import {
   FileDown,
   FileSpreadsheet,
   Layers,
-  Loader2,
   Sparkles,
   SplitSquareHorizontal,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -577,7 +577,7 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
               {step === 'done' ? (
                 <Check className="h-8 w-8" />
               ) : (
-                <Loader2 className="h-7 w-7 animate-spin" />
+                <Spinner aria-hidden className="size-7" />
               )}
             </div>
             <div className="mb-1.5 text-[17px] font-bold">
@@ -660,7 +660,7 @@ function ExportCard({ title, description, icon, isLoading, disabled, onClick }: 
         </div>
       </div>
       <Button variant="secondary" size="sm" onClick={onClick} disabled={isLoading || disabled}>
-        {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : '다운로드'}
+        {isLoading ? <Spinner aria-label="내려받는 중" /> : '다운로드'}
       </Button>
     </div>
   );

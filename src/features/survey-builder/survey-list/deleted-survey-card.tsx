@@ -1,7 +1,8 @@
 'use client';
 
-import { Clock, FileText, Loader2, RotateCcw } from 'lucide-react';
+import { Clock, FileText, RotateCcw } from 'lucide-react';
 
+import { Spinner } from '@/components/ui/spinner';
 import { formatLocalDate } from '@/lib/date-formatters';
 import { type SurveyListItem, surveyCardTitle } from '@/shared/contracts/survey-builder-io';
 
@@ -60,7 +61,7 @@ export function DeletedSurveyCard({ survey, onRestore, isRestoring }: DeletedSur
           className="flex h-9 w-full items-center justify-center gap-1.5 rounded-[9px] border border-[#E5E5EA] bg-white text-[13px] font-medium text-[#374151] transition-colors hover:bg-[#F5F5F7] disabled:cursor-not-allowed disabled:text-[#C7C7CC]"
         >
           {isRestoring ? (
-            <Loader2 className="h-3 w-3 animate-spin" />
+            <Spinner aria-hidden className="size-3" />
           ) : (
             <RotateCcw className="h-3 w-3" />
           )}

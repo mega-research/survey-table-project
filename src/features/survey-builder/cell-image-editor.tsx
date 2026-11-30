@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { AlertCircle, Loader2, Upload, X } from 'lucide-react';
+import { AlertCircle, Upload, X } from 'lucide-react';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { optimizeImage, validateImageFile } from '@/shared/lib/image-utils';
@@ -319,7 +320,7 @@ export function CellImageEditor({ imageUrl, onImageUrlChange }: CellImageEditorP
             className="w-full"
             disabled={uploadProgress >= 100}
           >
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            <Spinner aria-hidden className="mr-2 size-4" />
             업로드 취소
           </Button>
         </div>

@@ -7,7 +7,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 
 import { ORPCError } from '@orpc/client';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Folder, FolderPlus, ListPlus, Loader2, Plus } from 'lucide-react';
+import { Folder, FolderPlus, ListPlus, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { SkeletonFrame } from '@/components/loading/skeleton-frame';
@@ -70,7 +70,7 @@ import { ListToolbar } from './list-toolbar';
 import { placeholderIsOtherView } from './list-view-switch';
 import { keepKnownTagIds } from './personal-tags';
 import { SurveyCard } from './survey-card';
-import { SurveyCardGridSkeleton } from './survey-list-skeleton';
+import { SurveyCardGridSkeleton, SurveyListBodyBlocks } from './survey-list-skeleton';
 import {
   addTagFilter,
   applyTrashAccess,
@@ -551,10 +551,11 @@ export function SurveyListView() {
         </div>
       </div>
 
+      {/* 첫 로딩 — 머리는 이미 서 있으니 그 아래(툴바·카드 격자)만 들어오는 동안의 뼈대와 같은 모양으로. */}
       {showLoading && (
-        <div className="flex items-center justify-center py-24">
-          <Loader2 className="h-6 w-6 animate-spin text-[#9CA3AF]" />
-        </div>
+        <SkeletonFrame label="설문 목록을 불러오는 중">
+          <SurveyListBodyBlocks />
+        </SkeletonFrame>
       )}
 
       {/* 같은 조건을 다시 눌러도 주소·쿼리 키가 같아 다시 읽지 않는다(창 포커스 재조회도 꺼져 있다) — 일시 장애에서

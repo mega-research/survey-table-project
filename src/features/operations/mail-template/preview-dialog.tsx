@@ -2,8 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { AlertTriangle, CheckCircle2, Loader2, Send } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Send } from 'lucide-react';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -254,7 +255,7 @@ export function MailPreviewDialog({
         <div className="min-h-0 flex-1 overflow-y-auto">
           {fetchState.status === 'loading' && (
             <div className="flex items-center justify-center gap-2 px-6 py-12 text-sm text-gray-500">
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Spinner aria-hidden />
               <span>샘플 조사 대상을 불러오는 중...</span>
             </div>
           )}
@@ -354,7 +355,7 @@ export function MailPreviewDialog({
             <Button type="button" onClick={onSendTest} disabled={!canSend} className="h-9 shrink-0">
               {sendState.status === 'sending' ? (
                 <>
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  <Spinner aria-hidden className="mr-1.5 size-3.5" />
                   발송 중…
                 </>
               ) : (

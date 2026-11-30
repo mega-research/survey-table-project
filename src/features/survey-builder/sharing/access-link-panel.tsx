@@ -2,8 +2,9 @@
 
 import { useState } from 'react';
 
-import { Check, Copy, Eye, EyeOff, Loader2, Pencil, Plus, RefreshCw } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, Pencil, Plus, RefreshCw } from 'lucide-react';
 
+import { Spinner } from '@/components/ui/spinner';
 import { getErrorMessage } from '@/lib/get-error-message';
 import { buildClientLinkUrl, buildFieldworkLinkUrl } from '@/lib/survey-url';
 import { cn } from '@/lib/utils';
@@ -197,7 +198,7 @@ export function AccessLinkPanel({ surveyId, kind }: AccessLinkPanelProps) {
   if (isPending) {
     return (
       <div className="flex items-center gap-2 py-3 text-[12px] text-[#9CA3AF]">
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        <Spinner aria-hidden className="size-3.5" />
         불러오는 중…
       </div>
     );
@@ -353,7 +354,7 @@ function IssueSection({
           className="min-w-[200px] flex-1"
         />
         <button type="button" disabled={disabled} onClick={handleIssue} className={PRIMARY_BUTTON}>
-          {issue.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          {issue.isPending && <Spinner aria-hidden className="size-3.5" />}
           링크 발급
         </button>
         {onCancel && (
@@ -501,7 +502,7 @@ function AccessLinkCard({
             className={ROW_ACTION}
           >
             {reset.isPending ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Spinner aria-hidden className="size-3.5" />
             ) : (
               <RefreshCw className="h-3.5 w-3.5" />
             )}

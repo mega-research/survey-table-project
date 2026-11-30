@@ -19,6 +19,8 @@ src/features/
 │   │   │                       #   서버 화면이 덤으로 하던 일 셋은 목록이 진다: 세션을 잃으면 지금 주소를 실어 로그인으로 · 오류는 「다시 시도」 ·
 │   │   │                       #   카드가 모르는 태그 id 를 받으면 내 태그를 다시 읽기. 팀 전환도 서버 화면을 새로 그리지 않으므로 범위 쿠키로
 │   │   │                       #   서버에서 그리는 화면(/analytics)은 shared/lib/work-scope-render-guard 를 함께 그려 뒤로 가기 복원을 맞춘다
+│   │   │                       #   이전 결과를 보이는 동안 보는 자리(팀·그룹·팀 좁힘)가 바뀌었으면 카드 자리 뼈대, 같은 자리 조건 변경이면
+│   │   │                       #   0.15초 뒤 흐림 — 판정 list-view-switch(placeholder 가 온 쿼리 키를 캐시에서 찾는다)
 │   │   │                       # 표시 규칙만 순수 함수로 남는다(personal-tags·search-suggest) ·버튼 노출 근사(survey-list-capability — 판정은 서버)
 │   │   │   └── groups/         # 설문 그룹 UI — 3단계 중첩 (.pen FLOW 2 · pencil/설문그룹_3단계_시안 G1~G4, ADR-0038)
 │   │   │                       # 그룹 화면: group-view-header(브레드크럼·제목 옆 하위 포함 건수) · subgroup-section(하위 그룹 폴더 줄 + ⋯ 메뉴

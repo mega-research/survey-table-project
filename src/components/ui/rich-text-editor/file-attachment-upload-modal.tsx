@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { AlertCircle, Loader2, Paperclip, X } from 'lucide-react';
+import { AlertCircle, Paperclip, X } from 'lucide-react';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -258,7 +259,7 @@ export function FileAttachmentUploadModal({ open, onClose, onUploaded }: Props) 
               className="w-full"
               disabled={progress >= 100}
             >
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              <Spinner aria-hidden className="mr-2 size-4" />
               업로드 취소
             </Button>
           </div>

@@ -5,8 +5,9 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
-import { AlertCircle, Globe, Loader2, Users } from 'lucide-react';
+import { AlertCircle, Globe, Users } from 'lucide-react';
 
+import { Spinner } from '@/components/ui/spinner';
 import { getErrorMessage } from '@/lib/get-error-message';
 
 import {
@@ -187,7 +188,7 @@ export function SurveyReassignView({ surveyId }: { surveyId: string }) {
               disabled={!canAssign}
               className="flex items-center gap-1.5 rounded-lg bg-[#2E4FCE] px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-[#2743AE] disabled:cursor-not-allowed disabled:bg-[#E5E7EB] disabled:text-[#9CA3AF]"
             >
-              {assign.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}소유권 이전
+              {assign.isPending && <Spinner aria-hidden className="size-3.5" />}소유권 이전
             </button>
           </div>
         </form>

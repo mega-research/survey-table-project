@@ -2,8 +2,9 @@
 
 import { useState } from 'react';
 
-import { ArrowRightLeft, Info, Loader2 } from 'lucide-react';
+import { ArrowRightLeft, Info} from 'lucide-react';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { getErrorMessage } from '@/lib/get-error-message';
 
@@ -161,7 +162,7 @@ export function OwnershipTransferModal({
                 className="flex h-[34px] items-center gap-1.5 rounded-[9px] bg-[#2E4FCE] px-4 text-[13px] font-semibold text-white hover:bg-[#2743AE] disabled:bg-[#E5E7EB] disabled:text-[#9CA3AF]"
               >
                 {transfer.isPending ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <Spinner aria-hidden className="size-3.5" />
                 ) : (
                   <ArrowRightLeft className="h-3.5 w-3.5" />
                 )}

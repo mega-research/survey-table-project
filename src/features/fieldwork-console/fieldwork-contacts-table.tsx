@@ -4,8 +4,9 @@ import { useState } from 'react';
 
 import { useRouter } from 'next/navigation';
 
-import { ExternalLink, Loader2 } from 'lucide-react';
+import { ExternalLink} from 'lucide-react';
 
+import { Spinner } from '@/components/ui/spinner';
 import { getErrorMessage } from '@/lib/get-error-message';
 import { mapStatusPill } from '@/lib/operations/profiles-format';
 import { cn } from '@/lib/utils';
@@ -433,7 +434,7 @@ function RecordPanel({
             'hover:bg-[#2743AE] disabled:opacity-60',
           )}
         >
-          {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          {saving && <Spinner aria-hidden className="size-3.5" />}
           저장
         </button>
       </div>
@@ -476,7 +477,7 @@ function RecordPanel({
               'text-[13px] font-semibold text-[#374151] hover:bg-[#F5F5F7] disabled:opacity-60',
             )}
           >
-            {savingMemo && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            {savingMemo && <Spinner aria-hidden className="size-3.5" />}
             메모 저장
           </button>
 

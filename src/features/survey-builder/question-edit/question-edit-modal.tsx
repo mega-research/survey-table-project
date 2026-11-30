@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
@@ -1037,7 +1038,7 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
             <div className="flex items-center text-sm text-gray-600">
               {isSaving && (
                 <div className="flex items-center space-x-2">
-                  <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-blue-600"></div>
+                  <Spinner aria-hidden className="text-blue-600" />
                   <span>저장 중...</span>
                 </div>
               )}
@@ -1071,7 +1072,7 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
               >
                 {isSaving ? (
                   <div className="flex items-center space-x-2">
-                    <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-white"></div>
+                    <Spinner aria-hidden className="text-white" />
                     <span>저장</span>
                   </div>
                 ) : (

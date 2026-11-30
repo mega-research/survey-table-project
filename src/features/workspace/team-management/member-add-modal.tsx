@@ -2,8 +2,9 @@
 
 import { useEffect, useState } from 'react';
 
-import { Loader2, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -120,7 +121,7 @@ export function MemberAddModal({ teamId, canPullCrossTeam, onClose }: Props) {
 
           {isLoading && (
             <div className="flex items-center justify-center gap-2 py-6 text-[12.5px] text-[#6E6E73]">
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Spinner aria-hidden />
               검색 중...
             </div>
           )}

@@ -2,8 +2,10 @@
 
 import { useEffect, useMemo, useState } from 'react';
 
-import { Loader2, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 
+import { SkeletonBlock, SkeletonFrame } from '@/components/loading/skeleton-frame';
+import { Spinner } from '@/components/ui/spinner';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { formatLocalDate } from '@/lib/date-formatters';
@@ -98,9 +100,13 @@ export function GroupCollectModal({ teamId, group, onClose }: GroupCollectModalP
 
         <div className="mt-3 flex max-h-[320px] flex-col gap-2 overflow-y-auto">
           {isLoading ? (
-            <div className="flex items-center justify-center py-10">
-              <Loader2 className="h-5 w-5 animate-spin text-[#9CA3AF]" />
-            </div>
+            <SkeletonFrame label="담을 설문을 불러오는 중">
+              <div className="flex flex-col gap-2">
+                {Array.from({ length: 5 }, (_, index) => (
+                  <SkeletonBlock key={index} className="h-[52px] w-full rounded-[10px]" />
+                ))}
+              </div>
+            </SkeletonFrame>
           ) : candidates.length === 0 ? (
             <p className="py-10 text-center text-[12.5px] text-[#9CA3AF]">
               {debounced ? '검색 결과가 없습니다.' : '담을 수 있는 미분류 설문이 없습니다.'}
@@ -154,7 +160,7 @@ export function GroupCollectModal({ teamId, group, onClose }: GroupCollectModalP
               disabled={selectedIds.length === 0 || collect.isPending}
               className="flex h-[34px] items-center gap-1.5 rounded-[9px] bg-[#2E4FCE] px-4 text-[13px] font-semibold text-white hover:bg-[#2743AE] disabled:cursor-not-allowed disabled:bg-[#E5E7EB] disabled:text-[#9CA3AF]"
             >
-              {collect.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {collect.isPending && <Spinner aria-hidden className="size-3.5" />}
               {selectedIds.length}개 담기
             </button>
           </div>

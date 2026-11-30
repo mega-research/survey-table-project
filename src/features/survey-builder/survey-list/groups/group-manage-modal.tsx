@@ -29,12 +29,12 @@ import {
   FolderOpen,
   FolderPlus,
   GripVertical,
-  Loader2,
   Pencil,
   Plus,
   Trash2,
 } from 'lucide-react';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import {
   DropdownMenu,
@@ -295,7 +295,7 @@ export function GroupManageModal({ teamId, groups, onClose }: GroupManageModalPr
                 disabled={createGroup.isPending}
                 className="flex h-[30px] shrink-0 items-center gap-1 rounded-[7px] border border-[#E5E5EA] bg-white px-3 text-[12.5px] font-medium text-[#374151] hover:bg-[#F5F5F7] focus-visible:ring-2 focus-visible:ring-[#2E4FCE]/40 focus-visible:outline-none disabled:opacity-50"
               >
-                {createGroup.isPending && <Loader2 className="h-3 w-3 animate-spin" />}
+                {createGroup.isPending && <Spinner aria-hidden className="size-3" />}
                 추가
               </button>
             </form>

@@ -16,7 +16,6 @@ import {
   Folder,
   Globe,
   Link as LinkIcon,
-  Loader2,
   Lock,
   MessageCircle,
   Pencil,
@@ -29,6 +28,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { Spinner } from '@/components/ui/spinner';
 import { LinkPendingIndicator } from '@/components/loading/link-pending-indicator';
 import {
   DropdownMenu,
@@ -274,7 +274,7 @@ export function SurveyCard({
               </DropdownMenuItem>
               <DropdownMenuItem disabled={isDuplicating} onClick={() => onDuplicate(survey.id)}>
                 {isDuplicating ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <Spinner aria-hidden className="size-3.5" />
                 ) : (
                   <CopyPlus className="h-3.5 w-3.5" />
                 )}

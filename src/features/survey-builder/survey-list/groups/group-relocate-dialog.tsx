@@ -2,9 +2,10 @@
 
 import { useId, useMemo, useState } from 'react';
 
-import { CornerLeftUp, Folder, Loader2 } from 'lucide-react';
+import { CornerLeftUp, Folder} from 'lucide-react';
 import { toast } from 'sonner';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -188,7 +189,7 @@ export function GroupRelocateDialog({
                 size="sm"
                 disabled={destination === null || relocateGroup.isPending}
               >
-                {relocateGroup.isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                {relocateGroup.isPending && <Spinner aria-hidden className="mr-1.5 size-3.5" />}
                 옮기기
               </Button>
             </div>
