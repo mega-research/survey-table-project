@@ -71,7 +71,8 @@ interface MobileTableDisplaySettingsProps {
   /**
    * 이 표에 척도 슬라이더가 켜져 있는지와 그려지는 행이 있는지(summarizeTableScaleSlider). 켜져 있으면
    * 고른 표시 방식보다 슬라이더의 배치가 앞선다는 안내를 보이고, 행 단위 배치의 설정(앞쪽 열 제외 수 ·
-   * 반복 헤더 범위)을 표시 방식과 무관하게 보인다 — 넓은 화면 · 좁은 화면 어느 한쪽이라도 행 단위 배치일 때다.
+   * 반복 헤더 범위)을 표시 방식과 무관하게 보인다 — 슬라이더로 그려지는 행이 있는 표 전부다(넓은 화면이 행 단위
+   * 배치이거나, 표 안 슬라이더를 켜 격자의 표 안 트랙일 때 — 「행 단위 그룹 카드」에서도 숨기지 않는다).
    * 표시 방식 선택은 막지 않는다. 없으면 지금 화면 그대로다.
    */
   scaleSlider?: TableScaleSliderSummary | undefined;
@@ -154,6 +155,40 @@ function resolveSliderLayoutLead(
     return `${IN_TABLE_SHAPE_LEAD} ${IN_TABLE_NARROW_LAYOUT_LEADS[narrow.layout]}`;
   }
   return SLIDER_LAYOUT_LEADS[narrow.layout];
+}
+
+/**
+ * 행 단위 배치 설정(앞쪽 열 제외 수 · 반복 헤더 범위) 위의 한 줄 — 슬라이더가 켜진 표에서 **그 값을 무엇이
+ * 읽는가**. 이 줄이 있는 표는 고른 표시 방식과 무관하게 두 입력 칸을 보인다. 응답 화면이 실제로 읽는 자리를
+ * 그대로 적는다(틀린 말을 적지 않는다):
+ * - 넓은 화면이 행 단위 배치(표 안 슬라이더 꺼짐): 그 배치가 두 값을 다 읽는다.
+ * - 넓은 화면이 격자의 표 안 트랙(켜짐): 격자는 **앞쪽 열 제외 수만** 읽는다 — 트랙의 낭독 이름이 될 행 제목을
+ *   그 수로 고른다(scale-slider-row-merge 의 행 제목 판정). 반복 헤더 범위는 격자가 읽지 않는다.
+ * - 좁은 화면이 행 단위 배치: 그 배치가 두 값을 다 읽는다. 「행 단위 그룹 카드」는 둘 다 읽지 않는다.
+ * 켠 표에서 칸을 숨기지 않는 것은 사용자 결정이다(2026-11-30) — 그룹 카드에서도 웹의 행 제목이 그 값을 읽고,
+ * 표시 방식을 바꾸면 바로 모바일이 읽게 된다.
+ */
+const ROW_SETTINGS_NOTE_WIDE_ROW_WISE = '척도 슬라이더의 행 단위 배치(웹 포함)도 이 두 값을 읽습니다.';
+const ROW_SETTINGS_NOTE_GRID_TITLE =
+  '웹의 표에서는 앞쪽 열 수로 슬라이더의 이름이 될 행 제목을 고릅니다(화면 낭독기가 읽습니다).';
+const ROW_SETTINGS_NOTE_NARROW_ROW_WISE = '모바일의 행 단위 배치가 이 두 값을 읽습니다.';
+const ROW_SETTINGS_NOTE_NARROW_GROUP_CARDS =
+  '모바일의 「행 단위 그룹 카드」는 이 두 값을 읽지 않습니다.';
+
+/** 슬라이더가 행 단위 배치 설정을 읽는 표의 도움말 — 읽는 자리가 없으면(그려지는 행 없음) null */
+function resolveSliderRowSettingsNote(
+  wide: RenderedTableDisplayWithSliderShape,
+  narrow: RenderedTableDisplayWithSliderShape,
+): string | null {
+  if (wide.layout === 'row-wise') return ROW_SETTINGS_NOTE_WIDE_ROW_WISE;
+  if (wide.layout !== 'grid') return null;
+  if (narrow.layout === 'row-wise') {
+    return `${ROW_SETTINGS_NOTE_NARROW_ROW_WISE} ${ROW_SETTINGS_NOTE_GRID_TITLE}`;
+  }
+  if (narrow.layout === 'row-group-cards') {
+    return `${ROW_SETTINGS_NOTE_GRID_TITLE} ${ROW_SETTINGS_NOTE_NARROW_GROUP_CARDS}`;
+  }
+  return ROW_SETTINGS_NOTE_GRID_TITLE;
 }
 
 const OPTIONS: Array<{ value: MobileTableDisplayMode; label: string; description: string }> = [
@@ -267,10 +302,14 @@ export function MobileTableDisplaySettings({
   // 좁은 화면이 고른 표시 방식 대신 「행별 척도」처럼 그려지는가 — 행 단위 배치이고 유효한 방식이 고른 것과 다르다
   const narrowReplacesMode =
     narrowSlider?.layout === 'row-wise' && narrowSlider.activeMode !== mode;
-  // 행 단위 배치는 고른 표시 방식과 무관하게 앞쪽 열 제외 수 · 반복 헤더 범위를 읽는다. 표 안 슬라이더를 켠
-  // 표는 넓은 화면이 격자라도 좁은 화면이 행 단위 배치면 그 값을 읽으므로, 어느 한쪽이라도 행 단위면 보인다
+  // 슬라이더의 배치가 앞쪽 열 제외 수 · 반복 헤더 범위를 읽는 표는 고른 표시 방식과 무관하게 두 입력 칸을
+  // 보인다 — 넓은 화면이 행 단위 배치이거나 격자의 표 안 트랙(행 제목이 앞쪽 열 수를 읽는다)일 때다. 켠 표는
+  // 「행 단위 그룹 카드」에서도 숨기지 않는다. 도움말은 무엇이 그 값을 읽는지 사실대로 적는다(위 함수)
   const wideDrawsRowWise = wideSlider?.layout === 'row-wise';
-  const sliderDrawsRowWise = wideDrawsRowWise || narrowSlider?.layout === 'row-wise';
+  const sliderRowSettingsNote =
+    wideSlider !== null && narrowSlider !== null
+      ? resolveSliderRowSettingsNote(wideSlider, narrowSlider)
+      : null;
   // 표 안 슬라이더를 켠 표에만 생기는 경고 — 그 모양이 실제로 그려지는 폭이 있을 때만 보인다
   const showsSliderBarIssues = narrowSlider?.sliderGroupShape === 'scale-bar';
   const showsStickyTrackIssue = wideSlider?.sliderGroupShape === 'in-table-track';
@@ -491,13 +530,14 @@ export function MobileTableDisplaySettings({
       ) : null}
       {mode === 'drilldown-original-row' ||
       isRowWiseMobileTableDisplayMode(mode) ||
-      sliderDrawsRowWise ? (
+      sliderRowSettingsNote !== null ? (
         <div className="grid max-w-xl gap-3 sm:grid-cols-2">
-          {sliderDrawsRowWise ? (
-            <p className="text-xs text-gray-600 sm:col-span-2">
-              {wideDrawsRowWise
-                ? '척도 슬라이더의 행 단위 배치(웹 포함)도 이 두 값을 읽습니다.'
-                : '모바일의 행 단위 배치도 이 두 값을 읽습니다.'}
+          {sliderRowSettingsNote !== null ? (
+            <p
+              data-testid="scale-slider-row-settings-note"
+              className="text-xs text-gray-600 sm:col-span-2"
+            >
+              {sliderRowSettingsNote}
             </p>
           ) : null}
           <div className="space-y-1.5">
