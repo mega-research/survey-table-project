@@ -195,7 +195,7 @@ RSC (서버 컴포넌트)
 | `campaignReconciler`  | event `mail/campaign.dispatched`  | 발송 후 1/5/30분 reconcile — sent 멈춤(webhook race) 복구 |
 | `r2DeletionExecutor`  | cron `TZ=Asia/Seoul 0 4 * * *`    | R2 유예 삭제 집행 (일 1회)                                |
 | `r2KeyRefAudit`       | cron `TZ=Asia/Seoul 0 3 1 * *`    | R2 참조 인덱스 전량 재추출 (월 1회)                       |
-| `mailFallbackSweeper` | cron `TZ=Asia/Seoul */10 * * * *` | 대체 발송 누락·큐 미발행 복구 (10분마다)                  |
+| `mailFallbackSweeper` | cron `TZ=Asia/Seoul 0 9-18 * * *` | 대체 발송 누락·큐 미발행 복구 (9~18시 매시 — Inngest 한도) |
 
 로컬 dev: `pnpm inngest`. **Inngest 는 자동으로 sync 하지 않는다 — 함수를 더하거나 빼거나 트리거·예약·재시도 설정을 바꿔 배포했으면 대시보드에서 수동 Resync.** 함수 본문만 고친 배포는 Resync 없이 새 코드가 돈다. 대시보드에는 6개로 보인다 — `campaignDispatcher` 의 `onFailure` 가 `campaign-dispatcher (failure)` 로 따로 등록된다.
 

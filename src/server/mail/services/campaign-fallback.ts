@@ -57,7 +57,7 @@ import { triggersFallback } from './recipient-status-transition';
  *   번).
  * - 표식이 2분 넘게 남은 수신자는 `mailFallbackSweeper` 가 `retryPendingRecipientFallbacks` 로 다시 처리하고,
  *   3일이 넘은 표식은 늦은 발송이 되므로 건너뛴다.
- * - 대체 수신자를 커밋한 뒤 큐 발행이 실패해도 Inngest cron `mailFallbackSweeper`(10분마다)가 대기 수신자가 2분
+ * - 대체 수신자를 커밋한 뒤 큐 발행이 실패해도 Inngest cron `mailFallbackSweeper`(한국 시간 9~18시 매시)가 대기 수신자가 2분
  *   넘게 그대로인 대체 회차를 다시 큐에 올린다 — **새 함수라 배포 뒤 Inngest 대시보드 수동 Resync 필요**.
  * - 반송·이미 보낸 주소 비교는 칸이 아니라 **주소 하나하나**로 한다(`lib/mail/send-address` 의
  *   `remainingSendValue`) — 「a / b」 칸이면 반송된 a 만 빼고 b 로 보낸다.
