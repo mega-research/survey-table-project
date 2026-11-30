@@ -192,7 +192,7 @@ RSC (서버 컴포넌트)
 | 함수                  | 트리거                            | 역할                                                      |
 | --------------------- | --------------------------------- | --------------------------------------------------------- |
 | `campaignDispatcher`  | event `mail/campaign.queued`      | 캠페인 발송 실행 (수신자 lease 기반)                      |
-| `campaignReconciler`  | event `mail/campaign.dispatched`  | 발송 후 1/5/30분 reconcile — sent 멈춤(webhook race) 복구 |
+| `campaignReconciler`  | event `mail/campaign.dispatched`  | 발송 5분 뒤 reconcile 1회 — sent 멈춤(webhook race) 복구  |
 | `r2DeletionExecutor`  | cron `TZ=Asia/Seoul 0 4 * * *`    | R2 유예 삭제 집행 (일 1회)                                |
 | `r2KeyRefAudit`       | cron `TZ=Asia/Seoul 0 3 1 * *`    | R2 참조 인덱스 전량 재추출 (월 1회)                       |
 | `mailFallbackSweeper` | cron `TZ=Asia/Seoul 0 9-18 * * *` | 대체 발송 누락·큐 미발행 복구 (9~18시 매시 — Inngest 한도) |
