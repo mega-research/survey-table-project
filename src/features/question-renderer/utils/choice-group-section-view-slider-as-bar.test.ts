@@ -85,12 +85,16 @@ describe('projectChoiceGroupSectionViewWithSlider — 슬라이더 묶음을 막
     expect(view.model.bandDirection).toBe('positive-right');
   });
 
-  it('보기 모양이 척도 막대인 묶음과 같은 결과다 — 방향만 더 실린다', () => {
+  it('보기 모양이 척도 막대인 묶음과 같은 결과다 — 방향과 띠 색만 더 실린다', () => {
     const asBar = projectChoiceGroupSectionViewWithSlider(sectionInput(7, { sliderAsBar: true }));
     const plain = projectChoiceGroupSectionView(sectionInput(7, { group: SCALE_BAR }));
     if (asBar.kind !== 'scale-bar' || plain.kind !== 'scale-bar') throw new Error('막대가 아니다');
     expect(plain.model).not.toHaveProperty('bandDirection');
-    expect(asBar.model).toEqual({ ...plain.model, bandDirection: 'positive-right' });
+    expect(plain.model).not.toHaveProperty('bandTones');
+    const { bandDirection, bandTones, ...rest } = asBar.model;
+    expect(rest).toEqual(plain.model);
+    expect(bandDirection).toBe('positive-right');
+    expect(bandTones!.cells).toHaveLength(7);
   });
 
   it('긍정 방향이 왼쪽인 묶음은 그 방향을 막대에 싣는다', () => {
@@ -141,6 +145,7 @@ describe('projectChoiceGroupSectionViewWithSlider — 슬라이더 묶음을 막
     );
     if (view.kind !== 'scale-bar') throw new Error('막대가 아니다');
     expect(view.model).not.toHaveProperty('bandDirection');
+    expect(view.model).not.toHaveProperty('bandTones');
     const tiles = projectChoiceGroupSectionViewWithSlider(
       sectionInput(5, { sliderAsBar: true, group: { ...SCALE_BAR, mobileScaleBar: false } }),
     );
