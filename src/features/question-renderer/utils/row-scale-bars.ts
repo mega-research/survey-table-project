@@ -84,6 +84,12 @@ export interface RowScaleSlider {
   /** 눈금·척도 밖 보기가 된 원래 보기 칸(행 순서) — 모델의 `choiceId` 가 이 칸들의 id 다 */
   cells: TableCell[];
   model: ScaleSliderModel;
+  /**
+   * 이 모델을 낸 긍정 방향 — 그룹의 설정, 그룹 없는 묶음은 문항 설정. 모델의 쪽(`side`)은 이 값으로 이미
+   * 계산돼 있다. 눈금 밖에서 같은 쪽 규칙을 다시 써야 하는 자리(표 안 슬라이더의 머리글 쪽 색 —
+   * scale-slider-header-sides)가 쪽에서 방향을 거꾸로 읽지 않게 싣는다.
+   */
+  direction: ScaleSliderDirection;
 }
 
 /** 슬라이더를 그리는 호출부의 조각 — 막대·타일·원본에 슬라이더가 더 있다 */
@@ -265,7 +271,13 @@ function projectUnitSlider(
   return projected.ok
     ? {
         ok: true,
-        slider: { key: unit.key, group: unit.group, cells: unit.cells, model: projected.model },
+        slider: {
+          key: unit.key,
+          group: unit.group,
+          cells: unit.cells,
+          model: projected.model,
+          direction,
+        },
       }
     : { ok: false, fallback: { key: unit.key, group: unit.group, reason: projected.reason } };
 }
