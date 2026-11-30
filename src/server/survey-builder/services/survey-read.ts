@@ -250,19 +250,6 @@ export async function listSurveyPage(
   if (input.deleted && (input.favorites || input.tagIds.length > 0)) {
     throw new SurveyListQueryError('trash_with_personal_marks');
   }
-  // 검색 칩은 요청자 소유 태그만 — 남의 것·없는 것(다른 탭에서 지운 태그)이 섞이면 조용히 빼지 않고
-  // 거부한다. 빼면 결과가 넓어져 「거른 결과」처럼 보인다. 남의 태그 id 는 없는 태그와 같은 사유다.
-  if (input.tagIds.length > 0) {
-    const owned = await selectOwnedTagIds(subject.userId, input.tagIds);
-    if (input.tagIds.some((id) => !owned.has(id))) throw new SurveyListQueryError('tag_not_found');
-  }
-
-  const [teams, deletedCount] = await Promise.all([
-    listSelectableTeams(subject),
-    canSeeDeleted ? countDeletedSurveys() : Promise.resolve(null),
-  ]);
-  const base = { scope, teams, canSeeSystemScope: subject.isSuperadmin, deletedCount };
-
   const { scope: _requested, deleted, whose: requestedWhose, ...query } = input;
   // 보는 자리 — 주소에 있으면 그것. 없으면 내 소속 팀의 첫 화면에서만 계정에 저장된 마지막 선택,
   // 그것도 없으면 역할 기본값. 그룹 안·다른 팀은 팀 전체로 연다(`remembersSurveyListWhose`).
@@ -273,11 +260,31 @@ export async function listSurveyPage(
     groupId: query.groupId,
     narrowedTeamId: query.teamId,
   });
+  // 저장된 선택은 주소에 보는 자리가 없고 그것을 기억하는 자리일 때만 읽는다.
+  const readsSavedWhose = !deleted && !requestedWhose && remembers;
+
+  // 주체만 있으면 되는 조회 넷은 한 번에 보낸다 — 차례로 기다리면 목록 한 번에 DB 왕복이 그만큼 쌓인다
+  // (staging 11/30 측정: 목록 시간의 대부분이 순차 왕복의 대기였다). 검색 칩 확인이 거부로 끝나도 나머지는
+  // 읽기뿐이라 버리면 그만이다.
+  //
+  // 검색 칩은 요청자 소유 태그만 — 남의 것·없는 것(다른 탭에서 지운 태그)이 섞이면 조용히 빼지 않고
+  // 거부한다. 빼면 결과가 넓어져 「거른 결과」처럼 보인다. 남의 태그 id 는 없는 태그와 같은 사유다.
+  const [ownedTagIds, teams, deletedCount, savedWhose] = await Promise.all([
+    input.tagIds.length > 0 ? selectOwnedTagIds(subject.userId, input.tagIds) : null,
+    listSelectableTeams(subject),
+    canSeeDeleted ? countDeletedSurveys() : Promise.resolve(null),
+    readsSavedWhose ? loadSavedSurveyListWhose(subject.userId) : Promise.resolve(null),
+  ]);
+  if (ownedTagIds && input.tagIds.some((id) => !ownedTagIds.has(id))) {
+    throw new SurveyListQueryError('tag_not_found');
+  }
+  const base = { scope, teams, canSeeSystemScope: subject.isSuperadmin, deletedCount };
+
   const whose: SurveyListWhose = deleted
     ? 'team'
     : (requestedWhose ??
       (remembers
-        ? ((await loadSavedSurveyListWhose(subject.userId)) ??
+        ? (savedWhose ??
           defaultSurveyListWhose({
             isSuperadmin: subject.isSuperadmin,
             isLeaderOfScopeTeam:
