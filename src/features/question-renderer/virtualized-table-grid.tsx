@@ -7,8 +7,17 @@
  * - 각 행을 React.memo로 분리 → visibility 바뀐 행만 리렌더 (O(1))
  * - 뷰포트 밖 행: 캐시된 정확한 높이의 placeholder (지터 0)
  * - CSS Grid 구조 100% 보존 (border, rowspan, colspan)
+ *
+ * 표 안 슬라이더(CONTEXT.md 「표 안 슬라이더」):
+ * - 슬라이더 묶음의 칸들을 병합 칸 하나(표 안 트랙)로 그리는 길은 보통 본문과 **같은 함수**다
+ *   (`renderTableSliderTrackCell` — table-choice-group-scale-slider-in-table). 병합 계획은 호스트가 내려 준다.
+ * - 화면 밖 행의 병합 칸은 자리(열 걸침)만 잡고 트랙 대신 높이 자리 표시를 둔다 — 다른 칸의 placeholder 와 같다.
+ * - 병합 칸이 행의 첫 칸이면(제목 열이 없는 표) 화면 진입 감지와 높이 측정을 그 칸 요소로 한다. 트랙은 병합
+ *   칸의 유일한 자식이어야 해서(열 선 상속) 측정용 래퍼를 둘 수 없다.
+ * - 필수 강조는 행마다 「미충족 묶음의 키」 글자로 받는다 — 오류 칸 집합의 참조가 바뀔 때마다 모든 행이 다시
+ *   그려지지 않게 한다. 원본 칸의 오류 링은 종전대로 이 본문에서 그리지 않는다.
  */
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo } from 'react';
 
 import { useCellHeightCache } from '@/features/question-renderer/hooks/use-cell-height-cache';
 import { useRowHeights } from '@/features/question-renderer/hooks/use-row-heights';
@@ -26,8 +35,17 @@ import type { TableColumn, TableRow } from '@/types/survey';
 import { getCellBackgroundStyle, getCellTextStyle } from '@/utils/cell-style';
 
 import { InteractiveCell } from './cells';
+import {
+  isSliderMergeInvalid,
+  renderTableSliderTrackCell,
+  tableSliderRowTitleIdOf,
+} from './table-choice-group-scale-slider-in-table';
+import type { RowSliderMergePlan } from './utils/scale-slider-row-merge';
 
 const STICKY_BODY_Z = 10;
+
+/** 미충족 묶음의 키를 한 글자로 잇는 구분자 — 묶음 키(그룹 id · 칸 id)에 나올 수 없는 글자 */
+const INVALID_KEY_SEPARATOR = '\u0000';
 
 // ── 행 단위 메모이제이션 컴포넌트 ──
 
@@ -46,6 +64,12 @@ interface VirtualizedRowProps {
   measureRef: (el: HTMLElement | null) => void;
   stickyInfo?: StickyLeftInfo | undefined;
   applyCellBackground: boolean;
+  /** 표 안 슬라이더 — 이 행의 병합 계획. 없으면 행 전체가 원본 칸이다 */
+  sliderMergePlan?: RowSliderMergePlan | undefined;
+  /** 행 제목 칸에 다는 id 의 범위 */
+  sliderTitleIdScope: string;
+  /** 이 행의 미충족 슬라이더 묶음 키(`INVALID_KEY_SEPARATOR` 로 이은 글자) — 없으면 빈 글자 */
+  invalidSliderKeys: string;
 }
 
 const VirtualizedRow = React.memo(
@@ -63,18 +87,49 @@ const VirtualizedRow = React.memo(
     measureRef,
     stickyInfo,
     applyCellBackground,
+    sliderMergePlan,
+    sliderTitleIdScope,
+    invalidSliderKeys,
   }: VirtualizedRowProps) {
     const stickyCount = stickyInfo?.stickyColCount ?? 0;
+    // 병합 칸이 행의 첫 칸일 때 — 화면 진입 감지와 높이 측정을 그 칸 요소 하나로 한다(측정은 보일 때만)
+    const firstMergedCellRef = useCallback(
+      (element: HTMLDivElement | null) => {
+        sentinelRef(element);
+        if (visible) measureRef(element);
+      },
+      [sentinelRef, measureRef, visible],
+    );
+    const invalidKeys = invalidSliderKeys ? invalidSliderKeys.split(INVALID_KEY_SEPARATOR) : [];
     return (
       <>
         {row.cells.map((cell, cellIndex) => {
           if (cell.isHidden) return null;
 
+          const isFirstVisibleCell =
+            cellIndex === 0 || row.cells.slice(0, cellIndex).every((c) => c.isHidden);
+          // 표 안 슬라이더 — 보통 본문과 같은 길이다. 묶음의 첫 칸 자리에 병합 칸, 나머지 칸은 건너뛴다.
+          // 화면 밖 행은 트랙 대신 높이만 잡는다(병합 칸은 고정 열이 아니라 늘 placeholder 대상이다)
+          const sliderTrack = renderTableSliderTrackCell({
+            plan: sliderMergePlan,
+            cell,
+            rowId: row.id,
+            gridRow,
+            questionId,
+            value,
+            onChange,
+            isInvalid: (merge) => invalidKeys.includes(merge.slider.key),
+            titleIdScope: sliderTitleIdScope,
+            cellRef: isFirstVisibleCell ? firstMergedCellRef : undefined,
+            placeholder: visible ? undefined : (
+              <div style={{ height: cachedHeight ?? estimatedHeight }} />
+            ),
+          });
+          if (sliderTrack !== undefined) return sliderTrack;
+
           const col = cellIndex + 1;
           const rs = cell.rowspan || 1;
           const cs = cell.colspan || 1;
-          const isFirstVisibleCell =
-            cellIndex === 0 || row.cells.slice(0, cellIndex).every((c) => c.isHidden);
           const isSticky = cellIndex < stickyCount;
           const isLastSticky = isSticky && cellIndex === stickyCount - 1;
           // 좌측 sticky 정적 셀은 placeholder 대신 항상 실제 콘텐츠 렌더
@@ -100,6 +155,8 @@ const VirtualizedRow = React.memo(
             <div
               key={cell.id}
               ref={isFirstVisibleCell ? sentinelRef : undefined}
+              // 표 안 트랙이 선 행의 제목 칸 — 그 트랙의 낭독 이름이 이 요소를 가리킨다
+              id={tableSliderRowTitleIdOf(sliderMergePlan, cell, sliderTitleIdScope)}
               className={cn(
                 'min-w-0 p-2 [overflow-wrap:anywhere] transition-colors duration-200',
                 getCellBorderClasses(cell),
@@ -153,7 +210,10 @@ const VirtualizedRow = React.memo(
     prev.cachedHeight === next.cachedHeight &&
     prev.value === next.value &&
     prev.stickyInfo === next.stickyInfo &&
-    prev.applyCellBackground === next.applyCellBackground,
+    prev.applyCellBackground === next.applyCellBackground &&
+    prev.sliderMergePlan === next.sliderMergePlan &&
+    prev.sliderTitleIdScope === next.sliderTitleIdScope &&
+    prev.invalidSliderKeys === next.invalidSliderKeys,
 );
 
 // ── Props ──
@@ -173,6 +233,12 @@ interface VirtualizedTableGridProps {
   fitToWidth?: boolean | undefined;
   stickyInfo?: StickyLeftInfo | undefined;
   applyCellBackground: boolean;
+  /** 표 안 슬라이더 — 행 id → 병합 계획(utils/scale-slider-row-merge). 없으면 모든 행이 원본 칸이다 */
+  sliderMergePlans?: ReadonlyMap<string, RowSliderMergePlan> | undefined;
+  /** 행 제목 칸에 다는 id 의 범위 — 보통 본문과 같은 값 */
+  sliderTitleIdScope?: string | undefined;
+  /** 차단형 검증 위반 칸 — 표 안 트랙의 필수 강조에만 쓴다(원본 칸의 오류 링은 이 본문에서 그리지 않는다) */
+  errorCellIds?: ReadonlySet<string> | undefined;
   // 컨테이너가 내부 세로 스크롤 영역일 때 IntersectionObserver root로 사용 (미지정 시 뷰포트)
   scrollRootRef?: React.RefObject<HTMLElement | null> | undefined;
 }
@@ -192,6 +258,9 @@ export const VirtualizedTableGrid = React.memo(function VirtualizedTableGrid({
   fitToWidth = false,
   stickyInfo,
   applyCellBackground,
+  sliderMergePlans,
+  sliderTitleIdScope = '',
+  errorCellIds,
   scrollRootRef,
 }: VirtualizedTableGridProps) {
   useTablePerf(`VirtualizedTable(${displayRows.length}×${visibleColumns.length})`, {
@@ -217,25 +286,38 @@ export const VirtualizedTableGrid = React.memo(function VirtualizedTableGrid({
         ...gridSizing,
       }}
     >
-      {displayRows.map((row, rowIdx) => (
-        <VirtualizedRow
-          key={row.id}
-          row={row}
-          rowIdx={rowIdx}
-          gridRow={rowGridMap.get(row.id)}
-          completed={rowCompletionMap.get(row.id) ?? false}
-          visible={isVisible(rowIdx)}
-          cachedHeight={heightCache.get(row.id)}
-          estimatedHeight={estimatedHeights[rowIdx] ?? 44}
-          questionId={questionId}
-          value={value}
-          onChange={onChange}
-          sentinelRef={sentinelRef(rowIdx)}
-          measureRef={heightCache.measureRef(row.id)}
-          stickyInfo={stickyInfo}
-          applyCellBackground={applyCellBackground}
-        />
-      ))}
+      {displayRows.map((row, rowIdx) => {
+        const sliderMergePlan = sliderMergePlans?.get(row.id);
+        return (
+          <VirtualizedRow
+            key={row.id}
+            row={row}
+            rowIdx={rowIdx}
+            gridRow={rowGridMap.get(row.id)}
+            completed={rowCompletionMap.get(row.id) ?? false}
+            visible={isVisible(rowIdx)}
+            cachedHeight={heightCache.get(row.id)}
+            estimatedHeight={estimatedHeights[rowIdx] ?? 44}
+            questionId={questionId}
+            value={value}
+            onChange={onChange}
+            sentinelRef={sentinelRef(rowIdx)}
+            measureRef={heightCache.measureRef(row.id)}
+            stickyInfo={stickyInfo}
+            applyCellBackground={applyCellBackground}
+            sliderMergePlan={sliderMergePlan}
+            sliderTitleIdScope={sliderTitleIdScope}
+            invalidSliderKeys={
+              sliderMergePlan
+                ? sliderMergePlan.merges
+                    .filter((merge) => isSliderMergeInvalid(merge, errorCellIds))
+                    .map((merge) => merge.slider.key)
+                    .join(INVALID_KEY_SEPARATOR)
+                : ''
+            }
+          />
+        );
+      })}
 
       {renderSelectorRows?.()}
     </div>
