@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef } from 'react';
 
 import { ChevronDown, ChevronRight, FileText, ListChecks, Minus, Plus } from 'lucide-react';
 
@@ -126,8 +126,17 @@ import { HEADER_SCROLL_CLASS, TableScrollControls, getScrollBehavior } from './t
 import { OptionTextBelowTable } from './option-text-below-table';
 import { StagedRowsButtons } from './staged-rows-buttons';
 import { TableChoiceGroupScaleSlider } from './table-choice-group-scale-slider';
+import { tableSliderRowTitleIdOf } from './scale-slider-merged-cell';
+import { SCALE_SLIDER_HEADER_TINT_CLASS } from './scale-slider-style';
+import type { ScaleSliderSide } from './utils/scale-slider';
+import { resolveHeaderScaleSides } from './utils/scale-slider-header-sides';
 import {
-  resolveRenderedTableDisplay,
+  isSliderMergeInvalid,
+  renderTableSliderTrackCell,
+} from './table-choice-group-scale-slider-in-table';
+import { type RowSliderMergePlan, planTableSliderMerges } from './utils/scale-slider-row-merge';
+import {
+  resolveRenderedTableDisplayWithSliderShape,
   tableHasScaleSliderRow,
 } from './utils/scale-slider-table-layout';
 import { VirtualizedTableGrid } from './virtualized-table-grid';
@@ -358,6 +367,13 @@ interface HeaderCellsProps {
   /** 열 차례로 열기 버튼을 둘 머리글 칸 id 와 그 버튼 */
   columnRevealHostId?: string | null | undefined;
   columnRevealControls?: React.ReactNode;
+  /**
+   * 표 안 슬라이더의 머리글 쪽 색 — 머리글 칸 id(다단 머리글이 없으면 열 id) → 쪽. 판정은
+   * utils/scale-slider-header-sides 하나이고 여기서는 그 결과만 입힌다: 쪽이 정해진 칸은 기본 바탕 대신 쪽의
+   * 바탕(클래스 병합이 기본 바탕을 덮는다)과 표식(`data-scale-side`)을 단다. 저작 배경색이 있는 칸은 판정이
+   * 싣지 않는다. 표 안 트랙이 서지 않은 표는 빈 맵이라 머리글이 종전과 같다.
+   */
+  scaleSides?: ReadonlyMap<string, ScaleSliderSide> | undefined;
 }
 
 function HeaderCells({
@@ -370,6 +386,7 @@ function HeaderCells({
   errorCellIds,
   columnRevealHostId,
   columnRevealControls,
+  scaleSides,
 }: HeaderCellsProps): React.ReactNode {
   if (hideColumnLabels) return null;
 
@@ -379,6 +396,8 @@ function HeaderCells({
   if (visibleHeaderGrid && visibleHeaderGrid.length > 0) {
     return expandHeaderGrid(visibleHeaderGrid).map(
       ({ cell, startCol, colSpan, rowSpan, gridColumn, gridRow }) => {
+        const scaleSide = scaleSides?.get(cell.id);
+        const scaleSideClass = scaleSide && SCALE_SLIDER_HEADER_TINT_CLASS[scaleSide];
         const style: React.CSSProperties = {
           gridRow,
           gridColumn,
@@ -405,9 +424,11 @@ function HeaderCells({
                 'px-2',
                 rightBorderClass,
                 errorCellIds?.has(inputCell.id) && 'ring-2 ring-red-300 ring-inset',
+                scaleSideClass,
               )}
               style={style}
               data-cell-id={inputCell.id}
+              data-scale-side={scaleSide}
               {...getGridCellAria('columnheader', colSpan, rowSpan)}
             >
               <div className="w-full text-left text-sm font-normal">{renderHeaderInput(inputCell)}</div>
@@ -424,8 +445,10 @@ function HeaderCells({
                 getCellTextClassName(cell),
                 'gap-2',
                 rightBorderClass,
+                scaleSideClass,
               )}
               style={style}
+              data-scale-side={scaleSide}
               {...getGridCellAria('columnheader', colSpan, rowSpan)}
             >
               <span className="min-w-0 flex-1">{cell.label}</span>
@@ -437,8 +460,14 @@ function HeaderCells({
         return (
           <div
             key={cell.id}
-            className={cn(HEADER_CELL_BASE_CLASS, getCellTextClassName(cell), rightBorderClass)}
+            className={cn(
+              HEADER_CELL_BASE_CLASS,
+              getCellTextClassName(cell),
+              rightBorderClass,
+              scaleSideClass,
+            )}
             style={style}
+            data-scale-side={scaleSide}
             {...getGridCellAria('columnheader', colSpan, rowSpan)}
           >
             {cell.label || <span className="text-sm text-gray-400 italic" />}
@@ -481,6 +510,8 @@ function HeaderCells({
       ...getCellTextStyle(column),
     };
 
+    const scaleSide = scaleSides?.get(column.id);
+
     return (
       <div
         key={column.id}
@@ -488,8 +519,10 @@ function HeaderCells({
           HEADER_CELL_BASE_CLASS,
           getCellTextClassName(column),
           getHeaderRightBorderClass(column, startCol + cs - 1, visibleColumns.length),
+          scaleSide && SCALE_SLIDER_HEADER_TINT_CLASS[scaleSide],
         )}
         style={style}
+        data-scale-side={scaleSide}
         {...getGridCellAria('columnheader', cs)}
       >
         {column.label || <span className="text-sm text-gray-400 italic" />}
@@ -511,6 +544,15 @@ interface RenderRowCellsProps {
   /** 미충족 필수 보기 그룹의 덩어리 외곽선 — 이 셀들은 칸 링 대신 변 표시선을 그린다 */
   cellOutlineEdges?: ReadonlyMap<string, CellOutlineEdges> | undefined;
   applyCellBackground: boolean;
+  /**
+   * 표 안 슬라이더 — 이 행의 병합 계획(utils/scale-slider-row-merge). 있으면 슬라이더 묶음의 칸들을 병합 칸
+   * 하나(표 안 트랙)로 그린다. 없으면 행 전체가 원본 칸이다
+   */
+  sliderMergePlan?: RowSliderMergePlan | undefined;
+  /** 행 제목 칸에 다는 id 의 범위 — 표 안 트랙의 낭독 이름이 그 칸을 가리킨다 */
+  sliderTitleIdScope: string;
+  /** 머리글이 화면에 그려지는가 — 거짓이면(열 라벨 숨김) 표 안 트랙이 머리에서 온 글자도 적는다 */
+  sliderHeaderShown: boolean;
 }
 
 function renderRowCells({
@@ -523,6 +565,9 @@ function renderRowCells({
   errorCellIds,
   cellOutlineEdges,
   applyCellBackground,
+  sliderMergePlan,
+  sliderTitleIdScope,
+  sliderHeaderShown,
 }: RenderRowCellsProps) {
   const stickyCount = stickyInfo?.stickyColCount ?? 0;
 
@@ -533,6 +578,22 @@ function renderRowCells({
 
   return row.cells.map((cell, cellIndex) => {
     if (cell.isHidden) return null;
+    // 표 안 슬라이더 — 슬라이더 묶음의 첫 칸 자리에 병합 칸(표 안 트랙)을 그리고 묶음의 나머지 칸은 건너뛴다.
+    // 가상화 본문(virtualized-table-grid)도 같은 함수를 탄다. 묶음 밖의 칸(undefined)은 아래 원본 칸이다.
+    // 병합 칸에는 고정 · 저작 배경색 · 오류 링 · 보기 그룹 외곽선을 주지 않는다(scale-slider-merged-cell).
+    const sliderTrack = renderTableSliderTrackCell({
+      plan: sliderMergePlan,
+      cell,
+      rowId: row.id,
+      gridRow,
+      questionId,
+      value,
+      onChange,
+      isInvalid: (merge) => isSliderMergeInvalid(merge, errorCellIds),
+      titleIdScope: sliderTitleIdScope,
+      headerShown: sliderHeaderShown,
+    });
+    if (sliderTrack !== undefined) return sliderTrack;
     const col = cellIndex + 1;
     const rs = cell.rowspan || 1;
     const cs = cell.colspan || 1;
@@ -566,6 +627,8 @@ function renderRowCells({
     return (
       <div
         key={cell.id}
+        // 표 안 트랙이 선 행의 제목 칸 — 그 트랙의 낭독 이름이 이 요소를 가리킨다(그 밖의 칸에는 달지 않는다)
+        id={tableSliderRowTitleIdOf(sliderMergePlan, cell, sliderTitleIdScope)}
         className={cn(
           'min-w-0 p-2 [overflow-wrap:anywhere] transition-colors duration-200',
           getCellBorderClasses(cell),
@@ -631,6 +694,13 @@ interface InteractiveTableResponseProps {
   mobileDrilldownColumnsPerView?: number | null | undefined;
   /** 「항목 단위 카드」 블록 시작 열(1부터, 작성 열 순서). 비면 블록 없이 행 순서 */
   mobileItemCardBlockColumns?: number[] | null | undefined;
+  /**
+   * 표 안 슬라이더 — 척도 슬라이더로 그려지는 행이 있는 표를 넓은 화면에서 행 단위 배치로 바꾸지 않고 원본 표
+   * 그대로 둔다(문항 설정, 기본 꺼짐). 좁은 화면은 배치가 꺼진 표와 같고 슬라이더가 서던 자리에 척도 막대를
+   * 그린다. 읽는 자리는 표 배치 판정 하나다(scale-slider-table-layout) — 호스트는 그 판정이 낸 배치와 슬라이더
+   * 묶음의 모양만 읽어 격자(표 안 트랙) · 행 배치 투영 · 그룹 카드(슬라이더 묶음을 막대로)에 넘긴다.
+   */
+  scaleSliderInTable?: boolean | undefined;
   /** 헤더·좌측 열 sticky 동작 활성화. 기본 true. 빌더 프리뷰 등에서 끌 수 있음 */
   enableSticky?: boolean | undefined;
   /**
@@ -746,6 +816,7 @@ function InteractiveTableResponseBody({
   mobileDrilldownReverseColumns,
   mobileDrilldownColumnsPerView,
   mobileItemCardBlockColumns,
+  scaleSliderInTable = false,
   enableSticky = true,
   choiceGroups,
   errorCellIds,
@@ -784,6 +855,7 @@ function InteractiveTableResponseBody({
   const requestedMobileMode = displayOnlyFallsBack ? 'original' : authoredMobileMode;
   // 척도 슬라이더 — 슬라이더로 그려지는 행이 있는 표는 넓은 폭에서도 표 대신 행 단위 배치로 그린다
   // (scale-slider-table-layout). 그려지는 행은 표의 구조로 판정해, 답에 따라 배치가 오가지 않는다.
+  // 「표 안 슬라이더」를 켠 표만 넓은 폭에서 격자 표 그대로다 — 그 판정도 아래 한 곳이 한다.
   const hasScaleSliderRow = useMemo(
     () =>
       tableHasScaleSliderRow({
@@ -799,11 +871,20 @@ function InteractiveTableResponseBody({
   // 읽는다.** 슬라이더가 행 단위 배치로 가져간 화면에서 저작 값을 직접 읽으면 그 방식의 전용 장치가 샌다
   // (「항목 단위 카드」의 행 추가 버튼이 사라졌다 — scale-slider-table-layout 머리 주석).
   // activeMode 는 화면을 실제로 정하는 방식이고, 넓은 화면의 격자 표면 null 이다.
-  const { mode: renderedMode, activeMode } = resolveRenderedTableDisplay({
+  // 결과에는 슬라이더 묶음의 모양(sliderGroupShape — 슬라이더 · 표 안 트랙 · 척도 막대)도 실려 있다. 묶음을
+  // 그리는 자리는 설정과 폭을 따로 조합하지 말고 그 값을 읽는다.
+  const {
+    mode: renderedMode,
+    activeMode,
+    sliderGroupShape,
+  } = resolveRenderedTableDisplayWithSliderShape({
     hasSliderRow: hasScaleSliderRow,
     narrow: isMobileView,
     mobileMode: requestedMobileMode,
+    inTable: scaleSliderInTable,
   });
+  // 표 안 트랙의 낭독 이름이 가리키는 행 제목 칸의 id 범위 — 같은 문항이 한 화면에 둘 그려져도 겹치지 않는다
+  const sliderTitleIdScope = useId();
   const useOriginalRowDetail = activeMode === 'drilldown-original-row';
   // 행별 원본 · 행별 척도 — 같은 시트 구조, 행 본문만 다르다. 슬라이더의 행 단위 배치도 이 시트다.
   const usesRowWiseSheet = activeMode !== null && isRowWiseMobileTableDisplayMode(activeMode);
@@ -1154,6 +1235,54 @@ function InteractiveTableResponseBody({
     stickyColumnCount,
   ]);
 
+  // 표 안 슬라이더 — 격자의 행마다 「슬라이더 묶음의 칸들을 어느 자리에서 몇 열 걸친 병합 칸으로 그리는가」.
+  // 묶음의 모양이 표 안 트랙일 때만 낸다(설정 값과 폭을 여기서 다시 조합하지 않는다 — 표 배치 판정이 낸 값).
+  // 재료는 격자가 실제로 그리는 열 · 행 · 머리글(표시 조건 · 열 차례로 열기로 걸러진 뒤)이고, 선택 줄 아래
+  // 펼친 동적 행도 같은 격자에 그려지므로 함께 넘긴다. 행 제목은 행 단위 배치와 같은 설정(앞쪽 열 제외 수)으로
+  // 고른다. 고정 열 안에서 시작하는 묶음은 계획이 내지 않는다 — 그 행의 그 묶음만 원본 칸이다.
+  // 고정 열은 수만 읽는다 — 창 폭이 바뀔 때마다 새로 만들어지는 고정 열 정보의 참조에 계획이 딸려 바뀌지 않게.
+  const stickyColCount = stickyInfo?.stickyColCount ?? 0;
+  const sliderMergePlans = useMemo(() => {
+    if (sliderGroupShape !== 'in-table-track') return undefined;
+    return planTableSliderMerges({
+      columns: visibleColumns,
+      headerGrid: visibleHeaderGrid,
+      rows: [...displayRows, ...[...expandedGroupRows.values()].flat()],
+      choiceGroups: choiceGroups ?? [],
+      ungroupedSelectionType: resolveUngroupedSelectionType('table'),
+      stickyColumnCount: stickyColCount,
+      title: {
+        authoredColumns: columns,
+        omitLeadingAuthoredColumns: clampMobileDrilldownOmitLeadingColumns(
+          mobileDrilldownOmitLeadingColumns,
+          columns.length,
+        ),
+      },
+    });
+  }, [
+    sliderGroupShape,
+    visibleColumns,
+    visibleHeaderGrid,
+    displayRows,
+    expandedGroupRows,
+    choiceGroups,
+    stickyColCount,
+    columns,
+    mobileDrilldownOmitLeadingColumns,
+  ]);
+
+  // 표 안 슬라이더의 머리글 쪽 색 — 트랙이 실제로 선 행(위 계획)과 격자가 그리는 머리글에서 「머리글 칸 → 쪽」.
+  // 계획이 없는 화면(꺼진 표 · 좁은 화면 · 슬라이더 행 없는 표)과 트랙이 하나도 서지 않은 표는 빈 맵이다.
+  const headerScaleSides = useMemo(
+    () =>
+      resolveHeaderScaleSides({
+        plans: sliderMergePlans,
+        columns: visibleColumns,
+        headerGrid: visibleHeaderGrid,
+      }),
+    [sliderMergePlans, visibleColumns, visibleHeaderGrid],
+  );
+
   // 열 차례로 열기 — `+` 로 연 열이 화면 오른쪽 밖에 생기면 그 열까지 가로로 민다. 값에서 파생해
   // 열린 경우(재진입)는 밀지 않는다 — 누른 직후 한 번만. 카드 화면·폭 맞춤 표는 가로 스크롤이 없다.
   const pendingColumnRevealScrollRef = useRef(false);
@@ -1262,6 +1391,7 @@ function InteractiveTableResponseBody({
       errorCellIds={errorCellIds}
       columnRevealHostId={stagedColumns.isActive ? columnRevealHostId : null}
       columnRevealControls={columnRevealControls}
+      scaleSides={headerScaleSides}
     />
   );
 
@@ -1304,6 +1434,9 @@ function InteractiveTableResponseBody({
                   errorCellIds,
                   cellOutlineEdges: choiceGroupOutline,
                   applyCellBackground,
+                  sliderMergePlan: sliderMergePlans?.get(row.id),
+                  sliderTitleIdScope,
+                  sliderHeaderShown: !hideColumnLabels,
                 })}
               </React.Fragment>,
             );
@@ -1313,6 +1446,9 @@ function InteractiveTableResponseBody({
         return elements;
       }),
     [
+      sliderMergePlans,
+      sliderTitleIdScope,
+      hideColumnLabels,
       choiceGroupOutline,
       selectorGridMap,
       groupConfigMap,
@@ -1426,6 +1562,9 @@ function InteractiveTableResponseBody({
   // 슬라이더의 행 단위 배치는 고른 표시 방식과 무관하게 「행별 척도」와 같이 그린다. 넓은 폭에서는
   // 슬라이더가 아닌 보기 그룹을 제 보기 모양(세로 타일·척도 막대) 대신 원본 조각으로 낸다.
   const rowWiseWide = !isMobileView;
+  // 표 안 슬라이더를 켠 표의 좁은 화면 — 슬라이더가 서던 자리에 척도 막대를 그린다. 표 배치 판정이 낸 모양만
+  // 읽는다(설정 값과 폭을 여기서 다시 조합하지 않는다). 행 배치와 그룹 카드가 같은 값을 받는다.
+  const sliderAsBar = sliderGroupShape === 'scale-bar';
   const rowScaleLayouts = useMemo(
     () =>
       activeMode === 'row-wise-scale'
@@ -1433,10 +1572,10 @@ function InteractiveTableResponseBody({
             rowWiseOriginalModel,
             choiceGroups ?? [],
             resolveUngroupedSelectionType('table'),
-            { wide: rowWiseWide },
+            { wide: rowWiseWide, sliderAsBar },
           )
         : new Map<string, RowSliderLayout>(),
-    [activeMode, choiceGroups, rowWiseOriginalModel, rowWiseWide],
+    [activeMode, choiceGroups, rowWiseOriginalModel, rowWiseWide, sliderAsBar],
   );
 
   // 셀 게이팅 컨트롤러 정의 탐색용 표 전체 셀 — 조건부로 숨은 행의 컨트롤러도 정의는 찾을 수
@@ -1587,6 +1726,12 @@ function InteractiveTableResponseBody({
                 renderSelectorRows={renderInsertedRows}
                 stickyInfo={stickyInfo}
                 applyCellBackground={applyCellBackground}
+                sliderMergePlans={sliderMergePlans}
+                sliderTitleIdScope={sliderTitleIdScope}
+                // 열 라벨을 숨긴 표 — 머리글이 없어 트랙이 눈금 · 척도 밖 보기의 이름을 직접 적는다
+                sliderHeaderShown={!hideColumnLabels}
+                // 표 안 트랙의 필수 강조에만 쓴다 — 트랙이 없는 표에는 넘기지 않아 종전과 같은 prop 이다
+                errorCellIds={sliderMergePlans ? errorCellIds : undefined}
               />
             ) : (
               /* 바디 전용 grid */
@@ -1613,6 +1758,9 @@ function InteractiveTableResponseBody({
                       errorCellIds,
                       cellOutlineEdges: choiceGroupOutline,
                       applyCellBackground,
+                      sliderMergePlan: sliderMergePlans?.get(row.id),
+                      sliderTitleIdScope,
+                      sliderHeaderShown: !hideColumnLabels,
                     })}
                   </React.Fragment>
                 ))}
@@ -1775,7 +1923,8 @@ function InteractiveTableResponseBody({
                         </RowTileSection>
                       );
                     }}
-                    // 표 문항의 막대는 늘 보기 그룹 막대다(그룹 없는 보기 칸은 후보가 아니다)
+                    // 표 문항의 막대는 늘 보기 그룹 막대다(그룹 없는 보기 칸은 후보가 아니다).
+                    // 슬라이더를 대신하는 막대(표 안 슬라이더의 좁은 화면)도 같은 배선이다 — 띠 색의 방향은 모델이 싣고 온다
                     renderScaleBar={(bar, rowQuestion, { inputIdScope, sharesRow }) =>
                       bar.group ? (
                         <TableChoiceGroupScaleBar
@@ -1869,6 +2018,7 @@ function InteractiveTableResponseBody({
                   onChange={mergedOnChange}
                   errorCellIds={errorCellIds}
                   dynamicGroupPicker={dynamicGroupPicker}
+                  sliderAsBar={sliderAsBar}
                 />
               ) : activeMode === 'item-cards' ? (
                 <MobileItemCards

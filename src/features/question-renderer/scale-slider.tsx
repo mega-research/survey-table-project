@@ -1,30 +1,38 @@
 'use client';
 
 import { Check } from 'lucide-react';
-import React, { useId, useRef, useState } from 'react';
+import React from 'react';
 
 import {
-  useAnswerQuotes,
-  useContactAttrs,
-} from '@/features/question-renderer/contact-attrs-context';
+  type ScaleSliderCoreProps,
+  type ScaleSliderShownState,
+  useScaleSlider,
+} from '@/features/question-renderer/hooks/use-scale-slider';
+import {
+  SCALE_SLIDER_FORCED_COLORS_SELECTED_CLASS as FORCED_COLORS_SELECTED_CLASS,
+  SCALE_SLIDER_LOCKED_CLASS,
+  SCALE_SLIDER_SIDE_STYLE as SIDE_STYLE,
+  SCALE_SLIDER_WRAP_CLASS as WRAP_CLASS,
+} from '@/features/question-renderer/scale-slider-style';
 import {
   type ScaleSliderBand,
-  type ScaleSliderModel,
-  type ScaleSliderSide,
-  type ScaleSliderTick,
   resolveScaleSliderBandTextLayout,
 } from '@/features/question-renderer/utils/scale-slider';
-import {
-  classifyScaleSliderGesture,
-  resolveNearestScaleSliderTick,
-} from '@/features/question-renderer/utils/scale-slider-drag';
-import { substituteTokens } from '@/lib/survey/substitute-tokens';
+import { resolveNearestScaleSliderTick } from '@/features/question-renderer/utils/scale-slider-drag';
 import { cn } from '@/lib/utils';
 
 /**
  * 척도 슬라이더 — 척도 한 줄을 타일 줄과 그 아래 트랙으로 그린다(CONTEXT.md 「척도 슬라이더」).
  *
  * ── 배선과 규칙 ──
+ * - **얼굴이 둘이고 규칙은 하나다.** 이 파일은 「타일 줄 + 트랙」 얼굴이고, 원본 표의 병합 칸 안에 그리는
+ *   「표 안 트랙」 얼굴은 `scale-slider-in-table.tsx` 다(CONTEXT.md 「표 안 슬라이더」). 상태(미리보기 눈금 ·
+ *   끄는 중) · 손짓 판정 · 키보드 이동 · 라디오 묶음 · 잠금 읽기 · 낭독 이름 잇기는 두 얼굴이 함께 쓰는 훅
+ *   `hooks/use-scale-slider` 에 있고, 색·글자 접힘은 `scale-slider-style` 에 있다. 아래의 포인터 · 키보드 ·
+ *   비활성 · 낭독 이름 · 오류 문구 규칙은 **두 얼굴에 똑같이 적용되는 정본**이다 — 규칙을 얼굴에 다시 쓰지
+ *   않는다. 얼굴이 정하는 것은 무엇을 어디에 그리는가와 「포인터 자리 → 눈금」(제 배치를 재서 답한다)뿐이다.
+ *   자리 · 좁은 화면 · 글자 접힘 · 타일 · 누르는 자리의 크기는 이 얼굴의 것이고, 표 안 트랙의 모양은 그 파일의
+ *   머리 주석에 있다.
  * - **그리기만 한다.** 그릴지·무엇을 쓸지는 투영(utils/scale-slider)이 끝냈고, 고른 것과 토글 콜백은 호출부가
  *   넘긴다(척도 막대 컴포넌트와 같은 계약). 스토어를 모른다 — 표 문항 · 보기 소스 표 · 보통 라디오 문항이
  *   각자의 기존 선택 쓰기를 `onToggleChoice` 에 잇는다. 고르기와 「고른 것을 다시 누르면 풀기」는 그 토글의
@@ -44,7 +52,8 @@ import { cn } from '@/lib/utils';
  * - **키보드**(묶음): 눈금과 척도 밖 체크를 화면 순서대로 한 줄로 보고 화살표로 하나씩 옮긴다. 옮길 때마다
  *   토글을 부른다(끌기처럼 미루지 않는다 — 기존 라디오와 같다). **양끝에서 멈춘다** — 브라우저의 라디오 묶음
  *   기본 이동은 반대편으로 돌아 「매우 만족」 다음이 「매우 불만족」이 된다. 끝 눈금 다음은 척도 밖 체크다(같은
- *   라디오 묶음이라 탭이 하나에만 서므로 키보드로 체크에 닿는 길이 화살표뿐이다). Home·End 는 척도의 양끝
+ *   라디오 묶음이라 탭이 하나에만 서므로 키보드로 체크에 닿는 길이 화살표뿐이다). 표 안 트랙에서 눈금 줄
+ *   **앞** 열에 선 척도 밖 보기는 화살표 순서에서도 눈금 앞이다(화면 순서). Home·End 는 척도의 양끝
  *   눈금이다. Delete·Backspace 는 고른 것으로 토글을 불러 푼다. 스페이스는 브라우저가 라디오를 누르는 그대로다.
  * - **비활성**은 안쪽 native radio 의 상태가 정본이다.
  *   - `disabledChoiceIds` 의 것은 그 라디오가 `disabled` 다. 누르기는 받지 않고(옆 눈금으로 떨어뜨리지 않는다),
@@ -88,162 +97,16 @@ import { cn } from '@/lib/utils';
  * - 고정 문구가 없다. 모든 글자는 모델(보기 칸 글자·헤더·보기 라벨)에서 오고 명단 토큰·인용만 여기서 푼다.
  */
 
-export interface ScaleSliderProps {
-  questionId: string;
-  /**
-   * 문항 안에서 슬라이더를 가르는 id — 보기 묶음 id, 묶음 없는 행은 행 배치 투영의 묶음 키, 보통 라디오
-   * 문항은 문항 id. 입력 name 과 테스트 id 에 쓴다.
-   */
-  sliderId: string;
-  /** 투영이 돌려준 슬라이더 모델 */
-  model: ScaleSliderModel;
-  /** 머리 줄에 보이는 제목 — 고른 값 표시와 나란히 둔다. 비면 `ariaLabel` 이 묶음 이름이다 */
-  label: string;
-  /**
-   * 낭독용 이름 글자 — 이름이 될 제목이 화면에 없는 자리(제목을 숨긴 문항 · 제목 없는 행)에서만 쓰인다.
-   * `label` 이나 `ariaLabelledBy` 가 있으면 쓰지 않는다
-   */
-  ariaLabel?: string | undefined;
-  /**
-   * 화면에 보이는 제목 요소의 id(행 제목 · 문항 제목). 주면 라디오 묶음이 그 요소를 이름으로 가리키고
-   * `ariaLabel` 은 쓰지 않는다. `label` 이 있으면 「이 제목, 머리 줄 제목」 순서로 함께 가리킨다.
-   * **문서에 실제로 있는 요소의 id 만 준다** — 없는 id 는 이름 없는 묶음이 된다
-   */
-  ariaLabelledBy?: string | undefined;
-  /** 설명·오류 문구 요소의 id — 라디오 묶음의 설명으로 잇는다. 그 문구가 문서에 있는 동안만 준다 */
-  ariaDescribedBy?: string | undefined;
-  /** 고른 것의 id — 눈금이든 척도 밖 보기든. 없으면 답하기 전이다 */
-  selectedChoiceId: string | undefined;
-  /**
-   * 눈금·점 타일·척도 밖 체크를 눌렀을 때(끌기는 손을 뗄 때 한 번, 화살표는 옮길 때마다). 고르기와 다시
-   * 누르면 풀기는 호출부 문항의 선택 쓰기 규칙이다.
-   */
-  onToggleChoice: (choiceId: string) => void;
-  /** 미충족 필수 — 트랙과 머리 줄을 강조하고 묶음을 오류 상태로 */
-  invalid?: boolean | undefined;
-  /**
-   * 누를 수 없는 것의 id — 누르기·끌기 착지·화살표에서 건너뛴다. 묶음 전체의 잠금(이월 잠금)은 여기로 넘기지
-   * 않는다 — 문항을 감싼 `fieldset disabled` 를 안쪽 라디오에서 읽는다.
-   */
-  disabledChoiceIds?: ReadonlySet<string> | undefined;
+export interface ScaleSliderProps extends ScaleSliderCoreProps {
   /** 좁은 화면(기존 모바일 판정) — 번호 타일과 이름 목록, 척도 밖 체크를 트랙 아래 줄로 */
   narrow?: boolean | undefined;
-  /** 같은 문항이 여러 번 그려지는 자리에서 입력 id 가 겹치지 않게 */
-  inputIdScope?: string | undefined;
 }
-
-/** 타일·손잡이의 상태 — 고르지 않음 / 끄는 중 손잡이가 지나는 자리 / 고름 */
-type ShownState = 'idle' | 'preview' | 'selected';
-
-interface SideStyle {
-  /** 채움 — 답이 정해진 뒤 */
-  fill: string;
-  /** 채움 — 끄는 중(흐리게) */
-  fillPreview: string;
-  /** 손잡이 테두리 */
-  thumb: string;
-  /** 끄는 중 손잡이 둘레의 테 */
-  thumbHalo: string;
-  /** 타일 — 상태별 바탕·테두리·글자 */
-  tile: Readonly<Record<ShownState, string>>;
-  /** 점 타일의 동그라미 — 상태별 */
-  dot: Readonly<Record<ShownState, string>>;
-  /** 고른 값 표시 · 이름 목록의 고른 줄 */
-  pill: string;
-  /** 강조 글자(고른 눈금 글자 · 글자로만 두는 구간 이름) */
-  text: string;
-}
-
-/** 쪽 색 — 척도 막대와 같은 계열(붉은색 · 회색 · 푸른색) */
-const SIDE_STYLE: Readonly<Record<ScaleSliderSide, SideStyle>> = {
-  negative: {
-    fill: 'bg-red-600',
-    fillPreview: 'bg-red-300',
-    thumb: 'border-red-600',
-    thumbHalo: 'ring-red-200',
-    tile: {
-      idle: 'border-red-100 bg-red-50 text-gray-900',
-      preview: 'border-red-200 bg-red-100 text-gray-900',
-      selected: 'border-red-600 bg-red-100 text-red-700 ring-1 ring-red-600 ring-inset',
-    },
-    dot: {
-      idle: 'border-[1.5px] border-gray-500',
-      preview: 'border-[1.5px] border-red-400',
-      selected: 'border-[5px] border-red-600',
-    },
-    pill: 'bg-red-50 text-red-700',
-    text: 'text-red-700',
-  },
-  neutral: {
-    fill: 'bg-gray-500',
-    fillPreview: 'bg-gray-300',
-    thumb: 'border-gray-500',
-    thumbHalo: 'ring-gray-200',
-    tile: {
-      idle: 'border-gray-200 bg-gray-50 text-gray-900',
-      preview: 'border-gray-300 bg-gray-100 text-gray-900',
-      selected: 'border-gray-600 bg-gray-100 text-gray-900 ring-1 ring-gray-600 ring-inset',
-    },
-    dot: {
-      idle: 'border-[1.5px] border-gray-500',
-      preview: 'border-[1.5px] border-gray-500',
-      selected: 'border-[5px] border-gray-600',
-    },
-    pill: 'bg-gray-100 text-gray-800',
-    text: 'text-gray-900',
-  },
-  positive: {
-    fill: 'bg-blue-600',
-    fillPreview: 'bg-blue-300',
-    thumb: 'border-blue-600',
-    thumbHalo: 'ring-blue-200',
-    tile: {
-      idle: 'border-blue-100 bg-blue-50 text-gray-900',
-      preview: 'border-blue-200 bg-blue-100 text-gray-900',
-      selected: 'border-blue-600 bg-blue-100 text-blue-700 ring-1 ring-blue-600 ring-inset',
-    },
-    dot: {
-      idle: 'border-[1.5px] border-gray-500',
-      preview: 'border-[1.5px] border-blue-400',
-      selected: 'border-[5px] border-blue-600',
-    },
-    pill: 'bg-blue-50 text-blue-700',
-    text: 'text-blue-700',
-  },
-};
 
 const BAND_TEXT_ALIGN_CLASS = {
   start: 'text-left',
   center: 'text-center',
   end: 'text-right',
 } as const;
-
-/**
- * 글자 접힘 — 낱말 단위로 접고(한국어 어절 보존), 한 낱말이 칸보다 길면 글자에서 끊는다. 조상의 설정을 물려받지
- * 않게 줄바꿈 허용까지 직접 적는다. 중국어판에서는 globals.css 가 `break-keep` 을 풀어 글자 단위가 된다.
- * 영어·베트남어의 긴 낱말은 `lang` 이 달린 자리에서 붙임표로 끊긴다.
- *
- * `overflow-wrap` 은 `wrap-break-word` 로 적는다 — 같은 뜻의 `break-words` 는 클래스 병합(tailwind-merge)이
- * `break-keep` 과 같은 묶음으로 보고 한쪽을 지운다(어절 보존이 조용히 빠진다).
- */
-const WRAP_CLASS = 'whitespace-normal break-keep wrap-break-word hyphens-auto';
-
-/**
- * 고른 것의 강제 색 모드 표시 — 바탕색과 box-shadow 가 사라지는 모드에서 고른 타일·줄이 굵은 글자만으로
- * 남지 않게 테두리를 그린다.
- */
-const FORCED_COLORS_SELECTED_CLASS =
-  'forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]';
-
-/** 키보드 이동 — 라디오 묶음의 관례대로 오른쪽·아래가 다음, 왼쪽·위가 이전이다 */
-const SCALE_SLIDER_KEY_MOVES: Readonly<Record<string, 1 | -1 | 'first' | 'last'>> = {
-  ArrowRight: 1,
-  ArrowDown: 1,
-  ArrowLeft: -1,
-  ArrowUp: -1,
-  Home: 'first',
-  End: 'last',
-};
 
 /** 이름을 아래 목록으로 내리는 점 타일 수 — 좁은 화면에서 이만큼부터 타일에 이름이 들어가지 않는다 */
 const NAME_LIST_MIN_TILES = 6;
@@ -253,95 +116,44 @@ function tickCenter(index: number, count: number): string {
   return `${((index + 0.5) / count) * 100}%`;
 }
 
-/** 진행 중인 손짓 — 화면에 그리는 값이 아니라 손을 뗄 때의 판정 재료라 ref 에 둔다 */
-interface SliderGesture {
-  pointerId: number;
-  startX: number;
-  /** 누르기면 누른 눈금, 끌기가 되면 손잡이가 선 눈금. 비활성 눈금을 눌렀으면 아직 없다 */
-  index: number | null;
-  /** 한 번 끌기가 되면 끝까지 끌기다 — 누른 자리로 되돌아와 놓아도 누르기가 아니다 */
-  dragging: boolean;
-}
-
-export const ScaleSlider = React.memo(function ScaleSlider({
-  questionId,
-  sliderId,
-  model,
-  label,
-  ariaLabel,
-  ariaLabelledBy,
-  ariaDescribedBy,
-  selectedChoiceId,
-  onToggleChoice,
-  invalid,
-  disabledChoiceIds,
-  narrow,
-  inputIdScope,
-}: ScaleSliderProps) {
-  const attrs = useContactAttrs();
-  const quotes = useAnswerQuotes();
-  const text = (raw: string) => substituteTokens(raw, attrs, quotes);
-  // 머리 줄 제목의 id — 호스트가 준 제목과 함께 이름으로 가리킬 때만 단다(안 받은 자리의 마크업은 그대로다)
-  const headerLabelId = useId();
-  const labelledBy = ariaLabelledBy
-    ? [ariaLabelledBy, label ? headerLabelId : ''].filter(Boolean).join(' ')
-    : undefined;
-
+export const ScaleSlider = React.memo(function ScaleSlider({ narrow, ...core }: ScaleSliderProps) {
+  const { sliderId, model, label, selectedChoiceId, invalid } = core;
   const { ticks, bands, offScale } = model;
   const count = ticks.length;
-  const groupRef = useRef<HTMLDivElement>(null);
-  const gestureRef = useRef<SliderGesture | null>(null);
-  // 누르는·끄는 동안 손잡이가 선 눈금 — 손을 떼거나 취소되면 버린다. 답은 호스트의 것 하나뿐이다
-  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
-  // 손짓이 끌기가 됐는가 — 커서(쥐는 손)만 정한다. 판정은 gestureRef 가 한다
-  const [dragging, setDragging] = useState(false);
 
-  const isEnabled = (choiceId: string) => !disabledChoiceIds?.has(choiceId);
-  const isTickEnabled = (index: number) => isEnabled(ticks[index]!.choiceId);
-  // 하나씩 흐리게 두는 것은 일부만 비활성일 때다. 전부 비활성이면(보통 라디오 문항의 프리필 잠금이 이 길로
-  // 온다) 묶음의 회색 하나로 말한다 — 흐림이 겹치면 고른 답까지 반쯤 지워져 보이고, fieldset 잠금과 모양이 갈린다
-  const dimsDisabled =
-    ticks.some((tick) => isEnabled(tick.choiceId)) ||
-    offScale.some((choice) => isEnabled(choice.choiceId));
-  const dimClass = (enabled: boolean) => (!enabled && dimsDisabled ? 'opacity-50' : '');
-  /** 누르는 라벨(점 타일 · 이름 목록 줄 · 척도 밖 체크)의 커서와 흐림 */
-  const pressableClass = (choiceId: string) =>
-    cn(isEnabled(choiceId) ? 'cursor-pointer' : 'cursor-default', dimClass(isEnabled(choiceId)));
-  // 라디오를 직접 누른 것(낭독기 · 라벨 · 스페이스) — 비활성 라디오는 브라우저가 누르기를 보내지 않지만, 와도
-  // 받지 않는다(fieldset 잠금은 prop 으로 오지 않아 React 가 걸러 주지 않는다)
-  const toggleFromRadio = (event: React.MouseEvent<HTMLInputElement>, choiceId: string) => {
-    if (event.currentTarget.matches(':disabled')) return;
-    onToggleChoice(choiceId);
-  };
-
-  const selectedIndex = ticks.findIndex((tick) => tick.choiceId === selectedChoiceId);
-  const previewing = previewIndex !== null;
-  const shownIndex = previewIndex ?? (selectedIndex >= 0 ? selectedIndex : null);
-  const shownTick = shownIndex === null ? undefined : ticks[shownIndex];
-  const shownState: ShownState = previewing ? 'preview' : 'selected';
-  const stateOf = (active: boolean): ShownState => (active ? shownState : 'idle');
-
-  const idPrefix = inputIdScope ? `${inputIdScope}-` : '';
-  const inputName = `${idPrefix}${questionId}-${sliderId}-slider`;
-  const inputIdOf = (choiceId: string) => `${idPrefix}${questionId}-${choiceId}-slider`;
-  // 묶음 안 라디오의 순서 — 눈금 다음에 척도 밖 체크(화면 순서이자 DOM 순서다)
-  const choiceOrder = [
-    ...ticks.map((tick) => tick.choiceId),
-    ...offScale.map((choice) => choice.choiceId),
-  ];
-  const radioOf = (choiceId: string) => {
-    const id = inputIdOf(choiceId);
-    const radios = groupRef.current?.querySelectorAll<HTMLInputElement>('input[type="radio"]');
-    return [...(radios ?? [])].find((input) => input.id === id);
-  };
-
-  const bandLabelOf = (tick: ScaleSliderTick) =>
-    tick.bandIndex === null ? '' : text(bands[tick.bandIndex]!.label);
-  // 같은 글자가 칸 글자·타일 이름·구간 이름에서 겹쳐 오면 한 번만 읽는다
-  const tickNameOf = (tick: ScaleSliderTick) =>
-    [...new Set([text(tick.text), tick.name ? text(tick.name) : '', bandLabelOf(tick)])]
-      .filter(Boolean)
-      .join(' ');
+  // 규칙(상태 · 손짓 · 키보드 · 라디오 묶음 · 잠금 · 낭독 이름)은 두 얼굴이 함께 쓰는 훅이 맡는다.
+  // 이 얼굴이 답하는 것은 포인터 자리의 눈금이다 — 트랙을 눈금 수만큼 같은 폭으로 나눈 칸의 눈금
+  const slider = useScaleSlider({
+    ...core,
+    locateTick: (track, clientX, isTickEnabled) => {
+      const rect = track.getBoundingClientRect();
+      return resolveNearestScaleSliderTick({
+        x: clientX,
+        trackLeft: rect.left,
+        trackWidth: rect.width,
+        tickCount: count,
+        isTickEnabled,
+      });
+    },
+  });
+  const {
+    text,
+    headerLabelId,
+    labelledBy,
+    radioProps,
+    inputIdOf,
+    shownIndex,
+    shownTick,
+    shownState,
+    stateOf,
+    previewing,
+    dragging,
+    isTickEnabled,
+    dimClass,
+    pressableClass,
+    bandLabelOf,
+    tickNameOf,
+  } = slider;
 
   const columnsStyle = { gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` };
   const hasBandTiles = model.tileKind === 'band' && model.bandsCoverAllTicks;
@@ -359,119 +171,6 @@ export const ScaleSlider = React.memo(function ScaleSlider({
   // 척도 밖 체크는 넓은 화면에서 트랙과 같은 줄의 오른쪽, 좁은 화면에서 아래 줄이다
   const checksBeside = offScale.length > 0 && narrow !== true;
 
-  /** 포인터 자리의 눈금 — `skipDisabled` 면 비활성 눈금을 건너뛴 가장 가까운 눈금(끄는 손잡이가 서는 자리) */
-  const tickAt = (track: HTMLElement, clientX: number, skipDisabled: boolean) => {
-    const rect = track.getBoundingClientRect();
-    return resolveNearestScaleSliderTick({
-      x: clientX,
-      trackLeft: rect.left,
-      trackWidth: rect.width,
-      tickCount: count,
-      isTickEnabled: skipDisabled ? isTickEnabled : undefined,
-    });
-  };
-
-  const endGesture = (track: HTMLElement, pointerId: number) => {
-    gestureRef.current = null;
-    setPreviewIndex(null);
-    setDragging(false);
-    releasePointer(track, pointerId);
-  };
-
-  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (gestureRef.current !== null || event.button !== 0) return;
-    // 잠긴 묶음은 손짓을 받지 않는다 — 트랙은 폼 컨트롤이 아니라 fieldset 이 막아 주지 않는다
-    if (isRadioGroupDisabled(groupRef.current)) return;
-    const under = tickAt(event.currentTarget, event.clientX, false);
-    // 트랙 폭을 알 수 없으면 눈금을 고르지 않는다 — 첫 눈금으로 떨어뜨리면 누르지 않은 답이 찍힌다
-    if (under === null) return;
-    // 비활성 눈금을 누른 것은 아무것도 고르지 않는다(옆 눈금으로 떨어뜨리면 누르지 않은 답이 찍힌다).
-    // 손짓은 받아 둔다 — 거기서 끌기 시작하면 누를 수 있는 눈금에 붙는다
-    const index = isTickEnabled(under) ? under : null;
-    gestureRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      index,
-      dragging: false,
-    };
-    capturePointer(event.currentTarget, event.pointerId);
-    setPreviewIndex(index);
-  };
-
-  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    const gesture = gestureRef.current;
-    if (!gesture || gesture.pointerId !== event.pointerId) return;
-    if (!gesture.dragging) {
-      const kind = classifyScaleSliderGesture({ startX: gesture.startX, currentX: event.clientX });
-      if (kind === 'press') return;
-      gesture.dragging = true;
-      setDragging(true);
-    }
-    const index = tickAt(event.currentTarget, event.clientX, true);
-    if (index === null) return;
-    gesture.index = index;
-    setPreviewIndex(index);
-  };
-
-  const handlePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
-    const gesture = gestureRef.current;
-    if (!gesture || gesture.pointerId !== event.pointerId) return;
-    const index = gesture.dragging
-      ? (tickAt(event.currentTarget, event.clientX, true) ?? gesture.index)
-      : gesture.index;
-    endGesture(event.currentTarget, event.pointerId);
-    // 끄는 사이에 잠겼으면 놓아도 답이 되지 않는다
-    if (index === null || isRadioGroupDisabled(groupRef.current)) return;
-    const choiceId = ticks[index]?.choiceId;
-    if (choiceId === undefined) return;
-    // 누른 눈금으로 포커스를 옮긴다 — 라벨을 누른 라디오와 같이, 이어서 누르는 화살표가 그 눈금에서 시작한다
-    radioOf(choiceId)?.focus({ preventScroll: true });
-    // 끌다가 고른 눈금에 다시 놓은 것은 「그대로」다 — 토글을 부르면 답이 풀린다
-    if (gesture.dragging && choiceId === selectedChoiceId) return;
-    onToggleChoice(choiceId);
-  };
-
-  const handlePointerAbort = (event: React.PointerEvent<HTMLDivElement>) => {
-    const gesture = gestureRef.current;
-    if (!gesture || gesture.pointerId !== event.pointerId) return;
-    endGesture(event.currentTarget, event.pointerId);
-  };
-
-  // 키보드 — 눈금과 척도 밖 체크를 화면 순서대로 한 줄로 본다. 브라우저의 라디오 묶음 기본 이동은 양끝에서
-  // 반대편으로 돌고 Home·End 가 없어 직접 맡는다. 순서는 DOM 이 아니라 모델에서 읽는다.
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.altKey || event.metaKey || event.ctrlKey) return;
-    const target = event.target;
-    if (!(target instanceof HTMLInputElement)) return;
-    const from = choiceOrder.findIndex((choiceId) => inputIdOf(choiceId) === target.id);
-    // 잠긴 라디오는 포커스를 받지 못해 키가 오지 않지만, 와도 받지 않는다
-    if (from < 0 || target.matches(':disabled')) return;
-
-    if (event.key === 'Delete' || event.key === 'Backspace') {
-      // 고른 것으로 토글을 불러 푼다 — 고른 것이 없으면(이 척도의 것이 아니어도) 아무 일도 없다
-      if (selectedChoiceId === undefined || !choiceOrder.includes(selectedChoiceId)) return;
-      if (!isEnabled(selectedChoiceId)) return;
-      event.preventDefault();
-      onToggleChoice(selectedChoiceId);
-      return;
-    }
-
-    const move = SCALE_SLIDER_KEY_MOVES[event.key];
-    if (move === undefined) return;
-    // 옮길 곳이 없어도 기본 동작은 막는다 — 두면 브라우저가 반대편 끝으로 돌려 답을 바꾼다
-    event.preventDefault();
-    // Home·End 는 척도의 양끝 눈금이다(척도 밖 체크가 아니다). 화살표는 양끝에서 멈춘다.
-    // 비활성인 것은 가던 쪽으로 건너뛴다 — 누를 수 없는 눈금에 화살표로 답이 써지면 안 된다
-    const step = move === 'first' ? 1 : move === 'last' ? -1 : move;
-    const end = typeof move === 'string' ? count : choiceOrder.length;
-    let to = move === 'first' ? 0 : move === 'last' ? count - 1 : from + move;
-    while (to >= 0 && to < end && !isEnabled(choiceOrder[to]!)) to += step;
-    if (to < 0 || to >= end || to === from) return;
-    const next = choiceOrder[to]!;
-    radioOf(next)?.focus();
-    if (next !== selectedChoiceId) onToggleChoice(next);
-  };
-
   const selectionLabel =
     model.showsSelectionLabel && shownTick
       ? [text(shownTick.text), bandLabelOf(shownTick)].filter(Boolean).join(' · ')
@@ -482,18 +181,11 @@ export const ScaleSlider = React.memo(function ScaleSlider({
       data-testid={`scale-slider-${sliderId}`}
       // 잠긴 묶음 — 누를 수 있는 라디오가 하나도 없으면 회색으로 그리고 포인터를 받지 않는다. 조건을 CSS 가
       // 안쪽 라디오에서 읽으므로 문항을 감싼 fieldset 이 잠기면 prop 없이, 다시 그리지 않고 따라간다
-      className="[&:not(:has(input:enabled))]:pointer-events-none [&:not(:has(input:enabled))]:grayscale"
+      className={SCALE_SLIDER_LOCKED_CLASS}
     >
       <div
-        ref={groupRef}
-        role="radiogroup"
-        // 이름 — 보이는 제목을 받았으면 그 요소를 가리키고, 아니면 글자다. 둘을 겹쳐 쓰지 않는다
-        aria-labelledby={labelledBy}
-        aria-label={labelledBy ? undefined : label || text(ariaLabel ?? '')}
-        // 「다음」 뒤 미충족 필수 — 문구는 문항 단위 안내가 내고, 호스트가 그 요소의 id 를 주면 설명으로 잇는다
-        aria-invalid={invalid || undefined}
-        aria-describedby={ariaDescribedBy || undefined}
-        onKeyDown={handleKeyDown}
+        // 라디오 묶음 — ref · 역할 · 낭독 이름 · 오류 상태 · 설명 · 키보드(훅이 정한다)
+        {...slider.groupProps}
         // 타일 줄과 트랙은 첫 열의 폭을 함께 쓴다. 넓은 화면의 척도 밖 체크는 그 오른쪽 열이다.
         // 첫 열은 자리를 꽉 채운다 — 폭 상한(860px)을 두었더니 넓은 문항 카드에서 오른쪽이 비었다(2026-11-25)
         className="grid items-center gap-x-5 gap-y-1.5"
@@ -648,11 +340,7 @@ export const ScaleSlider = React.memo(function ScaleSlider({
             'col-start-1 touch-pan-y select-none',
             dragging ? 'cursor-grabbing' : 'cursor-pointer',
           )}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerAbort}
-          onLostPointerCapture={handlePointerAbort}
+          {...slider.trackHandlers}
         >
           {/* 포커스 테 — 포커스 선 라디오가 고른 눈금이면 손잡이에(아래), 아니면(답하기 전·푼 뒤) 트랙 전체에 선다 */}
           <div className="group/track relative h-8 rounded-full outline-offset-2 outline-blue-500 has-[input:focus-visible:not(:checked)]:outline-2 pointer-coarse:h-11">
@@ -711,14 +399,7 @@ export const ScaleSlider = React.memo(function ScaleSlider({
             {ticks.map((tick, index) => (
               <input
                 key={tick.choiceId}
-                type="radio"
-                id={inputIdOf(tick.choiceId)}
-                name={inputName}
-                aria-label={tickNameOf(tick)}
-                checked={tick.choiceId === selectedChoiceId}
-                disabled={!isEnabled(tick.choiceId)}
-                onChange={() => {}}
-                onClick={(event) => toggleFromRadio(event, tick.choiceId)}
+                {...radioProps(tick.choiceId, tickNameOf(tick))}
                 // 제 눈금 칸에 겹쳐 두되 포인터는 받지 않는다 — 누르기와 끌기는 트랙이 받아 한 번만 판정한다
                 className="pointer-events-none absolute inset-y-0 m-0 opacity-0"
                 style={{ left: `${(index / count) * 100}%`, width: `${100 / count}%` }}
@@ -808,16 +489,7 @@ export const ScaleSlider = React.memo(function ScaleSlider({
                     pressableClass(choice.choiceId),
                   )}
                 >
-                  <input
-                    type="radio"
-                    id={inputIdOf(choice.choiceId)}
-                    name={inputName}
-                    checked={checked}
-                    disabled={!isEnabled(choice.choiceId)}
-                    onChange={() => {}}
-                    onClick={(event) => toggleFromRadio(event, choice.choiceId)}
-                    className="sr-only"
-                  />
+                  <input {...radioProps(choice.choiceId)} className="sr-only" />
                   <span
                     aria-hidden
                     className={cn(
@@ -843,7 +515,7 @@ export const ScaleSlider = React.memo(function ScaleSlider({
 interface BandTileProps {
   band: ScaleSliderBand;
   label: string;
-  state: ShownState;
+  state: ScaleSliderShownState;
   narrow: boolean;
 }
 
@@ -866,32 +538,4 @@ function BandTile({ band, label, state, narrow }: BandTileProps) {
       {label}
     </div>
   );
-}
-
-/**
- * 묶음 전체가 잠겼는가 — 안쪽 native radio 가 전부 비활성인가. `:disabled` 는 제 `disabled` 속성과 조상
- * `fieldset disabled` 를 함께 본다(이월 잠금은 문항을 감싼 fieldset 이라 prop 으로 오지 않는다). 회색을 그리는
- * CSS 조건(`:not(:has(input:enabled))`)과 같은 사실이다.
- */
-function isRadioGroupDisabled(group: HTMLElement | null): boolean {
-  if (!group) return false;
-  const radios = group.querySelectorAll('input[type="radio"]');
-  return radios.length > 0 && [...radios].every((radio) => radio.matches(':disabled'));
-}
-
-/** 포인터를 트랙에 붙잡는다 — 트랙 밖으로 나가 놓아도 놓기가 트랙에 온다. 이미 사라진 포인터면 무시한다 */
-function capturePointer(element: HTMLElement, pointerId: number) {
-  try {
-    element.setPointerCapture(pointerId);
-  } catch {
-    // 붙잡지 못해도 트랙 안에서의 누르기·끌기는 그대로 동작한다
-  }
-}
-
-function releasePointer(element: HTMLElement, pointerId: number) {
-  try {
-    if (element.hasPointerCapture(pointerId)) element.releasePointerCapture(pointerId);
-  } catch {
-    // 이미 풀린 포인터
-  }
 }

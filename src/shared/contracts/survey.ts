@@ -324,5 +324,6 @@ export interface QuestionData {
   collapseAttachToPrevious?: boolean;
   distinctGroup?: string | null;
   scaleSlider?: ScaleSliderDirection | null;
+  scaleSliderInTable?: boolean;
   sumConstraints?: SumConstraint[] | null;
 }

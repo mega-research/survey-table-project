@@ -60,6 +60,7 @@ const SENTINEL_ROW: Record<string, unknown> = {
   collapseAttachToPrevious: true,
   distinctGroup: 'leave',
   scaleSlider: 'positive-left',
+  scaleSliderInTable: true,
   piiEncrypted: true,
   tableValidationRules: [],
   sumConstraints: [],
@@ -166,6 +167,23 @@ describe('mapQuestionRow — 조각 좌우 반전 · 조각 한 화면 칸 수',
 
     expect('mobileDrilldownReverseColumns' in after).toBe(false);
     expect('mobileDrilldownColumnsPerView' in after).toBe(false);
+    expect(after).toEqual(before);
+  });
+});
+
+describe('mapQuestionRow — 표 안 슬라이더', () => {
+  it('켠 값을 그대로 싣는다', () => {
+    const mapped = mapQuestionRow({ ...SENTINEL_ROW, scaleSliderInTable: true } as never);
+    expect(mapped.scaleSliderInTable).toBe(true);
+  });
+
+  it('꺼진 값(false)은 키째 싣지 않는다 — 기존 문항의 로드 결과가 그대로다', () => {
+    const withoutColumn = { ...SENTINEL_ROW };
+    delete withoutColumn['scaleSliderInTable'];
+    const before = mapQuestionRow(withoutColumn as never);
+    const after = mapQuestionRow({ ...SENTINEL_ROW, scaleSliderInTable: false } as never);
+
+    expect('scaleSliderInTable' in after).toBe(false);
     expect(after).toEqual(before);
   });
 });

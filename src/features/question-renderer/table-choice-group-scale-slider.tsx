@@ -18,6 +18,47 @@ interface TableChoiceGroupScaleSliderProps extends Omit<
   onChange?: ((value: Record<string, unknown>) => void) | undefined;
 }
 
+interface UseTableChoiceGroupSliderChoiceArgs {
+  questionId: string;
+  group: ChoiceGroup;
+  /** 눈금·척도 밖 보기가 된 원래 보기 칸 */
+  cells: readonly TableCell[];
+  value?: Record<string, unknown> | undefined;
+  onChange?: ((value: Record<string, unknown>) => void) | undefined;
+}
+
+/**
+ * 표 문항(보기 그룹 표)의 슬라이더가 읽고 쓰는 선택 — 슬라이더의 두 얼굴(타일 줄 + 트랙 · 표 안 트랙)이 함께
+ * 쓴다. 고른 보기 칸 id 와, 슬라이더가 넘긴 id 로 그 문항의 토글을 부르는 콜백을 돌려준다.
+ *
+ * 규칙은 `useChoiceGroupToggle` 한 곳이다 — 얼굴이 늘어도 응답 키 · 값 · 단독 선택 · 따라 선택 · 다시 눌러
+ * 풀기가 갈리지 않는다. 모델의 `choiceId` 는 보기 칸 id 이고, 이 묶음의 칸이 아닌 id 는 무시한다.
+ */
+export function useTableChoiceGroupSliderChoice({
+  questionId,
+  group,
+  cells,
+  value,
+  onChange,
+}: UseTableChoiceGroupSliderChoiceArgs): {
+  selectedChoiceId: string | undefined;
+  onToggleChoice: (choiceId: string) => void;
+} {
+  const { selection, toggle } = useChoiceGroupToggle({ questionId, group, value, onChange });
+  const cellById = useMemo(() => new Map(cells.map((cell) => [cell.id, cell])), [cells]);
+  const onToggleChoice = useCallback(
+    (choiceId: string) => {
+      const cell = cellById.get(choiceId);
+      if (cell) toggle(cell);
+    },
+    [cellById, toggle],
+  );
+  return {
+    selectedChoiceId: typeof selection === 'string' ? selection : undefined,
+    onToggleChoice,
+  };
+}
+
 /**
  * 표 문항(보기 그룹 표)의 척도 슬라이더 — 슬라이더 컴포넌트에 이 문항의 선택 쓰기를 잇는다.
  *
@@ -29,6 +70,8 @@ interface TableChoiceGroupScaleSliderProps extends Omit<
  *   응답 상태가 바뀌지 않고, 스친 눈금 때문에 표시 조건이 돌거나 숨은 답이 지워지지 않는다.
  * - 모델의 `choiceId` 는 보기 칸 id 다. 이 묶음의 칸이 아닌 id 는 무시한다.
  * - 잠금(`fieldset disabled`)·필수 강조·좁은 화면은 슬라이더 컴포넌트가 다룬다 — 여기서는 넘기기만 한다.
+ * - 원본 표(격자) 안의 표 안 트랙은 형제 `table-choice-group-scale-slider-in-table` 이 같은 선택 쓰기
+ *   (`useTableChoiceGroupSliderChoice`)로 그린다.
  */
 export const TableChoiceGroupScaleSlider = React.memo(function TableChoiceGroupScaleSlider({
   group,
@@ -37,26 +80,19 @@ export const TableChoiceGroupScaleSlider = React.memo(function TableChoiceGroupS
   onChange,
   ...sliderProps
 }: TableChoiceGroupScaleSliderProps) {
-  const { selection, toggle } = useChoiceGroupToggle({
+  const { selectedChoiceId, onToggleChoice } = useTableChoiceGroupSliderChoice({
     questionId: sliderProps.questionId,
     group,
+    cells,
     value,
     onChange,
   });
-  const cellById = useMemo(() => new Map(cells.map((cell) => [cell.id, cell])), [cells]);
-  const onToggleChoice = useCallback(
-    (choiceId: string) => {
-      const cell = cellById.get(choiceId);
-      if (cell) toggle(cell);
-    },
-    [cellById, toggle],
-  );
   return (
     <ScaleSlider
       {...sliderProps}
       sliderId={group.id}
       ariaLabel={sliderProps.ariaLabel ?? group.label}
-      selectedChoiceId={typeof selection === 'string' ? selection : undefined}
+      selectedChoiceId={selectedChoiceId}
       onToggleChoice={onToggleChoice}
     />
   );

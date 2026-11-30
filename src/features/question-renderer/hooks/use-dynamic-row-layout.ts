@@ -7,6 +7,11 @@ interface UseDynamicRowLayoutParams {
   rows: TableRow[];
   columnFilteredRows: TableRow[]; // 열 필터링 후 행 (expandedGroupRows 셀 기준)
   visibleRows: TableRow[];
+  /**
+   * 행 displayCondition 평가 결과 — null 이면 조건 필터 없음. 본문 행(visibleRows)은 이미 걸러져 오고,
+   * 여기서는 **펼친 그룹 행**을 거르는 데 쓴다.
+   */
+  conditionVisibleRowIds?: ReadonlySet<string> | null | undefined;
   groupConfigMap: Map<string, DynamicRowGroupConfig>;
   selectedRowIds: string[];
   hasDynamicRows: boolean;
@@ -68,6 +73,7 @@ export function useDynamicRowLayout({
   rows,
   columnFilteredRows,
   visibleRows,
+  conditionVisibleRowIds,
   groupConfigMap,
   selectedRowIds,
   hasDynamicRows,
@@ -271,6 +277,9 @@ export function useDynamicRowLayout({
   }, [groupConfigMap, selectedRowIds, rows]);
 
   // 펼친 그룹의 표시 행 (선택된 행 + 소계 행, 열 필터링 적용)
+  // 행 표시 조건이 거짓인 행은 고른 행 · 소계 행이어도 그리지 않는다 — 차단 검증(collectVisibleTableCells)과
+  // 저장 경계(resolveTableCellVisibility)가 그 행을 숨은 것으로 보므로, 그리면 거기에 적은 답이 완료 때 지워진다.
+  // 「그 그룹에 고른 행이 있는가」(소계 행의 조건)는 차단 검증과 같이 표시 조건을 보지 않고 센다.
   const expandedGroupRows = useMemo(() => {
     const map = new Map<string, TableRow[]>();
     if (expandedGroupIds.size === 0) return map;
@@ -287,6 +296,7 @@ export function useDynamicRowLayout({
       const groupRows: TableRow[] = [];
 
       for (const row of columnFilteredRows) {
+        if (conditionVisibleRowIds && !conditionVisibleRowIds.has(row.id)) continue;
         if (row.dynamicGroupId === groupId && selectedSet.has(row.id)) {
           groupRows.push(row);
         }
@@ -300,7 +310,7 @@ export function useDynamicRowLayout({
       map.set(groupId, recalculateRowspansForVisibleRows(columnFilteredRows, visibleIds));
     }
     return map;
-  }, [expandedGroupIds, selectedRowIds, columnFilteredRows, groupConfigMap]);
+  }, [expandedGroupIds, selectedRowIds, columnFilteredRows, groupConfigMap, conditionVisibleRowIds]);
 
   // 명시적 grid-row 위치 계산 (셀렉터 행 + 펼친 행 포함)
   const { rowGridMap, selectorGridMap, stagedControl } = useMemo(() => {

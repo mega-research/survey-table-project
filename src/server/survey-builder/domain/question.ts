@@ -74,6 +74,7 @@ export const CreateQuestionInput = z.object({
   distinctGroup: z.string().max(100).nullable().optional(),
   // 문항의 슬라이더 방향 — 어휘 밖 값은 여기서 거부한다. null = 끄기
   scaleSlider: z.enum(SCALE_SLIDER_DIRECTIONS).nullable().optional(),
+  scaleSliderInTable: z.boolean().optional(),
   sumConstraints: z.custom<QuestionType['sumConstraints']>().optional(),
   displayCondition: z.custom<QuestionType['displayCondition']>().optional(),
   priorAnswerCondition: z.custom<QuestionType['priorAnswerCondition']>().optional(),
@@ -163,6 +164,7 @@ export const UpdateQuestionData = z.object({
   distinctGroup: z.string().max(100).nullable().optional(),
   // 문항의 슬라이더 방향 — 어휘 밖 값은 여기서 거부한다. null = 끄기
   scaleSlider: z.enum(SCALE_SLIDER_DIRECTIONS).nullable().optional(),
+  scaleSliderInTable: z.boolean().optional(),
   sumConstraints: z.custom<QuestionType['sumConstraints']>().optional(),
   dynamicRowConfigs: z.custom<QuestionType['dynamicRowConfigs']>().optional(),
   rowRepeatConfig: z.custom<QuestionType['rowRepeatConfig']>().optional(),
