@@ -21,16 +21,20 @@ import type { RowSliderMerge } from './scale-slider-row-merge';
  *   이고, 긍정 방향이 왼쪽이면 부호를 뒤집는다. 음수면 부정 · 0 이면 중립 · 양수면 긍정 — 슬라이더 모델의
  *   눈금 쪽(scale-slider 의 쪽 계산)과 같은 규칙이다. 반 칸을 정수로 다루려고 두 배로 견준다. 방향은 모델의
  *   쪽에서 거꾸로 읽지 않고 계획이 실은 값(`slider.direction`)을 쓴다.
- * - **열마다**: 그 열에 눈금을 둔 트랙 행들의 자리가 **모두 같을 때만** 정해진다. 한 행이라도 다르면(행마다
- *   척도의 방향 · 자리 · 눈금 수가 다른 표) 그 열은 없음이다. 방향이 반대인 두 행도 정가운데 열은 둘 다
- *   0 이라 중립으로 정해진다. 어느 트랙 행에서 척도 밖 보기가 선 열은, 다른 행에서 눈금 열이어도 없음이다.
+ * - **행 사이에 견주는 것은 자리가 아니라 쪽이다.** 머리글 칸마다, 그 칸에 걸치는 트랙 행마다 쪽을 먼저 구하고
+ *   그 쪽이 **모두 같을 때만** 정해진다. 5점 행과 3점 행이 같은 열에서 시작하면 첫 열의 자리는 다르지만(−2 칸 ·
+ *   −1 칸) 둘 다 부정이라 부정이다. 한 행이라도 쪽이 다르면(행마다 방향이 반대인 표 등) 없음이다. 방향이 반대인
+ *   두 행도 정가운데 열은 둘 다 중립이라 중립으로 정해진다. 그 칸에 걸치지 않는 행은 말하지 않는다 — 한
+ *   행에서만 눈금인 열은 그 행의 쪽이다.
  * - **머리글 칸마다**(세로 병합은 보지 않는다 — 열로만 가른다)
- *   - 덮는 열이 전부 정해진 눈금 열이어야 한다. 눈금 열이 아닌 열(질문 · 「모름」 · 입력칸)을 하나라도 덮으면
- *     없음이다.
+ *   - 덮는 열이 전부 눈금 열이어야 한다. 눈금 열이 아닌 열(질문 · 「모름」 · 입력칸)을 하나라도 덮으면 없음이다.
+ *     어느 트랙 행에서 척도 밖 보기가 선 열은, 다른 행에서 눈금 열이어도 눈금 열이 아니다.
  *   - 걸치는 트랙마다 **그 눈금 줄의 안쪽 일부**여야 한다. 눈금 줄 전체를 덮는 칸(제목 줄)과 눈금 줄 밖으로
- *     넘치는 칸(두 묶음의 눈금 줄을 함께 덮는 칸)은 없음이다.
- *   - 쪽은 덮는 첫 열과 끝 열의 자리 평균의 부호다 — 한 열짜리 칸은 그 열의 쪽, 여러 열을 덮는 칸(구간)은
- *     구간의 가운데 자리의 쪽(모델의 구간 쪽과 같은 규칙). 짝수 눈금의 가운데 두 칸을 덮는 「보통」은 중립이다.
+ *     넘치는 칸(두 묶음의 눈금 줄을 함께 덮는 칸)은 없음이다 — 눈금 수가 다른 행이 섞인 표에서는 한 행의 눈금
+ *     줄 전체이거나 한 행의 눈금 줄을 넘치는 칸도 그렇다.
+ *   - 행의 쪽은 그 행에서 덮는 첫 열과 끝 열의 자리 평균의 부호다 — 한 열짜리 칸은 그 열의 쪽, 여러 열을 덮는
+ *     칸(구간)은 구간의 가운데 자리의 쪽(모델의 구간 쪽과 같은 규칙). 짝수 눈금의 가운데 두 칸을 덮는 「보통」은
+ *     중립이다.
  *   - **저작자가 배경색을 준 칸은 없음이다**(칸마다 · 「전체 헤더 스타일」 어느 쪽으로 줬든 같은 필드다) —
  *     저작한 색이 이긴다. 머리글 렌더가 배경을 입히는 것과 같은 판정(`getCellBackgroundStyle`)으로 본다.
  * - 머리글은 행의 답에 따라 변하지 않는다 — 구조에만 의존하는 순수 함수라 호스트가 메모한다.
@@ -58,13 +62,12 @@ export interface ResolveHeaderScaleSidesInput {
 
 const NO_SIDES: ReadonlyMap<string, ScaleSliderSide> = new Map();
 
-/** 행마다 자리가 갈린 열 · 척도 밖 보기가 선 열 — 쪽을 정하지 않는다 */
-const UNSETTLED = null;
-
-/** 눈금 줄 하나의 열 범위(0부터, 양끝 포함) */
+/** 눈금 줄 하나 — 열 범위(0부터, 양끝 포함)와 방향. 눈금 수는 범위의 길이다 */
 interface TickRun {
   first: number;
   last: number;
+  /** 긍정 방향이 왼쪽이면 −1 — 부호 있는 자리에 곱한다 */
+  flip: 1 | -1;
 }
 
 interface HeaderPlacement {
@@ -114,13 +117,9 @@ export function resolveHeaderScaleSides(
   const { plans } = input;
   if (!plans || plans.size === 0) return NO_SIDES;
 
-  // 열 → 부호 있는 자리(두 배). 행마다 갈리면 UNSETTLED
-  const positions = new Map<number, number | typeof UNSETTLED>();
-  const settle = (column: number, position: number | typeof UNSETTLED) => {
-    const known = positions.get(column);
-    positions.set(column, known === undefined || known === position ? position : UNSETTLED);
-  };
-  // 눈금 줄 — 같은 자리의 줄은 한 번만 둔다(행이 많은 표에서 머리글 칸마다 행 수만큼 돌지 않게)
+  // 어느 트랙 행에서든 척도 밖 보기가 선 열 — 다른 행에서 눈금 열이어도 눈금 열로 보지 않는다
+  const offScaleColumns = new Set<number>();
+  // 눈금 줄 — 자리 · 방향이 같은 줄은 한 번만 둔다(행이 많은 표에서 머리글 칸마다 행 수만큼 돌지 않게)
   const tickRuns = new Map<string, TickRun>();
 
   for (const plan of plans.values()) {
@@ -129,13 +128,11 @@ export function resolveHeaderScaleSides(
       const firstTick = merge.startIndex + merge.leadingOffScaleCount;
       const lastTick = firstTick + count - 1;
       const flip = merge.slider.direction === 'positive-left' ? -1 : 1;
+      // 눈금 줄 앞뒤에 붙은 척도 밖 보기의 열
       for (let column = merge.startIndex; column < merge.startIndex + merge.span; column++) {
-        const tick = column - firstTick;
-        // 눈금 줄 앞뒤에 붙은 척도 밖 보기의 열
-        if (tick < 0 || tick >= count) settle(column, UNSETTLED);
-        else settle(column, flip * (2 * tick - (count - 1)));
+        if (column < firstTick || column > lastTick) offScaleColumns.add(column);
       }
-      tickRuns.set(`${firstTick}:${lastTick}`, { first: firstTick, last: lastTick });
+      tickRuns.set(`${firstTick}:${lastTick}:${flip}`, { first: firstTick, last: lastTick, flip });
     }
   }
   if (tickRuns.size === 0) return NO_SIDES;
@@ -144,30 +141,36 @@ export function resolveHeaderScaleSides(
   for (const header of placeHeaders(input.columns, input.headerGrid)) {
     if (header.authoredBackground) continue;
     const { first, last } = header;
-    let settled = true;
+    let coversOffScale = false;
     for (let column = first; column <= last; column++) {
-      if (typeof positions.get(column) !== 'number') {
-        settled = false;
+      if (offScaleColumns.has(column)) {
+        coversOffScale = true;
         break;
       }
     }
-    if (!settled) continue;
-    // 걸치는 눈금 줄마다 그 줄의 안쪽 일부여야 한다 — 줄 전체(제목 줄)도, 줄 밖으로 넘치는 칸도 아니다
-    let insideEveryRun = true;
+    if (coversOffScale) continue;
+    // 걸치는 눈금 줄마다 그 줄의 안쪽 일부여야 하고(줄 전체 = 제목 줄도, 줄 밖으로 넘치는 칸도 아니다), 줄마다의
+    // 쪽이 모두 같아야 한다. 걸치는 줄이 하나도 없으면 눈금 열의 칸이 아니다
+    let side: ScaleSliderSide | null | undefined;
     for (const run of tickRuns.values()) {
       if (run.last < first || run.first > last) continue;
       const within = run.first <= first && last <= run.last;
       const whole = run.first === first && run.last === last;
       if (!within || whole) {
-        insideEveryRun = false;
+        side = null;
+        break;
+      }
+      // 그 줄에서 덮는 첫 눈금과 끝 눈금의 부호 있는 자리(두 배)의 합 — 구간의 가운데 자리의 부호와 같다
+      const count = run.last - run.first + 1;
+      const center = 2 * (first - run.first) + 2 * (last - run.first) - 2 * (count - 1);
+      const runSide = sideOfSignedPosition(run.flip * center);
+      if (side === undefined) side = runSide;
+      else if (side !== runSide) {
+        side = null;
         break;
       }
     }
-    if (!insideEveryRun) continue;
-    const firstPosition = positions.get(first);
-    const lastPosition = positions.get(last);
-    if (typeof firstPosition !== 'number' || typeof lastPosition !== 'number') continue;
-    sides.set(header.id, sideOfSignedPosition(firstPosition + lastPosition));
+    if (side) sides.set(header.id, side);
   }
   return sides.size === 0 ? NO_SIDES : sides;
 }
