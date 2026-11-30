@@ -410,7 +410,7 @@ describe('resolveHeaderScaleSides — 색을 입히지 않는 칸', () => {
     expect(sidesOf(table)).toEqual({ c3: 'neutral' });
   });
 
-  it('행마다 눈금 자리가 다른 열은 없다 — 한 행에서만 눈금인 열은 그 행의 쪽이다', () => {
+  it('행마다 눈금 자리가 어긋나 쪽이 갈리는 열은 없다 — 한 행에서만 눈금인 열은 그 행의 쪽이다', () => {
     // r1: 눈금 c1~c3 · r2: 글자 칸 하나 뒤에 눈금 c2~c4
     const table: TableInput = {
       columns: plainColumns(5),
