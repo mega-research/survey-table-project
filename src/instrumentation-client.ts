@@ -27,8 +27,11 @@ Sentry.init({
   // - window.ethereum: Brave 지갑·MetaMask 등 지갑 확장 주입
   // - Object Not Found Matching Id: 메일 링크를 여는 윈도우 프로그램의 내장 브라우저(Outlook 링크 검사 등,
   //   CefSharp)가 페이지에 심는 스크립트의 오류. 초대 링크(/i/…)에서 Error 가 아닌 글자로 던져진다(2026-11-25)
+  // - NAHybridApp: 네이버 앱 내장 브라우저(iOS WKWebView)가 페이지에 밀어 넣는 연결 객체. 앱이 그 객체를
+  //   심기 전에 자기 스크립트를 먼저 돌리면 ReferenceError 가 난다 — 프레임은 페이지 1행 global code 뿐(2026-11-30, 수신거부 화면)
   ignoreErrors: [
     /__firefox__/,
+    /NAHybridApp/,
     /window\.ethereum/,
     /Object Not Found Matching Id:\d+, MethodName:\w+, ParamCount:\d+/,
     /ResizeObserver loop (limit exceeded|completed with undelivered notifications)/,
