@@ -68,6 +68,8 @@ interface VirtualizedRowProps {
   sliderMergePlan?: RowSliderMergePlan | undefined;
   /** 행 제목 칸에 다는 id 의 범위 */
   sliderTitleIdScope: string;
+  /** 머리글이 화면에 그려지는가 — 거짓이면 표 안 트랙이 머리에서 온 글자도 적는다 */
+  sliderHeaderShown: boolean;
   /** 이 행의 미충족 슬라이더 묶음 키(`INVALID_KEY_SEPARATOR` 로 이은 글자) — 없으면 빈 글자 */
   invalidSliderKeys: string;
 }
@@ -89,6 +91,7 @@ const VirtualizedRow = React.memo(
     applyCellBackground,
     sliderMergePlan,
     sliderTitleIdScope,
+    sliderHeaderShown,
     invalidSliderKeys,
   }: VirtualizedRowProps) {
     const stickyCount = stickyInfo?.stickyColCount ?? 0;
@@ -120,6 +123,7 @@ const VirtualizedRow = React.memo(
             onChange,
             isInvalid: (merge) => invalidKeys.includes(merge.slider.key),
             titleIdScope: sliderTitleIdScope,
+            headerShown: sliderHeaderShown,
             cellRef: isFirstVisibleCell ? firstMergedCellRef : undefined,
             placeholder: visible ? undefined : (
               <div style={{ height: cachedHeight ?? estimatedHeight }} />
@@ -213,6 +217,7 @@ const VirtualizedRow = React.memo(
     prev.applyCellBackground === next.applyCellBackground &&
     prev.sliderMergePlan === next.sliderMergePlan &&
     prev.sliderTitleIdScope === next.sliderTitleIdScope &&
+    prev.sliderHeaderShown === next.sliderHeaderShown &&
     prev.invalidSliderKeys === next.invalidSliderKeys,
 );
 
@@ -237,6 +242,8 @@ interface VirtualizedTableGridProps {
   sliderMergePlans?: ReadonlyMap<string, RowSliderMergePlan> | undefined;
   /** 행 제목 칸에 다는 id 의 범위 — 보통 본문과 같은 값 */
   sliderTitleIdScope?: string | undefined;
+  /** 머리글이 화면에 그려지는가 — 기본 참. 열 라벨을 숨긴 표는 거짓(표 안 트랙이 머리에서 온 글자도 적는다) */
+  sliderHeaderShown?: boolean | undefined;
   /** 차단형 검증 위반 칸 — 표 안 트랙의 필수 강조에만 쓴다(원본 칸의 오류 링은 이 본문에서 그리지 않는다) */
   errorCellIds?: ReadonlySet<string> | undefined;
   // 컨테이너가 내부 세로 스크롤 영역일 때 IntersectionObserver root로 사용 (미지정 시 뷰포트)
@@ -260,6 +267,7 @@ export const VirtualizedTableGrid = React.memo(function VirtualizedTableGrid({
   applyCellBackground,
   sliderMergePlans,
   sliderTitleIdScope = '',
+  sliderHeaderShown = true,
   errorCellIds,
   scrollRootRef,
 }: VirtualizedTableGridProps) {
@@ -307,6 +315,7 @@ export const VirtualizedTableGrid = React.memo(function VirtualizedTableGrid({
             applyCellBackground={applyCellBackground}
             sliderMergePlan={sliderMergePlan}
             sliderTitleIdScope={sliderTitleIdScope}
+            sliderHeaderShown={sliderHeaderShown}
             invalidSliderKeys={
               sliderMergePlan
                 ? sliderMergePlan.merges
