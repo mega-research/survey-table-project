@@ -32,6 +32,8 @@ import {
  *   - `none`: 이름도 구간도 없다(번호뿐인 척도).
  *   - 점 이름과 구간이 둘 다 있으면 점 타일이다. 구간은 `bands` 에 남아 고른 값 표시에만 쓰인다.
  * - **눈금 글자**(`mark`): 눈금 아래에 적는 칸 글자. 그 눈금의 타일 이름과 같으면 싣지 않는다(한 번만 보인다).
+ * - **글자의 출처**(`headerSourcedChoiceIds`): 글자가 제 칸이 아니라 머리에서 온 눈금·척도 밖 보기의 id.
+ *   표 안 트랙 얼굴만 읽는다(머리글이 제자리에 있어 그 글자를 다시 적지 않는다). 다른 필드의 값은 바꾸지 않는다.
  * - **고른 값 표시**(「칸 글자 · 구간 이름」)는 구간이 있을 때만 쓴다. 점 타일만 있는 척도는 고른 타일이 곧 표시다.
  * - **쪽**(부정 · 중립 · 긍정)은 눈금 줄의 정가운데 기준이다. 눈금은 제 자리로, 구간은 구간의 가운데 자리로
  *   가른다. 정가운데면 중립이라 짝수 눈금에는 중립 눈금이 없다(정가운데에 놓인 구간은 짝수에서도 중립이다).
@@ -95,6 +97,13 @@ export interface ScaleSliderModel {
    * 구간 이름을 글자로만 둔다. 구간이 없으면 false.
    */
   bandsCoverAllTicks: boolean;
+  /**
+   * **글자가 제 칸이 아니라 머리에서 온 것**의 id(눈금 다음에 척도 밖 보기, 모델 순서) — 칸에는 컨트롤만 두고
+   * 머리에 이름·번호를 적은 표의 눈금(`text`), 칸이 비었거나 번호뿐이어서 머리 이름을 쓴 척도 밖 보기(`label`).
+   * 표 안 트랙만 읽는다 — 머리글이 제자리에 보이므로 그 글자를 트랙 아래에 다시 적지 않는다. 하나도 없으면
+   * 필드 자체를 싣지 않는다(표가 아닌 자리의 모델도 싣지 않는다).
+   */
+  headerSourcedChoiceIds?: string[];
 }
 
 /** 척도 막대의 폴백 이유와 같은 글자다 — `cell-count` 는 여기서 눈금 수(2~13)를 뜻한다 */
@@ -190,6 +199,12 @@ export function projectScaleSlider(input: ProjectScaleSliderInput): ScaleSliderP
   });
   if (!reading) return fallback('missing-text');
 
+  // 글자가 머리에서 온 것 — 눈금은 제 칸 글자가 빈 칸이다(헤더 읽기 코어의 칸 글자 출처 규칙: 칸 글자가 있으면
+  // 그 글자, 비면 머리). 척도 밖 보기는 아래에서 머리 이름이 이긴 것을 더한다.
+  const headerSourcedChoiceIds = tickCells
+    .filter((cell) => normalizeScaleLabel(cell.content ?? '') === '')
+    .map((cell) => cell.id);
+
   const offScale: ScaleSliderOffScaleChoice[] = [];
   for (const cell of offScaleCells) {
     const own = normalizeScaleLabel(cell.content ?? '');
@@ -206,6 +221,7 @@ export function projectScaleSlider(input: ProjectScaleSliderInput): ScaleSliderP
     const label = headWins ? headName : own !== '' ? own : undefined;
     if (label === undefined) return fallback('missing-text');
     offScale.push({ choiceId: cell.id, label });
+    if (headWins) headerSourcedChoiceIds.push(cell.id);
   }
 
   // 점 타일의 이름 — 칸 줄의 이름, 없으면 번호뿐이 아닌 칸 글자 자체. 코어의 칸 이름은 칸 글자와 같거나
@@ -247,6 +263,7 @@ export function projectScaleSlider(input: ProjectScaleSliderInput): ScaleSliderP
       offScale,
       showsSelectionLabel: bands.length > 0,
       bandsCoverAllTicks: coversAllTicks(bands, count),
+      ...(headerSourcedChoiceIds.length > 0 ? { headerSourcedChoiceIds } : {}),
     },
   };
 }
