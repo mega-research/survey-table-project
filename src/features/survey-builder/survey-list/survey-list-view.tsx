@@ -5,11 +5,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 
+import { ORPCError } from '@orpc/client';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Folder, FolderPlus, ListPlus, Loader2, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { ListPagination } from '@/components/ui/list-pagination';
+import { LOGIN_PATH } from '@/lib/auth/protected-paths';
 import { cn } from '@/lib/utils';
 import {
   INITIAL_ADVANCED_FILTERS,
@@ -161,7 +163,7 @@ export function SurveyListView() {
   // 오류 화면이 번쩍인다. 서버 페이지가 미리 받은 목록이 있으면 그것을 그대로 보인다.
   const waitingForTags = parsedQuery.tagIds.length > 0 && !myTagsData && !myTagsError;
 
-  const { data, isLoading, error, isPlaceholderData } = useQuery({
+  const { data, isLoading, error, isPlaceholderData, isFetching, refetch } = useQuery({
     ...surveyListPageQueryOptions(requestedScope, query),
     // 팀 미배치는 조회 자체를 하지 않는다 — 서버도 빈 목록을 주지만 왕복부터 없앤다.
     enabled: !isUnassigned && !waitingForTags,
@@ -227,10 +229,41 @@ export function SurveyListView() {
   // 검색 칩이 걸린 조회가 실패하면 내 태그 목록을 다시 읽는다 — 다른 탭에서 지운 태그가 아직 이
   // 탭의 목록에 남아 있으면(목록은 1분 동안 다시 읽지 않는다) 서버가 거부한다. 다시 읽은 목록에서
   // 그 태그가 빠지면 칩이 풀리고 조회 키가 바뀌어 목록이 돌아온다.
+  // 세션을 잃었으면(만료·폐기) 지금 목록 주소를 실어 로그인으로 보낸다. 조건 변경이 서버 화면 이동이던 때는 페이지
+  // 관문(requirePageUser)이 이 일을 했는데, 얕은 이동에서는 목록 RPC 만 돌아 「불러올 수 없습니다」에 갇힌다(Codex
+  // 리뷰). 새 문서로 가는 것이 요점이다 — 잃은 세션으로 쌓은 화면 상태를 들고 가지 않는다. 복귀 주소는 로그인
+  // 화면이 다시 정제한다(safe-redirect).
+  const sessionLost = error instanceof ORPCError && error.code === 'UNAUTHORIZED';
+  useEffect(() => {
+    if (!sessionLost) return;
+    const here = `${window.location.pathname}${window.location.search}`;
+    window.location.assign(`${LOGIN_PATH}?redirect=${encodeURIComponent(here)}`);
+  }, [sessionLost]);
+
   const tagQueryFailed = error !== null && query.tagIds.length > 0;
   useEffect(() => {
     if (tagQueryFailed) void queryClient.invalidateQueries({ queryKey: personalTagKeys.mine() });
   }, [tagQueryFailed, queryClient]);
+
+  // 카드가 내 태그 목록에 없는 태그 id 를 받으면 그 목록을 다시 읽는다 — 다른 탭에서 만든 태그가 이 탭의 목록(1분
+  // 동안 다시 읽지 않는다)에 아직 없으면 카드는 이름을 못 찾아 그 태그를 빼고 그린다. 팀을 바꿀 때 전체를 다시 부르던
+  // 무효화가 이것을 우연히 덮었는데, 그 재조회를 걷었다(staging 11/30 · Codex 리뷰). 같은 모르는 id 묶음으로는
+  // 한 번만 읽는다 — 다시 읽어도 없으면(그 사이 지움) 되풀이하지 않는다.
+  const unknownCardTagIds = useMemo(() => {
+    if (!myTagsData || !data) return '';
+    const known = new Set(myTagsData.tags.map((tag) => tag.id));
+    const unknown = new Set<string>();
+    for (const item of data.items) {
+      for (const tagId of item.myTagIds) if (!known.has(tagId)) unknown.add(tagId);
+    }
+    return [...unknown].sort().join(',');
+  }, [data, myTagsData]);
+  const refetchedForUnknownTagsRef = useRef('');
+  useEffect(() => {
+    if (unknownCardTagIds === '' || refetchedForUnknownTagsRef.current === unknownCardTagIds) return;
+    refetchedForUnknownTagsRef.current = unknownCardTagIds;
+    void queryClient.invalidateQueries({ queryKey: personalTagKeys.mine() });
+  }, [unknownCardTagIds, queryClient]);
 
   const items = useMemo(() => data?.items ?? [], [data]);
   const groupList = useMemo(() => groups ?? [], [groups]);
@@ -517,9 +550,19 @@ export function SurveyListView() {
         </div>
       )}
 
-      {error && !showLoading && (
+      {/* 같은 조건을 다시 눌러도 주소·쿼리 키가 같아 다시 읽지 않는다(창 포커스 재조회도 꺼져 있다) — 일시 장애에서
+          돌아올 길을 여기 둔다. 세션을 잃은 경우는 위에서 로그인으로 보내므로 문구를 그리지 않는다. */}
+      {error && !sessionLost && !showLoading && (
         <div className="py-24 text-center text-[13.5px] text-[#6E6E73]">
-          설문 목록을 불러올 수 없습니다.
+          설문 목록을 불러올 수 없습니다.{' '}
+          <button
+            type="button"
+            onClick={() => void refetch()}
+            disabled={isFetching}
+            className="text-[#2E4FCE] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            다시 시도
+          </button>
         </div>
       )}
 
