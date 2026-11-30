@@ -432,6 +432,7 @@ export async function duplicateSurvey(
         collapseAttachToPrevious: question.collapseAttachToPrevious ?? false,
         distinctGroup: question.distinctGroup ?? null,
         scaleSlider: question.scaleSlider ?? null,
+        scaleSliderInTable: question.scaleSliderInTable ?? false,
         sumConstraints: question.sumConstraints as NewQuestion['sumConstraints'],
         dynamicRowConfigs: question.dynamicRowConfigs as NewQuestion['dynamicRowConfigs'],
         rowRepeatConfig: question.rowRepeatConfig as NewQuestion['rowRepeatConfig'],

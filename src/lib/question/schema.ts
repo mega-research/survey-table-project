@@ -108,6 +108,7 @@ const mobileTableDisplay = z.object({
     .nullable()
     .optional(),
   mobileItemCardBlockColumns: z.array(z.number().int().min(1)).nullable().optional(),
+  scaleSliderInTable: z.boolean().optional(),
 });
 
 export const TextQuestionSchema = base.extend({

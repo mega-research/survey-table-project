@@ -127,7 +127,7 @@ import { OptionTextBelowTable } from './option-text-below-table';
 import { StagedRowsButtons } from './staged-rows-buttons';
 import { TableChoiceGroupScaleSlider } from './table-choice-group-scale-slider';
 import {
-  resolveRenderedTableDisplay,
+  resolveRenderedTableDisplayWithSliderShape,
   tableHasScaleSliderRow,
 } from './utils/scale-slider-table-layout';
 import { VirtualizedTableGrid } from './virtualized-table-grid';
@@ -631,6 +631,11 @@ interface InteractiveTableResponseProps {
   mobileDrilldownColumnsPerView?: number | null | undefined;
   /** 「항목 단위 카드」 블록 시작 열(1부터, 작성 열 순서). 비면 블록 없이 행 순서 */
   mobileItemCardBlockColumns?: number[] | null | undefined;
+  /**
+   * 표 안 슬라이더 — 척도 슬라이더로 그려지는 행이 있는 표를 넓은 화면에서 행 단위 배치로 바꾸지 않고 원본 표
+   * 그대로 둔다(문항 설정, 기본 꺼짐). 읽는 자리는 표 배치 판정 하나다(scale-slider-table-layout).
+   */
+  scaleSliderInTable?: boolean | undefined;
   /** 헤더·좌측 열 sticky 동작 활성화. 기본 true. 빌더 프리뷰 등에서 끌 수 있음 */
   enableSticky?: boolean | undefined;
   /**
@@ -746,6 +751,7 @@ function InteractiveTableResponseBody({
   mobileDrilldownReverseColumns,
   mobileDrilldownColumnsPerView,
   mobileItemCardBlockColumns,
+  scaleSliderInTable = false,
   enableSticky = true,
   choiceGroups,
   errorCellIds,
@@ -784,6 +790,7 @@ function InteractiveTableResponseBody({
   const requestedMobileMode = displayOnlyFallsBack ? 'original' : authoredMobileMode;
   // 척도 슬라이더 — 슬라이더로 그려지는 행이 있는 표는 넓은 폭에서도 표 대신 행 단위 배치로 그린다
   // (scale-slider-table-layout). 그려지는 행은 표의 구조로 판정해, 답에 따라 배치가 오가지 않는다.
+  // 「표 안 슬라이더」를 켠 표만 넓은 폭에서 격자 표 그대로다 — 그 판정도 아래 한 곳이 한다.
   const hasScaleSliderRow = useMemo(
     () =>
       tableHasScaleSliderRow({
@@ -799,10 +806,13 @@ function InteractiveTableResponseBody({
   // 읽는다.** 슬라이더가 행 단위 배치로 가져간 화면에서 저작 값을 직접 읽으면 그 방식의 전용 장치가 샌다
   // (「항목 단위 카드」의 행 추가 버튼이 사라졌다 — scale-slider-table-layout 머리 주석).
   // activeMode 는 화면을 실제로 정하는 방식이고, 넓은 화면의 격자 표면 null 이다.
-  const { mode: renderedMode, activeMode } = resolveRenderedTableDisplay({
+  // 결과에는 슬라이더 묶음의 모양(sliderGroupShape — 슬라이더 · 표 안 트랙 · 척도 막대)도 실려 있다. 묶음을
+  // 그리는 자리는 설정과 폭을 따로 조합하지 말고 그 값을 읽는다.
+  const { mode: renderedMode, activeMode } = resolveRenderedTableDisplayWithSliderShape({
     hasSliderRow: hasScaleSliderRow,
     narrow: isMobileView,
     mobileMode: requestedMobileMode,
+    inTable: scaleSliderInTable,
   });
   const useOriginalRowDetail = activeMode === 'drilldown-original-row';
   // 행별 원본 · 행별 척도 — 같은 시트 구조, 행 본문만 다르다. 슬라이더의 행 단위 배치도 이 시트다.

@@ -14,16 +14,28 @@ import {
  * 표 배치 판정 — 척도 슬라이더가 켜진 표를 어느 배치로 그리는가(CONTEXT.md 「척도 슬라이더」).
  *
  * ── 배선과 규칙 ──
- * - 재료는 셋이다: **슬라이더로 그려지는 행이 있는가 · 폭 · 모바일 표시 방식.** 표를 그리는 호스트와 빌더
- *   안내가 이 함수 하나를 쓴다 — 호스트마다 「모바일이고 행별 방식인가」를 따로 보면 화면과 안내가 갈린다.
+ * - 재료는 넷이다: **슬라이더로 그려지는 행이 있는가 · 표 안 슬라이더(문항 설정) · 폭 · 모바일 표시 방식.**
+ *   표를 그리는 호스트와 빌더 안내가 이 판정 하나를 쓴다 — 호스트마다 「모바일이고 행별 방식인가」·「설정이
+ *   켜졌고 넓은 화면인가」를 따로 보면 화면과 안내가 갈린다. 결과는 둘이다: **배치**와 **슬라이더 묶음의 모양**.
  *
- *   | 그려지는 행 | 폭   | 모바일 표시 방식    | 배치                                   |
- *   | ----------- | ---- | ------------------- | -------------------------------------- |
- *   | 없음        | —    | —                   | `unchanged` 지금과 같다                |
- *   | 있음        | 넓음 | —                   | `row-wise` 행 단위 배치                |
- *   | 있음        | 좁음 | 행 단위 그룹 카드   | `row-group-cards` 그 카드 안에서       |
- *   | 있음        | 좁음 | 그 밖 전부          | `row-wise` 행 단위 배치(행별 척도처럼) |
+ *   | 그려지는 행 | 표 안 슬라이더 | 폭   | 모바일 표시 방식  | 배치                             | 슬라이더 묶음의 모양        |
+ *   | ----------- | -------------- | ---- | ----------------- | -------------------------------- | --------------------------- |
+ *   | 없음        | —              | —    | —                 | `unchanged` 지금과 같다          | null (슬라이더 묶음이 없다) |
+ *   | 있음        | 꺼짐           | 넓음 | —                 | `row-wise` 행 단위 배치          | `slider` 슬라이더           |
+ *   | 있음        | 꺼짐           | 좁음 | 행 단위 그룹 카드 | `row-group-cards` 그 카드 안에서 | `slider`                    |
+ *   | 있음        | 꺼짐           | 좁음 | 그 밖 전부        | `row-wise` (행별 척도처럼)       | `slider`                    |
+ *   | 있음        | 켜짐           | 넓음 | —                 | `grid` 원본 표(격자)             | `in-table-track` 표 안 트랙 |
+ *   | 있음        | 켜짐           | 좁음 | 행 단위 그룹 카드 | `row-group-cards`                | `scale-bar` 척도 막대       |
+ *   | 있음        | 켜짐           | 좁음 | 그 밖 전부        | `row-wise`                       | `scale-bar`                 |
  *
+ * - **표 안 슬라이더**(`Question.scaleSliderInTable`, CONTEXT.md 「표 안 슬라이더」)는 「켜진 슬라이더를 표 안에
+ *   그릴지」만 정한다. 넓은 화면은 행 단위 배치로 가져가지 않고 격자 표를 그대로 두며, 좁은 화면의 배치는 꺼진
+ *   표와 같다 — 달라지는 것은 모양뿐이다. 그려지는 행이 없으면 켜 두어도 아무 일이 없다. 패드는 넓음이다.
+ * - `grid` 의 「지금 유효한 표시 방식」은 슬라이더 없는 표의 넓은 화면과 같다(저작 값 · 화면을 정하는 방식 없음).
+ *   그래서 격자 전용 장치(좌측 고정 열 · 화면 폭에 맞춰 표 줄이기 · 표 아래 상세 기재 · 머리글 입력칸 · 머리글
+ *   고정)가 원본 표와 똑같이 적용된다 — 호스트는 기존 격자 분기를 그대로 탄다.
+ * - **호스트는 모양을 직접 조합하지 않는다 — 판정이 낸 값만 읽는다**(`resolveRenderedTableDisplayWithSliderShape`).
+ *   슬라이더 묶음을 그리지 않는 자리(문항 카드)는 모양 없는 `resolveRenderedTableDisplay` 를 읽는다.
  * - 「그려지는 행이 없음」은 설정이 없거나, 설정은 있는데 모든 행이 폴백인 경우다. 그때는 넓은 화면에 원본
  *   표를 그대로 그린다 — 못 그리는 표를 행 조각으로 흩어 놓지 않는다.
  * - **그려지는 행은 표의 구조로 판정한다**(`tableHasScaleSliderRow` — 저작한 행·열·헤더). 응답에 따라
@@ -43,7 +55,13 @@ import {
  *   필수 안내 상자를 거뒀다(2026-11-24 리뷰). 표를 그리는 호스트 둘(표 문항 · 보기 소스 표)과 문항
  *   카드(survey-response 의 group-step-item)가 이 값을 읽는다. 표시 방식을 새로 견주는 자리도 그렇게 한다.
  */
-export type ScaleSliderTableLayout = 'unchanged' | 'row-wise' | 'row-group-cards';
+export type ScaleSliderTableLayout = 'unchanged' | 'row-wise' | 'row-group-cards' | 'grid';
+
+/**
+ * 슬라이더 묶음의 모양 — 슬라이더로 그려지는 묶음을 지금 화면에서 무엇으로 그리는가.
+ * `slider` 지금의 타일 줄 + 트랙 · `in-table-track` 격자 칸을 합친 표 안 트랙 · `scale-bar` 척도 막대.
+ */
+export type ScaleSliderGroupShape = 'slider' | 'in-table-track' | 'scale-bar';
 
 export interface ResolveScaleSliderTableLayoutInput {
   /** 슬라이더로 그려지는 행이 있는가 — `tableHasScaleSliderRow` */
@@ -51,16 +69,31 @@ export interface ResolveScaleSliderTableLayoutInput {
   /** 좁은 화면인가 — 호스트의 기존 모바일 판정 */
   narrow: boolean;
   mobileMode: MobileTableDisplayMode;
+  /** 표 안 슬라이더 — 문항 설정(`Question.scaleSliderInTable`). 넘기지 않으면 꺼진 것이다 */
+  inTable?: boolean | undefined;
 }
 
 export function resolveScaleSliderTableLayout({
   hasSliderRow,
   narrow,
   mobileMode,
+  inTable = false,
 }: ResolveScaleSliderTableLayoutInput): ScaleSliderTableLayout {
   if (!hasSliderRow) return 'unchanged';
   if (narrow && mobileMode === 'row-group-cards') return 'row-group-cards';
+  if (inTable && !narrow) return 'grid';
   return 'row-wise';
+}
+
+/** 슬라이더 묶음의 모양 — 입력은 표 배치 판정과 같다. 슬라이더로 그려지는 행이 없으면 null */
+export function resolveScaleSliderGroupShape({
+  hasSliderRow,
+  narrow,
+  inTable = false,
+}: ResolveScaleSliderTableLayoutInput): ScaleSliderGroupShape | null {
+  if (!hasSliderRow) return null;
+  if (!inTable) return 'slider';
+  return narrow ? 'scale-bar' : 'in-table-track';
 }
 
 /**
@@ -70,8 +103,9 @@ export function resolveScaleSliderTableLayout({
 export interface RenderedTableDisplay {
   layout: ScaleSliderTableLayout;
   /**
-   * 유효한 표시 방식(폭과 무관) — 슬라이더가 행 단위 배치로 가져가면 저작 값이 아니라 `row-wise-scale`,
-   * 그 밖에는 저작 값. 넓은 화면의 격자 표가 읽는 값이다(「원본」으로 둔 표의 좌우 여백).
+   * 유효한 표시 방식 — 슬라이더가 행 단위 배치로 가져가면 저작 값이 아니라 `row-wise-scale`,
+   * 그 밖에는 저작 값. 넓은 화면의 격자 표가 읽는 값이다(「원본」으로 둔 표의 좌우 여백). 표 안 슬라이더를
+   * 켠 표만 폭에 따라 갈린다 — 넓은 화면(격자)은 저작 값, 좁은 화면은 꺼진 표와 같다.
    */
   mode: MobileTableDisplayMode;
   /**
@@ -90,7 +124,28 @@ export function resolveRenderedTableDisplay(
     // 행 단위 배치는 고른 방식·폭과 무관하게 「행별 척도」와 같이 그린다
     return { layout, mode: 'row-wise-scale', activeMode: 'row-wise-scale' };
   }
+  // unchanged · row-group-cards · grid — 호스트의 기존 분기 그대로다. grid 는 넓은 화면에서만 나오므로
+  // 화면을 정하는 방식이 없다(격자 표)
   return { layout, mode: input.mobileMode, activeMode: input.narrow ? input.mobileMode : null };
+}
+
+/** 지금 유효한 표시 방식에 슬라이더 묶음의 모양을 실은 것 — 슬라이더 묶음을 그리는 호스트가 읽는다 */
+export interface RenderedTableDisplayWithSliderShape extends RenderedTableDisplay {
+  /** 슬라이더 묶음을 지금 무엇으로 그리는가. 슬라이더로 그려지는 행이 없으면 null */
+  sliderGroupShape: ScaleSliderGroupShape | null;
+}
+
+/**
+ * 지금 유효한 표시 방식 + 슬라이더 묶음의 모양 — 표를 그리는 호스트(표 문항 · 보기 소스 표)가 한 번에 읽는다.
+ * 표시 방식 쪽은 `resolveRenderedTableDisplay` 와 같은 값이다(모양 하나를 더할 뿐).
+ */
+export function resolveRenderedTableDisplayWithSliderShape(
+  input: ResolveScaleSliderTableLayoutInput,
+): RenderedTableDisplayWithSliderShape {
+  return {
+    ...resolveRenderedTableDisplay(input),
+    sliderGroupShape: resolveScaleSliderGroupShape(input),
+  };
 }
 
 export interface TableHasScaleSliderRowInput {
@@ -165,6 +220,7 @@ type ChoiceTableDisplayQuestion = Pick<
   | 'type'
   | 'choiceGroups'
   | 'scaleSlider'
+  | 'scaleSliderInTable'
   | 'tableColumns'
   | 'tableHeaderGrid'
   | 'tableRowsData'
@@ -204,5 +260,6 @@ export function resolveChoiceTableRenderedDisplay(
     hasSliderRow: choiceTableHasScaleSliderRow(question),
     narrow,
     mobileMode: resolveMobileTableDisplayMode(question),
+    inTable: question.scaleSliderInTable === true,
   });
 }

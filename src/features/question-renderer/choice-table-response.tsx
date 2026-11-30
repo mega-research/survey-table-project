@@ -61,7 +61,7 @@ import {
 import {
   choiceTableHasScaleSliderRow,
   resolveChoiceTableQuestionSliderDirection,
-  resolveRenderedTableDisplay,
+  resolveRenderedTableDisplayWithSliderShape,
 } from './utils/scale-slider-table-layout';
 import { collectChoiceOptCells, resolveChoiceOptions } from '@/utils/choice-source';
 import {
@@ -136,10 +136,14 @@ interface ChoiceTableResponseProps {
  * - **켜는 설정은 표마다 하나다.** 보기 그룹이 있는 표는 그룹의 보기 모양, 그룹 없는 라디오 표는 문항 설정
  *   (`Question.scaleSlider`)이다. 그룹이 있는 표는 문항 설정이 켜져 있어도 읽지 않는다 — 어느 표가 문항
  *   설정을 읽는지는 `resolveChoiceTableQuestionSliderDirection` 한 곳이 정한다(빌더의 스위치도 같은 판정).
- * - **배치는 표 문항과 같은 판정이다**(`resolveRenderedTableDisplay`). 슬라이더로 그려지는 행이 있으면
- *   넓은 폭에서도 원본 표 대신 행 단위 배치(행별 원본·행별 척도와 같은 시트)로 그리고, 좁은 폭은 「행 단위
- *   그룹 카드」만 그 카드 안에서, 나머지 표시 방식은 전부 행 단위 배치다. 그려지는 행이 없으면(설정이
- *   없거나 모든 행이 폴백) 화면은 한 글자도 달라지지 않는다.
+ * - **배치는 표 문항과 같은 판정이다**(`resolveRenderedTableDisplayWithSliderShape`). 슬라이더로 그려지는
+ *   행이 있으면 넓은 폭에서도 원본 표 대신 행 단위 배치(행별 원본·행별 척도와 같은 시트)로 그리고, 좁은 폭은
+ *   「행 단위 그룹 카드」만 그 카드 안에서, 나머지 표시 방식은 전부 행 단위 배치다. 그려지는 행이 없으면
+ *   (설정이 없거나 모든 행이 폴백) 화면은 한 글자도 달라지지 않는다.
+ * - **「표 안 슬라이더」**(`Question.scaleSliderInTable`, CONTEXT.md)를 켠 표는 넓은 폭에서 행 단위 배치로
+ *   가져가지 않고 원본 표(격자) 그대로다 — 격자 전용 장치도 원본 표와 같이 적용된다. 좁은 폭의 배치는 꺼진
+ *   표와 같다. 그 판정도 같은 한 곳이 하고, 슬라이더 묶음을 무엇으로 그릴지(슬라이더 · 표 안 트랙 · 척도
+ *   막대)도 그 결과(`sliderGroupShape`)에 실려 있다 — 문항의 설정 값과 폭을 여기서 따로 조합하지 않는다.
  * - **표시 방식별 분기는 그 판정이 낸 「지금 유효한 표시 방식」(`activeMode`)만 견준다** — 문항의 저작
  *   값을 직접 읽으면 슬라이더가 가져간 화면에 그 방식의 전용 장치가 샌다.
  * - **선택 쓰기는 이 호스트의 기존 토글이다.** 그룹 표는 그룹 맵에 보기 칸 id, 그룹 없는 표는 보기 칸 id
@@ -1415,10 +1419,11 @@ function ChoiceTableResponseBody({
   // 행 단위 배치로 가져간 화면에서 저작 값을 직접 읽으면 그 방식의 전용 장치가 샌다
   // (scale-slider-table-layout 머리 주석). 넓은 화면의 원본 표면 null 이다. 문항 카드(group-step-item)도
   // 같은 판정(resolveChoiceTableRenderedDisplay)으로 이 값을 읽는다.
-  const { activeMode } = resolveRenderedTableDisplay({
+  const { activeMode } = resolveRenderedTableDisplayWithSliderShape({
     hasSliderRow: hasScaleSliderRow,
     narrow: isMobile,
     mobileMode: resolveMobileTableDisplayMode(question),
+    inTable: question.scaleSliderInTable === true,
   });
   // 행별 원본 · 행별 척도 — 같은 시트 구조, 행 본문만 다르다. 슬라이더의 행 단위 배치도 이 시트다.
   const usesRowWiseSheet = activeMode !== null && isRowWiseMobileTableDisplayMode(activeMode);
