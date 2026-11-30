@@ -1,4 +1,4 @@
-import { SkeletonBlock, SkeletonFrame } from '@/components/loading/skeleton-frame';
+import { SkeletonBlock, SkeletonFrame, type SkeletonAppear } from '@/components/loading/skeleton-frame';
 
 /**
  * 설문 편집기의 로딩 뼈대 — 머리글과 세 칸(질문 생성 · 설문 편집 · 설정, 편집 페이지)의 배치를 큰 덩어리로 흉내 낸다.
@@ -6,9 +6,9 @@ import { SkeletonBlock, SkeletonFrame } from '@/components/loading/skeleton-fram
  * 카드 「수정」으로 들어오는 동안(설문 화면 로딩 경계)과 편집 페이지가 설문을 처음 불러오는 동안(종전의 화면 가운데
  * 큰 원)이 같은 조각을 쓴다 — 뼈대 → 편집기 한 번만 바뀐다.
  */
-export function EditorSkeleton() {
+export function EditorSkeleton({ appear }: { appear?: SkeletonAppear } = {}) {
   return (
-    <SkeletonFrame label="설문을 불러오는 중">
+    <SkeletonFrame {...(appear ? { appear } : {})} label="설문을 불러오는 중">
       <div className="min-h-screen bg-gray-50">
         <div className="border-b border-gray-200 bg-white px-6 py-4">
           <div className="mx-auto flex max-w-7xl items-center justify-between">

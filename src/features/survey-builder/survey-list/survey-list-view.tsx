@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 
 import { ORPCError } from '@orpc/client';
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Folder, FolderPlus, ListPlus, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -67,7 +67,7 @@ import {
   SubgroupSection,
 } from './groups/subgroup-section';
 import { ListToolbar } from './list-toolbar';
-import { placeholderIsOtherView } from './list-view-switch';
+import { keepPreviousListPage, placeholderIsOtherView } from './list-view-switch';
 import { keepKnownTagIds } from './personal-tags';
 import { SurveyCard } from './survey-card';
 import { SurveyCardGridSkeleton, SurveyListBodyBlocks } from './survey-list-skeleton';
@@ -171,7 +171,7 @@ export function SurveyListView() {
     // 팀 미배치는 조회 자체를 하지 않는다 — 서버도 빈 목록을 주지만 왕복부터 없앤다.
     enabled: !isUnassigned && !waitingForTags,
     // 페이지·조건을 바꾸는 동안 이전 결과를 흐리게 남긴다 — 빈 화면으로 깜빡이지 않게.
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousListPage,
   });
   const { mutate: deleteSurvey } = useDeleteSurvey();
   const { mutate: restoreSurvey, isPending: isRestoring } = useRestoreSurvey();
@@ -192,7 +192,7 @@ export function SurveyListView() {
   // 이전 결과가 다른 자리(팀·그룹·팀 좁힘)의 것이면 카드 자리를 뼈대로, 같은 자리 안 조건 변경이면 흐리게 둔다.
   const switchingView =
     isPlaceholderData &&
-    placeholderIsOtherView(queryClient, data, { scope: requestedScope, query });
+    placeholderIsOtherView(data, { scope: requestedScope, query });
   const teamScopeId = resolvedScope?.kind === 'team' ? resolvedScope.teamId : null;
   const {
     data: groups,
@@ -553,7 +553,7 @@ export function SurveyListView() {
 
       {/* 첫 로딩 — 머리는 이미 서 있으니 그 아래(툴바·카드 격자)만 들어오는 동안의 뼈대와 같은 모양으로. */}
       {showLoading && (
-        <SkeletonFrame label="설문 목록을 불러오는 중">
+        <SkeletonFrame appear="immediate" label="설문 목록을 불러오는 중">
           <SurveyListBodyBlocks />
         </SkeletonFrame>
       )}

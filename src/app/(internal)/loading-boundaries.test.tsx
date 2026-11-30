@@ -13,9 +13,9 @@ import ProfileLoading from './profile/loading';
 import ReassignmentLoading from './reassignment/loading';
 import SurveyReassignLoading from './reassignment/surveys/[surveyId]/loading';
 import SurveyListLoading from './surveys/(list)/loading';
-import ConsoleContactsLoading from './surveys/[id]/operations/contacts/loading';
-import ConsoleTabLoading from './surveys/[id]/operations/loading';
-import ConsoleProfilesLoading from './surveys/[id]/operations/profiles/loading';
+import ConsoleContactsLoading from './surveys/(survey)/[id]/operations/contacts/loading';
+import ConsoleTabLoading from './surveys/(survey)/[id]/operations/loading';
+import ConsoleProfilesLoading from './surveys/(survey)/[id]/operations/profiles/loading';
 import TeamDetailLoading from './teams/[teamId]/loading';
 import TeamsLoading from './teams/loading';
 import UsersLoading from './users/loading';
@@ -41,6 +41,18 @@ describe('내부 화면 로딩 경계', () => {
     const blocks = container.querySelectorAll('[data-slot="skeleton"]');
     expect(blocks.length).toBeGreaterThan(3);
     for (const block of blocks) expect(block.closest('[aria-hidden="true"]')).not.toBeNull();
-    expect(container.querySelector('[aria-busy="true"]')).toHaveClass('loading-appear');
+    expect(container.querySelector('[data-loading-frame]')).toHaveClass('loading-appear');
+  });
+
+  it('조사 대상·응답 내역 경계는 표 모양, 그 밖의 콘솔 탭 경계는 현황 모양이다', () => {
+    const tableRows = (Loading: ComponentType) => {
+      const { container, unmount } = render(<Loading />);
+      const rows = container.querySelectorAll('.border-slate-100').length;
+      unmount();
+      return rows;
+    };
+    expect(tableRows(ConsoleContactsLoading)).toBeGreaterThan(0);
+    expect(tableRows(ConsoleProfilesLoading)).toBeGreaterThan(0);
+    expect(tableRows(ConsoleTabLoading)).toBe(0);
   });
 });

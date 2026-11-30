@@ -50,4 +50,13 @@ describe('내부 화면 로딩 경계', () => {
     const missing = pages.filter((rel) => !hasBoundary(rel)).sort();
     expect(missing).toEqual(Object.keys(WITHOUT_BOUNDARY).sort());
   });
+
+  it('설문 하나의 화면은 `[id]` 위 라우트 그룹 경계 아래에 있다 — 미리 받기가 관문 레이아웃 전에 멈추게', () => {
+    // 목록의 카드 링크를 미리 받을 때 Next 는 새 하위 트리를 첫 경계까지 렌더한다. 경계가 `[id]` 아래에서야 나오면
+    // `[id]` 관문과 운영 레이아웃의 DB 조회가 화면에 보이는 카드마다 돈다(Codex 리뷰).
+    expect(existsSync(path.join(INTERNAL_ROOT, 'surveys/(survey)/loading.tsx'))).toBe(true);
+    const surveyPages = pages.filter((rel) => rel.includes('[id]'));
+    expect(surveyPages.length).toBeGreaterThan(10);
+    for (const rel of surveyPages) expect(rel.startsWith('surveys/(survey)/[id]')).toBe(true);
+  });
 });

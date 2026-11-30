@@ -314,7 +314,7 @@ export function ProfileView() {
   const { data: profile, isLoading, error } = useProfile();
 
   // 첫 로딩은 들어오는 동안의 뼈대(로딩 경계)와 같은 조각 — 종전의 빈 화면 + 작은 스피너 대신.
-  if (isLoading) return <ProfileSkeleton />;
+  if (isLoading) return <ProfileSkeleton appear="immediate" />;
 
   if (error || !profile) {
     return (

@@ -375,7 +375,7 @@ export function UserManagementView() {
             </table>
 
             {/* 표 줄 자리만 뼈대 — 들어오는 동안의 뼈대와 같은 줄 모양이라 뼈대 → 표 한 번만 바뀐다. */}
-            {isLoading && <UserTableRowsSkeleton />}
+            {isLoading && <UserTableRowsSkeleton appear="immediate" />}
             {error && (
               <p className="py-10 text-center text-[13px] text-red-600">
                 사용자 목록을 불러오지 못했습니다.

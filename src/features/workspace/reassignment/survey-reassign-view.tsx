@@ -65,7 +65,7 @@ export function SurveyReassignView({ surveyId }: { surveyId: string }) {
   const assign = useAssignSurveys();
 
   // 첫 로딩은 들어오는 동안의 뼈대(로딩 경계)와 같은 조각 — 뼈대 → 내용 한 번만 바뀐다.
-  if (isLoading) return <SurveyReassignSkeleton />;
+  if (isLoading) return <SurveyReassignSkeleton appear="immediate" />;
 
   if (loadError) {
     return (

@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 
 import { AlertTriangle, Send } from 'lucide-react';
 
+import { SkeletonBlock, SkeletonFrame } from '@/components/loading/skeleton-frame';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import {
@@ -233,10 +234,20 @@ export function SendSingleMailDialog({
           </div>
 
           {fetchState.status === 'loading' && (
-            <div className="flex items-center justify-center gap-2 py-10 text-sm text-gray-500">
-              <Spinner aria-hidden />
-              <span>수신자 정보를 불러오는 중...</span>
-            </div>
+            // 다 불러온 뒤와 같은 자리 — 수신 줄 + 제목 띠가 달린 본문 상자.
+            <SkeletonFrame label="수신자 정보를 불러오는 중">
+              <SkeletonBlock className="mt-3 h-3 w-48" />
+              <div className="mt-4 overflow-hidden rounded-lg border border-gray-200">
+                <div className="border-b border-gray-200 bg-gray-50 px-4 py-2.5">
+                  <SkeletonBlock className="h-3.5 w-1/2" />
+                </div>
+                <div className="h-72 space-y-3 p-4">
+                  <SkeletonBlock className="h-3.5 w-full" />
+                  <SkeletonBlock className="h-3.5 w-11/12" />
+                  <SkeletonBlock className="h-3.5 w-3/4" />
+                </div>
+              </div>
+            </SkeletonFrame>
           )}
 
           {fetchState.status === 'error' && (

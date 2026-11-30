@@ -26,15 +26,33 @@ describe('SkeletonFrame', () => {
     for (const block of blocks) expect(block.closest('[aria-hidden="true"]')).not.toBeNull();
   });
 
-  it('바쁜 영역으로 표시되고 0.15초 지연 등장 표식을 단다', () => {
+  it('기본은 0.15초 지연 등장 표식을 단다', () => {
     const { container } = render(
       <SkeletonFrame label="팀 목록을 불러오는 중">
         <Skeleton />
       </SkeletonFrame>,
     );
     const frame = container.firstElementChild as HTMLElement;
-    expect(frame).toHaveAttribute('aria-busy', 'true');
     expect(frame).toHaveClass('loading-appear');
     expect(screen.getByRole('status')).toHaveTextContent('팀 목록을 불러오는 중');
+  });
+
+  it('이동 중 뼈대를 이어받는 첫 로딩(immediate)은 지연 없이 바로 보인다 — 0.15초 투명 구간이 끼지 않게', () => {
+    const { container } = render(
+      <SkeletonFrame appear="immediate">
+        <Skeleton />
+      </SkeletonFrame>,
+    );
+    expect(container.firstElementChild).not.toHaveClass('loading-appear');
+  });
+
+  it('상태 알림은 바쁜 영역(aria-busy) 안에 있지 않다 — 낭독이 미뤄졌다가 함께 사라지지 않게', () => {
+    render(
+      <SkeletonFrame>
+        <Skeleton />
+      </SkeletonFrame>,
+    );
+    expect(screen.getByRole('status').closest('[aria-busy="true"]')).toBeNull();
+    expect(screen.getByRole('status').closest('[aria-hidden="true"]')).toBeNull();
   });
 });

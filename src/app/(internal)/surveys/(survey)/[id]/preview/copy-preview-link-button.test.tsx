@@ -11,7 +11,7 @@ vi.mock('sonner', () => ({
   toast: { success: toastSuccessMock, error: toastErrorMock },
 }));
 
-import { CopyPreviewLinkButton } from '@/app/(internal)/surveys/[id]/preview/copy-preview-link-button';
+import { CopyPreviewLinkButton } from '@/app/(internal)/surveys/(survey)/[id]/preview/copy-preview-link-button';
 
 const PREVIEW_TOKEN = '11111111-2222-4333-8444-555555555555';
 

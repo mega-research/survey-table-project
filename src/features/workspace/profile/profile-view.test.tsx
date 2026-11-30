@@ -182,5 +182,7 @@ describe('ProfileView — 첫 로딩 (화면 사이 이동 로딩 티켓 04)', (
     expect(screen.getByRole('status')).toHaveTextContent('프로필을 불러오는 중');
     expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(3);
     expect(container.querySelector('.animate-spin')).toBeNull();
+    // 이동 중 뼈대를 이어받으므로 0.15초 지연을 다시 걸지 않는다 — 걸면 뼈대 사이에 빈 화면이 낀다(Codex 리뷰).
+    expect(container.querySelector('[data-loading-frame]')).not.toHaveClass('loading-appear');
   });
 });

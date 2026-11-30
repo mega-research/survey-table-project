@@ -342,7 +342,7 @@ export default function EditSurveyPage({ params }: EditSurveyPageProps) {
 
   // 로딩 상태 — 들어오는 동안의 뼈대(설문 화면 로딩 경계)와 같은 조각이라 뼈대 → 편집기 한 번만 바뀐다.
   if (isSurveyLoading) {
-    return <EditorSkeleton />;
+    return <EditorSkeleton appear="immediate" />;
   }
 
   // 설문을 찾을 수 없는 경우

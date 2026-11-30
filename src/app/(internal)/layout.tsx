@@ -20,7 +20,7 @@ import { WORK_SCOPE_COOKIE } from '@/shared/contracts/workspace';
 //
 // 다만 이 레이아웃은 **하드 내비게이션에서만** 다시 돈다 — 클라이언트 소프트 내비게이션은
 // 공통 상위 레이아웃을 재렌더하지 않는다(partial rendering). 그래서 데이터에 닿는 자리는
-// 각자 가드를 갖는다: 설문 경계는 surveys/[id]/layout.tsx, 게스트 차단 화면과 전역 관리
+// 각자 가드를 갖는다: 설문 경계는 surveys/(survey)/[id]/layout.tsx, 게스트 차단 화면과 전역 관리
 // 화면은 페이지의 requireAdminPage, procedure 는 authed/scoped. 이 레이아웃은 그 위의
 // 첫 관문이지 유일한 관문이 아니다 — x-pathname 이 없어 가드를 건너뛰어도(프록시 미경유)
 // 데이터가 새지 않는 이유가 이것이다.

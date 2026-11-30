@@ -1,12 +1,12 @@
-import { SkeletonBlock, SkeletonFrame } from '@/components/loading/skeleton-frame';
+import { SkeletonBlock, SkeletonFrame, type SkeletonAppear } from '@/components/loading/skeleton-frame';
 
 /**
  * 팀 관리 화면들의 로딩 뼈대 — 목록(`team-list-view`)·상세(`team-detail-view`)의 배치를 큰 덩어리로 흉내 낸다.
  * 로딩 경계와 화면 안 첫 로딩이 같은 조각을 쓴다 — 뼈대 → 내용 한 번만 바뀐다.
  */
-export function TeamListSkeleton() {
+export function TeamListSkeleton({ appear }: { appear?: SkeletonAppear } = {}) {
   return (
-    <SkeletonFrame label="팀 목록을 불러오는 중">
+    <SkeletonFrame {...(appear ? { appear } : {})} label="팀 목록을 불러오는 중">
       <div className="min-h-screen bg-[#F9FAFB] px-4 py-8">
         <div className="mx-auto max-w-[1048px] space-y-6">
           <SkeletonBlock surface="page" className="h-4 w-24" />
@@ -36,9 +36,9 @@ export function TeamListSkeleton() {
   );
 }
 
-export function TeamDetailSkeleton() {
+export function TeamDetailSkeleton({ appear }: { appear?: SkeletonAppear } = {}) {
   return (
-    <SkeletonFrame label="팀 정보를 불러오는 중">
+    <SkeletonFrame {...(appear ? { appear } : {})} label="팀 정보를 불러오는 중">
       <div className="min-h-screen bg-[#F9FAFB] px-4 py-8">
         <div className="mx-auto max-w-[1048px] space-y-5">
           <SkeletonBlock surface="page" className="h-4 w-24" />

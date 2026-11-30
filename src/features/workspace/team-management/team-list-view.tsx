@@ -137,7 +137,7 @@ export function TeamListView() {
   const dissolveTarget = teams.find((t) => t.id === dissolveTargetId) ?? null;
 
   // 첫 로딩은 들어오는 동안의 뼈대(로딩 경계)와 같은 조각 — 뼈대 → 내용 한 번만 바뀐다(스피너를 끼우지 않는다).
-  if (isLoading) return <TeamListSkeleton />;
+  if (isLoading) return <TeamListSkeleton appear="immediate" />;
 
   return (
     <div className="min-h-screen bg-[#F9FAFB] px-4 py-8">

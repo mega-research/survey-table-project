@@ -1,12 +1,12 @@
-import { SkeletonBlock, SkeletonFrame } from '@/components/loading/skeleton-frame';
+import { SkeletonBlock, SkeletonFrame, type SkeletonAppear } from '@/components/loading/skeleton-frame';
 
 /**
  * 재배치 센터의 로딩 뼈대 — 목록(`reassignment-view`: 요약 카드·두 탭·표)과 단건 재배치(`survey-reassign-view`).
  * 로딩 경계와 화면 안 첫 로딩이 같은 조각을 쓴다.
  */
-export function ReassignmentSkeleton() {
+export function ReassignmentSkeleton({ appear }: { appear?: SkeletonAppear } = {}) {
   return (
-    <SkeletonFrame label="재배치 목록을 불러오는 중">
+    <SkeletonFrame {...(appear ? { appear } : {})} label="재배치 목록을 불러오는 중">
       <div className="min-h-screen bg-[#F9FAFB] px-4 py-8">
         <div className="mx-auto max-w-[1048px] space-y-[18px]">
           <SkeletonBlock surface="page" className="h-4 w-20" />
@@ -45,9 +45,9 @@ export function ReassignmentSkeleton() {
   );
 }
 
-export function SurveyReassignSkeleton() {
+export function SurveyReassignSkeleton({ appear }: { appear?: SkeletonAppear } = {}) {
   return (
-    <SkeletonFrame label="설문 재배치 정보를 불러오는 중">
+    <SkeletonFrame {...(appear ? { appear } : {})} label="설문 재배치 정보를 불러오는 중">
       <div className="min-h-screen bg-[#F9FAFB] px-4 py-8">
         <div className="mx-auto max-w-[820px] space-y-[18px]">
           <SkeletonBlock surface="page" className="h-4 w-20" />

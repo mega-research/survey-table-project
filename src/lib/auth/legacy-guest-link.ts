@@ -82,7 +82,7 @@ export function legacyBridgeRoutePath(surveyId: string): string {
  *
  * 일반 규칙(`/admin/:path*` → `/:path*`)이 냈을 답과 같아야 한다: 직원의 옛 북마크는 다리를
  * 거쳐도 종전과 같은 화면에 닿는다. 탭 없는 주소를 여기서 고쳐 보내지 않는다 — 기본 탭은
- * 그 주소의 페이지(`surveys/[id]/operations/page.tsx`)가 정하고, 여기 한 벌 더 적으면 갈린다.
+ * 그 주소의 페이지(`surveys/(survey)/[id]/operations/page.tsx`)가 정하고, 여기 한 벌 더 적으면 갈린다.
  * 세그먼트는 주소에서 온 값이라 인코딩하고 점 세그먼트는 버린다 — 실려 온 값이 콘솔 경로
  * 밖을 가리키지 못한다.
  */

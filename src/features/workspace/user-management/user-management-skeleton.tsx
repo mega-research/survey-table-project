@@ -1,4 +1,4 @@
-import { SkeletonBlock, SkeletonFrame } from '@/components/loading/skeleton-frame';
+import { SkeletonBlock, SkeletonFrame, type SkeletonAppear } from '@/components/loading/skeleton-frame';
 
 /**
  * 사용자 관리의 로딩 뼈대 — 머리·필터 줄·표(`user-management-view`)의 배치를 큰 덩어리로 흉내 낸다.
@@ -37,9 +37,9 @@ export function UserManagementSkeleton() {
  * 표 줄 자리만의 뼈대 — 필터를 바꿔 다시 불러오는 동안 머리·필터·표 머리 줄은 그대로 두고 줄 자리만 채운다.
  * 화면 전체를 뼈대로 바꾸면 방금 고른 필터가 사라진다. 들어오는 동안의 뼈대와 같은 줄 모양이다.
  */
-export function UserTableRowsSkeleton() {
+export function UserTableRowsSkeleton({ appear }: { appear?: SkeletonAppear } = {}) {
   return (
-    <SkeletonFrame label="사용자 목록을 불러오는 중">
+    <SkeletonFrame {...(appear ? { appear } : {})} label="사용자 목록을 불러오는 중">
       <UserRowBlocks />
     </SkeletonFrame>
   );

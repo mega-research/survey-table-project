@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { AlertTriangle, CheckCircle2, Send } from 'lucide-react';
 
+import { SkeletonBlock, SkeletonFrame } from '@/components/loading/skeleton-frame';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import {
@@ -254,10 +255,24 @@ export function MailPreviewDialog({
 
         <div className="min-h-0 flex-1 overflow-y-auto">
           {fetchState.status === 'loading' && (
-            <div className="flex items-center justify-center gap-2 px-6 py-12 text-sm text-gray-500">
-              <Spinner aria-hidden />
-              <span>샘플 조사 대상을 불러오는 중...</span>
-            </div>
+            // 다 불러온 뒤와 같은 자리 — 메일 머리(From·To·제목) 세 줄 + 본문.
+            <SkeletonFrame label="샘플 조사 대상을 불러오는 중">
+              <div className="grid grid-cols-[64px_1fr] gap-x-3 gap-y-2.5 border-b border-gray-200 bg-gray-50 px-6 py-4">
+                {['w-1/2', 'w-2/5', 'w-3/5'].map((width) => (
+                  <div key={width} className="contents">
+                    <SkeletonBlock className="h-3.5 w-10" />
+                    <SkeletonBlock className={`h-3.5 ${width}`} />
+                  </div>
+                ))}
+              </div>
+              <div className="space-y-3 px-6 py-6">
+                <SkeletonBlock className="h-5 w-2/3" />
+                <SkeletonBlock className="h-3.5 w-full" />
+                <SkeletonBlock className="h-3.5 w-11/12" />
+                <SkeletonBlock className="h-3.5 w-4/5" />
+                <SkeletonBlock className="h-40 w-full rounded-lg" />
+              </div>
+            </SkeletonFrame>
           )}
 
           {fetchState.status === 'error' && (

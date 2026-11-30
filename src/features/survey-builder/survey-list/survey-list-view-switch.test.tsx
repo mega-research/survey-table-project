@@ -7,17 +7,20 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type {
-  SurveyListPageItem,
-  SurveyListPageResult,
+import {
+  INITIAL_SURVEY_LIST_PAGE_QUERY,
+  type SurveyListPageItem,
+  type SurveyListPageResult,
 } from '@/shared/contracts/survey-builder-io';
 import type { WorkScope } from '@/shared/contracts/workspace';
+import { surveyKeys } from '@/shared/lib/survey-list-queries';
 import { WorkScopeContext } from '@/shared/lib/work-scope-context';
 
 import { SurveyListView } from './survey-list-view';
 
 const TEAM = '22222222-2222-4222-8222-222222222222';
 const TEAM_B = '55555555-5555-4555-8555-555555555555';
+const TEAM_C = '66666666-6666-4666-8666-666666666666';
 const SURVEY = '33333333-3333-4333-8333-333333333333';
 
 let searchParams = new URLSearchParams();
@@ -105,6 +108,7 @@ function tree(scope: WorkScope) {
           teams: [
             { id: TEAM, name: '연구3본부 5팀', kind: 'standard' },
             { id: TEAM_B, name: '연구1본부 1팀', kind: 'standard' },
+            { id: TEAM_C, name: '연구2본부 2팀', kind: 'standard' },
           ],
           canSeeSystemScope: false,
           isSuperadmin: false,
@@ -154,5 +158,24 @@ describe('설문 목록 — 보는 자리 전환 로딩', () => {
     const card = await screen.findByText('브랜드 인지도 조사');
     expect(card.closest('[aria-busy="true"]')).not.toBeNull();
     expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('옮기는 사이 출처 캐시가 새 객체로 바뀌어도(별 롤백 등) 한 번 더 옮기면 이전 자리 카드가 다시 서지 않는다', async () => {
+    const { rerender } = await renderLoaded();
+
+    rerender(tree({ kind: 'team', teamId: TEAM_B }));
+    expect(await screen.findByRole('status')).toHaveTextContent('설문을 불러오는 중');
+
+    // 출처(첫 팀) 캐시를 새 객체로 바꾼다 — 낙관적 갱신의 롤백이 setQueriesData 로 하는 일.
+    // 서버 페이지와 같은 조건 객체(주소 없음)라 키가 같다.
+    queryClient.setQueryData(
+      surveyKeys.page(TEAM, { ...INITIAL_SURVEY_LIST_PAGE_QUERY, whose: null }),
+      page([card({ title: '바뀐 브랜드 인지도 조사' })]),
+    );
+    rerender(tree({ kind: 'team', teamId: TEAM_C }));
+
+    expect(await screen.findByRole('status')).toHaveTextContent('설문을 불러오는 중');
+    expect(screen.queryByText('브랜드 인지도 조사')).toBeNull();
+    expect(screen.queryByText('바뀐 브랜드 인지도 조사')).toBeNull();
   });
 });
