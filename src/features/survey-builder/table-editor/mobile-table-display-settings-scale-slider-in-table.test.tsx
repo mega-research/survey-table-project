@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MobileTableDisplaySettings } from '@/features/survey-builder/table-editor/mobile-table-display-settings';
 
 /**
- * 모바일 표시 방식 아래의 「PC 에서는 표 그대로 두기」 스위치 — 표 안 슬라이더(CONTEXT.md 「표 안 슬라이더」).
+ * 모바일 표시 방식 아래의 「웹에서는 표 그대로 두기」 스위치 — 표 안 슬라이더(CONTEXT.md 「표 안 슬라이더」).
  *
  * 척도 슬라이더가 켜진 표에서만 보인다(슬라이더 배치 안내와 같은 조건 · 같은 요약 값). 켜고 끄면 참 · 거짓이
  * 그대로 올라간다 — 끄기는 거짓이다(null 이 아니다).
@@ -12,7 +12,7 @@ import { MobileTableDisplaySettings } from '@/features/survey-builder/table-edit
 
 const base = { omitLeadingColumns: 1, columnCount: 8, onChange: vi.fn(), questionType: 'table' as const };
 const DRAWN = { enabled: true, hasSliderRow: true };
-const SWITCH_NAME = 'PC 에서는 표 그대로 두기';
+const SWITCH_NAME = '웹에서는 표 그대로 두기';
 const inTableSwitch = () => screen.queryByRole('switch', { name: SWITCH_NAME });
 
 describe('MobileTableDisplaySettings — 표 안 슬라이더 스위치가 보이는 조건', () => {

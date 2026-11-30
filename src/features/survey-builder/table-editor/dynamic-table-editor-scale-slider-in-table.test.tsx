@@ -6,7 +6,7 @@ import { DynamicTableEditor } from '@/features/survey-builder/table-editor/dynam
 import type { ChoiceGroup, Question, TableCell, TableColumn, TableRow } from '@/types/survey';
 
 /**
- * 표 에디터의 「PC 에서는 표 그대로 두기」 스위치 — 표 안 슬라이더(CONTEXT.md 「표 안 슬라이더」).
+ * 표 에디터의 「웹에서는 표 그대로 두기」 스위치 — 표 안 슬라이더(CONTEXT.md 「표 안 슬라이더」).
  *
  * 스위치는 척도 슬라이더가 켜진 표(표 문항 · 보기 소스 표)에서만 보이고, 값은 스토어의 문항 필드
  * (`scaleSliderInTable`)에 참 · 거짓으로 바로 쓰인다 — 모바일 표시 설정과 같은 경로(silentUpdateQuestion)다.
@@ -81,7 +81,7 @@ function renderEditor(
   return silentUpdateQuestion;
 }
 
-const inTableSwitch = () => screen.queryByRole('switch', { name: 'PC 에서는 표 그대로 두기' });
+const inTableSwitch = () => screen.queryByRole('switch', { name: '웹에서는 표 그대로 두기' });
 
 describe('DynamicTableEditor — 표 안 슬라이더 스위치', () => {
   afterEach(cleanup);

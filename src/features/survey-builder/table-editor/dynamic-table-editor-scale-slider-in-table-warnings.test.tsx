@@ -9,8 +9,8 @@ import type { ChoiceGroup, Question, TableCell, TableColumn, TableRow } from '@/
 /**
  * 표 에디터가 표 안 슬라이더의 안내 · 경고를 편집 중인 표 구조로 낸다(CONTEXT.md 「표 안 슬라이더」).
  *
- * 스위치(문항 값 `scaleSliderInTable`)를 켠 표에서만 — 배치 안내가 「PC 는 표, 휴대폰은 막대」로 바뀌고,
- * 휴대폰에서 막대로 못 그리는 묶음(13눈금)과 좌측 고정 열 때문에 PC 에서 트랙이 서지 않는 행을 경고한다.
+ * 스위치(문항 값 `scaleSliderInTable`)를 켠 표에서만 — 배치 안내가 「웹은 표, 모바일은 막대」로 바뀌고,
+ * 모바일에서 막대로 못 그리는 묶음(13눈금)과 좌측 고정 열 때문에 웹에서 트랙이 서지 않는 행을 경고한다.
  * 슬라이더로도 못 그리는 묶음은 막대 경고를 중복해 내지 않는다.
  */
 
@@ -99,20 +99,20 @@ function renderEditor(question: Partial<Question>, rows: TableRow[]) {
 const note = () => screen.getByTestId('scale-slider-layout-note');
 const barAlert = () =>
   screen
-    .queryByText(/휴대폰에서는 척도 막대로 그릴 수 없는 행이 있어/)
+    .queryByText(/모바일에서는 척도 막대로 그릴 수 없는 행이 있어/)
     ?.closest<HTMLElement>('[role="alert"]') ?? null;
 const stickyAlert = () =>
   screen
-    .queryByText(/PC 에서 슬라이더가 아니라 원본 칸으로 그려지는 행이 있습니다/)
+    .queryByText(/웹에서 슬라이더가 아니라 원본 칸으로 그려지는 행이 있습니다/)
     ?.closest<HTMLElement>('[role="alert"]') ?? null;
 
 afterEach(cleanup);
 
 describe('DynamicTableEditor — 표 안 슬라이더의 배치 안내', () => {
-  it('켠 문항: 「PC 는 표 그대로, 휴대폰은 척도 막대」로 알린다', () => {
+  it('켠 문항: 「웹은 표 그대로, 모바일은 척도 막대」로 알린다', () => {
     renderEditor({ scaleSliderInTable: true }, [five]);
     expect(note()).toHaveTextContent(
-      'PC 에서는 표를 그대로 두고 척도 칸만 슬라이더로, 휴대폰에서는 척도 막대로 그립니다.',
+      '웹에서는 표를 그대로 두고 척도 칸만 슬라이더로, 모바일에서는 척도 막대로 그립니다.',
     );
   });
 
@@ -122,7 +122,7 @@ describe('DynamicTableEditor — 표 안 슬라이더의 배치 안내', () => {
   });
 });
 
-describe('DynamicTableEditor — 휴대폰 막대 폴백 경고', () => {
+describe('DynamicTableEditor — 모바일 막대 폴백 경고', () => {
   it('13눈금 묶음이 있는 표: 켜면 행 이름 · 이유와 함께 나온다', () => {
     renderEditor({ scaleSliderInTable: true }, [five, thirteen]);
     expect(barAlert()).toHaveTextContent(SCALE_BAR_FALLBACK_MESSAGES['cell-count']);
