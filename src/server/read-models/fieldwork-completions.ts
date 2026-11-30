@@ -47,17 +47,17 @@ export async function getFieldworkCompletedCounts(
     sql`, `,
   );
 
+  // 결과코드 기록(contact_attempts)에서 출발한다 — 조사 대상 전체에서 출발해 사람마다 기록을 찾으면
+  // 설문 id 로 좁히지 않아 모든 설문의 대상(스테이징 7.3만)을 훑었다(설문 목록 한 번에 ~0.25초, 11/30).
+  // 기록은 실사를 한 대상에만 있어 훨씬 적다. 한 사람에게 완료 기록이 여럿이면 DISTINCT 가 한 번만 센다.
   const rows = await executor.execute<{ survey_id: string; count: number }>(sql`
     WITH positive_codes (survey_id, code) AS (VALUES ${pairValues})
-    SELECT ct.survey_id, count(*)::int AS count
-      FROM contact_targets ct
+    SELECT ct.survey_id, count(DISTINCT ct.id)::int AS count
+      FROM contact_attempts ca
+      JOIN contact_targets ct ON ct.id = ca.contact_target_id
+      JOIN positive_codes pc ON pc.survey_id = ct.survey_id AND pc.code = ca.result_code
      WHERE ct.is_test = ${isTest}
        AND ${shareTargetSql(share, sql`ct.id`)}
-       AND EXISTS (SELECT 1
-                     FROM contact_attempts ca
-                     JOIN positive_codes pc
-                       ON pc.survey_id = ct.survey_id AND pc.code = ca.result_code
-                    WHERE ca.contact_target_id = ct.id)
        AND NOT EXISTS (SELECT 1
                          FROM survey_responses sr
                         WHERE sr.contact_target_id = ct.id
