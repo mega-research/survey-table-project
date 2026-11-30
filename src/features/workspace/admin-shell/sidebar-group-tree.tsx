@@ -7,6 +7,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Folder, FolderOpen } from 'lucide-react';
 
+import { LinkPendingIndicator } from '@/components/loading/link-pending-indicator';
 import { cn } from '@/lib/utils';
 import type { SurveyGroupListItem } from '@/shared/contracts/workspace-io';
 import { ShallowLink } from '@/shared/lib/shallow-navigation';
@@ -184,7 +185,11 @@ function GroupBranch({
                   className={cn('h-[13px] w-[13px] shrink-0', !active && 'text-white/60')}
                 />
                 <span className="min-w-0 flex-1 truncate">{group.name}</span>
-                <span className="shrink-0 text-[11px] text-white/45">{group.surveyCount}</span>
+                {/* 다른 화면에서 누르면 서버로 간다 — 늦으면 건수 자리에 진행 표시(A안). 목록 안에서는 얕은 이동이라 서지 않는다. */}
+                <LinkPendingIndicator
+                  idle={<span className="text-[11px] text-white/45">{group.surveyCount}</span>}
+                  className="text-white/80"
+                />
               </ShallowLink>
             </div>
             {open && (
@@ -224,7 +229,10 @@ function CollabGroupLink({ group, active }: { group: SurveyGroupListItem; active
           {group.foreignTeamName}
         </span>
       </span>
-      <span className="shrink-0 text-[11px] text-white/45">{group.surveyCount}</span>
+      <LinkPendingIndicator
+        idle={<span className="text-[11px] text-white/45">{group.surveyCount}</span>}
+        className="text-white/80"
+      />
     </ShallowLink>
   );
 }

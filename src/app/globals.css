@@ -534,6 +534,38 @@ body {
   }
 }
 
+/* 화면 사이 이동 로딩 — 뼈대(SkeletonFrame)와 누른 자리 표시(LinkPendingIndicator)가 함께 쓴다.
+   0.15초 안에 끝나는 이동에서는 보이지 않게, 그 뒤에 서서히 나타난다(시작 전에는 투명 — both).
+   움직임 줄이기: 서서히는 빼되 0.15초 지연은 남긴다(빠른 이동에서 번쩍이지 않게). 뼈대 깜빡임은 멈추고
+   회전 표시는 멈추지 않고 느리게 돈다 — 진행 중임은 계속 보여야 한다(modern-web-guidance spinner). */
+@keyframes loading-appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.loading-appear {
+  animation: loading-appear 150ms ease-out 150ms both;
+}
+/* 진행 표시가 자리를 대신할 때 원래 것(사이드바 그룹 줄의 건수)이 같은 때에 비켜난다. */
+.loading-disappear {
+  animation: loading-appear 150ms ease-out 150ms reverse both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .loading-appear,
+  .loading-disappear {
+    animation-duration: 0s;
+  }
+  .loading-appear [data-slot='skeleton'] {
+    animation: none;
+  }
+  [data-slot='spinner'] {
+    animation-duration: 3s;
+  }
+}
+
 /* Apple 스타일 스무스 스크롤 */
 html {
   scroll-behavior: smooth;

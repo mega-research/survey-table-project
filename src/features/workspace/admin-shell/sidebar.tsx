@@ -7,6 +7,7 @@ import { usePathname } from 'next/navigation';
 
 import { Building2, FileText, Menu, UserRound, Users } from 'lucide-react';
 
+import { LinkPendingIndicator } from '@/components/loading/link-pending-indicator';
 import { cn } from '@/lib/utils';
 import type { TeamRole } from '@/shared/contracts/workspace';
 import { ShallowLink } from '@/shared/lib/shallow-navigation';
@@ -171,6 +172,10 @@ function SidebarMenuLink({
     >
       {icon}
       {!collapsed && <span className="flex-1 truncate">{label}</span>}
+      {/* 누른 자리 표시(A안) — 다음 화면이 0.15초 넘게 걸리면 줄 끝에. 접힌 사이드바는 아이콘 오른쪽 위에 겹친다. */}
+      <LinkPendingIndicator
+        className={collapsed ? 'absolute top-1 right-1 text-white/80' : 'text-white/80'}
+      />
     </MenuLink>
   );
 }

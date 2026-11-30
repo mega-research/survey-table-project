@@ -7,6 +7,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Folder, Inbox, Users } from 'lucide-react';
 
+import { LinkPendingIndicator } from '@/components/loading/link-pending-indicator';
 import { cn } from '@/lib/utils';
 import { ShallowLink } from '@/shared/lib/shallow-navigation';
 import { surveyGroupListQueryOptions } from '@/shared/lib/survey-group-queries';
@@ -103,7 +104,10 @@ export function SidebarParticipationTree({ teamId }: { teamId: string }) {
                 <span className="flex-1 truncate text-[13px] font-semibold text-white">
                   {team.teamName}
                 </span>
-                <span className="shrink-0 text-[11px] text-white/60">{team.surveyCount}</span>
+                <LinkPendingIndicator
+                  idle={<span className="text-[11px] text-white/60">{team.surveyCount}</span>}
+                  className="text-white/80"
+                />
               </ShallowLink>
               <button
                 type="button"
@@ -179,7 +183,10 @@ function FolderLink({
     >
       <span className={cn(!active && 'text-white/60')}>{icon}</span>
       <span className="flex-1 truncate">{label}</span>
-      <span className="shrink-0 text-[11px] text-white/45">{count}</span>
+      <LinkPendingIndicator
+        idle={<span className="text-[11px] text-white/45">{count}</span>}
+        className="text-white/80"
+      />
     </ShallowLink>
   );
 }
