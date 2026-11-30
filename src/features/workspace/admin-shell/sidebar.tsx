@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react';
 
+import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
 import { Building2, FileText, Menu, UserRound, Users } from 'lucide-react';
@@ -137,6 +138,11 @@ export function Sidebar({ user, memberships, collapsed, onToggle }: SidebarProps
   );
 }
 
+/**
+ * 메뉴 한 줄. **얕은 이동은 설문 목록에만 쓴다** — 그 화면은 주소를 읽어 스스로 조회하므로 그룹·조건이 붙은
+ * 주소에서 「설문 목록」을 눌러도 서버 왕복이 필요 없다. 사용자 관리·팀 관리·프로필은 보통 링크다: 지금 메뉴를
+ * 다시 누르면 서버가 화면을 다시 그리며 관문(`requireSuperadminPage` 등)을 다시 지난다(Codex 리뷰).
+ */
 function SidebarMenuLink({
   href,
   label,
@@ -150,8 +156,9 @@ function SidebarMenuLink({
   active: boolean;
   collapsed: boolean;
 }) {
+  const MenuLink = href === '/surveys' ? ShallowLink : Link;
   return (
-    <ShallowLink
+    <MenuLink
       href={href}
       title={label}
       className={cn(
@@ -164,6 +171,6 @@ function SidebarMenuLink({
     >
       {icon}
       {!collapsed && <span className="flex-1 truncate">{label}</span>}
-    </ShallowLink>
+    </MenuLink>
   );
 }
