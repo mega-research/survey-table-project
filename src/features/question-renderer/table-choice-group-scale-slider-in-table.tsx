@@ -193,9 +193,8 @@ export function renderTableSliderTrackCell({
   cellRef,
   placeholder,
 }: RenderTableSliderTrackCellInput): React.ReactNode | undefined {
-  const merge = plan?.mergeByCellId.get(cell.id);
+  const merge = drawableMergeOf(plan, cell);
   const group = merge?.slider.group;
-  // 그룹 없는 묶음은 이 호스트가 쓸 토글이 없다 — 원본 칸으로 둔다
   if (!plan || !merge || !group) return undefined;
   if (merge.startCellId !== cell.id) return null;
   return (
@@ -217,6 +216,29 @@ export function renderTableSliderTrackCell({
       placeholder={placeholder}
     />
   );
+}
+
+/**
+ * 이 칸이 든 묶음 가운데 이 호스트가 트랙으로 그리는 것 — 그룹 없는 묶음은 쓸 토글이 없어 원본 칸으로 둔다
+ * (undefined).
+ */
+function drawableMergeOf(
+  plan: RowSliderMergePlan | undefined,
+  cell: Pick<TableCell, 'id'>,
+): RowSliderMerge | undefined {
+  const merge = plan?.mergeByCellId.get(cell.id);
+  return merge?.slider.group ? merge : undefined;
+}
+
+/**
+ * 이 칸 자리에 병합 칸(표 안 트랙)이 서는가 — `renderTableSliderTrackCell` 이 요소를 내는 칸과 같은 판정이다.
+ * 가상화 본문이 「행의 첫 칸이 병합 칸인가」(높이 측정 · 자리 표시의 기준 칸)를 물을 때 쓴다.
+ */
+export function startsTableSliderTrack(
+  plan: RowSliderMergePlan | undefined,
+  cell: Pick<TableCell, 'id'>,
+): boolean {
+  return drawableMergeOf(plan, cell)?.startCellId === cell.id;
 }
 
 /** 묶음의 칸이 오류 칸 집합에 하나라도 있는가 — 필수 강조의 판정 */

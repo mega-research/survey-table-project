@@ -12,8 +12,12 @@
  * - 슬라이더 묶음의 칸들을 병합 칸 하나(표 안 트랙)로 그리는 길은 보통 본문과 **같은 함수**다
  *   (`renderTableSliderTrackCell` — table-choice-group-scale-slider-in-table). 병합 계획은 호스트가 내려 준다.
  * - 화면 밖 행의 병합 칸은 자리(열 걸침)만 잡고 트랙 대신 높이 자리 표시를 둔다 — 다른 칸의 placeholder 와 같다.
- * - 병합 칸이 행의 첫 칸이면(제목 열이 없는 표) 화면 진입 감지와 높이 측정을 그 칸 요소로 한다. 트랙은 병합
- *   칸의 유일한 자식이어야 해서(열 선 상속) 측정용 래퍼를 둘 수 없다.
+ * - 병합 칸이 행의 첫 칸이면(제목 열이 없는 표) 화면 진입 감지는 그 칸 요소로 하고, 높이는 그 칸을 꽉 채운
+ *   트랙(유일한 자식)으로 잰다. 트랙은 병합 칸의 유일한 자식이어야 해서(열 선 상속) 측정용 래퍼를 둘 수 없다.
+ * - **잰 높이의 기준은 하나다 — 행의 첫 칸(기준 칸)의 안쪽 높이**(그 칸의 여백 · 테두리를 뺀 것). 화면 밖
+ *   자리 표시는 그 높이를 칸 안쪽에 다시 준다. 보통 칸이 기준 칸이면 칸마다 같은 여백이라 모든 칸에 주고,
+ *   병합 칸(여백 없음)이 기준 칸이면 **그 칸의 자리 표시만** 높이를 잡는다 — 여백 있는 다른 칸에도 주면 행이
+ *   여백 · 테두리만큼 커진다. 바깥 높이를 재서 안쪽에 적용하는 식으로 기준을 섞지 말 것.
  * - 필수 강조는 행마다 「미충족 묶음의 키」 글자로 받는다 — 오류 칸 집합의 참조가 바뀔 때마다 모든 행이 다시
  *   그려지지 않게 한다. 원본 칸의 오류 링은 종전대로 이 본문에서 그리지 않는다.
  */
@@ -39,6 +43,7 @@ import { tableSliderRowTitleIdOf } from './scale-slider-merged-cell';
 import {
   isSliderMergeInvalid,
   renderTableSliderTrackCell,
+  startsTableSliderTrack,
 } from './table-choice-group-scale-slider-in-table';
 import type { RowSliderMergePlan } from './utils/scale-slider-row-merge';
 
@@ -95,14 +100,20 @@ const VirtualizedRow = React.memo(
     invalidSliderKeys,
   }: VirtualizedRowProps) {
     const stickyCount = stickyInfo?.stickyColCount ?? 0;
-    // 병합 칸이 행의 첫 칸일 때 — 화면 진입 감지와 높이 측정을 그 칸 요소 하나로 한다(측정은 보일 때만)
+    // 병합 칸이 행의 첫 칸일 때 — 화면 진입 감지는 그 칸 요소로, 높이 측정은 그 칸을 꽉 채운 트랙으로 한다
+    // (측정은 보일 때만). 칸의 바깥이 아니라 안쪽을 재야 보통 칸(안쪽 내용 래퍼를 잰다)과 같은 기준이다 —
+    // 바깥 높이를 재면 자리 표시가 설 때 칸의 아래 선만큼 더해진다
     const firstMergedCellRef = useCallback(
       (element: HTMLDivElement | null) => {
         sentinelRef(element);
-        if (visible) measureRef(element);
+        if (visible) measureRef(element ? (element.firstElementChild as HTMLElement | null) : null);
       },
       [sentinelRef, measureRef, visible],
     );
+    // 이 행의 기준 칸(첫 칸)이 병합 칸인가 — 그러면 잰 높이는 병합 칸의 자리 표시만 잡는다(아래 보통 칸)
+    const firstCell = row.cells.find((cell) => !cell.isHidden);
+    const mergedCellSetsRowHeight =
+      firstCell !== undefined && startsTableSliderTrack(sliderMergePlan, firstCell);
     const invalidKeys = invalidSliderKeys ? invalidSliderKeys.split(INVALID_KEY_SEPARATOR) : [];
     return (
       <>
@@ -191,7 +202,9 @@ const VirtualizedRow = React.memo(
                   />
                 </div>
               ) : cachedHeight != null ? (
-                <div style={{ height: cachedHeight }}>
+                // 잰 높이는 기준 칸의 안쪽 높이다. 기준 칸이 병합 칸(여백 없음)인 행에서는 그 칸의 자리 표시가
+                // 행 높이를 잡으므로 여기에는 주지 않는다 — 주면 이 칸의 여백 · 테두리만큼 행이 커진다
+                <div style={mergedCellSetsRowHeight ? undefined : { height: cachedHeight }}>
                   <span className="sr-only">{cell.content}</span>
                 </div>
               ) : (
