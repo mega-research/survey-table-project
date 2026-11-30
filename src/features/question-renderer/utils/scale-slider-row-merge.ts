@@ -1,5 +1,6 @@
 import type { ScaleSliderDirection } from '@/types/scale-slider';
 import type { ChoiceGroup, HeaderCell, TableCell, TableColumn, TableRow } from '@/types/survey';
+import { clampMobileDrilldownOmitLeadingColumns } from '@/utils/mobile-table-display-mode';
 
 import { resolveChoiceGroupSliderDirection } from './choice-group-mobile-view';
 import { getMobileOriginalRowLabelCandidate } from './mobile-original-row';
@@ -7,6 +8,7 @@ import {
   type RowScaleSlider,
   type UngroupedSelectionType,
   projectRowScaleSliders,
+  projectRowSliderLayout,
 } from './row-scale-bars';
 import { isScaleVisibleCell } from './scale-header-reading';
 
@@ -38,6 +40,14 @@ import { isScaleVisibleCell } from './scale-header-reading';
  *   (`getMobileOriginalRowLabelCandidate` — 앞쪽 열 제외 안의 글자 칸, 없으면 행 라벨과 그 출처 칸)을 쓴다.
  *   그 칸이 **이 행의 격자에 실제로 그려질 때만** 칸 id 를 낸다(위 행의 세로 병합에 가린 칸 · 병합에 들어간 보기
  *   칸은 문서에 없는 요소라 이름이 될 수 없다). 못 내면 글자만 낸다 — 호스트가 글자 이름으로 넘긴다.
+ * - **그 행에 응답 묶음이 여럿인가**(`sharesRow`): 낭독 이름에 묶음 이름을 덧붙일지의 기준. 행 단위 배치의
+ *   슬라이더가 쓰는 기준과 같다 — 넓은 화면의 행 단위 배치가 그 행을 조각(슬라이더 · 원본 조각) 여럿으로
+ *   나누는가. 판정을 다시 쓰지 않고 같은 행 배치 투영(`projectRowSliderLayout`, 넓은 화면)을 불러 조각 수를
+ *   센다 — 같은 표가 배치(행 단위 / 표 안)에 따라 다른 이름으로 읽히지 않게. 슬라이더가 아닌 보기 묶음 ·
+ *   입력칸 같은 다른 응답 칸이 같은 행에 있으면 여럿이고(병합하지 못해 원본 칸으로 남은 슬라이더 묶음도 센다),
+ *   글자 칸은 세지 않는다. 앞쪽 열 제외 안에 놓인 응답 칸(「기타」 행의 입력칸)은 행 단위 배치에서 조각 밖에
+ *   그려지므로 세지 않는다. 위 행의 세로 병합이 이 행까지 내려온 응답 칸은 행 단위 배치와 달리 세지 않는다
+ *   (격자에서 그 칸은 위 행의 것이다).
  * - 순수 함수다. 구조에만 의존하므로 호스트가 메모한다.
  */
 
@@ -74,13 +84,21 @@ export interface RowSliderMergePlan {
   /** 대상 칸 id → 그 칸이 속한 병합. 시작 칸이면 병합 칸을 그리고, 아니면 그 칸은 그리지 않는다 */
   mergeByCellId: ReadonlyMap<string, RowSliderMerge>;
   title: RowSliderMergeTitle;
+  /**
+   * 그 행에 응답 묶음이 여럿인가 — 참이면 호스트가 낭독 이름에 묶음 이름을 덧붙인다. 행 단위 배치의 슬라이더가
+   * 받는 `sharesRow`(넓은 화면의 조각이 둘 이상)와 같은 판정이다
+   */
+  sharesRow: boolean;
 }
 
-/** 행 제목 판정의 재료 — 행 단위 배치의 행 제목과 같은 설정을 넘긴다 */
+/** 행 제목 · 응답 묶음 수 판정의 재료 — 행 단위 배치가 쓰는 것과 같은 설정을 넘긴다 */
 export interface RowSliderMergeTitleSource {
   /** 저작한 열 — 앞쪽 열 제외 수의 기준 */
   authoredColumns: TableColumn[];
-  /** 앞쪽 열 제외 수(원본 행 상세 설정) — 그 안의 글자 칸이 행 제목이다. 0이면 행 라벨로 본다 */
+  /**
+   * 앞쪽 열 제외 수(원본 행 상세 설정) — 그 안의 글자 칸이 행 제목이다. 0이면 행 라벨로 본다. 그 안에 놓인
+   * 응답 칸은 응답 묶음으로 세지 않는다(행 단위 배치에서 조각 밖에 그려진다)
+   */
   omitLeadingAuthoredColumns: number;
   /** 보기 칸의 라벨 — 보기 소스 표에서 행 라벨의 출처가 보기 칸일 때 쓴다. 표 문항은 넘기지 않는다 */
   resolveChoiceLabel?: ((cellId: string) => string | undefined) | undefined;
@@ -101,7 +119,7 @@ interface SliderMergeStructureInput {
    * 고정이 없으면 0 · 생략
    */
   stickyColumnCount?: number | undefined;
-  /** 행 제목 판정의 재료 — 없으면 앞쪽 열 제외 없이 행 라벨로 본다 */
+  /** 행 제목 · 응답 묶음 수 판정의 재료 — 없으면 앞쪽 열 제외 없이 본다(제목은 행 라벨) */
   title?: RowSliderMergeTitleSource | undefined;
 }
 
@@ -176,6 +194,47 @@ function titleOf(
   return { cellId: drawn ? cell.id : undefined, text: candidate.label };
 }
 
+/**
+ * 그 행에 응답 묶음이 여럿인가 — 넓은 화면의 행 단위 배치가 이 행을 조각 여럿으로 나누는가(머리 주석).
+ * 앞쪽 열 제외로 조각에서 빠지는 칸은 빈 글자 칸으로 바꿔 넘긴다 — 열 · 머리글과 인덱스를 맞춘 채로 조각에서만
+ * 뺀다(행 앞쪽의 글자 열은 조각이 되지 않는다).
+ */
+function sharesRowOf(row: TableRow, input: SliderMergeStructureInput): boolean {
+  const source = input.title;
+  const authoredColumns = source?.authoredColumns ?? [];
+  const omit = source
+    ? clampMobileDrilldownOmitLeadingColumns(
+        source.omitLeadingAuthoredColumns,
+        authoredColumns.length,
+      )
+    : 0;
+  const omittedColumnIds = new Set(authoredColumns.slice(0, omit).map((column) => column.id));
+  const pieceRow: TableRow =
+    omittedColumnIds.size === 0
+      ? row
+      : {
+          ...row,
+          cells: row.cells.map((cell, index): TableCell => {
+            const column = input.columns[index];
+            return column && omittedColumnIds.has(column.id)
+              ? { id: cell.id, type: 'text', content: '' }
+              : cell;
+          }),
+        };
+  const { segments } = projectRowSliderLayout({
+    columns: input.columns,
+    barHeaderGrid: input.headerGrid,
+    // 조각의 머리글은 세는 데 쓰이지 않는다
+    showPieceHeader: false,
+    row: pieceRow,
+    choiceGroups: input.choiceGroups,
+    ungroupedSelectionType: input.ungroupedSelectionType,
+    ungroupedSliderDirection: input.ungroupedSliderDirection,
+    wide: true,
+  });
+  return (segments?.length ?? 0) > 1;
+}
+
 /** 한 행의 병합 계획 — 병합할 묶음이 없으면 null(그 행은 원본 칸 그대로다) */
 export function planRowSliderMerges(input: PlanRowSliderMergesInput): RowSliderMergePlan | null {
   const { row } = input;
@@ -200,7 +259,12 @@ export function planRowSliderMerges(input: PlanRowSliderMergesInput): RowSliderM
   for (const merge of merges) {
     for (const cell of merge.slider.cells) mergeByCellId.set(cell.id, merge);
   }
-  return { merges, mergeByCellId, title: titleOf(row, input, mergeByCellId) };
+  return {
+    merges,
+    mergeByCellId,
+    title: titleOf(row, input, mergeByCellId),
+    sharesRow: sharesRowOf(row, input),
+  };
 }
 
 const NO_PLANS: ReadonlyMap<string, RowSliderMergePlan> = new Map();

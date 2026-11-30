@@ -32,7 +32,9 @@ import { useTableChoiceGroupSliderChoice } from './table-choice-group-scale-slid
  *   `__choiceGroups[그룹키]` 에 고른 보기 칸 id 하나 — 응답 키 · 값 · 다시 눌러 풀기 · 단독 선택 · 따라 선택이
  *   달라질 수 없다. 끄는 동안에는 얼굴이 토글을 부르지 않는다(손을 뗄 때 한 번).
  * - **낭독 이름**: 그 행의 제목 칸 요소를 가리킨다(`scaleSliderRowTitleId` — 호스트가 같은 id 를 제목 칸에
- *   단다). 한 행에 슬라이더 묶음이 둘 이상이면 묶음 이름을 덧붙인다(화면에는 그리지 않는다 — 머리글이 보인다).
+ *   단다). 그 행에 응답 묶음이 여럿이면 묶음 이름을 덧붙인다(화면에는 그리지 않는다 — 머리글이 보인다). 기준은
+ *   행 단위 배치의 슬라이더와 같고 병합 계획이 낸다(`plan.sharesRow` — 슬라이더가 아닌 보기 묶음 · 입력칸이 같은
+ *   행에 있어도 여럿이다). 같은 표가 배치(행 단위 / 표 안)에 따라 다른 이름으로 읽히지 않는다.
  *   제목 칸이 격자에 없는 행은 글자 이름(행 제목 글자, 없으면 묶음 이름)으로 받는다.
  * - **필수 강조**는 호스트의 오류 칸 집합에서 내린다 — 묶음의 칸이 하나라도 있으면 얼굴에 `invalid` 를 넘긴다.
  *   병합 칸 자체에는 링 · 외곽선을 그리지 않는다.
@@ -85,7 +87,7 @@ interface TableSliderTrackCellProps {
   merge: RowSliderMerge;
   group: ChoiceGroup;
   title: RowSliderMergeTitle;
-  /** 이 행에 슬라이더 묶음이 둘 이상인가 — 낭독 이름에 묶음 이름을 덧붙인다 */
+  /** 이 행에 응답 묶음이 여럿인가(병합 계획의 `sharesRow`) — 낭독 이름에 묶음 이름을 덧붙인다 */
   sharesRow: boolean;
   /** 행 제목 칸 id 의 범위 — 호스트가 제목 칸에 단 id 와 같은 값이어야 한다 */
   titleIdScope: string;
@@ -127,7 +129,7 @@ const TableSliderTrackCell = React.memo(function TableSliderTrackCell({
           group={group}
           model={merge.slider.model}
           cells={merge.slider.cells}
-          // 머리글이 이름을 보인다 — 한 행에 슬라이더 묶음이 여럿일 때만 묶음 이름으로 가른다(낭독 전용)
+          // 머리글이 이름을 보인다 — 그 행에 응답 묶음이 여럿일 때만 묶음 이름으로 가른다(낭독 전용)
           label={sharesRow ? substituteTokens(group.label, attrs, quotes) : ''}
           ariaLabelledBy={title.cellId ? scaleSliderRowTitleId(titleIdScope, title.cellId) : undefined}
           // 제목 칸이 격자에 없는 행 — 가리킬 요소가 없어 글자로 넘긴다
@@ -190,7 +192,7 @@ export function renderTableSliderTrackCell({
       merge={merge}
       group={group}
       title={plan.title}
-      sharesRow={plan.merges.length > 1}
+      sharesRow={plan.sharesRow}
       titleIdScope={titleIdScope}
       rowId={rowId}
       gridRow={gridRow}
