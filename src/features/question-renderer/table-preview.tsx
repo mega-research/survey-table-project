@@ -31,10 +31,12 @@ import { cn } from '@/lib/utils';
 import { HeaderCell, TableCell, TableColumn, TableRow } from '@/types/survey';
 import { getCellBackgroundStyle, getCellTextClassName, getCellTextStyle } from '@/utils/cell-style';
 import { type CellOutlineEdges, outlineBoxShadow } from './utils/choice-group-outline';
+import { resolveHeaderScaleSides } from './utils/scale-slider-header-sides';
 import type { RowSliderMerge, RowSliderMergePlan } from './utils/scale-slider-row-merge';
 
 import { PreviewCell } from './cells';
 import { ScaleSliderMergedCell, tableSliderRowTitleIdOf } from './scale-slider-merged-cell';
+import { SCALE_SLIDER_HEADER_TINT_CLASS } from './scale-slider-style';
 import { HEADER_SCROLL_CLASS, TableScrollControls } from './table-scroll-controls';
 
 // text-base: rowgroup 컨테이너의 text-sm 상속을 끊는다 — 척도형(라디오/체크박스/랭킹)
@@ -58,6 +60,10 @@ const EMPTY_LABEL = <span className="text-sm text-gray-400 italic" />;
  * - **좌측 고정 열 수는 격자만 안다**(스크롤 뷰포트 폭을 재서 정한다). 그래서 계획을 값이 아니라 함수로 받아
  *   그 수를 넘겨 부른다 — 고정 열 안에서 시작하는 묶음을 병합하지 않는 규칙은 계획 한 곳에 있다.
  * - 계획이 고른 행 제목 칸에는 낭독 이름이 가리킬 id 를 단다(병합이 선 행에만).
+ * - **머리글 쪽 색**: 같은 계획(트랙이 실제로 선 행)에서 머리글 칸의 쪽을 받아(utils/scale-slider-header-sides)
+ *   쪽이 정해진 칸에 쪽의 바탕과 표식(`data-scale-side`)을 단다. 계획을 격자만 갖고 있어 머리글 색도 격자가
+ *   입힌다. 클래스 병합이 머리글의 기본 바탕을 덮고, 저작 배경색이 있는 칸은 판정이 싣지 않는다. 트랙이
+ *   하나도 서지 않은 표는 머리글이 종전과 같다.
  */
 export interface TablePreviewSliderTrackCells {
   /**
@@ -260,6 +266,13 @@ export const TablePreview = React.memo(function TablePreview({
     [planSliderMerges, stickyCount],
   );
 
+  // 표 안 슬라이더의 머리글 쪽 색 — 트랙이 실제로 선 행(위 계획)과 이 격자가 그리는 머리글에서 「머리글 칸 →
+  // 쪽」(utils/scale-slider-header-sides). 길을 넘기지 않은 사용처와 트랙이 하나도 서지 않은 표는 빈 맵이다.
+  const headerScaleSides = useMemo(
+    () => resolveHeaderScaleSides({ plans: sliderMergePlans, columns, headerGrid: tableHeaderGrid }),
+    [sliderMergePlans, columns, tableHeaderGrid],
+  );
+
   const gridContainerStyle = useMemo<React.CSSProperties>(
     () => ({ display: 'grid', ...resolveTableGridSizing(columns, fitToWidth) }),
     [columns, fitToWidth],
@@ -316,6 +329,7 @@ export const TablePreview = React.memo(function TablePreview({
             ...getCellBackgroundStyle(cell),
             ...getCellTextStyle(cell),
           };
+          const scaleSide = headerScaleSides.get(cell.id);
 
           return (
             <div
@@ -325,8 +339,10 @@ export const TablePreview = React.memo(function TablePreview({
                 getCellTextClassName(cell),
                 getHeaderRightBorderClass(cell, startCol + colSpan - 1, columns.length),
                 narrowHeaderClass(cell.id),
+                scaleSide && SCALE_SLIDER_HEADER_TINT_CLASS[scaleSide],
               )}
               style={style}
+              data-scale-side={scaleSide}
               {...getGridCellAria('columnheader', colSpan, rowSpan)}
             >
               {renderHeaderLabel(cell.id, cell.label)}
@@ -349,6 +365,7 @@ export const TablePreview = React.memo(function TablePreview({
         ...getCellBackgroundStyle(column),
         ...getCellTextStyle(column),
       };
+      const scaleSide = headerScaleSides.get(column.id);
 
       return (
         <div
@@ -358,8 +375,10 @@ export const TablePreview = React.memo(function TablePreview({
             getCellTextClassName(column),
             getHeaderRightBorderClass(column, startCol + cs - 1, columns.length),
             narrowHeaderClass(column.id),
+            scaleSide && SCALE_SLIDER_HEADER_TINT_CLASS[scaleSide],
           )}
           style={style}
+          data-scale-side={scaleSide}
           {...getGridCellAria('columnheader', cs)}
         >
           {renderHeaderLabel(column.id, column.label)}

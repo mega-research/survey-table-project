@@ -127,6 +127,9 @@ import { OptionTextBelowTable } from './option-text-below-table';
 import { StagedRowsButtons } from './staged-rows-buttons';
 import { TableChoiceGroupScaleSlider } from './table-choice-group-scale-slider';
 import { tableSliderRowTitleIdOf } from './scale-slider-merged-cell';
+import { SCALE_SLIDER_HEADER_TINT_CLASS } from './scale-slider-style';
+import type { ScaleSliderSide } from './utils/scale-slider';
+import { resolveHeaderScaleSides } from './utils/scale-slider-header-sides';
 import {
   isSliderMergeInvalid,
   renderTableSliderTrackCell,
@@ -364,6 +367,13 @@ interface HeaderCellsProps {
   /** 열 차례로 열기 버튼을 둘 머리글 칸 id 와 그 버튼 */
   columnRevealHostId?: string | null | undefined;
   columnRevealControls?: React.ReactNode;
+  /**
+   * 표 안 슬라이더의 머리글 쪽 색 — 머리글 칸 id(다단 머리글이 없으면 열 id) → 쪽. 판정은
+   * utils/scale-slider-header-sides 하나이고 여기서는 그 결과만 입힌다: 쪽이 정해진 칸은 기본 바탕 대신 쪽의
+   * 바탕(클래스 병합이 기본 바탕을 덮는다)과 표식(`data-scale-side`)을 단다. 저작 배경색이 있는 칸은 판정이
+   * 싣지 않는다. 표 안 트랙이 서지 않은 표는 빈 맵이라 머리글이 종전과 같다.
+   */
+  scaleSides?: ReadonlyMap<string, ScaleSliderSide> | undefined;
 }
 
 function HeaderCells({
@@ -376,6 +386,7 @@ function HeaderCells({
   errorCellIds,
   columnRevealHostId,
   columnRevealControls,
+  scaleSides,
 }: HeaderCellsProps): React.ReactNode {
   if (hideColumnLabels) return null;
 
@@ -385,6 +396,8 @@ function HeaderCells({
   if (visibleHeaderGrid && visibleHeaderGrid.length > 0) {
     return expandHeaderGrid(visibleHeaderGrid).map(
       ({ cell, startCol, colSpan, rowSpan, gridColumn, gridRow }) => {
+        const scaleSide = scaleSides?.get(cell.id);
+        const scaleSideClass = scaleSide && SCALE_SLIDER_HEADER_TINT_CLASS[scaleSide];
         const style: React.CSSProperties = {
           gridRow,
           gridColumn,
@@ -411,9 +424,11 @@ function HeaderCells({
                 'px-2',
                 rightBorderClass,
                 errorCellIds?.has(inputCell.id) && 'ring-2 ring-red-300 ring-inset',
+                scaleSideClass,
               )}
               style={style}
               data-cell-id={inputCell.id}
+              data-scale-side={scaleSide}
               {...getGridCellAria('columnheader', colSpan, rowSpan)}
             >
               <div className="w-full text-left text-sm font-normal">{renderHeaderInput(inputCell)}</div>
@@ -430,8 +445,10 @@ function HeaderCells({
                 getCellTextClassName(cell),
                 'gap-2',
                 rightBorderClass,
+                scaleSideClass,
               )}
               style={style}
+              data-scale-side={scaleSide}
               {...getGridCellAria('columnheader', colSpan, rowSpan)}
             >
               <span className="min-w-0 flex-1">{cell.label}</span>
@@ -443,8 +460,14 @@ function HeaderCells({
         return (
           <div
             key={cell.id}
-            className={cn(HEADER_CELL_BASE_CLASS, getCellTextClassName(cell), rightBorderClass)}
+            className={cn(
+              HEADER_CELL_BASE_CLASS,
+              getCellTextClassName(cell),
+              rightBorderClass,
+              scaleSideClass,
+            )}
             style={style}
+            data-scale-side={scaleSide}
             {...getGridCellAria('columnheader', colSpan, rowSpan)}
           >
             {cell.label || <span className="text-sm text-gray-400 italic" />}
@@ -487,6 +510,8 @@ function HeaderCells({
       ...getCellTextStyle(column),
     };
 
+    const scaleSide = scaleSides?.get(column.id);
+
     return (
       <div
         key={column.id}
@@ -494,8 +519,10 @@ function HeaderCells({
           HEADER_CELL_BASE_CLASS,
           getCellTextClassName(column),
           getHeaderRightBorderClass(column, startCol + cs - 1, visibleColumns.length),
+          scaleSide && SCALE_SLIDER_HEADER_TINT_CLASS[scaleSide],
         )}
         style={style}
+        data-scale-side={scaleSide}
         {...getGridCellAria('columnheader', cs)}
       >
         {column.label || <span className="text-sm text-gray-400 italic" />}
@@ -1238,6 +1265,18 @@ function InteractiveTableResponseBody({
     mobileDrilldownOmitLeadingColumns,
   ]);
 
+  // 표 안 슬라이더의 머리글 쪽 색 — 트랙이 실제로 선 행(위 계획)과 격자가 그리는 머리글에서 「머리글 칸 → 쪽」.
+  // 계획이 없는 화면(꺼진 표 · 좁은 화면 · 슬라이더 행 없는 표)과 트랙이 하나도 서지 않은 표는 빈 맵이다.
+  const headerScaleSides = useMemo(
+    () =>
+      resolveHeaderScaleSides({
+        plans: sliderMergePlans,
+        columns: visibleColumns,
+        headerGrid: visibleHeaderGrid,
+      }),
+    [sliderMergePlans, visibleColumns, visibleHeaderGrid],
+  );
+
   // 열 차례로 열기 — `+` 로 연 열이 화면 오른쪽 밖에 생기면 그 열까지 가로로 민다. 값에서 파생해
   // 열린 경우(재진입)는 밀지 않는다 — 누른 직후 한 번만. 카드 화면·폭 맞춤 표는 가로 스크롤이 없다.
   const pendingColumnRevealScrollRef = useRef(false);
@@ -1346,6 +1385,7 @@ function InteractiveTableResponseBody({
       errorCellIds={errorCellIds}
       columnRevealHostId={stagedColumns.isActive ? columnRevealHostId : null}
       columnRevealControls={columnRevealControls}
+      scaleSides={headerScaleSides}
     />
   );
 

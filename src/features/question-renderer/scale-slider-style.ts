@@ -4,7 +4,8 @@ import type { ScaleSliderSide } from '@/features/question-renderer/utils/scale-s
 /**
  * 척도 슬라이더의 **색과 글자 규칙** — 두 얼굴(타일 줄 + 트랙 `scale-slider.tsx` · 표 안 트랙
  * `scale-slider-in-table.tsx`)이 같은 값을 쓴다. 얼굴마다 색을 따로 정하면 같은 답이 화면에 따라 다른 색이 된다.
- * 색 계열은 척도 막대와 같다(붉은색 · 회색 · 푸른색).
+ * 색 계열은 척도 막대와 같다(붉은색 · 회색 · 푸른색). 표 안 슬라이더의 머리글 쪽 색(두 호스트의 머리글 렌더가
+ * 입힌다)도 여기서 나온다.
  */
 
 export interface ScaleSliderSideStyle {
@@ -82,6 +83,20 @@ export const SCALE_SLIDER_SIDE_STYLE: Readonly<Record<ScaleSliderSide, ScaleSlid
     pill: 'bg-blue-50 text-blue-700',
     text: 'text-blue-700',
   },
+};
+
+/**
+ * 표 안 슬라이더의 **머리글 쪽 색** — 쪽이 정해진 머리글 칸의 바탕(CONTEXT.md 「표 안 슬라이더」). 행마다 타일
+ * 줄을 그리지 않는 대신 머리글이 쪽을 알리므로 **타일의 평상시 바탕과 같은 단계**다(위 `tile.idle` 의 바탕 —
+ * 둘이 갈리지 않게 옆 테스트가 대조한다). 바탕만 바꾼다: 머리글의 테두리 · 글자색 · 굵기는 그대로 둔다.
+ * 머리글 칸의 기본 바탕 클래스 뒤에 클래스 병합(`cn`)으로 붙여 덮는다 — 불투명한 색이라 좌측 고정 머리글 칸의
+ * 뒤가 비치지 않는다. 중립은 머리글의 기본 바탕과 같은 회색이라 눈으로는 구별되지 않는다.
+ * 어느 칸이 어느 쪽인지는 utils/scale-slider-header-sides 가 정한다.
+ */
+export const SCALE_SLIDER_HEADER_TINT_CLASS: Readonly<Record<ScaleSliderSide, string>> = {
+  negative: 'bg-red-50',
+  neutral: 'bg-gray-50',
+  positive: 'bg-blue-50',
 };
 
 /**
