@@ -4,7 +4,7 @@ import { useState } from 'react';
 
 import Link from 'next/link';
 
-import { Loader2, UserPlus } from 'lucide-react';
+import { UserPlus } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 
@@ -12,6 +12,7 @@ import { MemberAddModal } from './member-add-modal';
 import { useTeamDetail } from './queries/use-teams';
 import { TeamFormModal } from './team-form-modal';
 import { TeamMemberRow } from './team-member-row';
+import { TeamDetailSkeleton } from './team-skeletons';
 
 interface Props {
   teamId: string;
@@ -30,13 +31,8 @@ export function TeamDetailView({ teamId }: Props) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const { data: team, isLoading, error } = useTeamDetail(teamId);
 
-  if (isLoading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center gap-2 bg-[#F9FAFB] text-[13px] text-[#6E6E73]">
-        <Loader2 className="h-4 w-4 animate-spin" />팀 정보를 불러오는 중...
-      </div>
-    );
-  }
+  // 첫 로딩은 들어오는 동안의 뼈대(로딩 경계)와 같은 조각 — 뼈대 → 내용 한 번만 바뀐다.
+  if (isLoading) return <TeamDetailSkeleton />;
 
   if (error || !team) {
     return (

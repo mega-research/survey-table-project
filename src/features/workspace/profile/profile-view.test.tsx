@@ -173,3 +173,14 @@ describe('ProfileView — 비밀번호 변경', () => {
     expect(screen.queryByText('비밀번호를 변경했습니다.')).not.toBeInTheDocument();
   });
 });
+
+describe('ProfileView — 첫 로딩 (화면 사이 이동 로딩 티켓 04)', () => {
+  it('첫 로딩은 빈 화면 스피너가 아니라 카드 모양 뼈대다', () => {
+    profileQuery.data = undefined;
+    profileQuery.isLoading = true;
+    const { container } = render(<ProfileView />);
+    expect(screen.getByRole('status')).toHaveTextContent('프로필을 불러오는 중');
+    expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(3);
+    expect(container.querySelector('.animate-spin')).toBeNull();
+  });
+});

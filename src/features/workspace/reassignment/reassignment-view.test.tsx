@@ -199,3 +199,13 @@ describe('ReassignmentView 승계 대기', () => {
     expect(screen.queryByText(SUCCESSION_REPLY_WARNING)).not.toBeInTheDocument();
   });
 });
+
+describe('ReassignmentView — 첫 로딩 (화면 사이 이동 로딩 티켓 04)', () => {
+  it('첫 로딩은 스피너가 아니라 요약 카드·탭·표 모양 뼈대다', () => {
+    useReassignmentInbox.mockReturnValue({ data: undefined, isLoading: true, error: null });
+    const { container } = render(<ReassignmentView />);
+    expect(screen.getByRole('status')).toHaveTextContent('재배치 목록을 불러오는 중');
+    expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(3);
+    expect(container.querySelector('.animate-spin')).toBeNull();
+  });
+});

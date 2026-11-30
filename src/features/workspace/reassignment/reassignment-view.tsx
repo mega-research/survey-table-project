@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 
 import Link from 'next/link';
 
-import { AlertCircle, ArrowLeft, Loader2 } from 'lucide-react';
+import { AlertCircle, ArrowLeft } from 'lucide-react';
 
 import type {
   PendingSurveyItem,
@@ -18,6 +18,7 @@ import {
   SUCCESSION_REPLY_WARNING,
   formatPreviousTeam,
 } from './reassignment-vocabulary';
+import { ReassignmentSkeleton } from './reassignment-skeletons';
 import { SurveyAssignBar } from './survey-assign-bar';
 import { UserAssignModal } from './user-assign-modal';
 import { useReassignmentInbox } from './queries/use-reassignment';
@@ -266,6 +267,9 @@ export function ReassignmentView() {
     });
   }
 
+  // 첫 로딩은 들어오는 동안의 뼈대(로딩 경계)와 같은 조각 — 뼈대 → 내용 한 번만 바뀐다.
+  if (isLoading) return <ReassignmentSkeleton />;
+
   return (
     <div className="min-h-screen bg-[#F9FAFB] px-4 py-8">
       <div className="mx-auto max-w-[1048px] space-y-[18px]">
@@ -314,12 +318,6 @@ export function ReassignmentView() {
           ))}
         </div>
 
-        {isLoading && (
-          <div className="flex items-center justify-center gap-2 py-10 text-[13px] text-[#6E6E73]">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            재배치 대상을 불러오는 중...
-          </div>
-        )}
         {error && (
           <p className="flex items-center justify-center gap-2 py-10 text-[13px] text-red-600">
             <AlertCircle className="h-4 w-4" />

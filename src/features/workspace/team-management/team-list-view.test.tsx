@@ -127,3 +127,13 @@ describe('TeamListView — 실사팀 표시 (0139)', () => {
     );
   });
 });
+
+describe('TeamListView — 첫 로딩 (화면 사이 이동 로딩 티켓 04)', () => {
+  it('첫 로딩은 스피너가 아니라 들어오는 동안과 같은 뼈대다', () => {
+    useTeams.mockReturnValue({ data: undefined, isLoading: true, error: null });
+    const { container } = render(<TeamListView />);
+    expect(screen.getByRole('status')).toHaveTextContent('팀 목록을 불러오는 중');
+    expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(3);
+    expect(container.querySelector('.animate-spin')).toBeNull();
+  });
+});

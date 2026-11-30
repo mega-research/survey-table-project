@@ -4,7 +4,7 @@ import { useState } from 'react';
 
 import Link from 'next/link';
 
-import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpDown, Loader2, Plus, Search } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpDown, Plus, Search } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { ListPagination } from '@/components/ui/list-pagination';
@@ -38,6 +38,7 @@ import {
 } from './user-list-arrange';
 import { UserRehireModal } from './user-rehire-modal';
 import { UserResetPasswordModal } from './user-reset-password-modal';
+import { UserTableRowsSkeleton } from './user-management-skeleton';
 import { UserRowActions } from './user-row-actions';
 
 /*
@@ -373,12 +374,8 @@ export function UserManagementView() {
               </tbody>
             </table>
 
-            {isLoading && (
-              <div className="flex items-center justify-center gap-2 py-10 text-[13px] text-[#6E6E73]">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                사용자 목록을 불러오는 중...
-              </div>
-            )}
+            {/* 표 줄 자리만 뼈대 — 들어오는 동안의 뼈대와 같은 줄 모양이라 뼈대 → 표 한 번만 바뀐다. */}
+            {isLoading && <UserTableRowsSkeleton />}
             {error && (
               <p className="py-10 text-center text-[13px] text-red-600">
                 사용자 목록을 불러오지 못했습니다.

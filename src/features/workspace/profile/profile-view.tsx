@@ -4,7 +4,7 @@ import { useRef, useState } from 'react';
 
 import Link from 'next/link';
 
-import { AlertCircle, ArrowLeft, CheckCircle, Loader2 } from 'lucide-react';
+import { AlertCircle, ArrowLeft, CheckCircle } from 'lucide-react';
 
 import { LogoutButton } from '@/components/auth/logout-button';
 import { Button } from '@/components/ui/button';
@@ -23,6 +23,7 @@ import type { MyProfile } from '@/shared/contracts/auth-io';
 import { MIN_PASSWORD_LENGTH } from '@/shared/contracts/auth-io';
 
 import { FIELD_INPUT, FIELD_LABEL } from '../field-styles';
+import { ProfileSkeleton } from './profile-skeleton';
 import { useProfile, useUpdatePassword, useUpdateProfile, uploadAvatar } from './queries/use-profile';
 
 const CARD = 'rounded-[14px] border border-[#E5E5EA] bg-white p-6';
@@ -312,14 +313,8 @@ function PasswordCard() {
 export function ProfileView() {
   const { data: profile, isLoading, error } = useProfile();
 
-  if (isLoading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center gap-2 bg-[#F9FAFB] text-[13px] text-[#6E6E73]">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        프로필을 불러오는 중...
-      </div>
-    );
-  }
+  // 첫 로딩은 들어오는 동안의 뼈대(로딩 경계)와 같은 조각 — 종전의 빈 화면 + 작은 스피너 대신.
+  if (isLoading) return <ProfileSkeleton />;
 
   if (error || !profile) {
     return (

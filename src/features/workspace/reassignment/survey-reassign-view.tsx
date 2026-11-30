@@ -23,6 +23,7 @@ import {
   formatPendingTeam,
 } from './reassignment-vocabulary';
 import { usePendingSurvey, useAssignSurveys } from './queries/use-reassignment';
+import { SurveyReassignSkeleton } from './reassignment-skeletons';
 
 /** 현재 상태 요약 — 바뀌는 것 둘과 바뀌지 않는 것 하나 (.pen 8-4). */
 function StatusCard({
@@ -62,14 +63,8 @@ export function SurveyReassignView({ surveyId }: { surveyId: string }) {
   const { data: survey, isLoading, error: loadError } = usePendingSurvey(surveyId);
   const assign = useAssignSurveys();
 
-  if (isLoading) {
-    return (
-      <CenterMessage>
-        <Loader2 className="h-4 w-4 animate-spin" />
-        설문을 불러오는 중...
-      </CenterMessage>
-    );
-  }
+  // 첫 로딩은 들어오는 동안의 뼈대(로딩 경계)와 같은 조각 — 뼈대 → 내용 한 번만 바뀐다.
+  if (isLoading) return <SurveyReassignSkeleton />;
 
   if (loadError) {
     return (

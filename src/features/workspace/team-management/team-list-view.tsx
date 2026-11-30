@@ -4,7 +4,7 @@ import { useState } from 'react';
 
 import Link from 'next/link';
 
-import { ArrowLeft, ArrowRight, Loader2, MoreVertical, Plus, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, ArrowRight, MoreVertical, Plus, TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -23,6 +23,7 @@ import { PRIMARY_BUTTON } from '../field-styles';
 import { useSetTeamKind, useTeams } from './queries/use-teams';
 import { TeamDissolveModal } from './team-dissolve-modal';
 import { TeamFormModal } from './team-form-modal';
+import { TeamListSkeleton } from './team-skeletons';
 
 /** 카드 하단 지표 — `3 멤버 · 8 설문` (.pen FLOW 7-1). */
 function CardStats({ items }: { items: { value: number; label: string }[] }) {
@@ -135,6 +136,9 @@ export function TeamListView() {
   // 목록에서 사라지면(다른 사람이 먼저 해산) 모달도 자연히 닫힌다.
   const dissolveTarget = teams.find((t) => t.id === dissolveTargetId) ?? null;
 
+  // 첫 로딩은 들어오는 동안의 뼈대(로딩 경계)와 같은 조각 — 뼈대 → 내용 한 번만 바뀐다(스피너를 끼우지 않는다).
+  if (isLoading) return <TeamListSkeleton />;
+
   return (
     <div className="min-h-screen bg-[#F9FAFB] px-4 py-8">
       <div className="mx-auto max-w-[1048px] space-y-6">
@@ -194,11 +198,6 @@ export function TeamListView() {
             ))}
           </div>
 
-          {isLoading && (
-            <div className="flex items-center justify-center gap-2 py-10 text-[13px] text-[#6E6E73]">
-              <Loader2 className="h-4 w-4 animate-spin" />팀 목록을 불러오는 중...
-            </div>
-          )}
           {error && (
             <p className="py-10 text-center text-[13px] text-red-600">
               팀 목록을 불러오지 못했습니다.
