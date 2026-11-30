@@ -96,8 +96,27 @@ export async function listSurveyGroups(
       );
 
   const own = isTeamMember ? await listOwnTeamGroups(teamId, visibleHere) : [];
+  // 협업 그룹의 위쪽 구조는 **실사팀 범위의 멤버**(와 슈퍼어드민)에게만 싣는다(`foreignAncestors`).
+  // 멤버 조건이 없으면 아무나 실사팀 id 를 넣어 타 팀 구조를 읽는다 — 이 표면은 관문 없이 teamId 를 받는다.
+  const revealAncestors = isTeamMember && (await isFieldworkTeam(teamId));
 
-  return [...own, ...(await listCollaboratingGroups(subject.userId, leaderTeamIds, teamId))];
+  return [
+    ...own,
+    ...(await listCollaboratingGroups(subject.userId, leaderTeamIds, teamId, revealAncestors)),
+  ];
+}
+
+/**
+ * 실사팀인가(`teams.kind`, 0139). 지금까지 kind 는 사이드바 표시만 갈랐다 — 여기가 서버가 처음 읽는
+ * 자리이고, 바꾸는 것도 **보여 줄 이름의 범위**(협업 그룹의 위쪽 그룹)뿐이다. 설문 권한은 여전히 안 읽는다.
+ */
+async function isFieldworkTeam(teamId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ kind: teams.kind })
+    .from(teams)
+    .where(eq(teams.id, teamId))
+    .limit(1);
+  return row?.kind === 'fieldwork';
 }
 
 /**
@@ -243,6 +262,8 @@ function isWithinGroupSubtree(
  *
  * **상위 그룹은 내지 않는다**(`parentGroupId` 는 언제나 null) — 설문 하나에 초대했을 뿐인 타 팀
  * 사람에게 그 팀의 정리 구조가 드러나면 안 된다. 그래서 협업 그룹은 몇 단계에 있든 한 줄이다.
+ * 예외는 실사팀 범위다(`revealAncestors`) — 위쪽 그룹 이름을 `foreignAncestors` 칸에만 싣는다.
+ * 줄은 늘지 않는다: 위쪽 그룹은 이름으로만 나가고, 그룹 화면으로 열리는 그룹은 여전히 이 줄들뿐이다.
  *
  * 내 범위 팀은 제외한다 — 그 팀 그룹은 위에서 이미 전부 나왔고(멤버라면), 멤버가 아니라면
  * 협업 조건으로 여기서 잡힌다. 그래서 `ne` 가 아니라 **멤버 여부에 따라** 갈라야 할 것 같지만,
@@ -252,23 +273,34 @@ async function listCollaboratingGroups(
   viewerId: string,
   leaderTeamIds: readonly string[],
   scopeTeamId: string,
+  revealAncestors: boolean,
 ): Promise<ListSurveyGroupsOutput> {
   const accessible =
     leaderTeamIds.length > 0
       ? or(participatesInSurvey(viewerId), leadsParticipantTeam(leaderTeamIds))!
       : participatesInSurvey(viewerId);
+  // 깊이가 3으로 묶여 있어(0166) 위쪽은 두 단계뿐이다 — 재귀 없이 부모·조부모를 붙인다.
+  const parent = alias(surveyGroups, 'collab_parent');
+  const grandparent = alias(surveyGroups, 'collab_grandparent');
 
-  return db
+  const rows = await db
     .select({
       id: surveyGroups.id,
       name: surveyGroups.name,
       order: surveyGroups.order,
-      parentGroupId: sql<string | null>`null`,
       surveyCount: sql<number>`count(${surveys.id})::int`,
       foreignTeamName: teams.name,
+      parentId: parent.id,
+      parentName: parent.name,
+      parentOrder: parent.order,
+      grandparentId: grandparent.id,
+      grandparentName: grandparent.name,
+      grandparentOrder: grandparent.order,
     })
     .from(surveyGroups)
     .innerJoin(teams, and(eq(teams.id, surveyGroups.teamId), eq(teams.status, 'active')))
+    .leftJoin(parent, eq(parent.id, surveyGroups.parentGroupId))
+    .leftJoin(grandparent, eq(grandparent.id, parent.parentGroupId))
     .innerJoin(
       surveys,
       and(
@@ -279,8 +311,30 @@ async function listCollaboratingGroups(
       ),
     )
     .where(ne(surveyGroups.teamId, scopeTeamId))
-    .groupBy(surveyGroups.id, teams.name)
+    .groupBy(surveyGroups.id, teams.name, parent.id, grandparent.id)
     .orderBy(asc(teams.name), asc(surveyGroups.order), asc(surveyGroups.name));
+
+  // 칸을 명시해 싣는다 — 위쪽 그룹 칸이 실사팀 밖으로 새지 않게 펼쳐 넘기지 않는다.
+  return rows.map((row) => {
+    const item = {
+      id: row.id,
+      name: row.name,
+      order: row.order,
+      parentGroupId: null,
+      surveyCount: row.surveyCount,
+      foreignTeamName: row.foreignTeamName,
+    };
+    if (!revealAncestors) return item;
+    const ancestors = [
+      row.grandparentId === null
+        ? null
+        : { id: row.grandparentId, name: row.grandparentName!, order: row.grandparentOrder! },
+      row.parentId === null
+        ? null
+        : { id: row.parentId, name: row.parentName!, order: row.parentOrder! },
+    ].filter((ancestor) => ancestor !== null);
+    return { ...item, foreignAncestors: ancestors };
+  });
 }
 
 /** 이 팀이 아직 살아 있는가 — 해산된 팀에는 그룹 표면 전체가 닫힌다(티켓 13). */

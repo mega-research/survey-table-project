@@ -162,6 +162,58 @@ describe('실사팀 사이드바', () => {
     expect(await screen.findByRole('link', { name: /2026/ })).toBeInTheDocument();
   });
 
+  describe('하위 그룹 (2026-11-30)', () => {
+    const kimUnder = (id: string, year: { id: string; name: string; order: number }) => ({
+      id,
+      name: '김은철',
+      order: 0,
+      parentGroupId: null,
+      surveyCount: 1,
+      foreignTeamName: '연구3본부 5팀',
+      foreignAncestors: [year],
+    });
+    const Y2025 = { id: 'g-y2025', name: '2025', order: 0 };
+    const Y2026 = { id: 'g-y2026', name: '2026', order: 1 };
+
+    beforeEach(() => {
+      summariesCall.mockResolvedValue([
+        s(TEAM_5, '연구3본부 5팀', 'g-kim-2025'),
+        s(TEAM_5, '연구3본부 5팀', 'g-kim-2026'),
+      ]);
+      groupsCall.mockResolvedValue([kimUnder('g-kim-2025', Y2025), kimUnder('g-kim-2026', Y2026)]);
+    });
+
+    it('위쪽 그룹은 링크가 아니라 펼침 단추이고, 펼치면 그 밑 폴더만 보인다', async () => {
+      searchParams = new URLSearchParams({ team: TEAM_5 });
+      renderSidebar('fieldwork');
+
+      const year2026 = await screen.findByRole('button', { name: /2026/ });
+      expect(year2026).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByRole('link', { name: /2026/ })).toBeNull();
+      expect(screen.queryByRole('link', { name: /김은철/ })).toBeNull();
+
+      await userEvent.click(year2026);
+
+      expect(year2026).toHaveAttribute('aria-expanded', 'true');
+      const kim = screen.getByRole('link', { name: /김은철/ });
+      expect(kim).toHaveAttribute('href', '/surveys?group=g-kim-2026');
+      expect(kim).toHaveAttribute('title', '2026 › 김은철');
+    });
+
+    it('지금 들어가 있는 폴더의 위쪽 그룹은 펼친 채로 선다', async () => {
+      searchParams = new URLSearchParams({ group: 'g-kim-2025' });
+      renderSidebar('fieldwork');
+
+      const kim = await screen.findByRole('link', { name: /김은철/ });
+      expect(kim).toHaveAttribute('aria-current', 'page');
+      expect(kim).toHaveAttribute('title', '2025 › 김은철');
+      expect(screen.getByRole('button', { name: /2026/ })).toHaveAttribute(
+        'aria-expanded',
+        'false',
+      );
+    });
+  });
+
   it('일반 팀은 종전대로 설문 목록을 그린다', async () => {
     renderSidebar('standard');
     expect(screen.getByRole('link', { name: '설문 목록' })).toBeInTheDocument();

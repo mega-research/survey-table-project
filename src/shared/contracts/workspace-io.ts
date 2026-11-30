@@ -263,6 +263,19 @@ export const SurveyGroupListItem = z.object({
    * 않으면 내 팀 폴더와 구별되지 않아, 이름을 못 고치는 폴더가 내 것처럼 보인다.
    */
   foreignTeamName: z.string().nullable(),
+  /**
+   * 협업 그룹의 **위쪽 그룹** — 뿌리부터 바로 위까지(최대 2단계). **실사팀 범위에서만 실린다**
+   * (사용자 결정 2026-11-30): 실사팀은 여러 팀 일을 늘 맡는 사내 팀이라, 사이드바가 「2026 › 김은철」
+   * 처럼 소유 팀의 정리 구조를 보여 줘야 같은 이름의 폴더가 갈린다. 그 밖의 범위·내 팀 줄에는
+   * 없다 — 위 `parentGroupId` 의 「타 팀에는 위쪽 구조를 알려 주지 않는다」가 기본이고 이것이 예외다.
+   *
+   * `parentGroupId` 에 싣지 않고 칸을 따로 둔 이유: 위쪽 그룹은 목록의 줄이 아니다(내가 볼 수 있는
+   * 설문이 직접 담기지 않았을 수 있다). 부모 id 로 실으면 트리를 묶는 화면들이 목록에 없는 부모를
+   * 만나 그 줄을 뿌리로 올린다 — 그룹 화면·옮기기 창이 아니라 실사팀 사이드바만 읽는다.
+   */
+  foreignAncestors: z
+    .array(z.object({ id: z.uuid(), name: z.string(), order: z.number().int() }))
+    .optional(),
 });
 export type SurveyGroupListItem = z.infer<typeof SurveyGroupListItem>;
 

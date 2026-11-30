@@ -55,7 +55,7 @@ user_status_events         # 계정 상태 전이 감사 (append-only)
 teams                      # 팀 = 설문 소유·접근 경계 (0115)
 ├── id, name (전체 조직 경로 포함 표시명), order
 ├── status                 # active | archived — 해산은 삭제가 아니라 archived (ADR-0011, 티켓 13)
-├── kind                   # standard | fieldwork (0139, CHECK) — 실사팀 사이드바 표시 전용, 권한 판정은 안 읽는다
+├── kind                   # standard | fieldwork (0139, CHECK) — 실사팀 사이드바 표시 + 협업 그룹 위쪽 이름 싣기, 권한 판정은 안 읽는다
 ├── archivedBy, archivedAt
 └── createdAt, updatedAt   (UNIQUE partial(name) WHERE status='active')
 

@@ -1380,7 +1380,67 @@ describe.skipIf(!isLocalDb)('설문 그룹 왕복 (real local DB)', () => {
       expect(row?.foreignTeamName).toBeTruthy();
       // 위쪽 그룹의 id 도 이름도 나가지 않는다 — 설문 하나에 초대했을 뿐이다.
       expect(row?.parentGroupId).toBeNull();
+      expect(row?.foreignAncestors).toBeUndefined();
       expect(listed.map((g) => g.id)).not.toContain(top);
+    });
+
+    // 2026-11-30 사용자 결정 — 실사팀 사이드바가 「2026 › 김은철」을 갈라 보이려면 소유 팀의 위쪽
+    // 그룹 이름이 필요하다. 실사팀 범위의 멤버에게만 예외로 싣는다.
+    describe('실사팀 범위에서는 협업 그룹의 위쪽 그룹 이름이 실린다', () => {
+      beforeEach(async () => {
+        await db.update(teamsTable).set({ kind: 'fieldwork' }).where(eq(teamsTable.id, TEAM_B));
+      });
+      afterAll(async () => {
+        await db.update(teamsTable).set({ kind: 'standard' }).where(eq(teamsTable.id, TEAM_B));
+      });
+
+      async function seedInvitedSurveyIn(groupId: string, userIds: string[]): Promise<string> {
+        const surveyId = await seedSurvey(TEAM_A, '초대 설문', MEMBER_ID);
+        await member.surveyGroups.collect({ groupId, surveyIds: [surveyId] });
+        await db
+          .insert(participantsTable)
+          .values(userIds.map((userId) => ({ surveyId, userId, kind: 'member' as const, addedBy: MEMBER_ID })));
+        return surveyId;
+      }
+
+      it('뿌리부터 바로 위까지 — 줄은 늘지 않고 상위 그룹 id 도 여전히 비어 있다', async () => {
+        const top = await seedGroup(member, TEAM_A, '2026');
+        const second = await seedGroup(member, TEAM_A, '김은철', top);
+        const third = await seedGroup(member, TEAM_A, '상반기', second);
+        await seedInvitedSurveyIn(third, [OUTSIDER_ID]);
+
+        const listed = await outsider.surveyGroups.list({ teamId: TEAM_B });
+
+        expect(listed.map((g) => g.id)).toEqual([third]);
+        const row = listed[0]!;
+        expect(row.parentGroupId).toBeNull();
+        expect(row.foreignAncestors).toEqual([
+          { id: top, name: '2026', order: expect.any(Number) },
+          { id: second, name: '김은철', order: expect.any(Number) },
+        ]);
+      });
+
+      it('최상위 협업 그룹은 빈 배열이다', async () => {
+        const top = await seedGroup(member, TEAM_A, '기타');
+        await seedInvitedSurveyIn(top, [OUTSIDER_ID]);
+
+        const listed = await outsider.surveyGroups.list({ teamId: TEAM_B });
+
+        expect(listed.find((g) => g.id === top)?.foreignAncestors).toEqual([]);
+      });
+
+      it('실사팀 멤버가 아닌 사람이 실사팀 id 를 넣어도 위쪽 구조는 나가지 않는다', async () => {
+        const top = await seedGroup(member, TEAM_A, '2026');
+        const second = await seedGroup(member, TEAM_A, '김은철', top);
+        // MEMBER 는 A팀 사람이라 B팀(실사팀) 범위로 부르면 A팀 그룹이 협업 줄로 나온다.
+        await seedInvitedSurveyIn(second, [MEMBER_ID]);
+
+        const listed = await member.surveyGroups.list({ teamId: TEAM_B });
+
+        const row = listed.find((g) => g.id === second);
+        expect(row).toBeDefined();
+        expect(row?.foreignAncestors).toBeUndefined();
+      });
     });
 
     it('없는 그룹과 다른 팀의 그룹은 상위 그룹이 될 수 없다', async () => {
