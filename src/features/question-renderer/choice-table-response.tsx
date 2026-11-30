@@ -1664,6 +1664,8 @@ function ChoiceTableResponseBody({
         // 칸 단위 비활성만 넘긴다 — 잠금은 fieldset disabled 가 한다
         {...(disabledIds.length > 0 ? { disabledChoiceIds: new Set(disabledIds) } : {})}
         leadingOffScaleCount={merge.leadingOffScaleCount}
+        // 열 라벨을 숨긴 표는 격자가 머리글을 그리지 않는다 — 트랙이 머리에서 온 눈금 · 척도 밖 보기의 이름을 직접 적는다
+        headerShown={!(question.hideColumnLabels ?? false)}
         inputIdScope={row.id}
       />
     );

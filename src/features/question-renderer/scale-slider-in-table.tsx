@@ -40,9 +40,11 @@ import { cn } from '@/lib/utils';
  *   한 열에서만 두 줄로 접혀도 트랙이 열마다 다른 높이에 서지 않는다. 위아래 남는 자리는 똑같이 나눠
  *   (행이 다른 칸 때문에 높아져도) 트랙이 칸 가운데에 선다.
  * - **눈금 글자**는 모델의 칸 글자(`tick.text`)다 — 타일이 없어 타일 이름과 같아도 적는다. 글자가 제 칸이
- *   아니라 머리에서 온 것(`model.headerSourcedChoiceIds`)은 적지 않는다(머리글에 이미 있다). 척도 밖 체크도
- *   같다 — 머리 이름을 쓴 보기는 체크만 그리고, 제 칸에 글자가 있는 보기는 체크 아래에 적는다. 낭독 이름은
- *   어느 경우에도 그대로다. 고른 눈금의 글자는 굵고 쪽 색이다(색을 못 봐도 굵기로 구별된다).
+ *   아니라 머리에서 온 것(`model.headerSourcedChoiceIds`)은 **머리글이 화면에 그려질 때만** 적지 않는다(머리글에
+ *   이미 있다). 척도 밖 체크도 같다 — 머리 이름을 쓴 보기는 체크만 그리고, 제 칸에 글자가 있는 보기는 체크
+ *   아래에 적는다. 머리글이 없는 표(열 라벨 숨김 — 호스트가 `headerShown={false}` 를 넘긴다)는 그 글자가 유일한
+ *   이름이라 전부 적는다. 낭독 이름은 어느 경우에도 그대로다. 고른 눈금의 글자는 굵고 쪽 색이다(색을 못 봐도
+ *   굵기로 구별된다).
  * - **세로선**은 표의 것 그대로 눈금 열과 척도 밖 열 사이, 척도 밖 열끼리에만 긋는다. 눈금 열끼리는 긋지
  *   않는다(트랙이 한 줄로 이어진다). 병합 칸의 바깥 선은 호스트가 긋는다.
  * - **포인터 자리 → 눈금**: 손짓 때마다 눈금 열의 실제 자리(왼쪽 · 오른쪽 끝)를 재서 **포인터가 든 열**의
@@ -69,6 +71,11 @@ export interface ScaleSliderInTableProps extends ScaleSliderCoreProps {
    * 열이고 나머지는 눈금 뒤 열이다. 기본 0(전부 눈금 뒤)
    */
   leadingOffScaleCount?: number | undefined;
+  /**
+   * 이 표의 머리글이 화면에 그려지는가 — 기본 참. 거짓이면(열 라벨을 숨긴 표) 머리에서 온 글자도 트랙 아래에
+   * 적는다. 호스트가 「머리글을 실제로 그리는가」로 넘긴다(설정 값이 아니라 화면 기준)
+   */
+  headerShown?: boolean | undefined;
 }
 
 /**
@@ -120,6 +127,7 @@ type TickFill = 'none' | 'right' | 'full';
 
 export const ScaleSliderInTable = React.memo(function ScaleSliderInTable({
   leadingOffScaleCount,
+  headerShown = true,
   ...core
 }: ScaleSliderInTableProps) {
   const { sliderId, model, label, selectedChoiceId, invalid } = core;
@@ -146,9 +154,10 @@ export const ScaleSliderInTable = React.memo(function ScaleSliderInTable({
 
   const leadingCount = leadingOffScale.length;
   const columnCount = count + offScale.length;
-  // 글자가 머리에서 온 것은 트랙 아래에 다시 적지 않는다 — 머리글이 제자리에 있다
+  // 글자가 머리에서 온 것은 트랙 아래에 다시 적지 않는다 — 머리글이 제자리에 있다. 머리글이 없는 표(열 라벨
+  // 숨김)는 그 글자가 화면의 유일한 이름이라 전부 적는다
   const headerSourced = new Set(model.headerSourcedChoiceIds);
-  const drawsText = (choiceId: string) => !headerSourced.has(choiceId);
+  const drawsText = (choiceId: string) => !headerShown || !headerSourced.has(choiceId);
   // 글자 줄은 적을 글자가 하나라도 있을 때만 둔다 — 없으면 트랙만 칸 가운데에 선다
   const hasMarkRow =
     ticks.some((tick) => drawsText(tick.choiceId)) ||

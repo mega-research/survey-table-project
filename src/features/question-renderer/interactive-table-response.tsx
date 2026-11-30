@@ -551,6 +551,8 @@ interface RenderRowCellsProps {
   sliderMergePlan?: RowSliderMergePlan | undefined;
   /** 행 제목 칸에 다는 id 의 범위 — 표 안 트랙의 낭독 이름이 그 칸을 가리킨다 */
   sliderTitleIdScope: string;
+  /** 머리글이 화면에 그려지는가 — 거짓이면(열 라벨 숨김) 표 안 트랙이 머리에서 온 글자도 적는다 */
+  sliderHeaderShown: boolean;
 }
 
 function renderRowCells({
@@ -565,6 +567,7 @@ function renderRowCells({
   applyCellBackground,
   sliderMergePlan,
   sliderTitleIdScope,
+  sliderHeaderShown,
 }: RenderRowCellsProps) {
   const stickyCount = stickyInfo?.stickyColCount ?? 0;
 
@@ -588,6 +591,7 @@ function renderRowCells({
       onChange,
       isInvalid: (merge) => isSliderMergeInvalid(merge, errorCellIds),
       titleIdScope: sliderTitleIdScope,
+      headerShown: sliderHeaderShown,
     });
     if (sliderTrack !== undefined) return sliderTrack;
     const col = cellIndex + 1;
@@ -1432,6 +1436,7 @@ function InteractiveTableResponseBody({
                   applyCellBackground,
                   sliderMergePlan: sliderMergePlans?.get(row.id),
                   sliderTitleIdScope,
+                  sliderHeaderShown: !hideColumnLabels,
                 })}
               </React.Fragment>,
             );
@@ -1443,6 +1448,7 @@ function InteractiveTableResponseBody({
     [
       sliderMergePlans,
       sliderTitleIdScope,
+      hideColumnLabels,
       choiceGroupOutline,
       selectorGridMap,
       groupConfigMap,
@@ -1722,6 +1728,8 @@ function InteractiveTableResponseBody({
                 applyCellBackground={applyCellBackground}
                 sliderMergePlans={sliderMergePlans}
                 sliderTitleIdScope={sliderTitleIdScope}
+                // 열 라벨을 숨긴 표 — 머리글이 없어 트랙이 눈금 · 척도 밖 보기의 이름을 직접 적는다
+                sliderHeaderShown={!hideColumnLabels}
                 // 표 안 트랙의 필수 강조에만 쓴다 — 트랙이 없는 표에는 넘기지 않아 종전과 같은 prop 이다
                 errorCellIds={sliderMergePlans ? errorCellIds : undefined}
               />
@@ -1752,6 +1760,7 @@ function InteractiveTableResponseBody({
                       applyCellBackground,
                       sliderMergePlan: sliderMergePlans?.get(row.id),
                       sliderTitleIdScope,
+                      sliderHeaderShown: !hideColumnLabels,
                     })}
                   </React.Fragment>
                 ))}

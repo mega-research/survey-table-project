@@ -36,6 +36,8 @@ import { useTableChoiceGroupSliderChoice } from './table-choice-group-scale-slid
  *   행 단위 배치의 슬라이더와 같고 병합 계획이 낸다(`plan.sharesRow` — 슬라이더가 아닌 보기 묶음 · 입력칸이 같은
  *   행에 있어도 여럿이다). 같은 표가 배치(행 단위 / 표 안)에 따라 다른 이름으로 읽히지 않는다.
  *   제목 칸이 격자에 없는 행은 글자 이름(행 제목 글자, 없으면 묶음 이름)으로 받는다.
+ * - **머리글이 없는 표**(열 라벨 숨김): 호스트가 `headerShown: false` 를 넘기면 트랙이 머리에서 온 눈금 글자 ·
+ *   척도 밖 보기 글자를 직접 적는다(얼굴의 규칙 — scale-slider-in-table 머리 주석). 넘기지 않으면 보이는 것으로 본다.
  * - **필수 강조**는 호스트의 오류 칸 집합에서 내린다 — 묶음의 칸이 하나라도 있으면 얼굴에 `invalid` 를 넘긴다.
  *   병합 칸 자체에는 링 · 외곽선을 그리지 않는다.
  * - **그룹 없는 묶음은 그리지 않는다.** 표 문항의 그룹 없는 보기 칸은 답할 수 없는 글자 칸이라 병합 계획에
@@ -91,6 +93,8 @@ interface TableSliderTrackCellProps {
   sharesRow: boolean;
   /** 행 제목 칸 id 의 범위 — 호스트가 제목 칸에 단 id 와 같은 값이어야 한다 */
   titleIdScope: string;
+  /** 이 표의 머리글이 화면에 그려지는가 — 거짓이면 트랙이 머리에서 온 글자도 적는다 */
+  headerShown: boolean;
   rowId: string;
   gridRow: number | undefined;
   questionId: string;
@@ -110,6 +114,7 @@ const TableSliderTrackCell = React.memo(function TableSliderTrackCell({
   title,
   sharesRow,
   titleIdScope,
+  headerShown,
   rowId,
   gridRow,
   questionId,
@@ -136,6 +141,7 @@ const TableSliderTrackCell = React.memo(function TableSliderTrackCell({
           ariaLabel={sharesRow ? group.label || title.text : title.text}
           invalid={invalid}
           leadingOffScaleCount={merge.leadingOffScaleCount}
+          headerShown={headerShown}
           value={value}
           onChange={onChange}
           inputIdScope={rowId}
@@ -157,6 +163,11 @@ export interface RenderTableSliderTrackCellInput {
   /** 이 묶음이 미충족 필수인가 — 호스트가 오류 칸 집합에서 내린다 */
   isInvalid: (merge: RowSliderMerge) => boolean;
   titleIdScope: string;
+  /**
+   * 이 표의 머리글이 화면에 그려지는가 — 기본 참. 열 라벨을 숨긴 표는 거짓을 넘긴다(트랙이 머리에서 온 눈금
+   * 글자 · 척도 밖 보기 글자를 직접 적는다)
+   */
+  headerShown?: boolean | undefined;
   cellRef?: React.Ref<HTMLDivElement> | undefined;
   placeholder?: React.ReactNode;
 }
@@ -178,6 +189,7 @@ export function renderTableSliderTrackCell({
   onChange,
   isInvalid,
   titleIdScope,
+  headerShown = true,
   cellRef,
   placeholder,
 }: RenderTableSliderTrackCellInput): React.ReactNode | undefined {
@@ -194,6 +206,7 @@ export function renderTableSliderTrackCell({
       title={plan.title}
       sharesRow={plan.sharesRow}
       titleIdScope={titleIdScope}
+      headerShown={headerShown}
       rowId={rowId}
       gridRow={gridRow}
       questionId={questionId}
