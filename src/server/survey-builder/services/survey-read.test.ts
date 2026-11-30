@@ -7,6 +7,7 @@ import {
   getResponseCountsGroupedBySurvey,
   hasOpenResponseForContact,
 } from '@/server/read-models/responses';
+import { querySurveyListPage, selectOwnedTagIds } from '@/server/read-models/survey-list-page';
 import { getSurveyOwnerEmail } from '@/server/read-models/survey-owner-email';
 import * as readModels from '@/server/read-models/survey-structure';
 import {
@@ -19,11 +20,14 @@ import { getActiveTeamMemberships } from '@/server/read-models/team-memberships'
 import { listActiveTeams } from '@/server/read-models/teams';
 import type { Survey as SurveyType } from '@/types/survey';
 
+import { INITIAL_SURVEY_LIST_PAGE_QUERY } from '@/shared/contracts/survey-builder-io';
+
 import {
   getSurveyById,
   getSurveyForResponse,
   getSurveyListWithCounts,
   getSurveyWithDetails,
+  listSurveyPage,
 } from './survey-read';
 
 // read-models/survey-structure 의 단일 구현(매핑 SoT)을 이 service 가 그대로 내보내는지 검증한다.
@@ -40,6 +44,12 @@ vi.mock('@/server/read-models/survey-structure', async (importOriginal) => ({
   countDeletedSurveys: vi.fn(),
 }));
 
+// 목록 페이지 read model — 태그 소유 확인과 페이지 조회만 대역으로 둔다(SQL 은 survey-list-*.realdb 가 본다).
+vi.mock('@/server/read-models/survey-list-page', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/server/read-models/survey-list-page')>()),
+  selectOwnedTagIds: vi.fn(),
+  querySurveyListPage: vi.fn(),
+}));
 vi.mock('@/server/read-models/responses', () => ({
   getResponseCountsGroupedBySurvey: vi.fn(),
   hasOpenResponseForContact: vi.fn(),
@@ -1011,5 +1021,39 @@ describe('survey-read.service getSurveyForResponse contactEmail 소유자 연동
     const result = await getSurveyForResponse({ surveyId: 'survey-draft-1' });
 
     expect(result?.survey.contactEmail).toBe('owner@example.com');
+  });
+});
+
+describe('survey-read.service listSurveyPage — 검색 칩 거부의 순서', () => {
+  const member = { id: 'u-1', isSuperadmin: false, userType: 'internal' as const };
+  const membership = {
+    teamId: 'team-1',
+    teamName: '연구1본부 - 1팀',
+    teamOrder: 0,
+    teamKind: 'standard' as const,
+    role: 'member' as const,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('지운 태그가 섞인 요청은 다른 조회를 기다리지 않고 태그 사유로 거부된다 — 뒤 조회의 장애에 가려지지 않는다', async () => {
+    // 첫 호출은 주체 로드, 둘째는 팀 목록. 둘째가 실패해도 거부 사유는 태그여야 한다.
+    vi.mocked(getActiveTeamMemberships)
+      .mockResolvedValueOnce([membership])
+      .mockRejectedValueOnce(new Error('connection lost'));
+    vi.mocked(selectOwnedTagIds).mockResolvedValue(new Set());
+
+    await expect(
+      listSurveyPage(member, {
+        ...INITIAL_SURVEY_LIST_PAGE_QUERY,
+        scope: 'team-1',
+        tagIds: ['11111111-1111-4111-8111-111111111111'],
+      }),
+    ).rejects.toMatchObject({ name: 'SurveyListQueryError', reason: 'tag_not_found' });
+    // 거부가 확정되면 팀 목록·페이지 조회로 가지 않는다.
+    expect(getActiveTeamMemberships).toHaveBeenCalledTimes(1);
+    expect(querySurveyListPage).not.toHaveBeenCalled();
   });
 });

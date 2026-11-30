@@ -263,21 +263,22 @@ export async function listSurveyPage(
   // 저장된 선택은 주소에 보는 자리가 없고 그것을 기억하는 자리일 때만 읽는다.
   const readsSavedWhose = !deleted && !requestedWhose && remembers;
 
-  // 주체만 있으면 되는 조회 넷은 한 번에 보낸다 — 차례로 기다리면 목록 한 번에 DB 왕복이 그만큼 쌓인다
-  // (staging 11/30 측정: 목록 시간의 대부분이 순차 왕복의 대기였다). 검색 칩 확인이 거부로 끝나도 나머지는
-  // 읽기뿐이라 버리면 그만이다.
-  //
   // 검색 칩은 요청자 소유 태그만 — 남의 것·없는 것(다른 탭에서 지운 태그)이 섞이면 조용히 빼지 않고
   // 거부한다. 빼면 결과가 넓어져 「거른 결과」처럼 보인다. 남의 태그 id 는 없는 태그와 같은 사유다.
-  const [ownedTagIds, teams, deletedCount, savedWhose] = await Promise.all([
-    input.tagIds.length > 0 ? selectOwnedTagIds(subject.userId, input.tagIds) : null,
+  // 아래 조회들보다 **먼저** 끝낸다 — 함께 보내면 확정된 거부가 다른 조회를 기다리고, 그 조회가 실패하면
+  // NOT_FOUND 대신 DB 오류가 나간다(Codex 리뷰). 칩이 걸린 요청에만 드는 왕복이다.
+  if (input.tagIds.length > 0) {
+    const owned = await selectOwnedTagIds(subject.userId, input.tagIds);
+    if (input.tagIds.some((id) => !owned.has(id))) throw new SurveyListQueryError('tag_not_found');
+  }
+
+  // 주체만 있으면 되는 조회 셋은 한 번에 보낸다 — 차례로 기다리면 목록 한 번에 DB 왕복이 그만큼 쌓인다
+  // (staging 11/30 측정: 목록 시간의 대부분이 순차 왕복의 대기였다).
+  const [teams, deletedCount, savedWhose] = await Promise.all([
     listSelectableTeams(subject),
     canSeeDeleted ? countDeletedSurveys() : Promise.resolve(null),
     readsSavedWhose ? loadSavedSurveyListWhose(subject.userId) : Promise.resolve(null),
   ]);
-  if (ownedTagIds && input.tagIds.some((id) => !ownedTagIds.has(id))) {
-    throw new SurveyListQueryError('tag_not_found');
-  }
   const base = { scope, teams, canSeeSystemScope: subject.isSuperadmin, deletedCount };
 
   const whose: SurveyListWhose = deleted
