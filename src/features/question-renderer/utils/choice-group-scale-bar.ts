@@ -1,3 +1,4 @@
+import type { ScaleSliderDirection } from '@/types/scale-slider';
 import type { ChoiceGroup, HeaderCell, TableCell, TableColumn, TableRow } from '@/types/survey';
 
 import {
@@ -23,6 +24,14 @@ import {
  * 고정 문구는 없다. 모든 글자는 보기 칸의 평문 content 와 헤더에서만 읽는다 — exportLabel 은
  * 내보내기용이라 화면에 쓰지 않는다. 그릴 수 없으면 이유 코드와 함께 폴백을 돌려주고, 호출부는
  * 원본 표 조각으로 그린다. 이유 코드는 빌더가 폴백 경고에 쓰려고 함께 싣는다.
+ *
+ * ── 띠 색 방향 (CONTEXT.md 「표 안 슬라이더」) ──
+ * - 구간 띠는 방향 설정 없이 늘 왼쪽이 부정(붉은색)이다. **슬라이더를 대신하는 막대만** 슬라이더의 긍정
+ *   방향을 넘긴다(`bandDirection` — 「표 안 슬라이더」를 켠 표의 좁은 화면). 긍정이 왼쪽이면 쪽이 뒤집힌다.
+ * - 방향은 투영의 입력으로 받아 모델에 그대로 싣고(`ScaleBarModel.bandDirection`), 막대 컴포넌트가 띠 색
+ *   판정(`resolveScaleBarBandTones`)에 넘긴다. 막대를 그리는 호스트는 모델만 넘기면 된다.
+ * - 넘기지 않으면 모델에 필드가 없고 띠 색도 지금과 같다 — 보기 모양 「척도 막대」·「행별 척도」의 막대는
+ *   한 픽셀도 바뀌지 않는다. 방향은 띠 색만 정한다(칸 순서 · 라벨 · 고른 칸의 색 · 폴백 판정은 그대로).
  */
 
 export interface ScaleBarCell {
@@ -65,6 +74,11 @@ export interface ScaleBarModel {
   };
   /** 고른 칸의 「글자 · 구간 이름」 표시 — 6칸 이상이고 구간이 있을 때 */
   showsSelectionLabel: boolean;
+  /**
+   * 구간 띠 색의 긍정 방향 — **슬라이더를 대신하는 막대만** 싣는다(머리 주석 「띠 색 방향」). 없으면 띠는
+   * 지금처럼 왼쪽이 부정이다.
+   */
+  bandDirection?: ScaleSliderDirection;
 }
 
 export type ScaleBarFallbackReason =
@@ -94,6 +108,11 @@ export interface ProjectScaleBarInput {
    * 그 띠 아래에 둔다. 끄면(기본) 한 칸짜리 정가운데 구간만 가운데 라벨이다.
    */
   middleBandLabel?: boolean | undefined;
+  /**
+   * 구간 띠 색의 긍정 방향 — 슬라이더를 대신하는 막대만 넘긴다(그 묶음·문항의 슬라이더 방향). 모델에 그대로
+   * 실릴 뿐 판정에는 쓰지 않는다. 넘기지 않으면 모델에 필드가 없다.
+   */
+  bandDirection?: ScaleSliderDirection | undefined;
 }
 
 /** 카드 안 칸 폭이 약 29px 이 되는 한계 — 11점 척도 + 여유 1칸 */
@@ -318,12 +337,21 @@ export function projectScaleBar(input: ProjectScaleBarInput): ScaleBarProjection
 
   return {
     ok: true,
-    model: { cells, bands, anchors, showsSelectionLabel: labelsBelowBar && bands.length > 0 },
+    model: {
+      cells,
+      bands,
+      anchors,
+      showsSelectionLabel: labelsBelowBar && bands.length > 0,
+      ...(input.bandDirection !== undefined ? { bandDirection: input.bandDirection } : {}),
+    },
   };
 }
 
 export interface ScaleBarBandTone {
-  /** 정가운데보다 왼쪽 구간은 negative, 오른쪽은 positive, 가운데를 덮는 구간은 neutral */
+  /**
+   * 정가운데보다 왼쪽 구간은 negative, 오른쪽은 positive, 가운데를 덮는 구간은 neutral.
+   * 긍정이 왼쪽인 방향을 넘기면 왼쪽이 positive, 오른쪽이 negative 다.
+   */
   side: 'negative' | 'neutral' | 'positive';
   /** 끝 구간(「매우 …」)은 짙게 — 그쪽에 구간이 둘 이상일 때만 */
   strong: boolean;
@@ -332,12 +360,18 @@ export interface ScaleBarBandTone {
 /**
  * 구간 띠의 색 — 왼쪽 붉은색 · 가운데 회색 · 오른쪽 파란색, 양끝 구간은 짙게. 빈도·중요도처럼 양극이
  * 아닌 척도도 같은 색이다(회색 농담만으로는 구간이 잘 구별되지 않는다는 판단, 2026-09-30).
+ *
+ * `direction` 은 슬라이더를 대신하는 막대만 넘긴다(머리 주석 「띠 색 방향」). 긍정이 왼쪽이면 쪽만 뒤집는다 —
+ * 어느 구간이 짙은지(양끝)와 가운데 구간은 자리로 정해지므로 그대로다. 넘기지 않거나 긍정이 오른쪽이면
+ * 지금 출력과 같다.
  */
 export function resolveScaleBarBandTones(
   bands: readonly ScaleBarBand[],
   count: number,
+  direction?: ScaleSliderDirection | undefined,
 ): ScaleBarBandTone[] {
   const mid = count / 2;
+  // 자리로 가른 쪽 — 왼쪽을 부정으로 읽은 것(방향을 넘기지 않은 막대의 쪽)
   const sides = bands.map((band): ScaleBarBandTone['side'] => {
     const end = band.start + band.span;
     if (end <= mid) return 'negative';
@@ -346,11 +380,13 @@ export function resolveScaleBarBandTones(
   });
   const negatives = sides.filter((side) => side === 'negative').length;
   const positives = sides.filter((side) => side === 'positive').length;
+  const flipped = direction === 'positive-left';
   return bands.map((band, index) => {
     const side = sides[index]!;
     const strong =
       (side === 'negative' && band.start === 0 && negatives > 1) ||
       (side === 'positive' && band.start + band.span === count && positives > 1);
-    return { side, strong };
+    if (!flipped || side === 'neutral') return { side, strong };
+    return { side: side === 'negative' ? 'positive' : 'negative', strong };
   });
 }

@@ -41,8 +41,19 @@ export interface ProjectChoiceGroupOriginalLineInput {
 export function projectChoiceGroupOriginalLine(
   input: ProjectChoiceGroupOriginalLineInput,
 ): ChoiceGroupOriginalLine | null {
-  const { group, columns, row, groupCells } = input;
-  if (resolveChoiceGroupMobileView(group) === 'tiles') return null;
+  if (resolveChoiceGroupMobileView(input.group) === 'tiles') return null;
+  return projectChoiceCellsOriginalLine(input);
+}
+
+/**
+ * 보기 칸들이 선 열만 잘라 낸 원본 한 줄 — **그룹의 보기 모양을 묻지 않는다.** 그룹의 설정으로 고른 원본 한
+ * 줄은 `projectChoiceGroupOriginalLine` 이고, 이쪽은 그룹 없는 섹션이 막대를 못 그렸을 때의 폴백이 쓴다
+ * (choice-group-section-view — 그룹이 없어 보기 모양 설정도 없다). 조각을 못 만들면 null.
+ */
+export function projectChoiceCellsOriginalLine(
+  input: Omit<ProjectChoiceGroupOriginalLineInput, 'group'>,
+): ChoiceGroupOriginalLine | null {
+  const { columns, row, groupCells } = input;
   if (groupCells.length === 0) return null;
 
   const colIndices = groupCells.map((cell) => row.cells.findIndex((c) => c.id === cell.id));
