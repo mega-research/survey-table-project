@@ -16,11 +16,12 @@ import { ariaReferenceTexts } from '../../../tests/helpers/aria-references';
 /**
  * 척도 슬라이더의 「표 안 트랙」 얼굴 — 호스트가 준 격자 칸(병합 칸) 안에서 눈금 열과 척도 밖 열에 맞춰 그리고,
  * 누르기 · 끌기 · 다시 눌러 풀기 · 키보드 · 잠금은 타일 줄 얼굴과 같은 규칙으로 동작한다
- * (CONTEXT.md 「표 안 슬라이더」). 타일 줄 얼굴은 scale-slider.test.tsx 가, 열 가운데 기준의 눈금 판정은
- * utils/scale-slider-drag-centers.test.ts 가 지킨다. 여기서는 바깥에서 보이는 동작만 본다.
+ * (CONTEXT.md 「표 안 슬라이더」). 타일 줄 얼굴은 scale-slider.test.tsx 가, 「포인터가 든 열」의 눈금 판정은
+ * utils/scale-slider-drag-columns.test.ts 가 지킨다. 여기서는 바깥에서 보이는 동작만 본다.
  *
  * jsdom 은 배치를 계산하지 않으므로 눈금 열의 자리는 테스트가 준다. 표의 열 폭이 서로 다른 경우를 기본으로
- * 둔다 — 60 · 60 · 200 · 60 · 60px 다섯 열이 100px 에서 시작하고 눈금은 열 가운데 130 · 190 · 320 · 450 · 510 에 선다.
+ * 둔다 — 60 · 60 · 200 · 60 · 60px 다섯 열이 100px 에서 시작한다(열 경계 100 · 160 · 220 · 420 · 480 · 540,
+ * 눈금은 열 가운데 130 · 190 · 320 · 450 · 510 에 선다).
  */
 
 const attrs = vi.hoisted(() => ({ value: {} as Record<string, string> }));
@@ -287,7 +288,7 @@ describe('ScaleSliderInTable — 라디오 묶음과 낭독 이름', () => {
 });
 
 describe('ScaleSliderInTable — 누르기와 끌기', () => {
-  it('트랙을 누르면 가장 가까운 열 가운데의 눈금으로 토글이 정확히 한 번 불린다', () => {
+  it('트랙을 누르면 포인터가 든 열의 눈금으로 토글이 정확히 한 번 불린다', () => {
     const { track, onToggleChoice } = draw(fiveMarked);
     down(track, 455);
     up(track, 455);
@@ -295,12 +296,37 @@ describe('ScaleSliderInTable — 누르기와 끌기', () => {
     expect(onToggleChoice).toHaveBeenCalledWith('c3');
   });
 
-  it('열 폭이 달라도 실제 열 가운데로 판정한다 — 같은 폭으로 나눈 칸이 아니다', () => {
+  it('열 폭이 달라도 실제 열로 판정한다 — 같은 폭으로 나눈 칸이 아니다', () => {
     const { track, onToggleChoice } = draw(fiveMarked);
-    // 440px 을 다섯으로 같게 나누면 370 은 넷째 칸이지만, 실제 열 가운데로는 셋째 눈금(320)이 가깝다
+    // 440px 을 다섯으로 같게 나누면 370 은 넷째 칸이지만, 실제로는 셋째 열(220~420) 안이다
     down(track, 370);
     up(track, 370);
     expect(onToggleChoice).toHaveBeenCalledWith('c2');
+  });
+
+  it('넓은 열의 가장자리를 누르면 그 열의 눈금이다 — 더 가까운 옆 열의 눈금으로 넘어가지 않는다', () => {
+    const { track, onToggleChoice } = draw(fiveMarked);
+    // 셋째 열(220~420)의 왼쪽 가장자리 — 둘째 눈금(190)이 셋째 눈금(320)보다 가깝지만 셋째 열이다
+    down(track, 230);
+    expect(thumbColumn()).toBe(2);
+    up(track, 230);
+    // 오른쪽 가장자리 — 넷째 눈금(450)이 더 가깝다
+    down(track, 410);
+    up(track, 410);
+    expect(onToggleChoice.mock.calls).toEqual([['c2'], ['c2']]);
+  });
+
+  it('끌기도 포인터가 든 열을 따른다 — 넓은 열 안에서는 어디서든 그 열의 눈금에 선다', () => {
+    const { track, onToggleChoice } = draw(fiveMarked);
+    down(track, 130);
+    move(track, 225);
+    expect(thumbColumn()).toBe(2);
+    move(track, 415);
+    expect(thumbColumn()).toBe(2);
+    move(track, 425);
+    expect(thumbColumn()).toBe(3);
+    up(track, 425);
+    expect(onToggleChoice.mock.calls).toEqual([['c3']]);
   });
 
   it('누르는 동안에는 그 눈금이 미리보기로 보이고 아직 토글은 불리지 않는다', () => {
@@ -323,10 +349,10 @@ describe('ScaleSliderInTable — 누르기와 끌기', () => {
 
   it('문턱에 못 미치게 흔들린 손짓은 누르기다 — 누른 자리의 눈금으로 한 번', () => {
     const { track, onToggleChoice } = draw(fiveMarked);
-    // 둘째·셋째 눈금의 한가운데(255) 바로 왼쪽을 누르고 3px 움직여 넘었다 — 끌기가 아니다
-    down(track, 253);
-    move(track, 256);
-    up(track, 256);
+    // 둘째·셋째 열의 경계(220) 바로 왼쪽을 누르고 3px 움직여 넘었다 — 끌기가 아니다
+    down(track, 218);
+    move(track, 221);
+    up(track, 221);
     expect(onToggleChoice).toHaveBeenCalledTimes(1);
     expect(onToggleChoice).toHaveBeenCalledWith('c1');
   });
