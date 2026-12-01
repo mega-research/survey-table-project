@@ -139,4 +139,5 @@ minimumReleaseAgeExclude:
   - next@16.3.8
 
 patchedDependencies:
+  postgres@3.4.9: patches/postgres@3.4.9.patch
   sav-writer@1.0.0: patches/sav-writer@1.0.0.patch

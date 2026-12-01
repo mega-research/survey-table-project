@@ -1,0 +1,81 @@
+diff --git a/cf/src/index.js b/cf/src/index.js
+index ffbe7aef075d6037c540cbd5e8f7e298d4345cc3..74fe18e6ec6e8dd8a50af3c2d6c1632853929881 100644
+--- a/cf/src/index.js
++++ b/cf/src/index.js
+@@ -337,9 +337,9 @@ function Postgres(a, b) {
+     if (closed.length)
+       return connect(closed.shift(), query)
+ 
+-    busy.length
+-      ? go(busy.shift(), query)
+-      : queries.push(query)
++    // patch(survey-table-project): 바쁜 연결에 덧붙이지 않는다 — 트랜잭션 풀러(Supavisor)가 앞 쿼리 끝에서
++    // 서버 연결을 넘겨 덧붙인 쿼리가 멈춘다(2026-12-01). 줄을 세우고 연결이 비면 onopen 이 꺼낸다.
++    queries.push(query)
+   }
+ 
+   function go(c, query) {
+@@ -403,7 +403,8 @@ function Postgres(a, b) {
+     if (queries.length === 0)
+       return move(c, open)
+ 
+-    let max = Math.ceil(queries.length / (connecting.length + 1))
++    // patch(survey-table-project): 빈 연결에는 한 번에 하나만 보낸다 — 여럿을 한꺼번에 보내면 그것도 이어 보내기다
++    let max = 1
+       , ready = true
+ 
+     while (ready && queries.length && max-- > 0) {
+diff --git a/cjs/src/index.js b/cjs/src/index.js
+index f09c61c7e998f411560b95c9a8e1ed6a97972c11..13d7d8f7a744a8dfd2194109813a9af1ba70ea63 100644
+--- a/cjs/src/index.js
++++ b/cjs/src/index.js
+@@ -336,9 +336,9 @@ function Postgres(a, b) {
+     if (closed.length)
+       return connect(closed.shift(), query)
+ 
+-    busy.length
+-      ? go(busy.shift(), query)
+-      : queries.push(query)
++    // patch(survey-table-project): 바쁜 연결에 덧붙이지 않는다 — 트랜잭션 풀러(Supavisor)가 앞 쿼리 끝에서
++    // 서버 연결을 넘겨 덧붙인 쿼리가 멈춘다(2026-12-01). 줄을 세우고 연결이 비면 onopen 이 꺼낸다.
++    queries.push(query)
+   }
+ 
+   function go(c, query) {
+@@ -402,7 +402,8 @@ function Postgres(a, b) {
+     if (queries.length === 0)
+       return move(c, open)
+ 
+-    let max = Math.ceil(queries.length / (connecting.length + 1))
++    // patch(survey-table-project): 빈 연결에는 한 번에 하나만 보낸다 — 여럿을 한꺼번에 보내면 그것도 이어 보내기다
++    let max = 1
+       , ready = true
+ 
+     while (ready && queries.length && max-- > 0) {
+diff --git a/src/index.js b/src/index.js
+index c7fba3dace20173f4cb13f3f138bb6d213b43683..4931efc4e7a6ed66ad04202a272daba8e6e1a3e4 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -336,9 +336,9 @@ function Postgres(a, b) {
+     if (closed.length)
+       return connect(closed.shift(), query)
+ 
+-    busy.length
+-      ? go(busy.shift(), query)
+-      : queries.push(query)
++    // patch(survey-table-project): 바쁜 연결에 덧붙이지 않는다 — 트랜잭션 풀러(Supavisor)가 앞 쿼리 끝에서
++    // 서버 연결을 넘겨 덧붙인 쿼리가 멈춘다(2026-12-01). 줄을 세우고 연결이 비면 onopen 이 꺼낸다.
++    queries.push(query)
+   }
+ 
+   function go(c, query) {
+@@ -402,7 +402,8 @@ function Postgres(a, b) {
+     if (queries.length === 0)
+       return move(c, open)
+ 
+-    let max = Math.ceil(queries.length / (connecting.length + 1))
++    // patch(survey-table-project): 빈 연결에는 한 번에 하나만 보낸다 — 여럿을 한꺼번에 보내면 그것도 이어 보내기다
++    let max = 1
+       , ready = true
+ 
+     while (ready && queries.length && max-- > 0) {
