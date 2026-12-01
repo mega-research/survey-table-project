@@ -115,8 +115,7 @@ async function assertLocalDbMatchesRepo() {
     encoding: 'utf8',
   }).trim();
 
-  // 파이프라이닝 끔 — 트랜잭션 풀러에서 이어 보낸 쿼리가 멈춘다(src/db/postgres-options.ts 와 같은 이유)
-  const sql = postgres(LOCAL_URL, { prepare: false, max: 1, idle_timeout: 5, connect_timeout: 10, max_pipeline: 0 });
+  const sql = postgres(LOCAL_URL, { prepare: false, max: 1, idle_timeout: 5, connect_timeout: 10 });
   let stamp;
   try {
     const rows = await sql.begin(async (tx) => {
@@ -151,8 +150,7 @@ async function assertLocalDbMatchesRepo() {
 
 /** 한 DB 의 객체 목록을 수집한다. 전부 읽기 전용. */
 async function inventory(url) {
-  // 파이프라이닝 끔 — 트랜잭션 풀러에서 이어 보낸 쿼리가 멈춘다(src/db/postgres-options.ts 와 같은 이유)
-  const sql = postgres(url, { prepare: false, max: 1, idle_timeout: 5, connect_timeout: 10, max_pipeline: 0 });
+  const sql = postgres(url, { prepare: false, max: 1, idle_timeout: 5, connect_timeout: 10 });
   try {
     return await sql.begin(async (tx) => {
       await tx`SET TRANSACTION READ ONLY`;

@@ -89,8 +89,7 @@ function toLegacyResponseShape(questionId: string, raw: unknown): LegacyResponse
 }
 
 async function main() {
-  // 파이프라이닝 끔 — 트랜잭션 풀러에서 이어 보낸 쿼리가 멈춘다(src/db/postgres-options.ts 와 같은 이유)
-  const sqlClient = postgres(DATABASE_URL!, { max_pipeline: 0 });
+  const sqlClient = postgres(DATABASE_URL!);
   const db = drizzle(sqlClient, { schema });
 
   console.log(isDryRun ? '[DRY-RUN]' : '[APPLY]', '옵션 텍스트 마이그레이션 시작');

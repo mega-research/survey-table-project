@@ -30,8 +30,7 @@ function databaseUrl() {
   return line.slice('DATABASE_URL='.length).trim().replace(/^["']|["']$/g, '');
 }
 
-// 파이프라이닝 끔 — 트랜잭션 풀러에서 이어 보낸 쿼리가 멈춘다(src/db/postgres-options.ts 와 같은 이유)
-const sql = postgres(databaseUrl(), { prepare: false, max: 1, idle_timeout: 5, connect_timeout: 10, max_pipeline: 0 });
+const sql = postgres(databaseUrl(), { prepare: false, max: 1, idle_timeout: 5, connect_timeout: 10 });
 
 try {
   await sql.begin('read only', async (tx) => {
