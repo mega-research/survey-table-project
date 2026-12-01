@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { generateSPSSColumns } from '@/lib/analytics/spss-excel-export';
-import { generateMrsetsSyntax } from '@/lib/spss/mrsets-syntax';
+import { buildMrsetNameMap, generateMrsetsSyntax } from '@/lib/spss/mrsets-syntax';
 import type { Question } from '@/types/survey';
 
 function q(overrides: Record<string, unknown>): Question {
@@ -248,11 +248,12 @@ describe('generateMrsetsSyntax - 질문 단위 MCGROUP', () => {
           spssNumericCode: 1,
           allowTextInput: true,
         },
+        { id: 'o2', label: 'B', value: 'o2', optionCode: '2', spssNumericCode: 2 },
       ],
     });
     const questions = [withText];
     const syntax = generateMrsetsSyntax(generateSPSSColumns(questions), questions);
-    expect(syntax).toContain('VARIABLES=Q4_1.');
+    expect(syntax).toContain('VARIABLES=Q4_1 Q4_2.');
     expect(syntax).not.toContain('_text');
     expect(syntax).not.toContain('_etc');
   });
@@ -355,5 +356,56 @@ describe('generateMrsetsSyntax - 테이블 checkbox 셀 단위 MCGROUP', () => {
     expect(mcgroupLines.length).toBe(2);
     expect(mcgroupLines[0]!.endsWith('.')).toBe(false);
     expect(mcgroupLines[1]!.endsWith('.')).toBe(true);
+  });
+});
+
+describe('generateMrsetsSyntax - 변수 하나짜리 세트', () => {
+  // SPSS MRSETS 는 세트마다 변수 둘 이상을 요구한다 — 하나짜리 /MCGROUP 이 하나라도 있으면
+  // MRSETS 명령 전체가 오류로 멈춰 멀쩡한 세트까지 정의되지 않는다(피지컬 AI C1-3 「해당 없음」 칸).
+  const singleOptionCell = q({
+    id: 'q7',
+    questionCode: 'C1_3',
+    type: 'table',
+    tableColumns: [{ id: 'c1', label: '2024년 실적' }],
+    tableRowsData: [
+      {
+        id: 'r1',
+        label: '해당 없음',
+        cells: [
+          {
+            id: 'cellNa',
+            content: '',
+            type: 'checkbox',
+            cellCode: 'C1_3_r01_c02',
+            checkboxOptions: [{ id: 'na', label: '해당 없음', value: 'na', spssNumericCode: 1 }],
+          },
+        ],
+      },
+    ],
+  });
+
+  it('보기 하나짜리 체크 칸은 MCGROUP 을 만들지 않고 값 라벨만 남긴다', () => {
+    const questions = [singleOptionCell];
+    const syntax = generateMrsetsSyntax(generateSPSSColumns(questions), questions);
+    expect(syntax).not.toBeNull();
+    expect(syntax).not.toContain('MRSETS');
+    expect(syntax).not.toContain('/MCGROUP');
+    expect(syntax).toContain("VALUE LABELS C1_3_r01_c02_1\n  1 '해당 없음'.");
+  });
+
+  it('하나짜리 세트가 섞여도 나머지 세트는 MRSETS 로 나간다', () => {
+    const questions = [checkboxManual, singleOptionCell];
+    const syntax = generateMrsetsSyntax(generateSPSSColumns(questions), questions);
+    const mcgroupLines = syntax!.split('\n').filter((l) => l.includes('/MCGROUP'));
+    expect(mcgroupLines).toHaveLength(1);
+    expect(mcgroupLines[0]).toContain('NAME=$Q1 ');
+    expect(mcgroupLines[0]!.endsWith('.')).toBe(true);
+  });
+
+  it('코딩북의 다중응답 세트 열에도 하나짜리 세트를 적지 않는다', () => {
+    const questions = [checkboxManual, singleOptionCell];
+    const names = buildMrsetNameMap(generateSPSSColumns(questions), questions);
+    expect(names.get('C1_3_r01_c02_1')).toBeUndefined();
+    expect(names.get('Q1_1')).toBe('$Q1');
   });
 });

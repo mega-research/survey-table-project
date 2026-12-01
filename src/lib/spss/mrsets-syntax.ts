@@ -58,11 +58,23 @@ function categoriesFromColumns(
  * - .sav 바이너리에는 MRSET을 쓸 수 없어(sav-writer 미지원) 보조 문법 파일로 제공.
  * - 변수명은 generateSPSSColumns 출력에서 가져온다 — export와 단일 진실.
  * - checkbox export는 counted value(카테고리) 방식이므로 MCGROUP을 쓴다.
+ * - 변수가 하나뿐인 세트는 뺀다. SPSS MRSETS 는 세트마다 변수 둘 이상을 요구해서, 하나짜리
+ *   /MCGROUP 이 하나라도 있으면 MRSETS 명령 전체가 오류로 멈추고 멀쩡한 세트까지 정의되지
+ *   않는다(보기 하나짜리 표 체크 칸 — 피지컬 AI C1-3 「해당 없음」). 그런 칸은 체크 여부만 담는
+ *   변수라 세트로 묶을 것이 없다.
  */
 export function buildMrsetEntries(
   columns: SPSSExportColumn[],
   questions: Question[],
 ): MrsetEntry[] {
+  return collectMrsetEntries(columns, questions).filter((entry) => entry.variables.length >= 2);
+}
+
+/**
+ * 세트 후보 전부 — 변수 하나짜리 포함. 값 라벨은 하나짜리 칸에도 내야 해서(.sav 의 체크 칸
+ * 값 라벨은 「선택」뿐이라 보기 글자를 여기서 덮는다) MRSETS 와 따로 쓴다.
+ */
+function collectMrsetEntries(columns: SPSSExportColumn[], questions: Question[]): MrsetEntry[] {
   const questionMap = new Map(questions.map((question) => [question.id, question]));
   const entries: MrsetEntry[] = [];
 
@@ -200,7 +212,8 @@ export function generateMrsetsSyntax(
   columns: SPSSExportColumn[],
   questions: Question[],
 ): string | null {
-  const entries = buildMrsetEntries(columns, questions);
+  const candidates = collectMrsetEntries(columns, questions);
+  const entries = candidates.filter((entry) => entry.variables.length >= 2);
 
   const questionMap = new Map(questions.map((question) => [question.id, question]));
   const formatLines = columns.flatMap((col) => {
@@ -211,10 +224,10 @@ export function generateMrsetsSyntax(
   });
 
   // MRSET 없이 FORMATS 만 있어도 파일은 유효하다 — 둘 다 없을 때만 생성 불가.
-  if (entries.length === 0 && formatLines.length === 0) return null;
+  if (candidates.length === 0 && formatLines.length === 0) return null;
 
   // 카테고리가 빈 세트는 VALUE LABELS 를 emit 하면 종결 마침표 없는 불법 문법이 된다.
-  const valueLabelBlocks = entries
+  const valueLabelBlocks = candidates
     .filter((entry) => entry.categories.length > 0)
     .map((entry) => {
       const categories = entry.categories.map(

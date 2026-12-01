@@ -534,8 +534,16 @@ describe('checkbox 그룹 export — mrsets-syntax', () => {
   });
 
   it('default cb 그룹은 그룹 도입 전과 동일한 $질문코드 이름으로 MCGROUP을 생성한다', () => {
-    // checkboxGroupQuestion: gc2(cb2) + default(미소속 cellI)
-    const questions = [checkboxGroupQuestion];
+    // checkboxGroupQuestion: gc2(cb2) + default(미소속 cellI). 세트는 변수가 둘 이상이어야
+    // 나가므로(SPSS MRSETS 제약) 미소속 칸을 하나 더 둔다.
+    const row = checkboxGroupQuestion.tableRowsData![0]!;
+    const withTwoDefaults = {
+      ...checkboxGroupQuestion,
+      tableRowsData: [
+        { ...row, cells: [...row.cells, { id: 'cellJ', content: '모름', type: 'choice_opt' }] },
+      ],
+    } as unknown as Question;
+    const questions = [withTwoDefaults];
     const cols = generateSPSSColumns(questions);
     const syntax = generateMrsetsSyntax(cols, questions);
     // 변수명(Q8_1...)과 마찬가지로 세트명도 하위호환 — 내부 예약어 default 미노출
