@@ -29,9 +29,12 @@ Sentry.init({
   //   CefSharp)가 페이지에 심는 스크립트의 오류. 초대 링크(/i/…)에서 Error 가 아닌 글자로 던져진다(2026-11-25)
   // - NAHybridApp: 네이버 앱 내장 브라우저(iOS WKWebView)가 페이지에 밀어 넣는 연결 객체. 앱이 그 객체를
   //   심기 전에 자기 스크립트를 먼저 돌리면 ReferenceError 가 난다 — 프레임은 페이지 1행 global code 뿐(2026-11-30, 수신거부 화면)
+  // - zaloJSV2: 베트남 메신저 Zalo 앱 내장 브라우저(안드로이드 WebView)가 심는 연결 객체. NAHybridApp 과 같은
+  //   경위의 ReferenceError, 프레임은 <anonymous>:1 뿐(2026-12-01, 응답 화면)
   ignoreErrors: [
     /__firefox__/,
     /NAHybridApp/,
+    /zaloJSV2/,
     /window\.ethereum/,
     /Object Not Found Matching Id:\d+, MethodName:\w+, ParamCount:\d+/,
     /ResizeObserver loop (limit exceeded|completed with undelivered notifications)/,
