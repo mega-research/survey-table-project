@@ -54,7 +54,7 @@ pino + Axiom · Sentry · TipTap · ExcelJS · sav-writer · pdfjs-dist · Vites
 
 > 참고: `xlsx`, `jszip` 의존성은 제거됨(2026-06-05). 엑셀 생성은 ExcelJS, SPSS는 sav-writer 사용.
 > sav-writer 1.0.0 은 사용자 결측값을 쓰지 못해 `patches/sav-writer@1.0.0.patch`(`pnpm-workspace.yaml` patchedDependencies)로 연다 — 올리면 패치를 다시 맞추고 `sav-builder-missing.test.ts` 로 확인.
-> postgres 3.4.9 도 `patches/postgres@3.4.9.patch` 로 **바쁜 연결에 쿼리를 이어 보내지 않게** 고쳐 쓴다 — 트랜잭션 풀러(Supavisor)가 이어 보낸 쿼리를 다른 연결로 갈라 멈추게 했다(2026-12-01 운영 장애). 옵션 `max_pipeline: 0` 은 `sql.begin` 을 깨므로 쓰지 않는다. 올리면 패치를 다시 맞추고 `postgres-no-pipeline.realdb.test.ts` 로 확인.
+> postgres 3.4.9 도 `patches/postgres@3.4.9.patch` 로 **바쁜 연결에 쿼리를 이어 보내지 않게** 고쳐 쓴다 — 트랜잭션 풀러(Supavisor)가 이어 보낸 쿼리를 다른 연결로 갈라 멈추게 했다(2026-12-01 운영 장애). 옵션 `max_pipeline: 0` 은 `sql.begin` 을 깨므로 쓰지 않는다. `sql.reserve()` 는 패치 밖이라 쓰지 않는다(`postgres-no-reserve.test.ts`). 올리면 패치를 다시 맞추고 `postgres-no-pipeline.realdb.test.ts` 로 확인.
 > `react-hook-form`, `@tanstack/react-virtual` 도 제거됨(2026-08-22).
 > 폼은 제어 컴포넌트 + zod 로, 목록은 TanStack Table 로 직접 다룬다.
 > sharp 0.35는 Vercel libvips 이슈로 `next.config.ts`의 `outputFileTracingIncludes` 우회가 걸려 있다 (업스트림 수정 시 제거).
