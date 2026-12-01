@@ -62,6 +62,9 @@ overrides:
   # picomatch('>=2.3.2' → 4.0.5) 5건이 요구자 선언 범위를 벗어나 있었다.
   # 의도적으로 메이저를 넘기는 항목(adm-zip·serialize-javascript·sharp)은 사유를 남긴다.
   'fast-xml-parser@5': '>=5.8.0 <6'
+  # cross-spawn 7: 2026-12-01 GHSA-ghv9-86vm-4v8m(critical, Windows 배치 파일 명령 주입, <7.1.0) 대응 —
+  # eslint·cross-env·inngest(opentelemetry 경유) 가 7.0.6 을 끌고 온다. 운영(Linux)은 해당하지 않지만 게이트가 막는다
+  'cross-spawn@7': '>=7.1.0 <8'
   'ws@8': '>=8.21.0 <9'
   'tar@7': '>=7.5.19 <8'
   'protobufjs@7': '>=7.6.1 <8'
