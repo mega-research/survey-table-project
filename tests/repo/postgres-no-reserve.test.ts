@@ -22,11 +22,28 @@ function walk(dir: string): string[] {
   });
 }
 
+/**
+ * reserve 를 꺼내는 모양 — 직접 호출(`sql.reserve()`)뿐 아니라 메서드 대입(`const r = sql.reserve`)과
+ * 구조 분해(`const { reserve: r } = sql`)도 잡는다(Codex 리뷰 12/01). 주석 줄은 세지 않는다.
+ */
+export const RESERVE_ACCESS = /\.reserve\b|\{[^}]*\breserve\b[^}]*\}\s*=/;
+
 describe('postgres-js reserve 금지', () => {
-  it('src·scripts 어디에도 .reserve( 호출이 없다', () => {
+  it.each([
+    ['const conn = await sql.reserve()', true],
+    ['const acquire = client.reserve', true],
+    ['const { reserve: acquire } = sql', true],
+    ['const { begin, reserve } = sql', true],
+    ['await sql.begin(async (tx) => tx`select 1`)', false],
+    ['const reserved = true', false],
+  ])('모양 판정: %s', (code, expected) => {
+    expect(RESERVE_ACCESS.test(code)).toBe(expected);
+  });
+
+  it('src·scripts 어디에도 reserve 를 꺼내는 코드가 없다', () => {
     const root = join(__dirname, '..', '..');
     const offenders = ROOTS.flatMap((r) => walk(join(root, r)))
-      .filter((f) => /\.reserve\s*\(/.test(readFileSync(f, 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '')))
+      .filter((f) => RESERVE_ACCESS.test(readFileSync(f, 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '')))
       .map((f) => relative(root, f));
     expect(offenders).toEqual([]);
   });
