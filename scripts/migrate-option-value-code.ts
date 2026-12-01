@@ -119,7 +119,8 @@ async function inChunks<T>(items: T[], run: (item: T) => Promise<unknown>): Prom
 }
 
 async function main(): Promise<void> {
-  const sql = postgres(DATABASE_URL!, { prepare: false });
+  // 파이프라이닝 끔 — 트랜잭션 풀러에서 이어 보낸 쿼리가 멈춘다(src/db/postgres-options.ts 와 같은 이유)
+  const sql = postgres(DATABASE_URL!, { prepare: false, max_pipeline: 0 });
 
   console.log(DRY_RUN ? '[DRY-RUN]' : '[APPLY]', '옵션 value ← 커스텀 optionCode 마이그레이션 시작');
   console.log('');

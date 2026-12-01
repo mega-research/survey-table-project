@@ -38,7 +38,8 @@ if (expected.length < 5) process.exit(0);
 
 // tsx 가 이 레포에서 CJS 로 트랜스파일하므로 top-level await 을 쓰지 않는다.
 async function actualTables(): Promise<Set<string> | null> {
-  const sql = postgres(url, { prepare: false, max: 1, connect_timeout: 5 });
+  // 파이프라이닝 끔 — 트랜잭션 풀러에서 이어 보낸 쿼리가 멈춘다(src/db/postgres-options.ts 와 같은 이유)
+  const sql = postgres(url, { prepare: false, max: 1, connect_timeout: 5, max_pipeline: 0 });
   try {
     const rows = await sql<{ table_name: string }[]>`
       select table_name from information_schema.tables
