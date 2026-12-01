@@ -134,3 +134,6 @@ minimumReleaseAgeExclude:
   - '@next/swc-win32-arm64-msvc@16.3.8'
   - '@next/swc-win32-x64-msvc@16.3.8'
   - next@16.3.8
+
+patchedDependencies:
+  sav-writer@1.0.0: patches/sav-writer@1.0.0.patch

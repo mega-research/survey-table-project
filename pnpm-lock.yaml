@@ -76,6 +76,9 @@ overrides:
   serialize-javascript@6: '>=7.0.3 <8'
   systeminformation@5: '>=5.33.16 <6'
 
+patchedDependencies:
+  sav-writer@1.0.0: 05c724629d51e53e99546636f69b9823b4dfeeb04e51ccaa275051190aaf372f
+
 importers:
 
   .:
@@ -346,7 +349,7 @@ importers:
         version: 2.18.1
       sav-writer:
         specifier: ^1.0.0
-        version: 1.0.0
+        version: 1.0.0(patch_hash=05c724629d51e53e99546636f69b9823b4dfeeb04e51ccaa275051190aaf372f)
       sharp:
         specifier: '>=0.35.5 <0.36'
         version: 0.35.5(@types/node@20.19.43)
@@ -13989,7 +13992,7 @@ snapshots:
       parse-srcset: 1.0.2
       postcss: 8.5.23
 
-  sav-writer@1.0.0:
+  sav-writer@1.0.0(patch_hash=05c724629d51e53e99546636f69b9823b4dfeeb04e51ccaa275051190aaf372f):
     dependencies:
       moment: 2.30.1
 

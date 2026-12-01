@@ -14,6 +14,7 @@ import {
 } from '@/lib/analytics/spss-excel-export';
 import { CHANGE_CONFIRM_VALUE_LABELS } from '@/lib/spss/change-confirm-variable';
 import { resolveSavNumericFormat } from '@/lib/spss/export-metadata';
+import { resolveSpssUserMissing } from '@/lib/spss/mean-excluded-codes';
 import { buildLabel, resolveMeasure, resolveVarType } from '@/lib/spss/variable-meta';
 import { assertValidSpssVarNames } from '@/lib/spss/variable-name-guard';
 import type { Question, QuestionOption, SurveySubmission } from '@/types/survey';
@@ -223,6 +224,8 @@ export function toSavVariable(
 
   const valueLabels = buildValueLabels(col, question);
   const numericFormat = resolveSavNumericFormat(col, question);
+  // 「평균에서 제외」 보기의 값은 SPSS 사용자 결측 — 화면 척도 평균과 같은 판정(ADR 0046)
+  const missing = isNumeric ? resolveSpssUserMissing(col, question) : undefined;
   return {
     name: sanitizeSpssVarName(col.spssVarName),
     short: sanitizeSpssVarName(shortName),
@@ -234,6 +237,7 @@ export function toSavVariable(
     measure: resolveMeasure(col, question),
     columns: isNumeric ? numericFormat.columns : Math.min(maxWidth, 32),
     ...(valueLabels !== undefined ? { valueLabels } : {}),
+    ...(missing !== undefined ? { missing } : {}),
   };
 }
 

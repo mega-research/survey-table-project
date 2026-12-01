@@ -77,6 +77,7 @@ Next.js 16 기반의 고급 설문조사 빌더 + 운영 플랫폼. 복잡한 �
 | 언어           | TypeScript (strict)                         |
 
 > 참고: `xlsx`, `jszip` 의존성은 제거됨(2026-06-05). 엑셀 생성은 ExcelJS, SPSS는 sav-writer 사용.
+> sav-writer 1.0.0 은 사용자 결측값을 쓰지 못해 `patches/sav-writer@1.0.0.patch`(`pnpm-workspace.yaml` patchedDependencies)로 연다 — 올리면 패치를 다시 맞추고 `sav-builder-missing.test.ts` 로 확인.
 > `react-hook-form`, `@tanstack/react-virtual` 도 제거됨(2026-08-22) — 소스 참조가 처음부터 0이었다.
 > 폼은 제어 컴포넌트 + zod 로, 목록은 TanStack Table 로 직접 다룬다.
 > sharp 0.35는 Vercel libvips 이슈로 `next.config.ts`의 `outputFileTracingIncludes` 우회가 걸려 있다 (업스트림 수정 시 제거).
