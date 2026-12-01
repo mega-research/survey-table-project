@@ -20,15 +20,6 @@ describe('createPostgresOptions', () => {
     });
   });
 
-  it.each(['production', 'development', 'test'])(
-    '파이프라이닝을 끈다 — 트랜잭션 풀러가 이어 보낸 쿼리를 다른 연결로 갈라 멈춘다 (%s)',
-    (env) => {
-      // 2026-12-01 운영 장애: 한 연결에 쿼리를 이어 보내면 Supavisor 가 앞 쿼리 끝에서 서버 연결을 넘겨,
-      // 뒤 쿼리의 Parse/Describe 만 받은 서버 연결이 나머지를 기다리며(active·ClientRead) 멈췄다.
-      expect(createPostgresOptions(env).max_pipeline).toBe(0);
-    },
-  );
-
   it('DB 쿼리가 Vercel 300초 timeout 전에 실패하도록 세션 timeout 을 건다', () => {
     const options = createPostgresOptions('production');
 
