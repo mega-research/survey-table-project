@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { columnCellLabel } from '@/lib/analytics/column-cell-label';
 import { buildDataRows, generateSPSSColumns } from '@/lib/analytics/spss-excel-export';
-import { generateMrsetsSyntax } from '@/lib/spss/mrsets-syntax';
+import { generateSpssSyntax } from '@/lib/spss/sps-syntax';
 import { buildValueLabels } from '@/lib/spss/sav-builder';
 import { buildLabel, resolveMeasure, resolveVarType } from '@/lib/spss/variable-meta';
 import type { Question, SurveySubmission } from '@/types/survey';
@@ -497,28 +497,28 @@ describe('checkbox 그룹 export — mrsets-syntax', () => {
   it('cb1 그룹은 $Q7_cb1 이름으로 MCGROUP을 생성한다', () => {
     const questions = [mixedGroupsQuestion];
     const cols = generateSPSSColumns(questions);
-    const syntax = generateMrsetsSyntax(cols, questions);
+    const syntax = generateSpssSyntax(cols, questions);
     expect(syntax).toContain('/MCGROUP NAME=$Q7_cb1');
   });
 
   it('cb1 MCGROUP 라벨은 그룹 라벨(구매처)을 사용한다', () => {
     const questions = [mixedGroupsQuestion];
     const cols = generateSPSSColumns(questions);
-    const syntax = generateMrsetsSyntax(cols, questions);
+    const syntax = generateSpssSyntax(cols, questions);
     expect(syntax).toContain("LABEL='구매처'");
   });
 
   it('cb1 MCGROUP VARIABLES 에 멤버 변수명이 순서대로 포함된다', () => {
     const questions = [mixedGroupsQuestion];
     const cols = generateSPSSColumns(questions);
-    const syntax = generateMrsetsSyntax(cols, questions);
+    const syntax = generateSpssSyntax(cols, questions);
     expect(syntax).toContain('VARIABLES=Q7_cb1_1 Q7_cb1_2');
   });
 
   it('rad1(radio) 그룹은 choice-group 이므로 MCGROUP 미생성, cb1 만 생성된다', () => {
     const questions = [mixedGroupsQuestion];
     const cols = generateSPSSColumns(questions);
-    const syntax = generateMrsetsSyntax(cols, questions);
+    const syntax = generateSpssSyntax(cols, questions);
     // rad1 에 대한 세트 없음
     expect(syntax).not.toContain('$Q7_rad1');
     // cb1 에 대한 세트 존재
@@ -528,7 +528,7 @@ describe('checkbox 그룹 export — mrsets-syntax', () => {
   it('grouped checkbox 질문 존재 시 질문 단위 $Q7 세트가 생성되지 않는다 — 배타성', () => {
     const questions = [mixedGroupsQuestion];
     const cols = generateSPSSColumns(questions);
-    const syntax = generateMrsetsSyntax(cols, questions);
+    const syntax = generateSpssSyntax(cols, questions);
     // 그룹 없는 checkbox-item 변수가 없으므로 $Q7 질문 단위 세트 미생성
     expect(syntax).not.toMatch(/NAME=\$Q7[^_]/);
   });
@@ -545,7 +545,7 @@ describe('checkbox 그룹 export — mrsets-syntax', () => {
     } as unknown as Question;
     const questions = [withTwoDefaults];
     const cols = generateSPSSColumns(questions);
-    const syntax = generateMrsetsSyntax(cols, questions);
+    const syntax = generateSpssSyntax(cols, questions);
     // 변수명(Q8_1...)과 마찬가지로 세트명도 하위호환 — 내부 예약어 default 미노출
     expect(syntax).toContain('/MCGROUP NAME=$Q8 ');
     expect(syntax).not.toContain('$Q8_default');
@@ -840,9 +840,9 @@ describe('ranking 그룹 export — mrsets-syntax MCGROUP 미생성', () => {
   it('grouped ranking 질문에서 MCGROUP은 생성되지 않는다', () => {
     const questions = [rankingGroupQuestion];
     const cols = generateSPSSColumns(questions);
-    const syntax = generateMrsetsSyntax(cols, questions);
+    const syntax = generateSpssSyntax(cols, questions);
     // ranking 질문 단독이므로 MCGROUP 없어야 함
-    expect(syntax).toBeNull();
+    expect(syntax).not.toContain('MRSETS');
   });
 });
 
@@ -1029,7 +1029,7 @@ describe('보기 그룹 표 export — generateSPSSColumns', () => {
 
   it('MRSET 은 레거시와 같은 세트명으로 묶인다', () => {
     const cols = generateSPSSColumns([choiceGroupTable]);
-    const syntax = generateMrsetsSyntax(cols, [choiceGroupTable]) ?? '';
+    const syntax = generateSpssSyntax(cols, [choiceGroupTable]) ?? '';
     expect(syntax).toContain('/MCGROUP NAME=$Q10_cb1 LABEL=\'구매처\' VARIABLES=Q10_cb1_1 Q10_cb1_2.');
   });
 });

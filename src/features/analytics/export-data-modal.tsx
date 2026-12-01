@@ -334,7 +334,7 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
 
             <ExportCard
               title="SPSS .sav 파일"
-              description="SPSS에서 바로 열 수 있는 네이티브 파일입니다. 변수 라벨, 값 라벨, 측정 수준이 포함됩니다."
+              description="SPSS에서 바로 열 수 있는 네이티브 파일입니다. 변수 라벨, 값 라벨, 결측, 측정 수준이 포함됩니다."
               icon={<FileDown className="h-5 w-5 text-red-600" />}
               isLoading={exportingType === 'sav'}
               disabled={!!exportingType}
@@ -342,8 +342,8 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
             />
 
             <ExportCard
-              title="SPSS 보조 문법 (.sps)"
-              description="숫자 표시 형식(FORMATS)과 복수응답 세트(MRSETS)를 등록하는 문법 파일입니다. .sav를 연 뒤 실행하세요."
+              title="SPSS 변수 사전 문법 (.sps)"
+              description="엑셀 Raw Data를 SPSS로 읽은 뒤(머리글 1·2행을 지우고 3행을 변수 이름으로) 실행하면 변수 라벨·값 라벨·결측·측정 수준·복수응답 세트가 들어갑니다."
               icon={<FileDown className="h-5 w-5 text-slate-600" />}
               isLoading={exportingType === 'sps'}
               disabled={!!exportingType}

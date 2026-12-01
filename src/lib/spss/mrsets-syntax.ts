@@ -1,5 +1,4 @@
 import type { SPSSExportColumn } from '@/lib/analytics/spss-excel-export';
-import { resolveSpssDisplayFormat } from '@/lib/spss/export-metadata';
 import type { Question, TableCell } from '@/types/survey';
 import { DEFAULT_GROUP_KEY } from '@/utils/choice-group-helpers';
 import { resolveChoiceOptions } from '@/utils/choice-source';
@@ -13,11 +12,6 @@ function findTableCellById(question: Question | undefined, cellId: string): Tabl
     }
   }
   return undefined;
-}
-
-/** SPSS 문법 문자열 리터럴 escape: 작은따옴표 이중화 */
-function escapeSpsLabel(label: string): string {
-  return label.replace(/'/g, "''");
 }
 
 export interface MrsetEntry {
@@ -54,7 +48,7 @@ function categoriesFromColumns(
 }
 
 /**
- * SPSS 보조 문법에 필요한 복수응답 세트 정의를 만든다.
+ * .sps 문법(`sps-syntax.ts`)이 쓰는 복수응답 세트 정의를 만든다.
  * - .sav 바이너리에는 MRSET을 쓸 수 없어(sav-writer 미지원) 보조 문법 파일로 제공.
  * - 변수명은 generateSPSSColumns 출력에서 가져온다 — export와 단일 진실.
  * - checkbox export는 counted value(카테고리) 방식이므로 MCGROUP을 쓴다.
@@ -72,9 +66,12 @@ export function buildMrsetEntries(
 
 /**
  * 세트 후보 전부 — 변수 하나짜리 포함. 값 라벨은 하나짜리 칸에도 내야 해서(.sav 의 체크 칸
- * 값 라벨은 「선택」뿐이라 보기 글자를 여기서 덮는다) MRSETS 와 따로 쓴다.
+ * 값 라벨은 「선택」뿐이라 .sps 가 보기 글자로 덮는다) MRSETS 와 따로 쓴다.
  */
-function collectMrsetEntries(columns: SPSSExportColumn[], questions: Question[]): MrsetEntry[] {
+export function collectMrsetEntries(
+  columns: SPSSExportColumn[],
+  questions: Question[],
+): MrsetEntry[] {
   const questionMap = new Map(questions.map((question) => [question.id, question]));
   const entries: MrsetEntry[] = [];
 
@@ -206,47 +203,4 @@ export function buildMrsetNameMap(
     for (const variable of entry.variables) names.set(variable, `$${entry.name}`);
   }
   return names;
-}
-
-export function generateMrsetsSyntax(
-  columns: SPSSExportColumn[],
-  questions: Question[],
-): string | null {
-  const candidates = collectMrsetEntries(columns, questions);
-  const entries = candidates.filter((entry) => entry.variables.length >= 2);
-
-  const questionMap = new Map(questions.map((question) => [question.id, question]));
-  const formatLines = columns.flatMap((col) => {
-    const format = resolveSpssDisplayFormat(col, questionMap.get(col.questionId));
-    return format.startsWith('COMMA') || format.startsWith('PCT')
-      ? [`FORMATS ${col.spssVarName} (${format}).`]
-      : [];
-  });
-
-  // MRSET 없이 FORMATS 만 있어도 파일은 유효하다 — 둘 다 없을 때만 생성 불가.
-  if (candidates.length === 0 && formatLines.length === 0) return null;
-
-  // 카테고리가 빈 세트는 VALUE LABELS 를 emit 하면 종결 마침표 없는 불법 문법이 된다.
-  const valueLabelBlocks = candidates
-    .filter((entry) => entry.categories.length > 0)
-    .map((entry) => {
-      const categories = entry.categories.map(
-        (category, index) =>
-          `  ${category.value} '${escapeSpsLabel(category.label)}'${index === entry.categories.length - 1 ? '.' : ''}`,
-      );
-      return [`VALUE LABELS ${entry.variables.join(' ')}`, ...categories].join('\n');
-    });
-
-  const lines = entries.map(
-    (e) =>
-      `  /MCGROUP NAME=$${e.name} LABEL='${escapeSpsLabel(e.label)}' VARIABLES=${e.variables.join(' ')}`,
-  );
-  const mrsetsBlock = entries.length > 0 ? ['MRSETS', `${lines.join('\n')}.`] : [];
-  return [
-    '* SPSS 표시 형식·복수응답 값 라벨·세트 정의 - .sav 파일을 연 뒤 실행하세요.',
-    ...valueLabelBlocks,
-    ...formatLines,
-    ...mrsetsBlock,
-    '',
-  ].join('\n');
 }

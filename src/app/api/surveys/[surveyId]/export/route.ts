@@ -308,11 +308,11 @@ async function handleExport(
     const dateSlice = new Date().toISOString().slice(0, 10);
     const safeTitle = encodeURIComponent(surveyData.title);
 
-    // 3-0. SPSS 보조 문법 .sps 파일 (표시 형식 FORMATS + 복수응답 세트 MRSETS - .sav 보조 파일)
+    // 3-0. SPSS 변수 사전 문법 .sps — 엑셀 Raw Data 를 SPSS 로 읽은 뒤 돌린다(라벨·결측·측정수준·형식·복수응답 세트)
     if (type === 'sps') {
       const { generateSPSSColumns } = await import('@/lib/analytics/spss-excel-export');
-      const { generateMrsetsSyntax } = await import('@/lib/spss/mrsets-syntax');
-      // 변동 확인 변수는 MRSETS·FORMATS 대상이 아니지만, 같은 설문의 변수 집합이
+      const { generateSpssSyntax } = await import('@/lib/spss/sps-syntax');
+      // 변동 확인 변수도 라벨을 낸다 — 같은 설문의 변수 집합이
       // 내보내기 형식마다 갈리지 않도록 여기서도 같은 옵션으로 만든다.
       // 파티션은 다른 내보내기 형식과 동일하게 현재 스코프를 따른다.
       const changeConfirmQuestionIds = await loadChangeConfirmQuestionIds(surveyId, {
@@ -323,7 +323,7 @@ async function handleExport(
       const usedRepeatCounts = await loadUsedRepeatCounts(surveyId, scope, hydratedQuestions);
       // 안 쓴 열 빼기도 .sav 와 같은 판정이어야 FORMATS 가 없는 변수를 가리키지 않는다
       const unusedColumnIds = await loadUnusedColumnIds(surveyId, scope, hydratedQuestions);
-      const syntax = generateMrsetsSyntax(
+      const syntax = generateSpssSyntax(
         generateSPSSColumns(hydratedQuestions, {
           changeConfirmQuestionIds,
           languageSetLocales,
@@ -336,7 +336,7 @@ async function handleExport(
         return NextResponse.json(
           {
             error:
-              '복수응답(checkbox) 변수와 숫자 표시 형식 설정이 없어 .sps 문법을 생성할 항목이 없습니다.',
+              '내보낼 변수가 없어 .sps 문법을 만들 수 없습니다.',
           },
           { status: 400 },
         );

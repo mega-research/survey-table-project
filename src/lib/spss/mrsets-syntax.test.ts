@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import { generateSPSSColumns } from '@/lib/analytics/spss-excel-export';
-import { buildMrsetNameMap, generateMrsetsSyntax } from '@/lib/spss/mrsets-syntax';
+import { buildMrsetNameMap } from '@/lib/spss/mrsets-syntax';
+import { generateSpssSyntax } from '@/lib/spss/sps-syntax';
 import type { Question } from '@/types/survey';
+
+/** .sps 의 복수응답 세트 부분 — 앞쪽 변수 사전(라벨)은 모든 변수를 다루므로 세트 판정은 여기서 본다 */
+const setsPart = (syntax: string | null) => syntax?.split('* 복수응답 세트.')[1] ?? '';
 
 function q(overrides: Record<string, unknown>): Question {
   return {
@@ -48,10 +52,10 @@ const radioQuestion = q({
   options: [{ id: 'o1', label: '예', value: 'o1', spssNumericCode: 1 }],
 });
 
-describe('generateMrsetsSyntax - 질문 단위 MCGROUP', () => {
+describe('generateSpssSyntax - 질문 단위 MCGROUP', () => {
   it('manual checkbox 질문은 optionCode 변수명으로 MCGROUP을 만든다', () => {
     const questions = [checkboxManual];
-    const syntax = generateMrsetsSyntax(generateSPSSColumns(questions), questions);
+    const syntax = generateSpssSyntax(generateSPSSColumns(questions), questions);
     expect(syntax).toContain('MRSETS');
     expect(syntax).toContain('/MCGROUP NAME=$Q1');
     expect(syntax).toContain('VARIABLES=Q1_1 Q1_2');
@@ -59,7 +63,7 @@ describe('generateMrsetsSyntax - 질문 단위 MCGROUP', () => {
 
   it('MCGROUP 구성 변수 모두에 동일한 전체 범주 값 라벨을 먼저 정의한다', () => {
     const questions = [checkboxManual];
-    const syntax = generateMrsetsSyntax(generateSPSSColumns(questions), questions);
+    const syntax = generateSpssSyntax(generateSPSSColumns(questions), questions);
 
     expect(syntax).toContain('VALUE LABELS Q1_1 Q1_2');
     expect(syntax).toContain("  1 'TV'");
@@ -104,7 +108,7 @@ describe('generateMrsetsSyntax - 질문 단위 MCGROUP', () => {
       ],
     });
     const questions = [checkboxManual, numericTable];
-    const syntax = generateMrsetsSyntax(generateSPSSColumns(questions), questions);
+    const syntax = generateSpssSyntax(generateSPSSColumns(questions), questions);
 
     expect(syntax).toContain('FORMATS Q3_y2025_sales (COMMA20.0).');
     expect(syntax).toContain('FORMATS Q3_y2025_share (PCT12.1).');
@@ -136,7 +140,7 @@ describe('generateMrsetsSyntax - 질문 단위 MCGROUP', () => {
       ],
     });
     const questions = [numericOnly];
-    const syntax = generateMrsetsSyntax(generateSPSSColumns(questions), questions);
+    const syntax = generateSpssSyntax(generateSPSSColumns(questions), questions);
 
     expect(syntax).not.toBeNull();
     expect(syntax).toContain('FORMATS Q7_y2025_sales (COMMA20.0).');
@@ -176,7 +180,7 @@ describe('generateMrsetsSyntax - 질문 단위 MCGROUP', () => {
       ],
     });
     const questions = [grouped];
-    const syntax = generateMrsetsSyntax(generateSPSSColumns(questions), questions);
+    const syntax = generateSpssSyntax(generateSPSSColumns(questions), questions);
 
     expect(syntax).toContain("LABEL='채널'");
     expect(syntax).toContain("  1 '온라인'");
@@ -196,7 +200,7 @@ describe('generateMrsetsSyntax - 질문 단위 MCGROUP', () => {
       type: 'choice-group-item' as const,
       choiceGroupKey: 'g1',
     }));
-    const syntax = generateMrsetsSyntax(cols, [question]);
+    const syntax = generateSpssSyntax(cols, [question]);
 
     expect(syntax).toContain('/MCGROUP NAME=$Q1_g1');
     expect(syntax).not.toContain('VALUE LABELS');
@@ -204,14 +208,14 @@ describe('generateMrsetsSyntax - 질문 단위 MCGROUP', () => {
 
   it('라벨은 작은따옴표를 이중으로 escape한다', () => {
     const questions = [checkboxManual];
-    const syntax = generateMrsetsSyntax(generateSPSSColumns(questions), questions);
+    const syntax = generateSpssSyntax(generateSPSSColumns(questions), questions);
     expect(syntax).toContain("LABEL='이용 매체를 모두 고르세요. ''복수응답'''");
   });
 
   it('Case A 테이블소스 checkbox도 export와 동일한 변수명으로 묶는다', () => {
     const questions = [checkboxTableSource];
     const columns = generateSPSSColumns(questions);
-    const syntax = generateMrsetsSyntax(columns, questions);
+    const syntax = generateSpssSyntax(columns, questions);
     expect(syntax).toContain('/MCGROUP NAME=$Q2');
     expect(syntax).toContain('VARIABLES=Q2_1 Q2_2');
     const exported = columns.filter((c) => c.type === 'checkbox-item').map((c) => c.spssVarName);
@@ -220,16 +224,17 @@ describe('generateMrsetsSyntax - 질문 단위 MCGROUP', () => {
 
   it('radio 질문은 세트를 만들지 않는다', () => {
     const questions = [radioQuestion];
-    expect(generateMrsetsSyntax(generateSPSSColumns(questions), questions)).toBeNull();
+    const syntax = generateSpssSyntax(generateSPSSColumns(questions), questions);
+    expect(syntax).not.toContain('MRSETS');
   });
 
-  it('checkbox 질문이 없으면 null을 반환한다', () => {
-    expect(generateMrsetsSyntax([], [])).toBeNull();
+  it('변수가 하나도 없으면 null을 반환한다', () => {
+    expect(generateSpssSyntax([], [])).toBeNull();
   });
 
   it('명령은 마침표로 끝난다', () => {
     const questions = [checkboxManual];
-    const syntax = generateMrsetsSyntax(generateSPSSColumns(questions), questions);
+    const syntax = generateSpssSyntax(generateSPSSColumns(questions), questions);
     expect(syntax?.trimEnd().endsWith('.')).toBe(true);
   });
 
@@ -252,14 +257,14 @@ describe('generateMrsetsSyntax - 질문 단위 MCGROUP', () => {
       ],
     });
     const questions = [withText];
-    const syntax = generateMrsetsSyntax(generateSPSSColumns(questions), questions);
+    const syntax = generateSpssSyntax(generateSPSSColumns(questions), questions);
     expect(syntax).toContain('VARIABLES=Q4_1 Q4_2.');
-    expect(syntax).not.toContain('_text');
-    expect(syntax).not.toContain('_etc');
+    expect(setsPart(syntax)).not.toContain('_text');
+    expect(setsPart(syntax)).not.toContain('_etc');
   });
 });
 
-describe('generateMrsetsSyntax - 테이블 checkbox 셀 단위 MCGROUP', () => {
+describe('generateSpssSyntax - 테이블 checkbox 셀 단위 MCGROUP', () => {
   const tableQuestion = q({
     id: 'q5',
     questionCode: 'T1',
@@ -302,7 +307,7 @@ describe('generateMrsetsSyntax - 테이블 checkbox 셀 단위 MCGROUP', () => {
   it('checkbox 셀마다 cellCode 이름으로 MCGROUP을 만들고 변수명은 export와 일치한다', () => {
     const questions = [tableQuestion];
     const columns = generateSPSSColumns(questions);
-    const syntax = generateMrsetsSyntax(columns, questions);
+    const syntax = generateSpssSyntax(columns, questions);
 
     const cellVars = columns
       .filter((c) => c.tableCellId === 'cellCb' && c.tableCellType === 'checkbox')
@@ -317,8 +322,8 @@ describe('generateMrsetsSyntax - 테이블 checkbox 셀 단위 MCGROUP', () => {
 
   it('radio 셀은 세트를 만들지 않는다', () => {
     const questions = [tableQuestion];
-    const syntax = generateMrsetsSyntax(generateSPSSColumns(questions), questions);
-    expect(syntax).not.toContain('T1_r2_c1');
+    const syntax = generateSpssSyntax(generateSPSSColumns(questions), questions);
+    expect(setsPart(syntax)).not.toContain('T1_r2_c1');
   });
 
   it('cellCode가 없는 checkbox 셀은 건너뛴다', () => {
@@ -343,23 +348,22 @@ describe('generateMrsetsSyntax - 테이블 checkbox 셀 단위 MCGROUP', () => {
       ],
     });
     const questions = [noCode];
-    const syntax = generateMrsetsSyntax(generateSPSSColumns(questions), questions);
-    // cellCode 없는 셀이 스킵되고 다른 세트도 없으므로 null이어야 한다
-    expect(syntax).toBeNull();
+    const syntax = generateSpssSyntax(generateSPSSColumns(questions), questions);
+    // cellCode 없는 셀이 스킵되고 다른 세트도 없으므로 MRSETS 가 없어야 한다
+    expect(syntax).not.toContain('MRSETS');
   });
 
-  it('질문 세트와 셀 세트가 공존할 때 마지막 줄에만 마침표가 붙는다', () => {
+  it('세트마다 MRSETS 명령을 따로 낸다 — 엑셀에서 지운 열 하나가 다른 세트까지 날리지 않게', () => {
     const questions = [checkboxManual, tableQuestion];
-    const syntax = generateMrsetsSyntax(generateSPSSColumns(questions), questions);
-    expect(syntax).not.toBeNull();
+    const syntax = generateSpssSyntax(generateSPSSColumns(questions), questions);
     const mcgroupLines = syntax!.split('\n').filter((l) => l.includes('/MCGROUP'));
     expect(mcgroupLines.length).toBe(2);
-    expect(mcgroupLines[0]!.endsWith('.')).toBe(false);
-    expect(mcgroupLines[1]!.endsWith('.')).toBe(true);
+    expect(syntax!.match(/^MRSETS$/gm)).toHaveLength(2);
+    expect(mcgroupLines.every((l) => l.endsWith('.'))).toBe(true);
   });
 });
 
-describe('generateMrsetsSyntax - 변수 하나짜리 세트', () => {
+describe('generateSpssSyntax - 변수 하나짜리 세트', () => {
   // SPSS MRSETS 는 세트마다 변수 둘 이상을 요구한다 — 하나짜리 /MCGROUP 이 하나라도 있으면
   // MRSETS 명령 전체가 오류로 멈춰 멀쩡한 세트까지 정의되지 않는다(피지컬 AI C1-3 「해당 없음」 칸).
   const singleOptionCell = q({
@@ -386,7 +390,7 @@ describe('generateMrsetsSyntax - 변수 하나짜리 세트', () => {
 
   it('보기 하나짜리 체크 칸은 MCGROUP 을 만들지 않고 값 라벨만 남긴다', () => {
     const questions = [singleOptionCell];
-    const syntax = generateMrsetsSyntax(generateSPSSColumns(questions), questions);
+    const syntax = generateSpssSyntax(generateSPSSColumns(questions), questions);
     expect(syntax).not.toBeNull();
     expect(syntax).not.toContain('MRSETS');
     expect(syntax).not.toContain('/MCGROUP');
@@ -395,7 +399,7 @@ describe('generateMrsetsSyntax - 변수 하나짜리 세트', () => {
 
   it('하나짜리 세트가 섞여도 나머지 세트는 MRSETS 로 나간다', () => {
     const questions = [checkboxManual, singleOptionCell];
-    const syntax = generateMrsetsSyntax(generateSPSSColumns(questions), questions);
+    const syntax = generateSpssSyntax(generateSPSSColumns(questions), questions);
     const mcgroupLines = syntax!.split('\n').filter((l) => l.includes('/MCGROUP'));
     expect(mcgroupLines).toHaveLength(1);
     expect(mcgroupLines[0]).toContain('NAME=$Q1 ');

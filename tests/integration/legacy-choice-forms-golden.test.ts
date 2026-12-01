@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { buildDataRows, generateSPSSColumns } from '@/lib/analytics/spss-excel-export';
 import type { QuestionVariant } from '@/lib/question';
 import { hydrateQuestionsForSpss } from '@/lib/spss/hydrate-questions';
-import { generateMrsetsSyntax } from '@/lib/spss/mrsets-syntax';
+import { generateSpssSyntax } from '@/lib/spss/sps-syntax';
 import {
   collectUnfilledChoiceGroupCellIds,
   isQuestionAnswered,
@@ -391,6 +391,6 @@ describe('레거시 골든 — 내보내기 열 · 값 · MRSET', () => {
   });
 
   it('MRSET 구문', () => {
-    expect(generateMrsetsSyntax(columns, hydrated as unknown as Question[])).toMatchSnapshot();
+    expect(generateSpssSyntax(columns, hydrated as unknown as Question[])).toMatchSnapshot();
   });
 });
