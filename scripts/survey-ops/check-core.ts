@@ -32,6 +32,8 @@ export interface RawOption {
   spssNumericCode?: number | null;
   optionCode?: string | null;
   textInputOptional?: boolean;
+  allowTextInput?: boolean;
+  excludeFromMean?: boolean;
   enabledWhen?: unknown;
 }
 
@@ -45,6 +47,8 @@ export interface RawCell {
   choiceGroupId?: string;
   choiceLabel?: string;
   spssNumericCode?: number | null;
+  allowTextInput?: boolean;
+  excludeFromMean?: boolean;
   enabledWhen?: unknown;
   required?: boolean;
   requiredWhenEnabled?: boolean;
@@ -166,6 +170,8 @@ const FINDING_TITLES = {
   'column-group-required': '열 방향 보기 그룹에 필수가 걸려 안내가 줄 수만큼 되풀이된다',
   'amount-unit': '금액 칸에 단위 설정이 없다',
   'item-card-label': '항목 단위 카드 표의 응답 칸에 칸 이름이 없다',
+  'off-scale-unflagged': '97·98·99 보기에 「평균에서 제외」가 없다',
+  'off-scale-code': '「평균에서 제외」 보기의 응답값이 97·98·99 가 아니다',
 } as const;
 
 export type CheckFindingCode = keyof typeof FINDING_TITLES;
@@ -188,6 +194,10 @@ export interface CheckReport {
 }
 
 const VALUE_LABEL_BYTE_LIMIT = 120;
+/** 척도 밖 보기의 응답값 — 해당없음 97·모름 98·무응답 99, 보기가 97개를 넘으면 세 자리 (ADR 0046) */
+const OFF_SCALE_CODES = new Set([97, 98, 99, 997, 998, 999]);
+/** 원문 코드표가 99 를 기타로 정한 설문(유가공업)이 있다 — 기타·직접 입력 보기는 결측이 아니라 알리지 않는다 */
+const OTHER_LABEL = /기타/;
 const INTERACTIVE_CELL_TYPES = new Set(['input', 'select', 'radio', 'checkbox', 'ranking']);
 const AMOUNT_UNIT_TEXT = /(백만|천만|억|천|만)\s*원/;
 
@@ -652,6 +662,22 @@ export function checkSurveyStructure(input: CheckInput): CheckReport {
     let keyMismatch = 0;
     let numberMismatch = 0;
     const longLabels: string[] = [];
+    // 척도 밖 보기 — .sav 결측은 단일값 선택 변수에만 걸린다(lib/spss/mean-excluded-codes). 복수 선택의
+    // 없음·모름은 정상 응답이고, 표 칸 드롭다운은 결측 대상이 아니라 보지 않는다.
+    const unflagged: string[] = [];
+    const flaggedOffCode: string[] = [];
+    const checkOffScale = (code: number | null | undefined, label: string, flagged: boolean, text: boolean) => {
+      if (code == null) return;
+      if (flagged && !OFF_SCALE_CODES.has(code)) flaggedOffCode.push(`${code} 「${clip(label, 12)}」`);
+      if (!flagged && OFF_SCALE_CODES.has(code) && !text && !OTHER_LABEL.test(label))
+        unflagged.push(`${code} 「${clip(label, 12)}」`);
+    };
+    if (h.type === 'radio' || h.type === 'select')
+      for (const o of h.options ?? [])
+        checkOffScale(o.spssNumericCode, stripHtml(o.label ?? ''), o.excludeFromMean === true, o.allowTextInput === true);
+    for (const c of cells)
+      for (const o of c.radioOptions ?? [])
+        checkOffScale(o.spssNumericCode, stripHtml(o.label ?? ''), o.excludeFromMean === true, o.allowTextInput === true);
     const flags = new Set<CheckFindingCode>();
     for (const { kind, options } of lists) {
       const keys = options.map((o) => o.value).filter((v) => v != null);
@@ -686,6 +712,13 @@ export function checkSurveyStructure(input: CheckInput): CheckReport {
       if (c.type !== 'choice_opt') continue;
       const { type: choiceType } = resolveChoiceCellGroup(c, choiceGroups, defaultChoiceType);
       if (choiceType === 'checkbox' && c.spssNumericCode === 0) flags.add('multi-zero');
+      if (choiceType === 'radio')
+        checkOffScale(
+          c.spssNumericCode,
+          stripHtml(c.choiceLabel || c.content || ''),
+          c.excludeFromMean === true,
+          c.allowTextInput === true,
+        );
       const label = stripHtml(c.choiceLabel ?? '');
       const bytes = Buffer.byteLength(label);
       if (bytes > VALUE_LABEL_BYTE_LIMIT) longLabels.push(`「${clip(label, 14)}」 ${bytes}바이트`);
@@ -695,6 +728,8 @@ export function checkSurveyStructure(input: CheckInput): CheckReport {
     if (keyMismatch > 0) add('notice', 'key-vs-code', raw, `보기 ${keyMismatch}개`);
     if (numberMismatch > 0) add('notice', 'code-vs-number', raw, `보기 ${numberMismatch}개`);
     if (longLabels.length > 0) add('notice', 'value-label-bytes', raw, longLabels.join(' · '));
+    if (unflagged.length > 0) add('notice', 'off-scale-unflagged', raw, [...new Set(unflagged)].join(' · '));
+    if (flaggedOffCode.length > 0) add('notice', 'off-scale-code', raw, [...new Set(flaggedOffCode)].join(' · '));
   }
 
   return {

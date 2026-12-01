@@ -391,6 +391,69 @@ describe('값 규칙', () => {
   });
 });
 
+describe('척도 밖 보기 (ADR 0046)', () => {
+  const scale = (options: Loose[]) => question({ id: 'q6', type: 'radio', order: 1, options });
+  const points = [1, 2, 3, 4, 5].map((n) => opt(n, `${n}점`));
+
+  it('97·98·99 보기에 「평균에서 제외」가 없으면 알림이다', () => {
+    const found = check([scale([...points, opt(97, '해당없음'), opt(98, '모름')])]).findings;
+    expect(codes(found)).toEqual(['off-scale-unflagged:Q6']);
+    expect(found[0]!.detail).toContain('97 「해당없음」');
+  });
+
+  it('표시가 있으면 알리지 않는다', () => {
+    const flagged = scale([...points, opt(97, '해당없음', { excludeFromMean: true })]);
+    expect(codes(check([flagged]).findings)).toEqual([]);
+  });
+
+  it('99 가 원문 코드표의 기타·직접 입력이면 알리지 않는다 — 유가공업', () => {
+    const other = scale([...points, opt(99, '⑭ 기타')]);
+    const typed = scale([...points, opt(99, '그 밖의 것', { allowTextInput: true })]);
+    expect(codes(check([other]).findings)).toEqual([]);
+    expect(codes(check([typed]).findings)).toEqual([]);
+  });
+
+  it('표시가 있는데 응답값이 97·98·99 가 아니면 알림이다 — 이어지는 번호로 넣은 해당없음', () => {
+    const found = check([scale([...points, opt(6, '해당 없음', { excludeFromMean: true })])]).findings;
+    expect(codes(found)).toEqual(['off-scale-code:Q6']);
+  });
+
+  it('복수 선택의 모름은 정상 응답이라 보지 않는다', () => {
+    const multi = question({
+      id: 'q7',
+      type: 'checkbox',
+      order: 1,
+      options: [opt(1, '가'), opt(2, '나'), opt(98, '모름')],
+    });
+    expect(codes(check([multi]).findings)).not.toContain('off-scale-unflagged:Q7');
+  });
+
+  it('표 칸 라디오와 표 안 단일 그룹의 보기 칸도 본다', () => {
+    const cellRadio = question({
+      id: 'q8',
+      type: 'table',
+      order: 1,
+      required: false,
+      tableColumns: [col(1)],
+      tableRowsData: [
+        row(1, [
+          {
+            id: 'q8-r1-c1',
+            type: 'radio',
+            radioOptions: [opt(1, '1점'), opt(2, '2점'), opt(99, '미참여')],
+          },
+        ]),
+      ],
+    });
+    const group = choiceTable('q9', 2, { type: 'radio', groupKey: 'rad01' });
+    const lastRow = (group.tableRowsData as unknown as Loose[])[2] as { cells: Loose[] };
+    lastRow.cells[1] = { ...lastRow.cells[1], choiceLabel: '경험없음', spssNumericCode: 99 };
+    const found = codes(check([cellRadio, group]).findings);
+    expect(found).toContain('off-scale-unflagged:Q8');
+    expect(found).toContain('off-scale-unflagged:Q9');
+  });
+});
+
 describe('화면 규칙 (알림)', () => {
   it('순위형이 모든 순위 필수가 아니면 알림', () => {
     const ranking = question({
