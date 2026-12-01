@@ -11,6 +11,7 @@ import { contactAttempts, contactTargets } from '@/db/schema/contacts';
 import { mailCampaigns, mailRecipients } from '@/db/schema/mail';
 import { surveys } from '@/db/schema/surveys';
 import type { MailRecipientSendPayloadSnapshot } from '@/shared/contracts/mail';
+import { logger } from '@/lib/logger';
 import { buildInviteUrl } from '@/lib/survey-url';
 import { extractMailContentKeys } from '@/server/storage-lifecycle/key-extract';
 import { recordSentKeys } from '@/server/storage-lifecycle/sent-ledger';
@@ -732,6 +733,64 @@ export async function prepareCampaignDispatch(
 }
 
 /**
+ * 청크 안에서 동시에 처리하는 수신자 수. 처리량 상한은 레이트리미터(초당 8건)가 정하고, 이 값은 한 건의
+ * 왕복(claim → Resend 평균 250ms → settle, 약 0.35초)을 겹쳐 그 상한에 닿게 할 만큼이면 된다 — 4 × 1/0.35s ≈ 11 > 8.
+ * 운영 DB 풀이 5라(postgres-options) 더 올리지 않는다 — 작업자는 트랜잭션 동안만 연결을 잡는다.
+ */
+export const DISPATCH_CONCURRENCY = 4;
+
+/**
+ * 수신자를 최대 `DISPATCH_CONCURRENCY` 건씩 겹쳐 처리한다.
+ *
+ * 중단 규칙 — 한 건이 `cancelled` 를 돌려주거나 던지면 새 수신자는 시작하지 않고, **이미 시작한 수신자는
+ * 끝(결과 기록)까지 기다린다**. 기다리지 않고 돌아가면 진행 중인 발송의 결과 기록이 step 재시도와 겹친다 —
+ * lease 가 중복 발송은 막지만 그 수신자는 lease 가 풀릴 때까지 재시도에서 기다리게 된다. 던진 경우는 첫 오류를 던진다.
+ */
+async function runWithDispatchConcurrency<T>(
+  items: readonly T[],
+  deliver: (item: T, stop: () => void) => Promise<'sent' | 'failed' | 'none' | 'cancelled'>,
+): Promise<{ sent: number; failed: number; cancelled: boolean }> {
+  let sent = 0;
+  let failed = 0;
+  let cancelled = false;
+  // 오류를 잡은 작업자가 정리(lease 해제)를 기다리기 **전에** 세운다 — 그 사이 다른 작업자가 새 수신자를
+  // 인수하지 않게(Codex 리뷰). 던진 오류는 정리가 끝난 뒤 errors 에 쌓인다.
+  let stopping = false;
+  const stop = () => {
+    stopping = true;
+  };
+  // 작업자 클로저가 채운다 — 배열로 두는 것은 TS 가 클로저 밖에서 null 로 좁혀 두는 것을 피하려는 것이다.
+  const errors: unknown[] = [];
+  let next = 0;
+
+  const worker = async () => {
+    while (!cancelled && !stopping && errors.length === 0 && next < items.length) {
+      const item = items[next];
+      next += 1;
+      if (item === undefined) continue;
+      try {
+        const outcome = await deliver(item, stop);
+        if (outcome === 'sent') sent += 1;
+        else if (outcome === 'failed') failed += 1;
+        else if (outcome === 'cancelled') cancelled = true;
+      } catch (error) {
+        stopping = true;
+        errors.push(error);
+      }
+    }
+  };
+
+  await Promise.all(
+    Array.from({ length: Math.min(DISPATCH_CONCURRENCY, items.length) }, () => worker()),
+  );
+  if (errors.length > 0) throw errors[0];
+  return { sent, failed, cancelled };
+}
+
+/** 이보다 오래 걸린 청크만 시간을 남긴다 — 동시 발송이면 50건에 약 6초다. 매 청크 남기면 Axiom 전송이 요청마다 붙는다. */
+const SLOW_CHUNK_MS = 15_000;
+
+/**
  * Inngest dispatcher 의 'send-chunk' step. 청크 1개 처리:
  *   1. campaign + recipients + contact_targets 페치
  *   2. 첨부 R2 다운로드 (있으면 — 청크당 1회)
@@ -744,6 +803,7 @@ export async function dispatchCampaignChunk(
   campaignId: string,
   recipientIds: string[],
 ): Promise<DispatchChunkResult> {
+  const chunkStartedAt = Date.now();
   const [campaign] = await db.select().from(mailCampaigns).where(eq(mailCampaigns.id, campaignId));
   if (!campaign || !canDispatchCampaign(campaign)) {
     return { sent: 0, failed: 0, cancelled: true };
@@ -899,12 +959,13 @@ export async function dispatchCampaignChunk(
     }),
   );
 
-  let sent = 0;
-  let failed = 0;
   const providerRateLimiter = createCampaignProviderRateLimiter();
 
   // recipient마다 lease를 인수한 직후 고정 idempotency key로 단건 발송한다.
-  for (const proposed of proposedSends) {
+  const deliverOne = async (
+    proposed: (typeof proposedSends)[number],
+    stop: () => void,
+  ): Promise<'sent' | 'failed' | 'none' | 'cancelled'> => {
     const claim = await claimRecipientDeliveryWithWait(
       campaignId,
       campaign.surveyId,
@@ -912,12 +973,9 @@ export async function dispatchCampaignChunk(
       proposed.payload,
       negativeResultCodes,
     );
-    if (claim.kind === 'cancelled') return { sent, failed, cancelled: true };
-    if (claim.kind === 'terminalized') {
-      failed += 1;
-      continue;
-    }
-    if (claim.kind === 'skipped') continue;
+    if (claim.kind === 'cancelled') return 'cancelled';
+    if (claim.kind === 'terminalized') return 'failed';
+    if (claim.kind === 'skipped') return 'none';
     if (claim.kind === 'payload_missing') {
       throw new RetryableCampaignSendError(
         '발송 payload snapshot이 없어 webhook 복구를 기다립니다.',
@@ -928,7 +986,7 @@ export async function dispatchCampaignChunk(
         'contact가 삭제 또는 수신거부되어 webhook 복구를 기다립니다.',
       );
     }
-    if (claim.kind !== 'claimed') continue;
+    if (claim.kind !== 'claimed') return 'none';
 
     let result: Awaited<ReturnType<typeof sendCampaignRecipient>>;
     try {
@@ -952,7 +1010,16 @@ export async function dispatchCampaignChunk(
         ...(attachments !== undefined ? { attachments } : {}),
       });
     } catch (error) {
-      await releaseRecipientLease(proposed.recipientId, claim.leaseToken);
+      stop();
+      try {
+        await releaseRecipientLease(proposed.recipientId, claim.leaseToken);
+      } catch (releaseError) {
+        // 해제 실패는 lease 만료(DELIVERY_LEASE_MS) 뒤 재시도가 다시 인수한다 — 원래 발송 오류를 덮지 않는다.
+        logger.warn(
+          { err: releaseError, campaignId, recipientId: proposed.recipientId },
+          '[mail-dispatch] 발송 오류 뒤 lease 해제 실패',
+        );
+      }
       throw error;
     }
 
@@ -962,16 +1029,31 @@ export async function dispatchCampaignChunk(
       claim.leaseToken,
       result,
     );
-    if (!applied) continue;
-    if (result.kind === 'accepted') {
-      sent += 1;
-    } else {
-      failed += 1;
-      // 메일 서비스가 주소를 거부한 실패 — 다음 순위 주소로 대체 발송을 건다. 청크 뒤로 모으지 않고
-      // 바로 거는 것은 이후 수신자에서 재시도 오류가 나 청크가 끊겨도 이미 확정된 실패를 놓치지 않기 위해서다.
-      await requestRecipientFallbacks([proposed.recipientId]);
+    if (!applied) return 'none';
+    if (result.kind === 'accepted') return 'sent';
+    // 메일 서비스가 주소를 거부한 실패 — 다음 순위 주소로 대체 발송을 건다. 청크 뒤로 모으지 않고
+    // 바로 거는 것은 이후 수신자에서 재시도 오류가 나 청크가 끊겨도 이미 확정된 실패를 놓치지 않기 위해서다.
+    await requestRecipientFallbacks([proposed.recipientId]);
+    return 'failed';
+  };
+
+  let outcome: 'done' | 'cancelled' | 'error' = 'error';
+  let counts = { sent: 0, failed: 0, cancelled: false };
+  try {
+    counts = await runWithDispatchConcurrency(proposedSends, deliverOne);
+    outcome = counts.cancelled ? 'cancelled' : 'done';
+  } finally {
+    const durationMs = Date.now() - chunkStartedAt;
+    if (durationMs >= SLOW_CHUNK_MS) {
+      // 발송 건수의 정본은 회차 카운터다 — 이 줄은 느린 청크를 찾는 용도라 던진 청크의 건수는 0 으로 남는다.
+      logger.warn(
+        { campaignId, recipients: recipientIds.length, ...counts, outcome, durationMs },
+        '[mail-dispatch] 느린 발송 청크',
+      );
     }
   }
+  const { sent, failed } = counts;
+  if (counts.cancelled) return { sent, failed, cancelled: true };
 
   // 전건 failed(message_id 없음)로 끝나면 webhook이 도착하지 않아 finalize가 영영
   // 실행되지 않는다. 청크 처리 후 종료 조건(queued_count=0 AND sent_count=0)을 직접 판정해

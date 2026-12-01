@@ -35,7 +35,7 @@ import { recalculateRowspansForVisibleRows } from '@/utils/table-merge-helpers';
  * implementation 이다 — 컴포넌트는 이 훅만 import 한다.
  *
  * displayCondition 평가(branch-logic, allResponses 의존)는 호출자 소유다:
- * - conditionVisibleRowIds: 행 displayCondition 평가 결과 (null = 필터 없음)
+ * - conditionVisibleRowIds: 행 displayCondition 평가 결과 (null = 필터 없음) — 본문 행과 펼친 그룹 행 둘 다 거른다
  * - hiddenGroupIds: 동적 그룹 displayCondition 평가 결과
  * 열 필터링(visibleColumns/columnFilteredRows)도 호출자 소유 — 결과만 주입받는다.
  */
@@ -218,6 +218,7 @@ export function useDynamicRows({
     rows,
     columnFilteredRows,
     visibleRows,
+    conditionVisibleRowIds,
     groupConfigMap,
     selectedRowIds,
     hasDynamicRows,

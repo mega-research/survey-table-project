@@ -1,19 +1,21 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 import { Check } from 'lucide-react';
 
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import {
   formatItemCardBlockColumns,
   normalizeItemCardBlockColumns,
   parseItemCardBlockColumnsText,
 } from '@/features/question-renderer/utils/item-card-blocks';
 import {
+  type RenderedTableDisplayWithSliderShape,
   type ScaleSliderTableLayout,
-  resolveScaleSliderTableLayout,
+  resolveRenderedTableDisplayWithSliderShape,
 } from '@/features/question-renderer/utils/scale-slider-table-layout';
 import type { MobilePieceIssue } from '@/features/survey-builder/lib/mobile-piece-diagnostics';
 import type { ScaleBarIssue } from '@/features/survey-builder/lib/scale-bar-diagnostics';
@@ -32,7 +34,11 @@ import {
 
 import { MobilePieceArrangementFields } from './mobile-piece-arrangement-fields';
 import { ScaleBarIssueAlert } from './scale-bar-issue-alert';
-import { ScaleSliderInfoNote } from './scale-slider-guidance';
+import {
+  ScaleSliderBarFallbackAlert,
+  ScaleSliderInfoNote,
+  ScaleSliderStickyTrackAlert,
+} from './scale-slider-guidance';
 
 interface MobileTableDisplaySettingsValue {
   mode: MobileTableDisplayMode;
@@ -65,9 +71,32 @@ interface MobileTableDisplaySettingsProps {
   /**
    * 이 표에 척도 슬라이더가 켜져 있는지와 그려지는 행이 있는지(summarizeTableScaleSlider). 켜져 있으면
    * 고른 표시 방식보다 슬라이더의 배치가 앞선다는 안내를 보이고, 행 단위 배치의 설정(앞쪽 열 제외 수 ·
-   * 반복 헤더 범위)을 표시 방식과 무관하게 보인다. 표시 방식 선택은 막지 않는다. 없으면 지금 화면 그대로다.
+   * 반복 헤더 범위)을 표시 방식과 무관하게 보인다 — 슬라이더로 그려지는 행이 있는 표 전부다(넓은 화면이 행 단위
+   * 배치이거나, 표 안 슬라이더를 켜 격자의 표 안 트랙일 때 — 「행 단위 그룹 카드」에서도 숨기지 않는다).
+   * 표시 방식 선택은 막지 않는다. 없으면 지금 화면 그대로다.
    */
   scaleSlider?: TableScaleSliderSummary | undefined;
+  /**
+   * 표 안 슬라이더(「웹에서는 표 그대로 두기」, CONTEXT.md 「표 안 슬라이더」) — 문항 값과 그 쓰기.
+   * `onScaleSliderInTableChange` 를 넘긴 호출자에게만, 그리고 이 표에 척도 슬라이더가 켜져 있을 때만
+   * (`scaleSlider.enabled` — 배치 안내와 같은 조건) 스위치를 보인다. 슬라이더를 걷으면 스위치만 사라지고 값은
+   * 남는다. 끄기는 false 를 올린다(null 이 아니다). 값은 `onChange` 와 따로 흐른다.
+   *
+   * 이 값은 표 배치 판정의 입력으로만 쓴다 — 배치 안내의 문구와 아래 두 경고를 보일지는 판정이 낸 결과
+   * (넓음 · 좁음의 배치 × 슬라이더 묶음의 모양)로 정한다.
+   */
+  scaleSliderInTable?: boolean | undefined;
+  onScaleSliderInTableChange?: ((next: boolean) => void) | undefined;
+  /**
+   * 표 안 슬라이더를 켠 표의 휴대폰에서 막대로 못 그리는 묶음과 이유(diagnoseSliderBarFallbacks) — 슬라이더로는
+   * 그려지는데 막대로는 못 그리는 것(13눈금 등). 좁은 화면의 모양이 척도 막대일 때만 경고로 보인다.
+   */
+  sliderBarIssues?: readonly ScaleBarIssue[] | undefined;
+  /**
+   * 좌측 고정 열이 척도 열까지 들어와 PC 에서 트랙이 서지 않는 행의 이름(diagnoseStickyBlockedSliderTracks).
+   * 넓은 화면의 모양이 표 안 트랙일 때만 경고로 보인다.
+   */
+  stickyBlockedTrackRows?: readonly string[] | undefined;
   /**
    * 조각 좌우 반전 · 조각 한 화면 칸 수 — 원본 행 상세 설정의 나머지 둘. `onPieceChange` 를 넘긴 호출자에게만
    * 입력 칸을 보인다(앞쪽 열 제외 수 · 반복 헤더 범위와 같은 자리, 같은 조건). 값은 `onChange` 와 따로 흐른다 —
@@ -83,16 +112,84 @@ interface MobileTableDisplaySettingsProps {
 }
 
 /**
- * 척도 슬라이더가 켜진 표의 배치 안내 — 응답 화면의 표 배치 판정(좁은 화면 기준) 결과마다 한 줄.
- * 넓은 화면은 그려지는 행이 있으면 언제나 행 단위 배치다.
+ * 척도 슬라이더가 켜진 표의 배치 안내 — **응답 화면의 표 배치 판정을 넓음 · 좁음 두 번 불러, 그 결과
+ * (배치 × 슬라이더 묶음의 모양)로 문구를 고른다**(scale-slider-table-layout). 문항 값(`scaleSliderInTable`)과
+ * 고른 표시 방식은 판정의 입력일 뿐이고, 여기서 그 둘을 직접 견줘 문구를 고르지 않는다 — 판정이 바뀌면 안내도
+ * 따라 바뀐다.
+ *
+ * 아래 표는 슬라이더 묶음이 슬라이더로 그려지는 표(표 안 슬라이더 꺼짐)의 첫 줄이다 — 좁은 화면의 배치마다
+ * 한 줄이고, 넓은 화면은 그려지는 행이 있으면 언제나 행 단위 배치다. 격자(`grid`)는 넓은 화면에서만 나오는
+ * 배치라 좁은 화면 기준의 이 표에는 줄이 없다.
  */
-const SLIDER_LAYOUT_LEADS: Readonly<Record<ScaleSliderTableLayout, string>> = {
+const SLIDER_LAYOUT_LEADS: Readonly<Record<Exclude<ScaleSliderTableLayout, 'grid'>, string>> = {
   'row-wise': '척도 슬라이더가 켜져 있어 웹과 모바일 모두 행 단위로 그려집니다.',
   'row-group-cards':
     '척도 슬라이더가 켜져 있어 모바일은 「행 단위 그룹 카드」 안에서, 웹은 행 단위로 그려집니다.',
   unchanged:
     '척도 슬라이더가 켜져 있지만 슬라이더로 그릴 수 있는 행이 없어 화면이 바뀌지 않습니다. 이유는 슬라이더를 켠 자리(보기 칸 편집의 보기 모양 · 문항 설정)의 경고에 있습니다.',
 };
+
+/**
+ * 넓은 화면이 격자의 표 안 트랙이고 좁은 화면이 척도 막대인 표(표 안 슬라이더 켜짐)의 첫 문장.
+ * 이 카드의 글자는 넓은 화면을 「웹」, 좁은 화면을 「모바일」로 부른다(기존 문구 · 설정 이름 「모바일 표시 방식」과
+ * 같은 용어 — 「PC · 휴대폰」으로 섞어 쓰지 않는다).
+ */
+const IN_TABLE_SHAPE_LEAD =
+  '척도 슬라이더가 켜져 있어 웹에서는 표를 그대로 두고 척도 칸만 슬라이더로, 모바일에서는 척도 막대로 그립니다.';
+/** 그 뒤에 잇는 모바일의 배치 — 좁은 화면의 배치마다 한 문장 */
+const IN_TABLE_NARROW_LAYOUT_LEADS: Readonly<Record<'row-wise' | 'row-group-cards', string>> = {
+  'row-wise': '모바일의 막대는 행 단위로 그려집니다.',
+  'row-group-cards': '모바일의 막대는 「행 단위 그룹 카드」 안에서 그려집니다.',
+};
+
+/** 배치 안내의 첫 줄 — 넓은 화면 · 좁은 화면의 판정 결과로 고른다 */
+function resolveSliderLayoutLead(
+  wide: RenderedTableDisplayWithSliderShape,
+  narrow: RenderedTableDisplayWithSliderShape,
+): string {
+  // 슬라이더로 그려지는 행이 없다(좁은 화면 판정은 격자를 내지 않는다 — 타입만 좁힌다)
+  if (narrow.layout === 'unchanged' || narrow.layout === 'grid') {
+    return SLIDER_LAYOUT_LEADS.unchanged;
+  }
+  if (wide.sliderGroupShape === 'in-table-track' && narrow.sliderGroupShape === 'scale-bar') {
+    return `${IN_TABLE_SHAPE_LEAD} ${IN_TABLE_NARROW_LAYOUT_LEADS[narrow.layout]}`;
+  }
+  return SLIDER_LAYOUT_LEADS[narrow.layout];
+}
+
+/**
+ * 행 단위 배치 설정(앞쪽 열 제외 수 · 반복 헤더 범위) 위의 한 줄 — 슬라이더가 켜진 표에서 **그 값을 무엇이
+ * 읽는가**. 이 줄이 있는 표는 고른 표시 방식과 무관하게 두 입력 칸을 보인다. 응답 화면이 실제로 읽는 자리를
+ * 그대로 적는다(틀린 말을 적지 않는다):
+ * - 넓은 화면이 행 단위 배치(표 안 슬라이더 꺼짐): 그 배치가 두 값을 다 읽는다.
+ * - 넓은 화면이 격자의 표 안 트랙(켜짐): 격자는 **앞쪽 열 제외 수만** 읽는다 — 트랙의 낭독 이름이 될 행 제목을
+ *   그 수로 고른다(scale-slider-row-merge 의 행 제목 판정). 반복 헤더 범위는 격자가 읽지 않는다.
+ * - 좁은 화면이 행 단위 배치: 그 배치가 두 값을 다 읽는다. 「행 단위 그룹 카드」는 둘 다 읽지 않는다.
+ * 켠 표에서 칸을 숨기지 않는 것은 사용자 결정이다(2026-11-30) — 그룹 카드에서도 웹의 행 제목이 그 값을 읽고,
+ * 표시 방식을 바꾸면 바로 모바일이 읽게 된다.
+ */
+const ROW_SETTINGS_NOTE_WIDE_ROW_WISE = '척도 슬라이더의 행 단위 배치(웹 포함)도 이 두 값을 읽습니다.';
+const ROW_SETTINGS_NOTE_GRID_TITLE =
+  '웹의 표에서는 앞쪽 열 수로 슬라이더의 이름이 될 행 제목을 고릅니다(화면 낭독기가 읽습니다).';
+const ROW_SETTINGS_NOTE_NARROW_ROW_WISE = '모바일의 행 단위 배치가 이 두 값을 읽습니다.';
+const ROW_SETTINGS_NOTE_NARROW_GROUP_CARDS =
+  '모바일의 「행 단위 그룹 카드」는 이 두 값을 읽지 않습니다.';
+
+/** 슬라이더가 행 단위 배치 설정을 읽는 표의 도움말 — 읽는 자리가 없으면(그려지는 행 없음) null */
+function resolveSliderRowSettingsNote(
+  wide: RenderedTableDisplayWithSliderShape,
+  narrow: RenderedTableDisplayWithSliderShape,
+): string | null {
+  if (wide.layout === 'row-wise') return ROW_SETTINGS_NOTE_WIDE_ROW_WISE;
+  if (wide.layout !== 'grid') return null;
+  if (narrow.layout === 'row-wise') {
+    return `${ROW_SETTINGS_NOTE_NARROW_ROW_WISE} ${ROW_SETTINGS_NOTE_GRID_TITLE}`;
+  }
+  if (narrow.layout === 'row-group-cards') {
+    return `${ROW_SETTINGS_NOTE_GRID_TITLE} ${ROW_SETTINGS_NOTE_NARROW_GROUP_CARDS}`;
+  }
+  return ROW_SETTINGS_NOTE_GRID_TITLE;
+}
 
 const OPTIONS: Array<{ value: MobileTableDisplayMode; label: string; description: string }> = [
   {
@@ -160,11 +257,16 @@ export function MobileTableDisplaySettings({
   hasChoiceGroups = false,
   rowScaleBarIssues = [],
   scaleSlider,
+  scaleSliderInTable = false,
+  onScaleSliderInTableChange,
+  sliderBarIssues = [],
+  stickyBlockedTrackRows = [],
   pieceReverseColumns = false,
   pieceColumnsPerView = null,
   pieceIssues,
   onPieceChange,
 }: MobileTableDisplaySettingsProps) {
+  const inTableSwitchId = useId();
   const isChoiceSourceTable = questionType === 'radio' || questionType === 'checkbox';
   const visibleOptions = OPTIONS.filter((option) => {
     if (option.value === 'row-cards') return isChoiceSourceTable;
@@ -181,24 +283,36 @@ export function MobileTableDisplaySettings({
     if (option.value === 'item-cards') return questionType === 'table';
     return true;
   });
-  // 척도 슬라이더가 켜진 표 — 응답 화면과 같은 표 배치 판정으로 좁은 화면·넓은 화면의 배치를 읽는다.
-  // 꺼진 표(재료 없음 · enabled 거짓)는 null 이라 아래 안내·입력 조건이 전부 지금 화면 그대로다.
-  const sliderLayout =
+  // 척도 슬라이더가 켜진 표 — 응답 화면과 같은 표 배치 판정을 넓은 화면 · 좁은 화면 두 번 불러 배치와
+  // 슬라이더 묶음의 모양을 읽는다. 표 안 슬라이더(문항 값)는 그 판정의 입력으로만 넘기고, 아래 문구 · 입력 ·
+  // 경고의 조건은 전부 판정이 낸 값으로 가른다. 꺼진 표(재료 없음 · enabled 거짓)는 null 이라 지금 화면 그대로다.
+  const sliderJudgeInput =
     scaleSlider?.enabled === true
-      ? resolveScaleSliderTableLayout({
-          hasSliderRow: scaleSlider.hasSliderRow,
-          narrow: true,
-          mobileMode: mode,
-        })
+      ? { hasSliderRow: scaleSlider.hasSliderRow, mobileMode: mode, inTable: scaleSliderInTable }
       : null;
-  // 넓은 화면의 행 단위 배치는 고른 표시 방식과 무관하게 앞쪽 열 제외 수 · 반복 헤더 범위를 읽는다
-  const sliderDrawsRowWiseOnWide =
-    scaleSlider?.enabled === true &&
-    resolveScaleSliderTableLayout({
-      hasSliderRow: scaleSlider.hasSliderRow,
-      narrow: false,
-      mobileMode: mode,
-    }) === 'row-wise';
+  const sliderEnabled = sliderJudgeInput !== null;
+  const wideSlider = sliderJudgeInput
+    ? resolveRenderedTableDisplayWithSliderShape({ ...sliderJudgeInput, narrow: false })
+    : null;
+  const narrowSlider = sliderJudgeInput
+    ? resolveRenderedTableDisplayWithSliderShape({ ...sliderJudgeInput, narrow: true })
+    : null;
+  // 슬라이더로 그려지는 행이 있는가 — 없으면 「화면이 바뀌지 않는다」 한 줄뿐이다
+  const sliderChangesLayout = narrowSlider !== null && narrowSlider.layout !== 'unchanged';
+  // 좁은 화면이 고른 표시 방식 대신 「행별 척도」처럼 그려지는가 — 행 단위 배치이고 유효한 방식이 고른 것과 다르다
+  const narrowReplacesMode =
+    narrowSlider?.layout === 'row-wise' && narrowSlider.activeMode !== mode;
+  // 슬라이더의 배치가 앞쪽 열 제외 수 · 반복 헤더 범위를 읽는 표는 고른 표시 방식과 무관하게 두 입력 칸을
+  // 보인다 — 넓은 화면이 행 단위 배치이거나 격자의 표 안 트랙(행 제목이 앞쪽 열 수를 읽는다)일 때다. 켠 표는
+  // 「행 단위 그룹 카드」에서도 숨기지 않는다. 도움말은 무엇이 그 값을 읽는지 사실대로 적는다(위 함수)
+  const wideDrawsRowWise = wideSlider?.layout === 'row-wise';
+  const sliderRowSettingsNote =
+    wideSlider !== null && narrowSlider !== null
+      ? resolveSliderRowSettingsNote(wideSlider, narrowSlider)
+      : null;
+  // 표 안 슬라이더를 켠 표에만 생기는 경고 — 그 모양이 실제로 그려지는 폭이 있을 때만 보인다
+  const showsSliderBarIssues = narrowSlider?.sliderGroupShape === 'scale-bar';
+  const showsStickyTrackIssue = wideSlider?.sliderGroupShape === 'in-table-track';
   const normalizedCount = clampMobileDrilldownOmitLeadingColumns(omitLeadingColumns, columnCount);
   const committedRange = resolveMobileDrilldownRepeatHeaderRange({
     mobileDrilldownRepeatHeaderStartRow: repeatHeaderStartRow,
@@ -312,26 +426,56 @@ export function MobileTableDisplaySettings({
           );
         })}
       </div>
-      {sliderLayout !== null ? (
+      {sliderEnabled && onScaleSliderInTableChange ? (
+        // 표 안 슬라이더 — 배치 안내와 같은 조건(슬라이더가 켜진 표)에서만 보인다. 끄기는 false 다.
+        // 설명 줄은 켜고 끄는 것과 무관하게 늘 보이는 글자라 스위치의 설명으로 바로 잇는다.
+        <div className="max-w-xl space-y-1.5">
+          <div className="flex items-center justify-between gap-3">
+            <Label htmlFor={inTableSwitchId}>웹에서는 표 그대로 두기</Label>
+            <Switch
+              id={inTableSwitchId}
+              aria-describedby={`${inTableSwitchId}-help`}
+              checked={scaleSliderInTable}
+              onCheckedChange={(checked) => onScaleSliderInTableChange(checked)}
+            />
+          </div>
+          <p id={`${inTableSwitchId}-help`} className="text-xs text-gray-500">
+            끄면 웹에서도 행마다 타일 줄과 트랙으로 그립니다.
+          </p>
+        </div>
+      ) : null}
+      {wideSlider !== null && narrowSlider !== null ? (
         <div data-testid="scale-slider-layout-note" className="space-y-1">
-          <ScaleSliderInfoNote>{SLIDER_LAYOUT_LEADS[sliderLayout]}</ScaleSliderInfoNote>
-          {sliderLayout !== 'unchanged' ? (
+          <ScaleSliderInfoNote>{resolveSliderLayoutLead(wideSlider, narrowSlider)}</ScaleSliderInfoNote>
+          {sliderChangesLayout ? (
             // pl-5 — 줄 글자가 위 안내 글자(아이콘 폭 + 간격)와 같은 자리에서 시작하고 점은 아이콘 아래에 선다
             <ul className="list-disc space-y-0.5 pl-5 text-xs text-gray-600">
-              {sliderLayout === 'row-wise' && mode !== 'row-wise-scale' ? (
+              {narrowReplacesMode ? (
                 <li>
                   모바일은 고른 표시 방식 대신 「행별 척도」처럼 그려져, 슬라이더가 아닌 보기 그룹은
                   제 보기 모양(기본 세로 타일)으로 보입니다.
                 </li>
               ) : null}
-              <li>
-                웹의 행 단위 배치에는 좌측 고정 열 · 화면 폭에 맞춰 표 줄이기 · 상세 기재 입력칸을 표
-                아래에 · 머리글 입력칸이 적용되지 않고, 슬라이더가 아닌 보기 그룹은 원본 표 조각으로
-                보입니다.
-              </li>
+              {wideDrawsRowWise ? (
+                <li>
+                  웹의 행 단위 배치에는 좌측 고정 열 · 화면 폭에 맞춰 표 줄이기 · 상세 기재 입력칸을
+                  표 아래에 · 머리글 입력칸이 적용되지 않고, 슬라이더가 아닌 보기 그룹은 원본 표
+                  조각으로 보입니다.
+                </li>
+              ) : null}
+              {wideSlider.layout === 'grid' ? (
+                <li>
+                  웹의 표에는 좌측 고정 열 · 화면 폭에 맞춰 표 줄이기 같은 표 설정이 그대로 적용되고,
+                  슬라이더로 그릴 수 없는 행은 그 행만 원본 칸으로 보입니다.
+                </li>
+              ) : null}
             </ul>
           ) : null}
         </div>
+      ) : null}
+      {showsSliderBarIssues ? <ScaleSliderBarFallbackAlert issues={sliderBarIssues} /> : null}
+      {showsStickyTrackIssue ? (
+        <ScaleSliderStickyTrackAlert rowLabels={stickyBlockedTrackRows} />
       ) : null}
       {mode === 'row-wise-scale' ? (
         <ScaleBarIssueAlert
@@ -386,11 +530,14 @@ export function MobileTableDisplaySettings({
       ) : null}
       {mode === 'drilldown-original-row' ||
       isRowWiseMobileTableDisplayMode(mode) ||
-      sliderDrawsRowWiseOnWide ? (
+      sliderRowSettingsNote !== null ? (
         <div className="grid max-w-xl gap-3 sm:grid-cols-2">
-          {sliderDrawsRowWiseOnWide ? (
-            <p className="text-xs text-gray-600 sm:col-span-2">
-              척도 슬라이더의 행 단위 배치(웹 포함)도 이 두 값을 읽습니다.
+          {sliderRowSettingsNote !== null ? (
+            <p
+              data-testid="scale-slider-row-settings-note"
+              className="text-xs text-gray-600 sm:col-span-2"
+            >
+              {sliderRowSettingsNote}
             </p>
           ) : null}
           <div className="space-y-1.5">

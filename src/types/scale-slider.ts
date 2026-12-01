@@ -13,6 +13,9 @@
  *   - 문항 쪽은 보통 라디오 문항(radio-option-scale-slider 의 `projectRadioQuestionScaleSlider`)과 라디오·
  *     체크박스 묶음이 하나도 없는 라디오 보기 소스 표(scale-slider-table-layout 의
  *     `resolveChoiceTableQuestionSliderDirection`)만 읽는다. 서버는 유형과 무관하게 저장하므로 읽는 쪽이 거른다.
+ * - **「표 안 슬라이더」는 켜는 설정이 아니다** — 문항의 별도 불리언(`Question.scaleSliderInTable`, 컬럼
+ *   `questions.scale_slider_in_table` 0176)이고 이 어휘를 쓰지 않는다. 위 둘 가운데 하나로 켜진 슬라이더를
+ *   「표 안에 그릴지」만 정한다(CONTEXT.md 「표 안 슬라이더」, 표 배치 판정 scale-slider-table-layout 의 입력).
  * - 문항 쪽 값은 로드한 문항·발행 스냅샷에서 값이 있거나 키가 없다. 빌더 스토어에는 「끄기」로 null 이 온다
  *   (부분 수정은 undefined 를 「그대로 두기」로 읽는다) — 켜졌는지는 `isScaleSliderDirection` 으로 본다.
  * - 값을 늘리면 이 배열과 함께 문항 컬럼의 스키마 check() · 마이그레이션 CHECK 를 고친다

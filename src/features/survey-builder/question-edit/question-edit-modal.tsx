@@ -222,6 +222,7 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
     let originalStickyColumnCount: Question['stickyColumnCount'];
     let originalFitTableToWidth: Question['fitTableToWidth'];
     let originalMobileItemCardBlockColumns: Question['mobileItemCardBlockColumns'];
+    let originalScaleSliderInTable: Question['scaleSliderInTable'];
     if (isOpen && questionId) {
       setEditingQuestionId(questionId);
       const q = useSurveyBuilderStore
@@ -238,6 +239,7 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
       originalStickyColumnCount = q?.stickyColumnCount;
       originalFitTableToWidth = q?.fitTableToWidth;
       originalMobileItemCardBlockColumns = q?.mobileItemCardBlockColumns;
+      originalScaleSliderInTable = q?.scaleSliderInTable;
       didSaveRef.current = false;
     }
     return () => {
@@ -305,6 +307,11 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
                   delete restoredQuestion.fitTableToWidth;
                 } else {
                   restoredQuestion.fitTableToWidth = originalFitTableToWidth;
+                }
+                if (originalScaleSliderInTable === undefined) {
+                  delete restoredQuestion.scaleSliderInTable;
+                } else {
+                  restoredQuestion.scaleSliderInTable = originalScaleSliderInTable;
                 }
                 return restoredQuestion;
               }),
@@ -523,6 +530,10 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
       ...(storeQuestion?.mobileDrilldownColumnsPerView !== undefined
         ? { mobileDrilldownColumnsPerView: storeQuestion.mobileDrilldownColumnsPerView }
         : {}),
+      // 표 안 슬라이더도 같은 경로(표 에디터의 스위치 → store)다. 끈 값(false)도 그대로 싣는다.
+      ...(storeQuestion?.scaleSliderInTable !== undefined
+        ? { scaleSliderInTable: storeQuestion.scaleSliderInTable }
+        : {}),
       ...(storeQuestion?.choiceGroups !== undefined
         ? { choiceGroups: storeQuestion.choiceGroups }
         : {}),
@@ -688,6 +699,10 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
                 currentFormData.scaleSlider !== undefined
                   ? currentFormData.scaleSlider
                   : question?.scaleSlider,
+              // 표 안 슬라이더는 표 에디터의 스위치가 store 에만 쓴다(위 currentFormData 머지). 건드리지
+              // 않았으면 저장본의 값을 그대로 실어 CREATE 가 켠 값을 떨어뜨리지 않게 한다.
+              scaleSliderInTable:
+                currentFormData.scaleSliderInTable ?? question?.scaleSliderInTable,
               // pageBreakBefore 는 질문 목록의 가위 토글로 store 에만 쓰여 formData 가
               // 소유하지 않는다 — hideColumnLabels 와 동일한 silent drop 방지 머지.
               pageBreakBefore: currentFormData.pageBreakBefore ?? question?.pageBreakBefore,

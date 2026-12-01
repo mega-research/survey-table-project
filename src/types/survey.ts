@@ -1150,6 +1150,15 @@ export interface Question {
    * (그대로 두기)과 구별하려고 받는다. 로드한 문항에는 null 이 실리지 않는다(꺼진 문항은 키가 없다).
    */
   scaleSlider?: ScaleSliderDirection | null;
+  /**
+   * 표 안 슬라이더 (0176, CONTEXT.md 「표 안 슬라이더」). 척도 슬라이더가 켜진 표를 넓은 화면(PC · 패드)에서 행
+   * 단위 배치로 바꾸지 않고 원본 표 그대로 두고(척도 칸만 트랙), 좁은 화면은 슬라이더 자리에 척도 막대로 그린다.
+   * 없음·false = 꺼짐(지금의 행 단위 슬라이더). 표를 그리는 문항(표 문항 · 표가 있는 라디오/체크박스 문항)이 읽고,
+   * 슬라이더로 그려지는 행이 없으면 참이어도 아무 일도 없다. 보통 라디오 문항(표 없음)은 읽지 않는다.
+   * 읽는 자리는 표 배치 판정 하나다(features/question-renderer/utils/scale-slider-table-layout).
+   * 끄기는 false 다 — NOT NULL 컬럼이라 null 을 쓰지 않는다. 로드한 문항에는 꺼진 값이 실리지 않는다(키가 없다).
+   */
+  scaleSliderInTable?: boolean;
   // 단답형·장문형 입력칸 줄 수 (0124). 미지정 = 유형 기본(단답형 한 줄, 장문형 4줄).
   // 단답형에서 2 이상이면 여러 줄 칸. 숫자 모드·입력 형식은 한 줄 고정(표 input 셀 inputRows 와 같은 규칙).
   inputRows?: number | null;

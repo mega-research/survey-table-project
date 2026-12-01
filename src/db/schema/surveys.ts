@@ -358,6 +358,10 @@ export const questions = pgTable(
     // 보통 라디오 문항과 묶음 없는 보기 소스 표만 읽는다 — 묶음이 있는 표는 묶음(choice_groups) 설정만 본다.
     // { enum } 은 타입 전용이라 아래 check() 와 마이그레이션 CHECK 가 따로 있다 (어휘 @/types/scale-slider)
     scaleSlider: text('scale_slider', { enum: SCALE_SLIDER_DIRECTIONS }),
+    // 표 안 슬라이더 (0176). false = 꺼짐(기존 문항 전부). true 면 척도 슬라이더가 켜진 표를 넓은 화면에서 원본
+    // 표로 두고 척도 칸만 트랙으로, 좁은 화면은 척도 막대로 그린다. 표를 그리는 문항(표 · 표가 있는 라디오·
+    // 체크박스)이 읽고, 슬라이더로 그려지는 행이 없으면 아무 일도 없다. 끄기는 false 다(null 없음)
+    scaleSliderInTable: boolean('scale_slider_in_table').notNull().default(false),
 
     // 단답형·장문형 개인정보 암호화 토글 — 응답값을 encryptPii 암호문으로 저장 (ADR-0012)
     piiEncrypted: boolean('pii_encrypted').default(false).notNull(),

@@ -16,6 +16,10 @@ import { isStagedColumnsActive } from '@/features/question-renderer/utils/staged
 import { diagnoseMobilePieceArrangement } from '@/features/survey-builder/lib/mobile-piece-diagnostics';
 import { diagnoseRowScaleBars } from '@/features/survey-builder/lib/scale-bar-diagnostics';
 import { summarizeTableScaleSlider } from '@/features/survey-builder/lib/scale-slider-diagnostics';
+import {
+  diagnoseSliderBarFallbacks,
+  diagnoseStickyBlockedSliderTracks,
+} from '@/features/survey-builder/lib/scale-slider-in-table-diagnostics';
 import { useSurveyBuilderStore } from '@/features/survey-builder/stores/survey-store';
 import { useSurveyUIStore } from '@/features/survey-builder/stores/ui-store';
 import { ChoiceGroup, DynamicRowGroupConfig, HeaderCell, QuestionConditionGroup, RowRepeatConfig, StagedRowsConfig, TableCell, TableColumn, TableRow } from '@/types/survey';
@@ -252,6 +256,47 @@ export function DynamicTableEditor(props: DynamicTableEditorProps) {
       useMultiRowHeader,
     ],
   );
+  // 표 안 슬라이더(「웹에서는 표 그대로 두기」)를 켠 표에만 생기는 경고 둘 — 휴대폰에서 막대로 못 그리는 묶음과,
+  // 좌측 고정 열 때문에 PC 에서 트랙이 서지 않는 행. 켜졌는지 · 어느 배치인지는 진단이 응답 화면과 같은 표 배치
+  // 판정으로 가르므로 여기서는 문항 값과 편집 중인 표 구조를 그대로 넘긴다(꺼진 표는 둘 다 빈 목록이다).
+  const scaleSliderInTable = mobileTableQuestion?.scaleSliderInTable === true;
+  const sliderInTableWarnings = useMemo(() => {
+    if (!mobileTableQuestion) return { sliderBarIssues: [], stickyBlockedTrackRows: [] };
+    const input = {
+      rows: currentRows,
+      columns: currentColumns,
+      headerGrid: useMultiRowHeader ? currentHeaderGrid : undefined,
+      choiceGroups: mobileTableQuestion.choiceGroups ?? [],
+      ungroupedSelectionType: resolveUngroupedSelectionType(mobileTableQuestion.type),
+      ungroupedSliderDirection: resolveChoiceTableQuestionSliderDirection({
+        ...mobileTableQuestion,
+        scaleSlider: questionScaleSlider ?? null,
+      }),
+      inTable: scaleSliderInTable,
+      mobileMode: mobileTableDisplayMode,
+      hideColumnLabels: mobileTableQuestion.hideColumnLabels ?? false,
+      omitLeadingColumns: mobileDrilldownOmitLeadingColumns,
+      repeatHeaderStartRow: mobileDrilldownRepeatHeaderRange?.startRow ?? null,
+      repeatHeaderEndRow: mobileDrilldownRepeatHeaderRange?.endRow ?? null,
+      stickyColumnCount,
+    };
+    return {
+      sliderBarIssues: diagnoseSliderBarFallbacks(input),
+      stickyBlockedTrackRows: diagnoseStickyBlockedSliderTracks(input),
+    };
+  }, [
+    currentColumns,
+    currentHeaderGrid,
+    currentRows,
+    mobileDrilldownOmitLeadingColumns,
+    mobileDrilldownRepeatHeaderRange,
+    mobileTableDisplayMode,
+    mobileTableQuestion,
+    questionScaleSlider,
+    scaleSliderInTable,
+    stickyColumnCount,
+    useMultiRowHeader,
+  ]);
 
   const {
     updateTitle,
@@ -736,6 +781,14 @@ export function DynamicTableEditor(props: DynamicTableEditorProps) {
               hasChoiceGroups={(mobileTableQuestion.choiceGroups?.length ?? 0) > 0}
               rowScaleBarIssues={rowScaleBarIssues}
               scaleSlider={scaleSliderSummary}
+              scaleSliderInTable={scaleSliderInTable}
+              onScaleSliderInTableChange={(next) => {
+                if (!editingQuestionId) return;
+                // 끌 때도 키를 지우지 않고 false 를 적는다 — 부분 수정은 없는 키를 「그대로 두기」로 읽는다
+                silentUpdateQuestion(editingQuestionId, { scaleSliderInTable: next });
+              }}
+              sliderBarIssues={sliderInTableWarnings.sliderBarIssues}
+              stickyBlockedTrackRows={sliderInTableWarnings.stickyBlockedTrackRows}
               mode={mobileTableDisplayMode}
               omitLeadingColumns={mobileDrilldownOmitLeadingColumns}
               columnCount={currentColumns.length}

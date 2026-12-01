@@ -245,6 +245,7 @@ questions                  # 개별 질문
 ├── stickyColumnCount            # 좌측 고정 열 개수 (NULL=자동 판정, 0~3=명시 지정)
 ├── fitTableToWidth              # 화면 폭에 맞춰 표 줄이기 (기본 false, 0146) — `src/features/AGENTS.md` 「질문 유형」의 좌측 고정 열 다음 항목
 ├── scaleSlider                  # 슬라이더 방향 (NULL=꺼짐, 0173 CHECK — 어휘 `@/types/scale-slider`). `src/features/question-renderer/AGENTS.md`
+├── scaleSliderInTable           # 표 안 슬라이더 (0176)
 ├── scaleMeanEnabled             # 척도 평균의 「문항 선택」 (기본 false, 0147) — 빌더는 쓰지 않는 콘솔 소유 컬럼(CONSOLE_OWNED_QUESTION_FIELDS)
 ├── priorAnswerCondition (JSONB), priorAnswerDisabled  # 추적조사 — 문항별 이월값 불러오기 조건(0102, 참→거짓으로 뒤집히면 프리필 회수)·끄기(0103, 켜면 이월값을 깔지 않고 Raw includePriorAnswers 도 비운다)
 ├── noticeContent, noticeBgColor, requiresAcknowledgment  # 공지 (배경색: NULL=기본 파랑, 'none'=무색, hex=커스텀)

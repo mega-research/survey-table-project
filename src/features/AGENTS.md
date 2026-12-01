@@ -90,17 +90,17 @@ src/
 
 ## 질문 유형
 
-| 타입          | 설명               | 주요 속성                                                                                                                                          |
-| ------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `text`        | 단답형 텍스트      | placeholder, defaultValueTemplate, inputType(숫자·형식 5종), emptyDefault, numberFormat, textValidation, inputRows, inputAutoGrow                  |
-| `textarea`    | 장문형 텍스트      | textValidation(최소 글자 수·의미 없는 입력 거부), inputRows(기본 4줄), inputAutoGrow                                                               |
-| `radio`       | 단일 선택          | options, choiceGroups, allowOtherOption, optionsAlign, defaultValueTemplate(명단 값과 맞는 보기를 골라 잠금 — `utils/choice-prefill`), scaleSlider |
-| `checkbox`    | 복수 선택          | options, choiceGroups, allowOtherOption, minSelections, maxSelections                                                                              |
-| `select`      | 드롭다운 단일 선택 | options, allowOtherOption                                                                                                                          |
-| `multiselect` | 드롭다운 복수 선택 | selectLevels (다단계 — 옵션 리스트는 selectLevels 내부 소유)                                                                                       |
-| `ranking`     | 순위형             | rankingConfig, optionsSource (manual\|table)                                                                                                       |
-| `table`       | 매트릭스/그리드    | tableColumns, tableRowsData, tableHeaderGrid, tableValidationRules, dynamicRowConfigs, rowRepeatConfig, stagedRowsConfig, sumConstraints           |
-| `notice`      | 안내문             | noticeContent, noticeBgColor, requiresAcknowledgment                                                                                               |
+| 타입          | 설명               | 주요 속성                                                                                                                                                    |
+| ------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `text`        | 단답형 텍스트      | placeholder, defaultValueTemplate, inputType(숫자·형식 5종), emptyDefault, numberFormat, textValidation, inputRows, inputAutoGrow                            |
+| `textarea`    | 장문형 텍스트      | textValidation(최소 글자 수·의미 없는 입력 거부), inputRows(기본 4줄), inputAutoGrow                                                                         |
+| `radio`       | 단일 선택          | options, choiceGroups, allowOtherOption, optionsAlign, defaultValueTemplate(명단 값 보기로 잠금 — `utils/choice-prefill`), scaleSlider, scaleSliderInTable   |
+| `checkbox`    | 복수 선택          | options, choiceGroups, allowOtherOption, minSelections, maxSelections                                                                                        |
+| `select`      | 드롭다운 단일 선택 | options, allowOtherOption                                                                                                                                    |
+| `multiselect` | 드롭다운 복수 선택 | selectLevels (다단계 — 옵션 리스트는 selectLevels 내부 소유)                                                                                                 |
+| `ranking`     | 순위형             | rankingConfig, optionsSource (manual\|table)                                                                                                                 |
+| `table`       | 매트릭스/그리드    | tableColumns, tableRowsData, tableHeaderGrid, tableValidationRules, dynamicRowConfigs, rowRepeatConfig, stagedRowsConfig, sumConstraints, scaleSliderInTable |
+| `notice`      | 안내문             | noticeContent, noticeBgColor, requiresAcknowledgment                                                                                                         |
 
 공통: `titleHtml`(제목 서식본 — 아래 "셀 본문 부분 강조"와 같은 규칙), `requiredMessage`(필수 미응답 문구), `hideTitle`, `collapseButtonLabel`(문항 접어 두기 — 글자가 있으면 그 버튼을 눌러야 문항이 펼쳐진다, 검증 문제가 있으면 펼침, 0154) · `collapseAttachToPrevious`(그 버튼을 바로 앞 문항 설명 밑에 붙이기, 0155 · 둘 다 CONTEXT.md 「문항 접어 두기」), `pageBreakBefore`(수동 페이지 나눔), `answerQuote*`(이전 응답 인용), `displayCondition`, `distinctGroup`(문항 사이의 중복 불가 묶음 — 같은 이름의 radio·select 문항끼리 같은 보기를 고르면 「다음」에서 막는다. 화면 비활성은 없고 차단 검증만, 0171 · 판정 `question-renderer/utils/distinct-question-group` · 빌더 편집 칸 없음 · CONTEXT.md 「중복 불가 묶음」).
 
@@ -121,15 +121,15 @@ src/
 
 - `text`: 텍스트 표시 / `image`: 이미지 / `video`: 비디오 링크
 - `checkbox` / `radio` / `select`: 선택 입력
-- `input`: 텍스트 입력 (inputType `number` 시 숫자만, 형식 5종 지정 시 형식 검사, 평문 모드면 `textValidation` 응답 품질 검사 — 최소 글자 수·의미 없는 입력 거부). `inputRows`(2 이상)면 여러 줄 입력칸이고, `inputAutoGrow` 를 켜면 입력한 만큼 칸과 행이 자란다(줄 수는 최소 높이, 켠 셀만 — 기존 고정 높이 보존, 숫자·형식 칸은 한 줄 고정, `hooks/use-auto-grow-textarea`). `inputWidth`(px)를 주면 셀 폭을 채우지 않고 그 너비로 고정되며 셀 가로 정렬을 따르고 오른쪽 단위 글자가 바로 뒤에 붙는다(레거시 보기 소스 표의 input 셀도 같음. 계산 칸(calc)도 같은 필드를 빌더 계산 탭의 「값 너비」로 따른다 — 같은 열의 입력칸과 너비를 맞추면 값·단위 자리가 맞는다. 세로 카드 — 모바일 행 카드·드릴다운 카드 목록 — 만 `ignoreInputWidth` 로 무시하고, 드릴다운 안 원본 행 표·행별 원본 같은 px 격자는 적용). 셀 공통 `hideRightBorder` 는 응답 화면·미리보기에서 오른쪽 세로선을 안 그려 다음 셀과 한 칸처럼 이어 보이게 한다(빌더 편집 격자는 그대로) — 년 칸 | 월 칸 같은 "한 셀에 입력 둘" 요구는 이 둘로 푼다. 좌측 고정 열의 마지막 셀에 켜면 고정 영역과 스크롤 영역 사이 선도 사라지니 거기엔 쓰지 말 것. 격자선 클래스는 `features/question-renderer/utils/table-grid-utils.ts` 의 `getCellBorderClasses` 하나다. 머리글에도 같은 이름의 옵션이 있다(`HeaderCell`·`TableColumn` 의 `hideRightBorder` — 칸마다 또는 「전체 헤더 스타일」로 한 번에, 클래스는 `getHeaderRightBorderClass`). 표의 마지막 열에 닿는 머리글 칸은 켜도 지우지 않는다. `piiEncrypted` 셀 플래그로 그 셀 응답값만 암호화 저장 (질문 단위 토글과 같은 규칙, 파기 스윕은 0085 — 이월 응답 파기 0095 와 합본한 본문이 0100, 사본 단계를 뺀 현행 본문은 0143)
+- `input`: 텍스트 입력 (inputType `number` 시 숫자만, 형식 5종 지정 시 형식 검사, 평문 모드면 `textValidation` 응답 품질 검사 — 최소 글자 수·의미 없는 입력 거부). `inputRows`(2 이상)면 여러 줄 입력칸이고, `inputAutoGrow` 를 켜면 입력한 만큼 칸과 행이 자란다(줄 수는 최소 높이, 켠 셀만 — 기존 고정 높이 보존, 숫자·형식 칸은 한 줄 고정, `hooks/use-auto-grow-textarea`). `inputWidth`(px)를 주면 셀 폭을 채우지 않고 그 너비로 고정되며 셀 가로 정렬을 따르고 오른쪽 단위 글자가 바로 뒤에 붙는다(레거시 보기 소스 표의 input 셀도 같음. 계산 칸(calc)도 같은 필드를 빌더 계산 탭의 「값 너비」로 따른다 — 같은 열의 입력칸과 너비를 맞추면 값·단위 자리가 맞는다. 세로 카드 — 모바일 행 카드·드릴다운 카드 목록 — 만 `ignoreInputWidth` 로 무시하고, 드릴다운 안 원본 행 표·행별 원본 같은 px 격자는 적용). 셀 공통 `hideRightBorder` 는 응답 화면·미리보기에서 오른쪽 세로선을 안 그려 다음 셀과 한 칸처럼 이어 보이게 한다(빌더 편집 격자는 그대로) — 년 칸 | 월 칸 같은 "한 셀에 입력 둘" 요구는 이 둘로 푼다. 좌측 고정 열의 마지막 셀에 켜면 고정 영역과 스크롤 영역 사이 선도 사라지니 거기엔 쓰지 말 것. 격자선 클래스는 `features/question-renderer/utils/table-grid-utils.ts` 의 `getCellBorderClasses` 하나다. 머리글에도 같은 이름의 옵션이 있다(`HeaderCell`·`TableColumn` 의 `hideRightBorder` — 칸마다 또는 「전체 헤더 스타일」로 한 번에, 클래스는 `getHeaderRightBorderClass`). 표의 마지막 열에 닿는 머리글 칸은 켜도 지우지 않는다. `piiEncrypted` 셀 플래그로 그 셀 응답값만 암호화 저장 (질문 단위 토글과 같은 규칙, 파기 스윕의 현행 본문은 0143)
 - `ranking`: 셀 내부 랭킹 (셀별 옵션 + 순위 드롭다운 N개)
 - `ranking_opt`: 이 셀이 질문 레벨 ranking 의 옵션 소스
-- `choice_opt`: 이 셀이 질문 레벨 radio/checkbox 의 옵션 소스. 칸에 `optionCode`(변수번호, 예 `opt01`)를 적으면 일반 보기처럼 변수명 숫자 자리에 쓴다(`D2_1_opt01`·`D2_1_opt04_text`, 2026-10-20). 비우면 종전대로 순번 — 빌더 편집 폼에는 칸이 없다(`kept`)
+- `choice_opt`: 이 셀이 질문 레벨 radio/checkbox 의 옵션 소스. 칸에 `optionCode`(변수번호, 예 `opt01`)를 적으면 일반 보기처럼 변수명 숫자 자리에 쓴다(`D2_1_opt01`·`D2_1_opt04_text`). 비우면 종전대로 순번 — 빌더 편집 폼에는 칸이 없다(`kept`)
 - `calc`: 수식 기반 읽기 전용 계산 셀
 
 > **중복 불가 묶음** (`cell.distinctGroup`, select 셀, 테이블 유형 전용): 같은 묶음 이름의 선택 칸끼리 같은 보기를 두 번 고를 수 없다. 화면 비활성과 검증이 `features/question-renderer/utils/distinct-select-group.ts` 하나를 쓰므로 둘이 넘기는 보이는 칸 범위(`visibleCellIds`)를 같게 유지할 것(`hidden-cell-screen-parity.test.tsx` 가 대조).
 
-> **목록에서 찾기** (`cell.lookupSearch`, input 셀, 2026-10-21 — CONTEXT.md 「목록에서 찾기」가 정본): 칸을 누르면 설문 참조표(LUT) 목록이 선택 상자처럼 펼쳐지고 글자를 치면 좁혀지며, 고르면 이 칸과 **같은 표의** 지정 입력 칸(법인·사업자번호 등)을 한 번에 채운다. 목록 밖 값도 직접 적을 수 있고 저장되는 것은 글자뿐이라 저장·검증·내보내기 무변경, 마이그레이션 없음. 판정 `features/question-renderer/utils/lookup-search`(검색 정규화·채울 값 — 대상 칸 형식으로 정돈, 가려진 칸·잠긴 prefill 칸 제외), 여러 칸 쓰기는 `useCellResponse` 의 `patchValues` → `InputCell` 의 `onPatchValues`, 표 셀 정의는 `useGatingTableCells`, 참조표는 `useSurveyLookups`(빌더 편집 목록도 이제 공급한다). 빌더 설정은 `table-editor/cell-editor/lookup-search-fields`(채울 칸 이름은 `utils/lookup-fill-targets` — 같은 행 앞 글자 칸 첫 줄). 셀 필드 정책은 폼 소유·보관함 제외, 복제·행 반복의 칸 id 이동은 `remapCellRefs`. 평문 한 줄 칸·테이블 유형 문항 전용.
+> **목록에서 찾기** (`cell.lookupSearch`, input 셀 — CONTEXT.md 「목록에서 찾기」가 정본): 칸을 누르면 설문 참조표(LUT) 목록이 선택 상자처럼 펼쳐지고 글자를 치면 좁혀지며, 고르면 이 칸과 **같은 표의** 지정 입력 칸(법인·사업자번호 등)을 한 번에 채운다. 목록 밖 값도 직접 적을 수 있고 저장되는 것은 글자뿐이라 저장·검증·내보내기 무변경, 마이그레이션 없음. 판정 `features/question-renderer/utils/lookup-search`(검색 정규화·채울 값 — 대상 칸 형식으로 정돈, 가려진 칸·잠긴 prefill 칸 제외), 여러 칸 쓰기는 `useCellResponse` 의 `patchValues` → `InputCell` 의 `onPatchValues`, 표 셀 정의는 `useGatingTableCells`, 참조표는 `useSurveyLookups`(빌더 편집 목록도 공급한다). 빌더 설정은 `table-editor/cell-editor/lookup-search-fields`(채울 칸 이름은 `utils/lookup-fill-targets` — 같은 행 앞 글자 칸 첫 줄). 셀 필드 정책은 폼 소유·보관함 제외, 복제·행 반복의 칸 id 이동은 `remapCellRefs`. 평문 한 줄 칸·테이블 유형 문항 전용.
 
 > **상세 기재 입력칸을 표 아래에** (`cell.optionTextBelowTable`, 테이블 유형 전용): 격자 표(`OptionTextBelowTableHost` 가 감싼 곳)에서만 옮기고 호스트 없는 모바일 카드는 종전대로 칸 안이다 — 칸 옵션만 보고 접으면 입력칸이 어디에도 없게 된다. 판정 `features/question-renderer/utils/option-text-below-table.ts`.
 
@@ -137,9 +137,9 @@ src/
 
 > **제목 아래 입력칸 · 조각 좌우 반전 · 조각 한 화면 칸 수 · 이미지 크게 보기 · 보기 모양과 척도 슬라이더**: `question-renderer/AGENTS.md`.
 
-> **셀 본문 부분 강조** (`cell.contentHtml`, 2026-09-10): 셀 편집 모달의 "셀 텍스트 내용"은 굵게·글자색·변수 삽입만 있는 축소 편집기(`components/ui/rich-text-editor/inline-rich-text-editor.tsx`, 스키마는 `inline-cell-extensions.ts`)다. **정본은 여전히 평문 `content`** 이고, 글자 일부에 색·굵게가 있을 때만 `contentHtml` 을 곁에 둔다(`serialize-cell.ts` 가 마크 유무로 판정, 마이그레이션 없음). 내보내기·SPSS 라벨·보기 라벨 파생·행 높이 측정·행 라벨 비교는 전부 평문을 보므로 무변경이고, 화면 표시만 `CellText`(`features/question-renderer/cell-text.tsx`) 가 서식본을 우선한다 — 토큰 치환은 `resolveCellTextHtml`, sanitize 는 `sanitizeCellHtml`(문단·줄바꿈·strong·span color 만). 셀 본문을 새로 그리는 자리를 만들면 평문을 직접 흘리지 말고 `CellText` 에 `html` 까지 넘길 것. 문단 = 평문의 한 줄이라 "첫 줄만 굵게"는 첫 문단에 걸린다.
+> **셀 본문 부분 강조** (`cell.contentHtml`): 셀 편집 모달의 "셀 텍스트 내용"은 굵게·글자색·변수 삽입만 있는 축소 편집기(`components/ui/rich-text-editor/inline-rich-text-editor.tsx`, 스키마는 `inline-cell-extensions.ts`)다. **정본은 여전히 평문 `content`** 이고, 글자 일부에 색·굵게가 있을 때만 `contentHtml` 을 곁에 둔다(`serialize-cell.ts` 가 마크 유무로 판정, 마이그레이션 없음). 내보내기·SPSS 라벨·보기 라벨 파생·행 높이 측정·행 라벨 비교는 전부 평문을 보므로 무변경이고, 화면 표시만 `CellText`(`features/question-renderer/cell-text.tsx`) 가 서식본을 우선한다 — 토큰 치환은 `resolveCellTextHtml`, sanitize 는 `sanitizeCellHtml`(문단·줄바꿈·strong·span color 만). 셀 본문을 새로 그리는 자리를 만들면 평문을 직접 흘리지 말고 `CellText` 에 `html` 까지 넘길 것. 문단 = 평문의 한 줄이라 "첫 줄만 굵게"는 첫 문단에 걸린다.
 
-> **응답 칸 없는 표는 모바일에서 원본 표** (2026-10-28): 글자·이미지·영상 셀뿐인 표(전시회 정보 같은 안내 표)는 고른 표시 방식이 아무것도 그리지 못할 때만 원본 표로 그린다(`interactive-table-response` 의 `displayOnlyTableNeedsOriginal`). 축 카드·행별 원본/척도·선택 행 원본 보기는 늘 원본 표로 가고, 「자동」·「행 단위 카드」·「행 단위 그룹 카드」는 「바로 표시」·「접기」를 지정한 글자 셀이 있으면, 「항목 단위 카드」는 표시 전용 카드가 하나라도 서면 저작자가 고른 카드 그대로다. 전에는 제목만 남고 표가 사라졌다. 같은 날 「항목 단위 카드」에 **표시 전용 카드**를 더했다 — 라벨 뒤에 「바로 표시」·「접기」 글자만 오고 입력 칸 없이 다음 라벨·행 끝이 오면 그 라벨을 제목으로 한 카드를 세운다(값 칸을 「바로 표시」로 둔 「라벨 | 값 | 라벨 | 값」 안내 표, 응답자 정보의 업체명). 세로 병합된 구분 라벨 뒤는 하위 항목이라 닫지 않는다. 전에는 그 글자가 다음 카드 설명으로 붙거나 행 끝에서 버려졌다 — 운영의 항목 카드 25개(빌더·배포 스냅샷)는 바뀐 카드가 없음을 대조했다.
+> **응답 칸 없는 표는 모바일에서 원본 표**: 글자·이미지·영상 셀뿐인 표(전시회 정보 같은 안내 표)는 고른 표시 방식이 아무것도 그리지 못할 때만 원본 표로 그린다(`interactive-table-response` 의 `displayOnlyTableNeedsOriginal`). 축 카드·행별 원본/척도·선택 행 원본 보기는 늘 원본 표로 가고, 「자동」·「행 단위 카드」·「행 단위 그룹 카드」는 「바로 표시」·「접기」를 지정한 글자 셀이 있으면, 「항목 단위 카드」는 표시 전용 카드가 하나라도 서면 저작자가 고른 카드 그대로다. 「항목 단위 카드」의 **표시 전용 카드** — 라벨 뒤에 「바로 표시」·「접기」 글자만 오고 입력 칸 없이 다음 라벨·행 끝이 오면 그 라벨을 제목으로 한 카드를 세운다(값 칸을 「바로 표시」로 둔 「라벨 | 값 | 라벨 | 값」 안내 표, 응답자 정보의 업체명). 세로 병합된 구분 라벨 뒤는 하위 항목이라 닫지 않는다.
 
 > **드릴다운이 읽는 「모바일 카드 표시」**: 입력 드릴다운은 셀의 `mobileDisplay` 로 들여쓰기 표시 셀·묶음 머리·설명 셀·요약 블록을 가른다(`classifyTable` 의 `readMobileDisplay`). 쪼갠 섹션은 목차 열 출처 셀을 공유하므로 `section.identity` 로 찾을 것(`labelSourceCellId` 로 찾으면 충돌). 상세는 `classify-table.ts` 머리 주석.
 
@@ -156,7 +156,7 @@ src/
 
 ### 행 반복과 차례로 열기
 
-> 루트 AGENTS.md 주의사항 4에서 옮겨 왔다. 표 문항의 JSONB 필드 목록과 「choice 응답값은 `cell.id`」 규칙은 루트에 남아 있다.
+> 표 문항의 JSONB 필드 목록과 「choice 응답값은 `cell.id`」 규칙은 루트 AGENTS.md 주의사항 4에 있다.
 
 **행 차례로 열기**(`stagedRowsConfig`, 0132, ADR 0028)는 행 반복과 다른 기능이다 — 구조를 펼치지 않고 가시성만 정하며 내보내기 열은 늘 나간다. 열린 행 수와 필수 범위는 저장하지 않고 값에서 파생한다(`features/question-renderer/utils/staged-rows.ts` 의 `deriveOpenStagedCount`). 응답 화면과 검증은 `resolveStagedRows` 로 구조가 성립할 때만 동작시킨다. 묶음에 넣을 수 없는 행·버튼 줄 배치는 그 머리 주석.
 
@@ -166,7 +166,7 @@ src/
 
 ## 다국어 설문
 
-같은 링크 하나로 한국어·中文·English·Tiếng Việt 조사표를 받고, 언어판끼리 같은 변수명으로 한 데이터 파일에 합친다(2026-10-27, ADR 0034 · PRD `.scratch/multilingual-survey/PRD.md` · CONTEXT.md 「다국어 설문」). **다국어 아닌 설문은 화면 글자·변수명·내보내기 열이 한 글자도 바뀌지 않는다** — 그것이 반목표 1번이고, 모든 `locale` 인자의 기본값이 `'ko'` 인 이유다. 관리자 화면(빌더·콘솔·관리자 응답 수정)은 다국어화하지 않는다.
+같은 링크 하나로 한국어·中文·English·Tiếng Việt 조사표를 받고, 언어판끼리 같은 변수명으로 한 데이터 파일에 합친다(ADR 0034 · PRD `.scratch/multilingual-survey/PRD.md` · CONTEXT.md 「다국어 설문」). **다국어 아닌 설문은 화면 글자·변수명·내보내기 열이 한 글자도 바뀌지 않는다** — 그것이 반목표 1번이고, 모든 `locale` 인자의 기본값이 `'ko'` 인 이유다. 관리자 화면(빌더·콘솔·관리자 응답 수정)은 다국어화하지 않는다.
 
 - **언어 문항 · 언어 묶음**: 언어 문항은 보기에 `locale` 이 붙은 radio(위 "질문 유형"), 설문당 하나 — 둘 이상이면 응답 화면 순서(`buildRenderSteps`, 그룹 순서 먼저)로 맨 앞 것만 쓴다. 언어 묶음은 켜진 표시 조건이 「언어 문항 value-match」 하나뿐인 그룹(NOT 으로 뒤집힌 것·두 언어를 함께 받는 것·조건이 섞인 것은 아님)이고 하위 그룹은 가장 가까운 묶음 조상의 언어를 물려받는다. 판정은 전부 `src/utils/survey-language.ts` 한 곳이다.
 - **현재 언어**: 언어 문항의 지금 답이 가리키는 보기의 `locale` — 저장하지 않고 답에서 파생한다(`resolveCurrentLocale`). 다국어 아닌 설문은 늘 `'ko'`, 다국어 설문인데 아직 안 골랐으면 **미정**(`null`). 응답 화면이 `SurveyLocaleProvider`(`features/question-renderer/survey-locale-context`)로 내려 주고 감싸는 요소에 `lang` 을 단다. 렌더러는 `useSurveyLocale()`(미정 `null`) 또는 `useInlineSurveyLocale()`(미정이면 한국어)로 읽는다.

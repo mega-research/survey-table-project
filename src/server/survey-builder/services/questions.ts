@@ -81,6 +81,7 @@ export async function createQuestion(data: CreateQuestionInput): Promise<Questio
     collapseAttachToPrevious: data.collapseAttachToPrevious ?? false,
     distinctGroup: data.distinctGroup ?? null,
     scaleSlider: data.scaleSlider ?? null,
+    scaleSliderInTable: data.scaleSliderInTable ?? false,
     sumConstraints: data.sumConstraints as NewQuestion['sumConstraints'],
     displayCondition: data.displayCondition as NewQuestion['displayCondition'],
     priorAnswerCondition: data.priorAnswerCondition as NewQuestion['priorAnswerCondition'],

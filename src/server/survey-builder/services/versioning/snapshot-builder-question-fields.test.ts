@@ -77,6 +77,7 @@ const SENTINEL = {
   collapseAttachToPrevious: true,
   distinctGroup: 'leave',
   scaleSlider: 'positive-left',
+  scaleSliderInTable: true,
   piiEncrypted: true,
   tableValidationRules: [],
   sumConstraints: [],
@@ -203,5 +204,34 @@ describe('발행 스냅샷 — 조각 좌우 반전 · 조각 한 화면 칸 수
     expect(cleared).toBe(before);
     expect(cleared).not.toContain('mobileDrilldownReverseColumns');
     expect(cleared).not.toContain('mobileDrilldownColumnsPerView');
+  });
+});
+
+describe('발행 스냅샷 — 표 안 슬라이더', () => {
+  const snapshotQuestion = (question: Question) =>
+    buildSurveySnapshot({
+      id: 's1',
+      title: '설문',
+      questions: [question],
+      groups: [],
+      settings: { isPublic: true, allowMultipleResponses: false, showProgressBar: true },
+      lookups: [],
+    } as never).questions[0] as unknown as Record<string, unknown>;
+
+  const table = { id: 'q1', type: 'table', title: '만족도', required: true, order: 1 };
+
+  it('켠 값을 그대로 얼린다', () => {
+    const frozen = snapshotQuestion({ ...table, scaleSliderInTable: true } as unknown as Question);
+    expect(frozen['scaleSliderInTable']).toBe(true);
+  });
+
+  it('꺼진 문항은 저장되는 스냅샷이 한 글자도 달라지지 않는다 — false 가 실려 와도 싣지 않는다', () => {
+    const before = JSON.stringify(snapshotQuestion(table as unknown as Question));
+    const cleared = JSON.stringify(
+      snapshotQuestion({ ...table, scaleSliderInTable: false } as unknown as Question),
+    );
+
+    expect(cleared).toBe(before);
+    expect(cleared).not.toContain('scaleSliderInTable');
   });
 });

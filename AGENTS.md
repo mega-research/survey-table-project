@@ -53,6 +53,7 @@ Drizzle ORM + postgres-js(Supabase PostgreSQL) · Cloudflare R2 · Resend + Reac
 pino + Axiom · Sentry · TipTap · ExcelJS · sav-writer · pdfjs-dist · Vitest + Testing Library + MSW + Playwright.
 
 > 참고: `xlsx`, `jszip` 의존성은 제거됨(2026-06-05). 엑셀 생성은 ExcelJS, SPSS는 sav-writer 사용.
+> sav-writer 1.0.0 은 사용자 결측값을 쓰지 못해 `patches/sav-writer@1.0.0.patch`(`pnpm-workspace.yaml` patchedDependencies)로 연다 — 올리면 패치를 다시 맞추고 `sav-builder-missing.test.ts` 로 확인.
 > `react-hook-form`, `@tanstack/react-virtual` 도 제거됨(2026-08-22).
 > 폼은 제어 컴포넌트 + zod 로, 목록은 TanStack Table 로 직접 다룬다.
 > sharp 0.35는 Vercel libvips 이슈로 `next.config.ts`의 `outputFileTracingIncludes` 우회가 걸려 있다 (업스트림 수정 시 제거).
@@ -183,10 +184,10 @@ RSC (서버 컴포넌트)
 | 함수                  | 트리거                            | 역할                                                      |
 | --------------------- | --------------------------------- | --------------------------------------------------------- |
 | `campaignDispatcher`  | event `mail/campaign.queued`      | 캠페인 발송 실행 (수신자 lease 기반)                      |
-| `campaignReconciler`  | event `mail/campaign.dispatched`  | 발송 후 1/5/30분 reconcile — sent 멈춤(webhook race) 복구 |
+| `campaignReconciler`  | event `mail/campaign.dispatched`  | 발송 5분 뒤 reconcile 1회 — sent 멈춤(webhook race) 복구  |
 | `r2DeletionExecutor`  | cron `TZ=Asia/Seoul 0 4 * * *`    | R2 유예 삭제 집행 (일 1회)                                |
 | `r2KeyRefAudit`       | cron `TZ=Asia/Seoul 0 3 1 * *`    | R2 참조 인덱스 전량 재추출 (월 1회)                       |
-| `mailFallbackSweeper` | cron `TZ=Asia/Seoul */10 * * * *` | 대체 발송 누락·큐 미발행 복구 (10분마다)                  |
+| `mailFallbackSweeper` | cron `TZ=Asia/Seoul 0 9-18 * * *` | 대체 발송 누락·큐 미발행 복구 (9~18시 매시 — Inngest 한도) |
 
 로컬 dev: `pnpm inngest`. **Inngest 는 자동으로 sync 하지 않는다 — 함수를 더하거나 빼거나 트리거·예약·재시도 설정을 바꿔 배포했으면 대시보드에서 수동 Resync.** 함수 본문만 고친 배포는 Resync 없이 새 코드가 돈다. 대시보드에는 6개로 보인다 — `campaignDispatcher` 의 `onFailure` 가 `campaign-dispatcher (failure)` 로 따로 등록된다.
 

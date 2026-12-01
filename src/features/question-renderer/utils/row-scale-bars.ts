@@ -58,6 +58,23 @@ import {
  *   그룹별 설정이 없어서다. 단위는 막대와 같다 — 이어진 묶음마다 하나. 보기 그룹은 이 값을 읽지 않는다
  *   (그룹의 방향만). 어느 문항에서 이 값을 넘길지는 호출부가 한 곳의 판정으로 정한다
  *   (scale-slider-table-layout 의 `resolveChoiceTableQuestionSliderDirection`).
+ *
+ * ── 슬라이더 묶음을 막대로 (`sliderAsBar`, CONTEXT.md 「표 안 슬라이더」) ──
+ * - 「표 안 슬라이더」를 켠 표의 좁은 화면은 슬라이더가 서던 자리에 척도 막대를 그린다. 호스트는 표 배치 판정이
+ *   낸 모양이 척도 막대일 때만(`sliderGroupShape === 'scale-bar'`) 이 옵션을 켠다 — 설정 값과 폭을 따로
+ *   조합하지 않는다. 넘기지 않으면 출력이 지금과 같다.
+ * - 켜면 슬라이더 방향이 있는 묶음을 **보기 모양이 척도 막대인 묶음처럼** 막대 투영에 넘긴다. 순서가 있다:
+ *   1. 먼저 슬라이더 투영으로 그릴 수 있는지 본다. **못 그리면 막대를 시도하지 않는다** — 지금처럼 그 묶음
+ *      열의 원본 조각이고 이유는 `sliderFallbacks` 에 남는다(저작자가 받는 경고가 하나로 유지된다).
+ *   2. 그릴 수 있으면 막대 투영에 넘긴다. 막대가 되면 막대 조각이고, 못 되면(13눈금 등) 그 묶음 열의 원본
+ *      조각이며 이유가 **막대 폴백**(`fallbacks`)에 남는다 — `insteadOfSlider` 표식으로 척도 막대를 고른
+ *      묶음의 폴백과 가른다(빌더가 「휴대폰에서 막대로 못 그리는 묶음」을 따로 알릴 재료).
+ * - 그 막대의 모델에는 묶음의 슬라이더 방향과 띠 색이 실린다(`ScaleBarModel.bandDirection` · `bandTones` —
+ *   띠의 쪽은 슬라이더 · PC 머리글과 같은 근거로 가른다, choice-group-scale-bar 머리 주석 「띠 색 방향」).
+ *   척도 막대를 고른 묶음과 그룹 없는 묶음의 기본 막대에는 실리지 않는다.
+ * - 척도 밖 보기는 막대의 끝 칸으로 붙는다(막대 투영의 기존 규칙 — 칸을 떼지 않는다). 슬라이더가 아닌
+ *   묶음과 묶음 밖 응답 칸은 옵션과 무관하게 그대로다.
+ * - 넓은 화면(`wide`)에서는 읽지 않는다 — 막대는 좁은 화면의 모양이다.
  */
 
 export interface RowScaleBar {
@@ -84,6 +101,12 @@ export interface RowScaleSlider {
   /** 눈금·척도 밖 보기가 된 원래 보기 칸(행 순서) — 모델의 `choiceId` 가 이 칸들의 id 다 */
   cells: TableCell[];
   model: ScaleSliderModel;
+  /**
+   * 이 모델을 낸 긍정 방향 — 그룹의 설정, 그룹 없는 묶음은 문항 설정. 모델의 쪽(`side`)은 이 값으로 이미
+   * 계산돼 있다. 눈금 밖에서 같은 쪽 규칙을 다시 써야 하는 자리(표 안 슬라이더의 머리글 쪽 색 —
+   * scale-slider-header-sides)가 쪽에서 방향을 거꾸로 읽지 않게 싣는다.
+   */
+  direction: ScaleSliderDirection;
 }
 
 /** 슬라이더를 그리는 호출부의 조각 — 막대·타일·원본에 슬라이더가 더 있다 */
@@ -99,6 +122,11 @@ export interface RowScaleFallback {
   key: string;
   group: ChoiceGroup | undefined;
   reason: ScaleBarFallbackReason;
+  /**
+   * 슬라이더를 대신하는 막대의 폴백 — 「슬라이더 묶음을 막대로」(`sliderAsBar`)에서 슬라이더로는 그려지는데
+   * 막대로는 못 그린 묶음에만 붙는다. 척도 막대를 고른 묶음의 폴백에는 없다.
+   */
+  insteadOfSlider?: true;
 }
 
 export interface RowScaleLayout {
@@ -146,6 +174,12 @@ export interface ProjectRowSliderLayoutInput extends ProjectRowScaleLayoutInput 
    * 대신 원본 조각으로 낸다. 좁은 화면은 「행별 척도」와 같이 그룹마다 제 보기 모양이다.
    */
   wide: boolean;
+  /**
+   * 슬라이더 묶음을 막대로 — 「표 안 슬라이더」를 켠 표의 좁은 화면(표 배치 판정의 모양이 척도 막대일 때).
+   * 슬라이더로 그려지는 묶음을 막대 조각으로 내고, 막대로 못 그리면 원본 조각 + 막대 폴백 이유다(머리 주석
+   * 「슬라이더 묶음을 막대로」). 넘기지 않으면 지금과 같고, 넓은 화면에서는 읽지 않는다.
+   */
+  sliderAsBar?: boolean | undefined;
 }
 
 export type UngroupedSelectionType = 'radio' | 'checkbox' | null;
@@ -265,7 +299,13 @@ function projectUnitSlider(
   return projected.ok
     ? {
         ok: true,
-        slider: { key: unit.key, group: unit.group, cells: unit.cells, model: projected.model },
+        slider: {
+          key: unit.key,
+          group: unit.group,
+          cells: unit.cells,
+          model: projected.model,
+          direction,
+        },
       }
     : { ok: false, fallback: { key: unit.key, group: unit.group, reason: projected.reason } };
 }
@@ -300,18 +340,48 @@ export function projectRowScaleLayout(input: ProjectRowScaleLayoutInput): RowSca
   };
 }
 
-/** 슬라이더를 그리는 호출부의 행 배치 — 슬라이더 그룹이 슬라이더 조각이 된다(머리 주석 「척도 슬라이더」) */
+/**
+ * 슬라이더를 그리는 호출부의 행 배치 — 슬라이더 그룹이 슬라이더 조각이 된다(머리 주석 「척도 슬라이더」).
+ * `sliderAsBar` 를 켜면 그 자리에 막대 조각이 선다(머리 주석 「슬라이더 묶음을 막대로」).
+ */
 export function projectRowSliderLayout(input: ProjectRowSliderLayoutInput): RowSliderLayout {
-  return buildRowLayout(input, { wide: input.wide });
+  return buildRowLayout(input, { wide: input.wide, asBar: input.sliderAsBar === true });
+}
+
+/** 묶음 하나를 막대로 — 판정은 척도 막대 투영(choice-group-scale-bar) 그대로다 */
+function projectUnitBar(
+  unit: ChoiceUnit,
+  input: ChoiceUnitInput,
+  /** 슬라이더를 대신하는 막대의 띠 색 방향 — 척도 막대를 고른 묶음은 넘기지 않는다 */
+  bandDirection?: ScaleSliderDirection,
+): { ok: true; bar: RowScaleBar } | { ok: false; reason: ScaleBarFallbackReason } {
+  const projected = projectScaleBar({
+    selectionType: unit.selectionType,
+    columns: input.columns,
+    headerGrid: input.barHeaderGrid,
+    row: input.row,
+    targetCells: unit.cells,
+    // 그룹 없는 묶음(보기 소스 표의 문항 선택)은 그룹 설정이 없어 늘 꺼짐이다
+    middleBandLabel: unit.group?.mobileScaleBarMiddleLabel === true,
+    bandDirection,
+  });
+  return projected.ok
+    ? {
+        ok: true,
+        bar: { key: unit.key, group: unit.group, cells: unit.cells, model: projected.model },
+      }
+    : { ok: false, reason: projected.reason };
 }
 
 function buildRowLayout(
   input: ProjectRowScaleLayoutInput,
   /** 슬라이더를 그리는 호출부인가 — null 이면 슬라이더 그룹은 원본 조각이다 */
-  sliderMode: { wide: boolean } | null,
+  sliderMode: { wide: boolean; asBar: boolean } | null,
 ): RowSliderLayout {
   const { row, columns } = input;
   const wide = sliderMode?.wide === true;
+  // 슬라이더 묶음을 막대로 — 막대는 좁은 화면의 모양이라 넓은 화면에서는 읽지 않는다
+  const sliderAsBar = sliderMode?.asBar === true && !wide;
   const fallbacks: RowScaleFallback[] = [];
   const sliderFallbacks: RowScaleSliderFallback[] = [];
   const drafts: Draft[] = [];
@@ -319,6 +389,21 @@ function buildRowLayout(
     const direction = sliderMode ? sliderDirectionOf(unit, input) : null;
     if (direction !== null) {
       const projected = projectUnitSlider(unit, direction, input);
+      if (projected.ok && sliderAsBar) {
+        // 슬라이더로 그려지는 묶음만 막대를 시도한다 — 못 되면 척도 막대를 고른 묶음과 같이 원본 조각이다
+        const bar = projectUnitBar(unit, input, direction);
+        if (bar.ok) drafts.push({ kind: 'bar', bar: bar.bar });
+        else {
+          fallbacks.push({
+            key: unit.key,
+            group: unit.group,
+            reason: bar.reason,
+            insteadOfSlider: true,
+          });
+          drafts.push({ kind: 'piece', key: unit.key, cells: unit.cells });
+        }
+        continue;
+      }
       if (projected.ok) {
         drafts.push({ kind: 'slider', slider: projected.slider });
         continue;
@@ -338,20 +423,9 @@ function buildRowLayout(
       continue;
     }
     if (view === 'scale-bar') {
-      const projected = projectScaleBar({
-        selectionType: unit.selectionType,
-        columns,
-        headerGrid: input.barHeaderGrid,
-        row,
-        targetCells: unit.cells,
-        // 그룹 없는 묶음(보기 소스 표의 문항 선택)은 그룹 설정이 없어 늘 꺼짐이다
-        middleBandLabel: unit.group?.mobileScaleBarMiddleLabel === true,
-      });
+      const projected = projectUnitBar(unit, input);
       if (projected.ok) {
-        drafts.push({
-          kind: 'bar',
-          bar: { key: unit.key, group: unit.group, cells: unit.cells, model: projected.model },
-        });
+        drafts.push({ kind: 'bar', bar: projected.bar });
         continue;
       }
       fallbacks.push({ key: unit.key, group: unit.group, reason: projected.reason });
@@ -457,6 +531,8 @@ export function projectRowWiseSliderLayouts(
     wide: boolean;
     /** 그룹 없는 묶음의 슬라이더 방향 — 그룹 없는 보기 소스 표의 문항 설정(없으면 꺼짐) */
     ungroupedSliderDirection?: ScaleSliderDirection | null | undefined;
+    /** 슬라이더 묶음을 막대로 — 표 배치 판정의 모양이 척도 막대일 때(없으면 꺼짐) */
+    sliderAsBar?: boolean | undefined;
   },
 ): Map<string, RowSliderLayout> {
   return projectRowWiseLayouts(model, choiceGroups, ungroupedSelectionType, (input) =>
@@ -464,6 +540,7 @@ export function projectRowWiseSliderLayouts(
       ...input,
       wide: options.wide,
       ungroupedSliderDirection: options.ungroupedSliderDirection,
+      sliderAsBar: options.sliderAsBar,
     }),
   );
 }

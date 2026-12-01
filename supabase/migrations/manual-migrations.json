@@ -145,6 +145,7 @@
     "0170_mail_link_clicks",
     "0171_question_distinct_group",
     "0173_question_scale_slider",
-    "0174_question_mobile_piece_arrangement"
+    "0174_question_mobile_piece_arrangement",
+    "0176_question_scale_slider_in_table"
   ]
 }
