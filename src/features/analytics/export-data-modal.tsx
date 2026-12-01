@@ -93,13 +93,14 @@ const fmtNum = (n: number) => n.toLocaleString('ko-KR');
 
 /**
  * 내보내기 URL 쿼리 — 한 곳에서 만든다.
- * 미응답 행은 Raw Data 계열(raw/raw-split)에만 붙는다 — .sav/.sps 는 완료 전용 모수다.
+ * 미응답 행·이월 응답은 Raw Data 계열(raw/raw-split)과 .sps 에 붙는다 — .sps 는 Raw 를 SPSS 로 읽은 데이터의
+ * 변수 사전이라 Raw 와 같은 옵션이어야 변수 집합이 같다. .sav 는 완료 전용 모수다.
  * 조사 대상 명단 열은 토글이 아니라 응답 내역 컬럼 설정을 서버가 읽어 항상 붙인다.
  */
 function buildExportQuery(type: string, opts: ExportQueryOptions): string {
   const qs = new URLSearchParams({ type });
   if (opts.basis) qs.set('basis', opts.basis);
-  const isRaw = type === 'raw' || type === 'raw-split';
+  const isRaw = type === 'raw' || type === 'raw-split' || type === 'sps';
   if (isRaw && opts.includeNonRespondents) qs.set('includeNonRespondents', '1');
   if (isRaw && opts.includePriorAnswers) qs.set('includePriorAnswers', '1');
   return qs.toString();

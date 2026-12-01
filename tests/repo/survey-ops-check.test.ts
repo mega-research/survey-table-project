@@ -428,6 +428,51 @@ describe('척도 밖 보기 (ADR 0046)', () => {
     expect(codes(check([multi]).findings)).not.toContain('off-scale-unflagged:Q7');
   });
 
+  it('행렬 척도(묶음 라디오)는 칸의 표시를 본다 — 빌더가 칸에 저장한다', () => {
+    const matrix = (cellFlag: boolean, optionFlag: boolean) =>
+      question({
+        id: 'q11',
+        type: 'table',
+        order: 1,
+        required: false,
+        tableColumns: [col(1), col(2), col(3)],
+        tableRowsData: [
+          row(1, [
+            ...[1, 2].map((n) => ({
+              id: `q11-r1-c${n}`,
+              type: 'radio',
+              radioGroupName: 'g1',
+              radioOptions: [opt(n, `${n}점`)],
+            })),
+            {
+              id: 'q11-r1-c3',
+              type: 'radio',
+              radioGroupName: 'g1',
+              ...(cellFlag ? { excludeFromMean: true } : {}),
+              radioOptions: [opt(99, '미참여', optionFlag ? { excludeFromMean: true } : {})],
+            },
+          ]),
+        ],
+      });
+    // 칸에 표시 — 내보내기가 결측으로 거는 자리라 알리지 않는다
+    expect(codes(check([matrix(true, false)]).findings)).not.toContain('off-scale-unflagged:Q11');
+    // 칸 안 보기에만 표시 — 내보내기는 이 표시를 읽지 않아 결측이 빠진다 → 알린다
+    expect(codes(check([matrix(false, true)]).findings)).toContain('off-scale-unflagged:Q11');
+  });
+
+  it('보기가 97개 이상이면 정상 보기 97~99 는 알리지 않고 세 자리 997~999 를 본다', () => {
+    const many = Array.from({ length: 100 }, (_, i) => opt(i + 1, `지역 ${i + 1}`));
+    const ok = question({ id: 'q12', type: 'radio', order: 1, options: many });
+    expect(codes(check([ok]).findings)).not.toContain('off-scale-unflagged:Q12');
+    const missingFlag = question({
+      id: 'q13',
+      type: 'radio',
+      order: 2,
+      options: [...many, opt(998, '모름')],
+    });
+    expect(codes(check([missingFlag]).findings)).toContain('off-scale-unflagged:Q13');
+  });
+
   it('표 칸 라디오와 표 안 단일 그룹의 보기 칸도 본다', () => {
     const cellRadio = question({
       id: 'q8',

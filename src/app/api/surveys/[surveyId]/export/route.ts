@@ -41,8 +41,6 @@ import {
   loadFieldCompletedCodes,
   loadLanguageSetLocales,
   loadRawExportRows,
-  loadUnusedColumnIds,
-  loadUsedRepeatCounts,
   type RawExportLoadOptions,
   type RawExportLoadResult,
 } from './raw-export-load';
@@ -310,28 +308,21 @@ async function handleExport(
 
     // 3-0. SPSS 변수 사전 문법 .sps — 엑셀 Raw Data 를 SPSS 로 읽은 뒤 돌린다(라벨·결측·측정수준·형식·복수응답 세트)
     if (type === 'sps') {
-      const { generateSPSSColumns } = await import('@/lib/analytics/spss-excel-export');
       const { generateSpssSyntax } = await import('@/lib/spss/sps-syntax');
-      // 변동 확인 변수도 라벨을 낸다 — 같은 설문의 변수 집합이
-      // 내보내기 형식마다 갈리지 않도록 여기서도 같은 옵션으로 만든다.
-      // 파티션은 다른 내보내기 형식과 동일하게 현재 스코프를 따른다.
-      const changeConfirmQuestionIds = await loadChangeConfirmQuestionIds(surveyId, {
-        isTest: testFlagForScope(scope),
-      });
-      // 행 반복의 뒤쪽 미사용 벌은 .sav 에서 열이 없다 — 여기서도 같은 판정을 써야
-      // FORMATS 가 존재하지 않는 변수를 가리키지 않는다. 빈 맵이면 전 벌을 낸다.
-      const usedRepeatCounts = await loadUsedRepeatCounts(surveyId, scope, hydratedQuestions);
-      // 안 쓴 열 빼기도 .sav 와 같은 판정이어야 FORMATS 가 없는 변수를 가리키지 않는다
-      const unusedColumnIds = await loadUnusedColumnIds(surveyId, scope, hydratedQuestions);
-      const syntax = generateSpssSyntax(
-        generateSPSSColumns(hydratedQuestions, {
-          changeConfirmQuestionIds,
-          languageSetLocales,
-          ...(usedRepeatCounts.size > 0 ? { usedRepeatCounts } : {}),
-          ...(unusedColumnIds.size > 0 ? { unusedColumnIds } : {}),
-        }),
-        hydratedQuestions,
+      const { rawExportColumns } = await import('@/lib/analytics/raw-workbook');
+      // .sps 는 Raw 엑셀을 SPSS 로 읽은 데이터에 돌린다 — 변수 집합이 Raw 3행과 같아야 한다. 같은 옵션
+      // (미응답 행·이월 응답)으로 같은 행을 읽고 Raw 워크북과 같은 함수로 열을 고른다. 완료 응답만 세면
+      // 진행 중·이월 값으로만 채워진 벌·열이 Raw 에는 있고 사전에는 없다.
+      const loaded = await loadRawExportRows(surveyId, scope, rawOptions);
+      if (loaded.kind === 'too_many') return tooManyRowsResponse(loaded, includeNonRespondents);
+      const exportCtx = await buildRawExportContext(
+        surveyId,
+        scope,
+        surveyData.questions,
+        rawOptions,
       );
+      const { columns } = rawExportColumns(hydratedQuestions, maskRawRows(loaded.rows), exportCtx);
+      const syntax = generateSpssSyntax(columns, hydratedQuestions);
       if (syntax === null) {
         return NextResponse.json(
           {

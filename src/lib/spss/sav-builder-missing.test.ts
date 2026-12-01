@@ -108,4 +108,31 @@ describe('generateSavBuffer — 사용자 결측', () => {
     // 결측값 8바이트들 뒤로 레코드 경계가 맞아야 다음 레코드(값 라벨 3 또는 확장 7)가 읽힌다
     expect([3, 7]).toContain(nextRecType);
   });
+
+  it('범위 하나와 낱값 하나(n_missing_values -3)는 low·high·낱값 순으로 쓴다', async () => {
+    const wide = {
+      id: 'q4',
+      type: 'radio',
+      title: '척도',
+      required: false,
+      order: 1,
+      questionCode: 'Q4',
+      options: [
+        { id: 'm1', label: '모름', value: '1', spssNumericCode: 1, excludeFromMean: true },
+        { id: 'p2', label: '2점', value: '2', spssNumericCode: 2 },
+        ...[97, 98, 99].map((n) => ({
+          id: `x${n}`,
+          label: `특수${n}`,
+          value: String(n),
+          spssNumericCode: n,
+          excludeFromMean: true,
+        })),
+      ],
+    } as unknown as Question;
+    const buf = await generateSavBuffer([wide, memo], [submission('r1', { q4: '2' })]);
+    const { vars, nextRecType } = readVariableRecords(buf);
+    expect(vars[0]).toMatchObject({ nMissing: -3, missing: [97, 99, 1] });
+    expect(vars[1]).toMatchObject({ nMissing: 0, missing: [] });
+    expect([3, 7]).toContain(nextRecType);
+  });
 });

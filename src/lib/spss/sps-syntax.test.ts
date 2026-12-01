@@ -154,6 +154,86 @@ describe('generateSpssSyntax — 변수 사전', () => {
     expect(sets.match(/\.$/gm)).toHaveLength(1);
   });
 
+  it('범위와 낱값을 함께 결측으로 낸다 — 제외 코드 1·97·98·99', () => {
+    const wide = q({
+      id: 'q8',
+      type: 'radio',
+      title: '척도',
+      questionCode: 'Q8',
+      options: [
+        opt(1, '모름', { excludeFromMean: true }),
+        opt(2, '2점'),
+        ...[97, 98, 99].map((n) => opt(n, `특수${n}`, { excludeFromMean: true })),
+      ],
+    });
+    expect(syntaxOf([wide])).toContain('MISSING VALUES Q8 (97 THRU 99, 1).');
+  });
+
+  it('안내문 동의는 Raw 에서 글자 「동의」라 숫자 값 라벨·측정수준을 내지 않는다', () => {
+    const notice = q({
+      id: 'n1',
+      type: 'notice',
+      title: '개인정보 동의',
+      questionCode: 'PER',
+      requiresAcknowledgment: true,
+    });
+    const block = blockOf(syntaxOf([notice]), 'PER');
+    expect(block).toContain('PER ');
+    expect(block).not.toMatch(/VALUE LABELS|VARIABLE LEVEL|MISSING VALUES/);
+  });
+
+  it('보기 소스 표의 선택 칸은 Raw 에 나가는 보기 키로 값 라벨을 단다', () => {
+    const table = (values: [string, string]) =>
+      q({
+        id: 'q9',
+        type: 'radio',
+        title: '보기 소스 표',
+        questionCode: 'Q9',
+        tableColumns: [{ id: 'c1', label: '보기' }, { id: 'c2', label: '경험' }],
+        tableRowsData: [
+          {
+            id: 'r1',
+            label: '행1',
+            cells: [
+              { id: 'opt1', content: '항목', type: 'choice_opt', spssNumericCode: 1 },
+              {
+                id: 'rc1',
+                content: '',
+                type: 'radio',
+                cellCode: 'Q9_r1_c2',
+                radioOptions: [
+                  { id: 'a', label: '있음', value: values[0], spssNumericCode: 1 },
+                  { id: 'b', label: '없음', value: values[1], spssNumericCode: 2 },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    // 글자 키 — 문자 변수라 값도 글자
+    expect(syntaxOf([table(['Y', 'N'])])).toContain("VALUE LABELS Q9_r1_c2\n  'Y' '있음'\n  'N' '없음'.");
+    // 숫자 키가 응답값과 다르면 Raw 값(키)을 따른다
+    expect(syntaxOf([table(['10', '20'])])).toContain("VALUE LABELS Q9_r1_c2\n  10 '있음'\n  20 '없음'.");
+  });
+
+  it('긴 영문 라벨과 작은따옴표도 줄 상한 안에서 따옴표를 닫는다', () => {
+    const title = `Q1. ${"How satisfied are you with the 'service' overall ".repeat(8)}`;
+    const long = q({
+      id: 'q10',
+      type: 'radio',
+      title,
+      questionCode: 'Q10_A_VERY_LONG_QUESTION_CODE_FOR_TESTING',
+      options: [opt(1, "It's 'great' ".repeat(12)), opt(2, '2')],
+    });
+    const lines = syntaxOf([long]).split('\n');
+    expect(Math.max(...lines.map((l) => l.length))).toBeLessThanOrEqual(256);
+    const labelLine = lines.find((l) => l.startsWith('  Q10_A_VERY'))!;
+    expect(labelLine).toMatch(/'\.$/);
+    // 겹친 따옴표가 반으로 잘리지 않았다 — 닫는 따옴표 앞의 작은따옴표 수가 짝수
+    const body = labelLine.slice(labelLine.indexOf("'") + 1, -2);
+    expect((body.match(/'/g) ?? []).length % 2).toBe(0);
+  });
+
   it('변수가 하나도 없으면 null', () => {
     expect(generateSpssSyntax([], [])).toBeNull();
   });

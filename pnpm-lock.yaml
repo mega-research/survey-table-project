@@ -77,7 +77,7 @@ overrides:
   systeminformation@5: '>=5.33.16 <6'
 
 patchedDependencies:
-  sav-writer@1.0.0: 05c724629d51e53e99546636f69b9823b4dfeeb04e51ccaa275051190aaf372f
+  sav-writer@1.0.0: 1f8b1ec15c44ef48d1e28a3328e51193b0a007b83244d580bb5dbb44a0f3985c
 
 importers:
 
@@ -349,7 +349,7 @@ importers:
         version: 2.18.1
       sav-writer:
         specifier: ^1.0.0
-        version: 1.0.0(patch_hash=05c724629d51e53e99546636f69b9823b4dfeeb04e51ccaa275051190aaf372f)
+        version: 1.0.0(patch_hash=1f8b1ec15c44ef48d1e28a3328e51193b0a007b83244d580bb5dbb44a0f3985c)
       sharp:
         specifier: '>=0.35.5 <0.36'
         version: 0.35.5(@types/node@20.19.43)
@@ -13992,7 +13992,7 @@ snapshots:
       parse-srcset: 1.0.2
       postcss: 8.5.23
 
-  sav-writer@1.0.0(patch_hash=05c724629d51e53e99546636f69b9823b4dfeeb04e51ccaa275051190aaf372f):
+  sav-writer@1.0.0(patch_hash=1f8b1ec15c44ef48d1e28a3328e51193b0a007b83244d580bb5dbb44a0f3985c):
     dependencies:
       moment: 2.30.1
 

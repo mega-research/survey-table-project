@@ -67,10 +67,7 @@ vi.mock('./raw-export-load', () => ({
   loadRawExportRows: loadRawExportRowsMock,
   countRawExportPopulation: countRawExportPopulationMock,
   rawResponseWhere: vi.fn(() => undefined),
-  // .sps 경로는 이 스위트가 보지 않지만, 모듈에 있는 export 를 빠뜨리면 그 경로를
-  // 건드리는 순간 "mock 에 없는 export" 로 엉뚱하게 깨진다.
-  loadUsedRepeatCounts: vi.fn(async () => new Map<string, number>()),
-  loadUnusedColumnIds: vi.fn(async () => new Map<string, Set<string>>()),
+  // 모듈에 있는 export 를 빠뜨리면 그 경로를 건드리는 순간 "mock 에 없는 export" 로 엉뚱하게 깨진다.
   loadLanguageSetLocales: vi.fn(async () => new Map()),
   loadFieldCompletedCodes: loadFieldCompletedCodesMock,
   buildRawExportContext: vi.fn(async () => ({
@@ -100,7 +97,9 @@ vi.mock('@/lib/analytics/split-workbook', () => ({
   })),
 }));
 
-vi.mock('@/lib/spss/sav-builder', () => ({
+// .sps 변수 사전이 toSavVariable 을 그대로 부르므로 나머지는 실물로 둔다 — .sav 생성만 바꿔 끼운다
+vi.mock('@/lib/spss/sav-builder', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/spss/sav-builder')>()),
   generateSavBuffer: vi.fn(async () => Buffer.alloc(0)),
 }));
 
@@ -216,6 +215,26 @@ describe('GET /export — includeNonRespondents 파라미터', () => {
       contactColumns: [],
       questions: expect.any(Array),
     });
+  });
+
+  it('sps 는 Raw 와 같은 옵션으로 같은 행을 읽는다 — 변수 사전이 Raw 3행과 같은 변수 집합이어야 한다', async () => {
+    surveyFindFirstMock.mockResolvedValueOnce({
+      ...SURVEY_FIXTURE,
+      questions: [{ ...SURVEY_FIXTURE.questions[0], questionCode: 'Q1' }],
+    });
+    const res = await exportGet(
+      exportRequest('type=sps&includeNonRespondents=1&includePriorAnswers=1'),
+      params,
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Disposition')).toContain('.sps');
+    expect(loadRawExportRowsMock).toHaveBeenCalledWith(surveyId, 'real', {
+      includeNonRespondents: true,
+      includePriorAnswers: true,
+      contactColumns: [],
+      questions: expect.any(Array),
+    });
+    expect(vi.mocked(buildRawExportContext)).toHaveBeenCalled();
   });
 
   it('파라미터가 없으면 false 다', async () => {

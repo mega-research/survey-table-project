@@ -2,8 +2,10 @@ import { VariableMeasure, VariableType } from 'sav-writer';
 
 import type { SPSSExportColumn } from '@/lib/analytics/spss-excel-export';
 import { resolveSpssDisplayFormat } from '@/lib/spss/export-metadata';
+import type { SpssUserMissing } from '@/lib/spss/mean-excluded-codes';
 import { buildMrsetEntries, collectMrsetEntries } from '@/lib/spss/mrsets-syntax';
 import { toSavVariable } from '@/lib/spss/sav-builder';
+import { assertValidSpssVarNames } from '@/lib/spss/variable-name-guard';
 import type { Question } from '@/types/survey';
 
 /**
@@ -21,6 +23,8 @@ import type { Question } from '@/types/survey';
  */
 
 const LINE_LIMIT = 200;
+/** 라벨이 든 줄의 상한 — 이스케이프·따옴표·명령 종결 마침표까지 다 붙인 물리적 줄 길이 */
+const HARD_LINE_LIMIT = 250;
 const VARIABLE_LABEL_BYTES = 255;
 const VALUE_LABEL_BYTES = 120;
 const TITLE_COMMENT_CHARS = 60;
@@ -35,6 +39,19 @@ function clipBytes(text: string, limit: number): string {
 function quote(text: string, byteLimit: number): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   return `'${clipBytes(flat, byteLimit).replace(/'/g, "''")}'`;
+}
+
+/**
+ * `앞머리'라벨'` 한 줄 — 라벨을 SPSS 바이트 상한에서 자른 뒤, 이스케이프한 줄 전체(끝 마침표 자리 포함)가
+ * 상한을 넘으면 더 자른다. 영문 긴 제목·작은따옴표가 많은 라벨에서 닫는 따옴표가 잘리지 않게.
+ */
+function quotedLine(prefix: string, text: string, byteLimit: number): string {
+  let flat = clipBytes(text.replace(/\s+/g, ' ').trim(), byteLimit);
+  for (;;) {
+    const line = `${prefix}'${flat.replace(/'/g, "''")}'`;
+    if (line.length + 1 <= HARD_LINE_LIMIT || flat.length === 0) return line;
+    flat = flat.slice(0, -1);
+  }
 }
 
 /** 이름 목록을 줄 상한 안에서 접는다. 첫 줄은 head 로 시작하고 이어지는 줄은 들여 쓴다. */
@@ -101,7 +118,7 @@ interface VarInfo {
   label: string;
   numeric: boolean;
   valueLabels: Array<{ value: string | number; label: string }> | undefined;
-  missing: { values: number[] } | { low: number; high: number } | undefined;
+  missing: SpssUserMissing | undefined;
   level: string | undefined;
   format: string | undefined;
 }
@@ -121,7 +138,9 @@ function questionBlock(
   lines.push(
     ...terminate([
       'VARIABLE LABELS',
-      ...infos.map((v, i) => `  ${i === 0 ? '' : '/'}${v.name} ${quote(v.label, VARIABLE_LABEL_BYTES)}`),
+      ...infos.map((v, i) =>
+        quotedLine(`  ${i === 0 ? '' : '/'}${v.name} `, v.label, VARIABLE_LABEL_BYTES),
+      ),
     ]),
   );
 
@@ -136,16 +155,16 @@ function questionBlock(
           'VALUE LABELS',
           vars.map((v) => v.name),
         ),
-        ...labels.map((l) => `  ${valueLiteral(l.value)} ${quote(l.label, VALUE_LABEL_BYTES)}`),
+        ...labels.map((l) => quotedLine(`  ${valueLiteral(l.value)} `, l.label, VALUE_LABEL_BYTES)),
       ]),
     );
   }
 
   const missing = groupBy(infos, (v) => {
     if (!v.numeric || !v.missing) return null;
-    return 'values' in v.missing
-      ? `(${v.missing.values.join(', ')})`
-      : `(${v.missing.low} THRU ${v.missing.high})`;
+    if ('values' in v.missing) return `(${v.missing.values.join(', ')})`;
+    const range = `${v.missing.low} THRU ${v.missing.high}`;
+    return v.missing.value !== undefined ? `(${range}, ${v.missing.value})` : `(${range})`;
   });
   for (const [spec, vars] of missing)
     lines.push(...listCommand('MISSING VALUES', vars.map((v) => v.name), spec));
@@ -162,6 +181,19 @@ function questionBlock(
 }
 
 /**
+ * 보기 소스 표의 선택 칸 — Raw 에는 보기 키(`option.value`)가 그대로 나간다(`buildDataRow`). 라벨도 키로 단다.
+ * 키가 모두 숫자면 숫자 변수(variable-meta)라 숫자로, 아니면 글자로 — SPSS 는 변수 형식과 다른 값을 받지 않는다.
+ */
+function choiceTableCellLabels(col: SPSSExportColumn, numeric: boolean): VarInfo['valueLabels'] {
+  const labels = (col.cellOptions ?? []).flatMap((option) => {
+    const key = String(option.value ?? '').trim();
+    if (!key) return [];
+    return [{ value: numeric ? Number(key) : key, label: (option.label ?? '').trim() || key }];
+  });
+  return labels.length > 0 ? labels : undefined;
+}
+
+/**
  * 문항별 변수 사전 + 복수응답 세트. 변수가 하나도 없으면 null.
  * 변수명은 엑셀 Raw Data 3행과 같은 `spssVarName` 이다.
  */
@@ -170,6 +202,8 @@ export function generateSpssSyntax(
   questions: Question[],
 ): string | null {
   if (columns.length === 0) return null;
+  // 잘못되거나 겹친 변수명으로 사전을 내면 엑셀에서 SPSS 가 바꾼 이름과 어긋난다 — .sav 와 같은 검사(라우트가 400)
+  assertValidSpssVarNames(columns);
   const questionMap = new Map(questions.map((q) => [q.id, q]));
 
   // 복수응답 변수의 값 라벨은 .sav 의 「선택」 대신 보기 글자로 — 세트 하나짜리(보기 하나짜리 체크 칸)도 같다
@@ -180,18 +214,33 @@ export function generateSpssSyntax(
 
   const infos = columns.map((col): VarInfo & { questionId: string } => {
     const question = questionMap.get(col.questionId);
-    const v = toSavVariable(col, question, 0, col.spssVarName);
-    const numeric = v.type === VariableType.Numeric;
+    const v = toSavVariable(col, question, 0, col.spssVarName, (id) => questionMap.get(id));
+    // 값은 .sav 가 아니라 Raw 엑셀의 값을 설명해야 한다. 둘이 다른 곳이 둘 있다.
+    //  - 안내문 동의: Raw 는 글자 「동의」, .sav 만 숫자 1 로 바꾼다(buildSavRecords) — 엑셀에서 읽으면 문자 변수다.
+    //  - 보기 소스 표의 선택 칸: Raw 값은 보기 키다 — 라벨도 키로 단다(키가 글자면 문자 변수).
+    const rawIsText = col.type === 'notice-agree';
+    const numeric = v.type === VariableType.Numeric && !rawIsText;
     const format = resolveSpssDisplayFormat(col, question);
+    const valueLabels = rawIsText
+      ? undefined
+      : col.type === 'choice-table-cell'
+        ? col.tableCellType === 'checkbox'
+          ? undefined
+          : choiceTableCellLabels(col, numeric)
+        : !numeric
+          ? (v.valueLabels ?? []).some((l) => typeof l.value === 'number')
+            ? undefined
+            : v.valueLabels
+          : (mrValueLabels.get(col.spssVarName) ?? v.valueLabels);
     return {
       questionId: col.questionId,
       name: col.spssVarName,
       label: v.label,
       numeric,
-      valueLabels: mrValueLabels.get(col.spssVarName) ?? v.valueLabels,
-      missing: v.missing,
-      level: v.measure !== undefined ? LEVEL_KEYWORD[v.measure] : undefined,
-      format: format.startsWith('COMMA') || format.startsWith('PCT') ? format : undefined,
+      valueLabels,
+      missing: numeric ? v.missing : undefined,
+      level: numeric && v.measure !== undefined ? LEVEL_KEYWORD[v.measure] : undefined,
+      format: numeric && (format.startsWith('COMMA') || format.startsWith('PCT')) ? format : undefined,
     };
   });
 
@@ -208,7 +257,7 @@ export function generateSpssSyntax(
   if (current.length > 0) blocks.push(questionBlock(questionMap.get(current[0]!.questionId), current));
 
   const sets = buildMrsetEntries(columns, questions).map((entry) => {
-    const group = `  /MCGROUP NAME=$${entry.name} LABEL=${quote(entry.label, VARIABLE_LABEL_BYTES)}`;
+    const group = quotedLine(`  /MCGROUP NAME=$${entry.name} LABEL=`, entry.label, VARIABLE_LABEL_BYTES);
     const single = `${group} VARIABLES=${entry.variables.join(' ')}`;
     if (single.length <= LINE_LIMIT) return ['MRSETS', `${single}.`];
     return terminate([

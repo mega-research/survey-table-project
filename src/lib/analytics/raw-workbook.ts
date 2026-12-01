@@ -444,15 +444,27 @@ export function addResponseListSheet(
  * - 코딩북: 변수 정의 + 값 라벨
  * rows 는 started_at ASC 정렬된 동일 모수.
  */
+/**
+ * Raw Data 시트의 변수 열 — 받은 행 전체로 쓰인 벌·안 쓴 열을 판정한다. `.sps` 변수 사전도 이 함수를 불러
+ * Raw 3행과 같은 변수 집합을 설명한다(실무는 Raw 를 에디팅해 SPSS 로 읽고 `.sps` 를 돌린다).
+ */
+export function rawExportColumns(
+  questions: Question[],
+  rows: readonly RawExportResponseRow[],
+  ctx: RawExportContext,
+): { sortedQuestions: Question[]; columns: SPSSExportColumn[] } {
+  // 질문은 order 순으로 정렬해 컬럼/코딩북 순서를 설문 표시 순서와 일치시킨다.
+  const sortedQuestions = [...questions].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const exportCtx = withExportColumnUsage(ctx, sortedQuestions, rows);
+  return { sortedQuestions, columns: generateSPSSColumns(sortedQuestions, toSpssColumnOptions(exportCtx)) };
+}
+
 export function generateRawDataWorkbook(
   questions: Question[],
   rows: RawExportResponseRow[],
   ctx: RawExportContext,
 ): ExcelJS.Workbook {
-  // 질문은 order 순으로 정렬해 컬럼/코딩북 순서를 설문 표시 순서와 일치시킨다.
-  const sortedQuestions = [...questions].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  const exportCtx = withExportColumnUsage(ctx, sortedQuestions, rows);
-  const columns = generateSPSSColumns(sortedQuestions, toSpssColumnOptions(exportCtx));
+  const { sortedQuestions, columns } = rawExportColumns(questions, rows, ctx);
   const questionMap = new Map(sortedQuestions.map((q) => [q.id, q]));
 
   const workbook = new ExcelJS.Workbook();

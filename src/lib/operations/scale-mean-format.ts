@@ -88,7 +88,8 @@ function selectScaleColumns(
   for (const column of columns) {
     const question = byId.get(column.questionId);
     if (!question?.scaleMeanEnabled || !SCALE_QUESTION_TYPES.has(question.type)) continue;
-    const coded = scaleCodedValues(column, question);
+    // 언어판끼리 합친 열은 구성원 문항의 표시까지 본다 — .sav·.sps 결측과 같은 판정
+    const coded = scaleCodedValues(column, question, (id) => byId.get(id));
     if (!coded || coded.length === 0) continue;
     result.push({
       column,

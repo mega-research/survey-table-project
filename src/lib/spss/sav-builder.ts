@@ -14,7 +14,7 @@ import {
 } from '@/lib/analytics/spss-excel-export';
 import { CHANGE_CONFIRM_VALUE_LABELS } from '@/lib/spss/change-confirm-variable';
 import { resolveSavNumericFormat } from '@/lib/spss/export-metadata';
-import { resolveSpssUserMissing } from '@/lib/spss/mean-excluded-codes';
+import { type QuestionLookup, resolveSpssUserMissing } from '@/lib/spss/mean-excluded-codes';
 import { buildLabel, resolveMeasure, resolveVarType } from '@/lib/spss/variable-meta';
 import { assertValidSpssVarNames } from '@/lib/spss/variable-name-guard';
 import type { Question, QuestionOption, SurveySubmission } from '@/types/survey';
@@ -215,6 +215,8 @@ export function toSavVariable(
   question: Question | undefined,
   maxWidth: number,
   shortName: string,
+  /** 언어판끼리 합친 열의 구성원 문항을 찾는다 — 결측 판정이 구성원 표시까지 본다 */
+  questionOf?: QuestionLookup,
 ): SavVariable {
   const varType = resolveVarType(col, question);
   const isNumeric =
@@ -225,7 +227,7 @@ export function toSavVariable(
   const valueLabels = buildValueLabels(col, question);
   const numericFormat = resolveSavNumericFormat(col, question);
   // 「평균에서 제외」 보기의 값은 SPSS 사용자 결측 — 화면 척도 평균과 같은 판정(ADR 0046)
-  const missing = isNumeric ? resolveSpssUserMissing(col, question) : undefined;
+  const missing = isNumeric ? resolveSpssUserMissing(col, question, questionOf) : undefined;
   return {
     name: sanitizeSpssVarName(col.spssVarName),
     short: sanitizeSpssVarName(shortName),
@@ -307,6 +309,7 @@ export async function generateSavBuffer(
       questionMap.get(col.questionId),
       maxWidths[i] ?? 0,
       shortNames[i] ?? col.spssVarName,
+      (id) => questionMap.get(id),
     ),
   );
 

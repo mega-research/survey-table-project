@@ -49,6 +49,7 @@ export interface RawCell {
   spssNumericCode?: number | null;
   allowTextInput?: boolean;
   excludeFromMean?: boolean;
+  radioGroupName?: string;
   enabledWhen?: unknown;
   required?: boolean;
   requiredWhenEnabled?: boolean;
@@ -194,8 +195,12 @@ export interface CheckReport {
 }
 
 const VALUE_LABEL_BYTE_LIMIT = 120;
-/** 척도 밖 보기의 응답값 — 해당없음 97·모름 98·무응답 99, 보기가 97개를 넘으면 세 자리 (ADR 0046) */
-const OFF_SCALE_CODES = new Set([97, 98, 99, 997, 998, 999]);
+/**
+ * 척도 밖 보기의 응답값 — 해당없음 97·모름 98·무응답 99 (ADR 0046). 보기가 97개 이상인 변수는 정상 보기가
+ * 97~99 를 쓰므로 세 자리 997·998·999 다 — 두 자리를 알리면 정상 보기에 결측 표시를 붙이라고 권하게 된다.
+ */
+const offScaleCodes = (optionCount: number): ReadonlySet<number> =>
+  optionCount >= 97 ? new Set([997, 998, 999]) : new Set([97, 98, 99]);
 /** 원문 코드표가 99 를 기타로 정한 설문(유가공업)이 있다 — 기타·직접 입력 보기는 결측이 아니라 알리지 않는다 */
 const OTHER_LABEL = /기타/;
 const INTERACTIVE_CELL_TYPES = new Set(['input', 'select', 'radio', 'checkbox', 'ranking']);
@@ -666,18 +671,43 @@ export function checkSurveyStructure(input: CheckInput): CheckReport {
     // 없음·모름은 정상 응답이고, 표 칸 드롭다운은 결측 대상이 아니라 보지 않는다.
     const unflagged: string[] = [];
     const flaggedOffCode: string[] = [];
-    const checkOffScale = (code: number | null | undefined, label: string, flagged: boolean, text: boolean) => {
+    const checkOffScale = (
+      code: number | null | undefined,
+      label: string,
+      flagged: boolean,
+      text: boolean,
+      optionCount: number,
+    ) => {
       if (code == null) return;
-      if (flagged && !OFF_SCALE_CODES.has(code)) flaggedOffCode.push(`${code} 「${clip(label, 12)}」`);
-      if (!flagged && OFF_SCALE_CODES.has(code) && !text && !OTHER_LABEL.test(label))
+      const reserved = offScaleCodes(optionCount);
+      if (flagged && !reserved.has(code)) flaggedOffCode.push(`${code} 「${clip(label, 12)}」`);
+      if (!flagged && reserved.has(code) && !text && !OTHER_LABEL.test(label))
         unflagged.push(`${code} 「${clip(label, 12)}」`);
     };
-    if (h.type === 'radio' || h.type === 'select')
-      for (const o of h.options ?? [])
-        checkOffScale(o.spssNumericCode, stripHtml(o.label ?? ''), o.excludeFromMean === true, o.allowTextInput === true);
-    for (const c of cells)
-      for (const o of c.radioOptions ?? [])
-        checkOffScale(o.spssNumericCode, stripHtml(o.label ?? ''), o.excludeFromMean === true, o.allowTextInput === true);
+    if (h.type === 'radio' || h.type === 'select') {
+      const options = h.options ?? [];
+      for (const o of options)
+        checkOffScale(o.spssNumericCode, stripHtml(o.label ?? ''), o.excludeFromMean === true, o.allowTextInput === true, options.length);
+    }
+    // 묶음 라디오(행렬 척도 — 칸마다 보기 하나, `radioGroupName`)는 내보내기와 같이 칸의 표시와 묶음의 최종
+    // 코드를 본다(mean-excluded-codes 의 radio-group). 칸 안 보기의 표시는 이 열에서 읽히지 않는다.
+    const cellById = new Map(cells.map((c) => [c.id, c]));
+    for (const col of structureColumns) {
+      if (col.questionId !== h.id || col.type !== 'radio-group' || !col.radioGroupCellValueMap) continue;
+      const entries = Object.entries(col.radioGroupCellValueMap);
+      for (const [cellId, code] of entries) {
+        const cell = cellById.get(cellId);
+        if (!cell) continue;
+        const label = stripHtml(cell.radioOptions?.[0]?.label || cell.content || '');
+        checkOffScale(code, label, cell.excludeFromMean === true, cell.radioOptions?.[0]?.allowTextInput === true, entries.length);
+      }
+    }
+    for (const c of cells) {
+      if (c.radioGroupName) continue;
+      const options = c.radioOptions ?? [];
+      for (const o of options)
+        checkOffScale(o.spssNumericCode, stripHtml(o.label ?? ''), o.excludeFromMean === true, o.allowTextInput === true, options.length);
+    }
     const flags = new Set<CheckFindingCode>();
     for (const { kind, options } of lists) {
       const keys = options.map((o) => o.value).filter((v) => v != null);
@@ -708,6 +738,10 @@ export function checkSurveyStructure(input: CheckInput): CheckReport {
     // 문항 유형을 따른다(테이블 유형의 그룹 없는 보기 칸은 답할 수 없는 칸이라 null).
     const defaultChoiceType = h.type === 'table' ? null : h.type === 'checkbox' ? 'checkbox' : 'radio';
     const choiceGroups = (h.choiceGroups ?? []) as unknown as ChoiceGroup[];
+    const choiceGroupSize = new Map<string, number>();
+    for (const c of cells)
+      if (c.type === 'choice_opt')
+        choiceGroupSize.set(c.choiceGroupId ?? '', (choiceGroupSize.get(c.choiceGroupId ?? '') ?? 0) + 1);
     for (const c of cells) {
       if (c.type !== 'choice_opt') continue;
       const { type: choiceType } = resolveChoiceCellGroup(c, choiceGroups, defaultChoiceType);
@@ -718,6 +752,7 @@ export function checkSurveyStructure(input: CheckInput): CheckReport {
           stripHtml(c.choiceLabel || c.content || ''),
           c.excludeFromMean === true,
           c.allowTextInput === true,
+          choiceGroupSize.get(c.choiceGroupId ?? '') ?? 0,
         );
       const label = stripHtml(c.choiceLabel ?? '');
       const bytes = Buffer.byteLength(label);
