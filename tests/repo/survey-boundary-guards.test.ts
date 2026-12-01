@@ -18,7 +18,7 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { APP_DIR, loadAppFiles, REPO_ROOT } from '@tests/helpers/app-files';
+import { loadAppFiles, REPO_ROOT } from '@tests/helpers/app-files';
 
 /**
  * 설문 단위 RSC 콘솔 — URL 에 설문 id 가 실리는 화면 묶음.
@@ -92,17 +92,37 @@ describe('설문 콘솔 RSC 페이지는 설문 capability 관문을 진다', ()
     expect(clientPages).toEqual(['(internal)/surveys/(survey)/[id]/edit/page.tsx']);
   });
 
-  it.each([
-    '(internal)/surveys/(survey)/[id]/layout.tsx',
-    // 링크 콘솔의 셸 — 헤더·탭이 판정 결과를 받아 그리므로 여기서도 관문이 서야 한다.
-    'fw/[token]/operations/layout.tsx',
-    // 클라이언트 링크 콘솔의 셸 — 화면 머리에 조사 이름이 실리므로 링크가 열려 있는지부터 본다.
-    'client/[token]/(console)/layout.tsx',
-  ])('설문 콘솔 트리의 진입 레이아웃이 관문을 진다: %s', (rel) => {
-    // leaf 가 자기 정밀 관문을 갖지만, 트리 진입점에서 survey.view 를 한 번 접는 것이
-    // 「보이지도 않는 설문」의 헤더·탭이 먼저 그려지는 것을 막는다.
-    const layout = readFileSync(resolve(APP_DIR, rel), 'utf8');
-    expect(PAGE_CAPABILITY_GATE.test(layout)).toBe(true);
+  /**
+   * 콘솔 트리의 레이아웃은 **하나하나가** 자기 관문을 진다 — 진입 레이아웃 하나로는 모자란다.
+   *
+   * Next 는 중첩 레이아웃을 동시에 렌더한다. 바깥 레이아웃이 notFound() 로 멈춰도 안쪽
+   * 레이아웃은 이미 돌았고, 그 출력(화면 머리의 설문 이름·소유자·소유 팀·공개 범위)이 같은
+   * 응답의 RSC payload 에 실린다 — 화면에는 「없는 페이지」가 뜨는데 소스에는 남의 팀 설문
+   * 정보가 있다. 운영 콘솔 레이아웃이 「관문은 상위 [id] 레이아웃이 이미 졌다」고 믿고
+   * 머리부터 그리다가 그렇게 샜다(2026-12-01 승격 리허설에서 발견).
+   */
+  const consoleLayouts = loadAppFiles('layout.tsx').filter((layout) =>
+    SURVEY_CONSOLE_ROOTS.some(
+      (root) => layout.rel === `${root}/layout.tsx` || layout.rel.startsWith(`${root}/`),
+    ),
+  );
+
+  it('탐지기가 콘솔 트리의 레이아웃들을 찾아낸다', () => {
+    expect(consoleLayouts.map((layout) => layout.rel)).toEqual(
+      expect.arrayContaining([
+        '(internal)/surveys/(survey)/[id]/layout.tsx',
+        '(internal)/surveys/(survey)/[id]/operations/layout.tsx',
+        'fw/[token]/operations/layout.tsx',
+        'client/[token]/(console)/layout.tsx',
+      ]),
+    );
+  });
+
+  it('콘솔 트리의 레이아웃은 전부 자기 관문을 부른다', () => {
+    const unguarded = consoleLayouts
+      .filter((layout) => !PAGE_CAPABILITY_GATE.test(layout.source))
+      .map((layout) => layout.rel);
+    expect(unguarded).toEqual([]);
   });
 });
 
