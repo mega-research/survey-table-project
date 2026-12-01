@@ -31,6 +31,12 @@
 --
 -- 기존 `contact_attempts_created_by_fkey` 가 `auth.users` 를 가리키므로 관리자 id 를 바꿔 쓰기 전에
 -- 내린다(새 id 는 auth.users 에 없다). 0121 이 같은 이름으로 `public.users` FK 를 다시 건다.
+--
+-- **그 밖에 `auth.users` FK 가 걸린 칸은 바꿔 쓰지 않고 건너뛴다.** 운영·스테이징의 `surveys.user_id`
+-- 에는 레포가 만들지 않은 `surveys_user_id_fkey → auth.users` 가 있다(drift-allowlist 등재 — 앱이 읽지
+-- 않는 고아 칸). 그 칸을 앱 계정 id 로 바꾸면 FK 위반으로 파일 전체가 멈춘다 — 재생 DB 에는 그 FK 가
+-- 없어 리허설이 못 잡았고, 2026-12-01 운영 승격에서 드러났다. 옛 id 는 auth.users 에 있으므로 그대로
+-- 두어도 FK 와 맞는다.
 
 BEGIN;
 
@@ -119,7 +125,15 @@ BEGIN
     FOREACH pair SLICE 1 IN ARRAY cols LOOP
       SELECT data_type INTO col FROM information_schema.columns
       WHERE table_schema = 'public' AND table_name = pair[1] AND column_name = pair[2];
-      IF FOUND THEN
+      -- auth.users 를 가리키는 FK 가 걸린 칸은 건너뛴다(머리말 「순서」) — 앞에서 내린 contact_attempts 는 해당 없다
+      IF FOUND AND NOT EXISTS (
+        SELECT 1 FROM pg_constraint c
+        JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+        WHERE c.contype = 'f'
+          AND c.conrelid = format('public.%I', pair[1])::regclass
+          AND c.confrelid = to_regclass('auth.users')
+          AND a.attname = pair[2]
+      ) THEN
         EXECUTE format(
           'UPDATE public.%I SET %I = $1::text::%s WHERE %I::text = $2::text',
           pair[1], pair[2], col.data_type, pair[2]
