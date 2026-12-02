@@ -360,7 +360,7 @@ const SURFACES: Record<string, SurfaceSpec> = {
   },
   'contacts.targets.update': {
     gate: 'scoped',
-    capability: 'contacts.manage',
+    capability: 'contacts.editInfo',
     input: { surveyId: S, id: C, attrs: {} },
   },
   // 메모·연락 방법만 쓰는 좁은 표면 (티켓 26). 형제 `update` 와 요구 capability 가

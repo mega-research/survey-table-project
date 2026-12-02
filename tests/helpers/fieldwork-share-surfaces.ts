@@ -37,6 +37,7 @@ export const SCOPED_SHARE_SURFACES: Record<LinkOpenScopedPath, ShareSurfaceStatu
   'contacts.attempts.update': FILTERED,
   'contacts.attempts.remove': FILTERED,
   'contacts.targets.setMemo': FILTERED,
+  'contacts.targets.update': FILTERED,
   'mail.campaigns.sendSingle': FILTERED,
   'mail.preview.contactSample': FILTERED,
 

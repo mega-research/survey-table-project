@@ -541,7 +541,14 @@ export const surveyCapabilityValues = [
    */
   'responses.manage',
   'contacts.view',
+  /** 명단 업로드·교체·대상 추가·삭제·컬럼 설정·결과코드 설정·컨택원 배정 — 명단 **관리**. */
   'contacts.manage',
+  /**
+   * 조사 대상 **한 명**의 정보 수정 — 상세 화면의 명단 값·개인정보 열·메모·연락 방법 저장
+   * (`contacts.targets.update`). `contacts.manage` 와 가른 이유는 외주 링크가 전화로 확인한
+   * 담당자·연락처를 고치되 명단을 올리거나 지우지는 못해야 해서다(2026-12-02, ADR-0027 덧붙임).
+   */
+  'contacts.editInfo',
   /** 결과코드·메모 쓰기 — 실사원도 갖는 유일한 쓰기라 contacts.manage 와 가른다. */
   'contacts.writeAttempts',
   'mail.view',

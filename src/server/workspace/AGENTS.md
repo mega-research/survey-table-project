@@ -330,12 +330,12 @@
   발급·목록·이름표·비밀번호 열람·변경·종료 전부 `survey.manageAccess`, 표면은 `workspace.accessLinks`)
   외주는 계정 없이 그 설문의 운영 콘솔에 들어온다. **링크의 종류는 둘이다** — 이 절은 외주 쪽이고
   클라이언트 링크는 위 절이다.
-  열리는 capability 는 **정확히 여섯** — `survey.view`·`operations.view`·`contacts.view`·
-  `contacts.writeAttempts`·`responses.view`·`mail.sendSingle`. 처음 넷(실사 초대 열과 같은
-  집합)에 ADR-0027 이 **응답 목록·상세·수정**과 **조사 대상 단건 메일**을 더했다. 옛 칸을 그대로
-  주면 딸려 오는 것이 있어 **칸을 쪼갰다** — 응답 삭제·복원·초기화·재응답 허용은
-  `responses.manage`, 메일 탭(단체 메일·템플릿·테스트 발송)은 `mail.send`/`mail.view` 로 남아
-  링크에게 닫혀 있다. 내부 열은 쪼갠 두 칸을 함께 얻어 권한이 줄지 않는다.
+  열리는 capability 는 **정확히 일곱** — `survey.view`·`operations.view`·`contacts.view`·
+  `contacts.writeAttempts`·`responses.view`·`mail.sendSingle`·`contacts.editInfo`. 처음 넷(실사 초대 열과 같은
+  집합)에 ADR-0027 이 **응답 목록·상세·수정**·**단건 메일**을, 12/02 덧붙임이 **정보 수정**(`targets.update`)을
+  더했다. 옛 칸을 그대로 주면 딸려 오는 것이 있어 **칸을 쪼갰다** — 응답 삭제·복원·초기화·재응답 허용은
+  `responses.manage`, 메일 탭은 `mail.send`/`mail.view`, 명단 관리(업로드·추가·삭제·컬럼)는
+  `contacts.manage` 로 남아 링크에게 닫혀 있다. 내부 열은 쪼갠 칸을 함께 얻는다.
   - **외주 링크는 설문당 여럿이다** — 활성 링크 유일 제약(과 `AccessLinkAlreadyIssuedError`)은 클라이언트에만
     남았다. 관리 표면은 종류가 아니라 **링크 id** 로 대상을 집고(`{ surveyId, linkId }`, 서비스 WHERE 는
     `activeLinkById`), 목록은 `list({ surveyId, kind })`(열린 링크, 순번은 종료 포함 발급 순)다. 구별은
@@ -425,8 +425,8 @@
     결과코드를 입력하려면 본인도 초대돼야 한다」는 **투영에서만** 강제된다.
   - **메모·연락 방법은 좁은 표면 하나**다(`contacts.targets.setMemo`, 티켓 25 가 넘긴 항목).
     형제 `targets.update` 와 요구 capability 가 다른 것이 존재 이유다 —
-    `contacts.writeAttempts` ↔ `contacts.manage`. 두 필드를 `update` 에 옵셔널로 얹으면 한
-    표면이 두 자격을 지고 실사에게 명단 수정이 함께 열린다. 서비스도 `attrs`·PII·group_value 를
+    `contacts.writeAttempts` ↔ `contacts.editInfo`(옛 실사 열에는 없다). 두 필드를 `update` 에 옵셔널로
+    얹으면 한 표면이 두 자격을 지고 실사에게 명단 수정이 함께 열린다. 서비스도 `attrs`·PII·group_value 를
     건드리지 않는다. 화면의 저장 버튼을 회차와 가른 것도 같은 축이다 — 회차는 누적, 메모는
     덮어쓰기라 한 버튼이면 메모만 고치려다 회차가 쌓인다.
   - 회차 작성자 `contact_attempts.created_by`·`contact_uploads.uploaded_by` 는 `public.users` FK 다(0121).

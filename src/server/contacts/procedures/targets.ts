@@ -55,7 +55,9 @@ const update = scoped
   .input(UpdateContactTargetInput)
   .output(z.object({ ok: z.literal(true) }))
   .handler(async ({ context, input }) => {
-    await assertScopedSurveyCapabilityRpc(context.actor, input.surveyId, 'contacts.manage');
+    // 한 명의 정보 수정은 명단 관리(contacts.manage)와 가른 칸이다 — 외주 링크도 갖는다(ADR-0027 덧붙임).
+    // 대상 추가·삭제·업로드는 그대로 contacts.manage 다.
+    await assertScopedSurveyCapabilityRpc(context.actor, input.surveyId, 'contacts.editInfo');
     // 편집자도 인증된 context 에서 넘긴다 — 「대상 정보 수정 현황」의 누가.
     await svc
       .updateContactTarget(
@@ -72,8 +74,8 @@ const update = scoped
 /**
  * 메모·연락 방법만 쓰는 좁은 표면 (티켓 26 — 티켓 25 가 여기로 넘겼다).
  *
- * 요구 capability 가 `contacts.manage` 가 아니라 **`contacts.writeAttempts`** 인 것이
- * 이 표면의 존재 이유다. 실사는 결과 회차를 쓰지만 명단은 못 고친다(ADR-0019) — 두
+ * 요구 capability 가 `contacts.editInfo` 가 아니라 **`contacts.writeAttempts`** 인 것이
+ * 이 표면의 존재 이유다. 옛 실사 계정은 결과 회차를 쓰지만 명단은 못 고친다(ADR-0019) — 두
  * 필드가 `update` 와 같은 문에 있으면 그 구분이 사라진다.
  */
 const setMemo = scoped

@@ -565,6 +565,7 @@ describe.skipIf(!isLocalDb)('실사 조사 대상 (real local DB)', () => {
       );
       for (const blocked of [
         'contacts.manage',
+        'contacts.editInfo',
         'mail.view',
         'mail.send',
         'responses.view',

@@ -94,6 +94,8 @@ export const LINK_OPEN_SCOPED_PATHS = [
   'contacts.attrValues.nonNumericCount',
   'contacts.idLists.create',
   'contacts.targets.setMemo',
+  // 조사 대상 한 명의 정보 수정(`contacts.editInfo`, 2026-12-02) — 추가·삭제는 여전히 막힌 쪽이다.
+  'contacts.targets.update',
   'mail.campaigns.sendSingle',
   'mail.preview.contactSample',
   'surveyResponse.edit.saveAdminEdit',

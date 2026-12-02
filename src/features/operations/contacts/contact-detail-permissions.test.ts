@@ -21,6 +21,7 @@ describe('contactDetailPermissions', () => {
   it('전권 주체는 전부 연다', () => {
     expect(permissionsFor(surveyCapabilityValues, true)).toEqual({
       manageContacts: true,
+      editInfo: true,
       writeAttempts: true,
       editResponses: true,
       manageResponses: true,
@@ -31,15 +32,17 @@ describe('contactDetailPermissions', () => {
   });
 
   /**
-   * 외주 실사 링크 — 회차·메모에 더해 **응답 수정과 단건 메일**이 열린다 (ADR-0027).
+   * 외주 실사 링크 — 회차·메모에 더해 **응답 수정과 단건 메일**(ADR-0027), **조사 대상 정보
+   * 수정**(2026-12-02)이 열린다.
    *
-   * 닫힌 채로 남는 것이 요점이다 — 명단 수정(`contacts.manage`)과 응답 초기화·재응답 허용
+   * 닫힌 채로 남는 것이 요점이다 — 명단 관리(`contacts.manage` — 삭제·컬럼 토글)와 응답 초기화·재응답 허용
    * (`responses.manage`). 서버도 각자의 관문으로 막지만, 화면이 그리지 않아야 외주가 자기
    * 권한 밖을 눌러 거부당하지 않는다(스토리 33).
    */
-  it('외주 실사 링크는 회차·메모·응답 수정·단건 메일을 열고 명단 수정·응답 관리는 닫는다', () => {
+  it('외주 실사 링크는 회차·메모·정보 수정·응답 수정·단건 메일을 열고 명단 관리·응답 관리는 닫는다', () => {
     expect(permissionsFor(LINK_CAPABILITIES, true)).toEqual({
       manageContacts: false,
+      editInfo: true,
       writeAttempts: true,
       editResponses: true,
       manageResponses: false,
@@ -58,6 +61,7 @@ describe('contactDetailPermissions', () => {
   it('사내 실사원은 명단 수정·응답 수정·단건 메일이 전부 열린다', () => {
     expect(permissionsFor(FULL_PARTICIPANT_CAPABILITIES, true)).toEqual({
       manageContacts: true,
+      editInfo: true,
       writeAttempts: true,
       editResponses: true,
       manageResponses: true,
@@ -87,6 +91,14 @@ describe('contactDetailPermissions', () => {
     const single = permissionsFor(['contacts.view', 'mail.sendSingle']);
     expect(single.sendMail).toBe(true);
     expect(single.viewMail).toBe(true);
+  });
+
+  it('정보 수정과 명단 관리가 갈린다 — 한 명을 고치되 지우거나 컬럼을 바꾸지는 못하는 주체가 있다', () => {
+    const editor = permissionsFor(['contacts.view', 'contacts.editInfo']);
+    expect(editor.editInfo).toBe(true);
+    expect(editor.manageContacts).toBe(false);
+    // 명단 관리만 있고 정보 수정이 없는 조합은 판정표에 없지만, 있다면 입력칸은 잠긴다.
+    expect(permissionsFor(['contacts.view', 'contacts.manage']).editInfo).toBe(false);
   });
 
   it('응답 수정과 응답 관리가 갈린다 — 고치되 지우지는 못하는 주체가 있다', () => {

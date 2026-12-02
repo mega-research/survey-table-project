@@ -63,9 +63,10 @@ function assertStorablePiiUpdates(piiUpdates: UpdateContactTargetInput['piiUpdat
  * 못하도록, 설문 행과 대상 행을 같은 트랜잭션에서 순서대로 잠근다.
  *
  * 담당 범위(`share`)도 같은 잠금 조회의 조건이다 — 범위 밖 대상은 없는 대상과 같은 `NOT_FOUND`
- * (fieldwork-multi-company 티켓 05). 외주 링크에 열린 쓰기는 메모(`setContactTargetMemo`)뿐이고 명단
- * 추가·수정은 `contacts.manage` 라 링크에 닫혀 있지만, 범위는 어느 쓰기든 procedure 가 주체에서 풀어 넘긴다
- * (`resolveFieldworkShare`) — 그 관문이 넓어져도 범위가 따라오게.
+ * (fieldwork-multi-company 티켓 05). 외주 링크는 메모(`setContactTargetMemo`)와 한 명의 정보 수정
+ * (`updateContactTarget` — `contacts.editInfo`, 2026-12-02)을 쓰고, 대상 추가는 `contacts.manage` 라 닫혀
+ * 있다. 범위는 어느 쓰기든 procedure 가 주체에서 풀어 넘긴다(`resolveFieldworkShare`) — 관문이 넓어지면
+ * 범위가 따라온다.
  */
 async function lockTargetAndReadCurrent(
   tx: DbTransaction,

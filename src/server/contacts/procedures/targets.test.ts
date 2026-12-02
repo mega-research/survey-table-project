@@ -56,10 +56,11 @@ describe('contacts.targets procedures', () => {
     const client = createRouterClient({ targets }, { context });
     const input = { id: 'ct-1', surveyId: 'sv-1', attrs: { name: '수정' } };
     const res = await client.targets.update(input);
+    // 한 명의 정보 수정은 명단 관리와 가른 칸이다 — 외주 링크도 갖는다(2026-12-02).
     expect(assertScopedSurveyCapabilityRpc).toHaveBeenCalledWith(
       context.user,
       'sv-1',
-      'contacts.manage',
+      'contacts.editInfo',
     );
     // 편집자는 인증된 context 에서 넘긴다 — 「대상 정보 수정 현황」의 누가.
     expect(svc.updateContactTarget).toHaveBeenCalledWith(
