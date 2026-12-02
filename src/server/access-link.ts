@@ -330,47 +330,53 @@ function evaluateSession(row: LinkRow, token: string, headers: Headers): LinkAct
  * 두드릴 수 있는 유일한 표면**인 비밀번호 검증의 응답은 완전히 같다(`denied` 하나).
  * 남는 차이는 「이미 실재 토큰을 손에 쥔 사람만 얻는 확인」이라 새로 여는 것이 없다.
  * 뒤집으려면 이 함수가 아니라 스토리 17 을 먼저 접어야 한다.
+ *
+ * **`surveyId` 는 입구 RSC 가 서버에서만 쓴다** — 로그인한 직원에게 운영 콘솔 바로가기를 그릴지
+ * 정하는 재료다(`loadStaffConsoleShortcut`, 2026-12-02). 판정이 통과했을 때만 그 주소가 화면에
+ * 실리고, 그 밖에는 클라이언트 컴포넌트로 넘기지 않는다. 없는 토큰이면 null 이다.
  */
 export type AccessLinkEntry =
   | { kind: 'authenticated' }
-  | { kind: 'password'; surveyTitle: string | null }
-  | { kind: 'closed'; surveyTitle: string };
+  | { kind: 'password'; surveyTitle: string | null; surveyId: string | null }
+  | { kind: 'closed'; surveyTitle: string; surveyId: string };
 
 export async function resolveAccessLinkEntry(
   token: string,
   headers: Headers,
 ): Promise<AccessLinkEntry> {
   const row = await loadLinkRow('fieldwork', token);
-  if (!row) return { kind: 'password', surveyTitle: null };
-  if (isClosed(row)) return { kind: 'closed', surveyTitle: row.surveyTitle };
+  if (!row) return { kind: 'password', surveyTitle: null, surveyId: null };
+  if (isClosed(row)) return { kind: 'closed', surveyTitle: row.surveyTitle, surveyId: row.surveyId };
   return evaluateSession(row, token, headers).ok
     ? { kind: 'authenticated' }
-    : { kind: 'password', surveyTitle: row.surveyTitle };
+    : { kind: 'password', surveyTitle: row.surveyTitle, surveyId: row.surveyId };
 }
 
 /**
  * 클라이언트 링크의 주소를 열었을 때 무엇을 그릴지 (ADR-0029).
  *
- * **조사 이름이 이 모양에 없다** — 외주 입구와 일부러 다르다. 저쪽은 여러 조사를 동시에 뛰는
- * 사람이 어느 링크인지 알아야 해서 이름을 보이지만, 이쪽은 토큰만 가진 사람에게 무슨 조사인지
- * 알려 줄 이유가 없다. 그리지 않는 것으로 끝내지 않고 **타입에서 뺀다**: 값이 화면까지 오면
- * 안 그려도 RSC payload 에 실린다.
+ * 조사 이름과 설문 id 는 외주 입구와 같은 규칙이다(위 `AccessLinkEntry`). 처음에는 이 모양에서
+ * 이름을 **뺐다** — 토큰만 가진 사람에게 무슨 조사인지 알려 줄 이유가 없다고 봤다. 2026-12-02
+ * 사용자가 「어느 설문 링크인지 모른다」며 외주처럼 보이게 했다(ADR-0029 덧붙임). 외주 쪽 근거가
+ * 그대로 선다 — 토큰은 주소 스캔으로 찾을 수 없고, 비밀번호 검증의 응답은 `denied` 하나다.
  *
  * 접속된 상태에는 탭이 실린다 — 입구가 「허용된 첫 화면」으로 보내는 재료다.
  */
 export type ClientLinkEntry =
-  { kind: 'authenticated'; tabs: ClientLinkTabs } | { kind: 'password' } | { kind: 'closed' };
+  | { kind: 'authenticated'; tabs: ClientLinkTabs }
+  | { kind: 'password'; surveyTitle: string | null; surveyId: string | null }
+  | { kind: 'closed'; surveyTitle: string; surveyId: string };
 
 export async function resolveClientLinkEntry(
   token: string,
   headers: Headers,
 ): Promise<ClientLinkEntry> {
   const row = await loadLinkRow('client', token);
-  if (!row) return { kind: 'password' };
-  if (isClosed(row)) return { kind: 'closed' };
+  if (!row) return { kind: 'password', surveyTitle: null, surveyId: null };
+  if (isClosed(row)) return { kind: 'closed', surveyTitle: row.surveyTitle, surveyId: row.surveyId };
   return evaluateSession(row, token, headers).ok
     ? { kind: 'authenticated', tabs: normalizeClientLinkTabs(row.clientTabs) }
-    : { kind: 'password' };
+    : { kind: 'password', surveyTitle: row.surveyTitle, surveyId: row.surveyId };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -412,6 +412,7 @@ describe.skipIf(!isLocalDb)('외주 실사 링크 수명 (real local DB)', () =>
       expect(await resolveAccessLinkEntry(issued.link.token, new Headers())).toEqual({
         kind: 'password',
         surveyTitle: null,
+        surveyId: null,
       });
     });
   });
@@ -442,6 +443,7 @@ describe.skipIf(!isLocalDb)('외주 실사 링크 수명 (real local DB)', () =>
     expect(await resolveAccessLinkEntry(token, new Headers())).toEqual({
       kind: 'password',
       surveyTitle: '외주 실사 조사',
+      surveyId,
     });
   });
 
@@ -449,6 +451,7 @@ describe.skipIf(!isLocalDb)('외주 실사 링크 수명 (real local DB)', () =>
     expect(await resolveAccessLinkEntry('zzzzzzzzzzzzzzzz', new Headers())).toEqual({
       kind: 'password',
       surveyTitle: null,
+      surveyId: null,
     });
   });
 
@@ -495,6 +498,7 @@ describe.skipIf(!isLocalDb)('외주 실사 링크 수명 (real local DB)', () =>
     expect(await resolveAccessLinkEntry(token, headers)).toEqual({
       kind: 'closed',
       surveyTitle: '외주 실사 조사',
+      surveyId,
     });
     // 공유 설정의 카드도 같은 사실을 말한다 — 중단은 외주만 닫고, 링크는 목록에 그대로 있다.
     const pausedList = await client.accessLinks.list({ surveyId, kind: 'fieldwork' });
@@ -534,6 +538,7 @@ describe.skipIf(!isLocalDb)('외주 실사 링크 수명 (real local DB)', () =>
     expect(await resolveAccessLinkEntry(token, headers)).toEqual({
       kind: 'closed',
       surveyTitle: '외주 실사 조사',
+      surveyId,
     });
     // 종료는 링크 행을 건드리지 않는다 — 닫힘은 설문 상태에서 파생된다. 행의 closed_at 은
     // 「이 링크만 닫는다」로 남고, 비밀번호 표식이 그대로라 선 세션이 폐기되지도 않는다.

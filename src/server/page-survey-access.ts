@@ -4,9 +4,11 @@ import { cache } from 'react';
 
 import { notFound } from 'next/navigation';
 
+import { getCurrentUser } from '@/lib/auth';
 import { requirePageUser } from '@/lib/auth/require-page-user';
-import type { AuthUser } from '@/shared/contracts/auth';
+import { isActiveUser, isInternalUser, type AuthUser } from '@/shared/contracts/auth';
 import type { SurveyCapability } from '@/shared/contracts/workspace';
+import { internalOperationsBase } from '@/utils/operations-paths';
 
 import {
   type Actor,
@@ -99,4 +101,47 @@ export async function assertSurveyConsolePageAccess(
   }
   if (!capabilities.has(capability)) notFound();
   return { user, capabilities };
+}
+
+/**
+ * 링크 입구(`/client/<token>` · `/fw/<token>`)의 직원 바로가기 — 그릴 재료, 또는 그리지 않음(null).
+ *
+ * 직원이 고객사·외주에게 보낸 링크를 직접 열면 비밀번호 화면에 막혔다. 로그인한 직원이 그 설문의
+ * 현황을 원래 볼 수 있으면 운영 콘솔로 가는 버튼을 하나 더 그린다(2026-12-02,
+ * `.scratch/link-entry-staff-shortcut/PRD.md`). **링크 세션은 만들지 않는다** — 내 계정으로 보는
+ * 것이라 고친 기록이 「외주」로 섞이지 않는다.
+ *
+ * 조건이 `survey.manageAccess` 가 아니라 `operations.view` 인 이유: 내부 실사원(전체 권한 참여자)은
+ * 공유 관리 권한이 없지만 현황을 본다. 버튼은 원래 갈 수 있는 곳으로 가는 지름길이라 새로 여는 것이 없다.
+ *
+ * 위 관문들과 거부를 접는 방향이 반대다. 입구는 공개 화면이라 notFound·로그인 redirect 로 접으면 고객사가
+ * 비밀번호 화면을 못 본다 — 안 맞으면 **아무것도 그리지 않는다**. 판정 조회의 진짜 장애(DB)는 다른 관문과
+ * 같이 던진다: 조용히 버튼만 사라지면 장애가 권한 문제로 읽힌다.
+ *
+ * 계정 유형·상태를 먼저 본다 — 게스트·실사 계정은 코어가 어차피 operations.view 를 줄 수 있지만(자기 부여
+ * 설문), 내부 콘솔은 그들을 들이지 않으므로 버튼이 막다른 길이 된다.
+ */
+export interface StaffConsoleShortcut {
+  /** 내부 운영 콘솔 주소 — 그 콘솔이 자기 관문을 다시 진다. */
+  href: string;
+  /** 「…로 로그인됨」에 쓰는 이 브라우저의 계정 — 이메일, 없으면 이름. */
+  account: string;
+}
+
+export async function loadStaffConsoleShortcut(
+  surveyId: string | null,
+): Promise<StaffConsoleShortcut | null> {
+  if (!surveyId) return null;
+  const user = await getCurrentUser();
+  if (!user || !isActiveUser(user.status) || !isInternalUser(user.userType)) return null;
+
+  let capabilities: ReadonlySet<SurveyCapability>;
+  try {
+    capabilities = await loadPageSurveyCapabilities(user, surveyId);
+  } catch (error) {
+    if (error instanceof SurveyAccessError) return null;
+    throw error;
+  }
+  if (!capabilities.has('operations.view')) return null;
+  return { href: internalOperationsBase(surveyId), account: user.email ?? user.name };
 }

@@ -210,19 +210,24 @@ describe.skipIf(!isLocalDb)('클라이언트 링크 세션 (real local DB)', () 
   // ───────────────────────────────────────────────────────────────────────────
 
   /**
-   * 외주 입구와 일부러 다른 지점이다. 토큰만 가진 사람에게 무슨 조사인지 알려 줄 이유가
-   * 없다 — 직렬화 결과 **어디에도** 제목이 없음을 본다(필드 하나만 보면 다른 필드로 샌다).
+   * 처음에는 외주 입구와 일부러 달라 이름을 싣지 않았다. 2026-12-02 외주처럼 이름을 보이게 했다
+   * (ADR-0029 덧붙임) — 어느 설문 링크인지 고객사가 몰랐다. 설문 id 는 입구 RSC 가 직원 바로가기를
+   * 정하는 재료다(`loadStaffConsoleShortcut`).
    */
-  it('비밀번호 화면에 조사 이름이 실리지 않는다', async () => {
+  it('비밀번호 화면에 조사 이름과 설문 id 가 실린다', async () => {
     const { token } = await issueAndSignIn();
-    const entry = await resolveClientLinkEntry(token, new Headers());
-    expect(entry).toEqual({ kind: 'password' });
-    expect(JSON.stringify(entry)).not.toContain(SURVEY_TITLE);
+    expect(await resolveClientLinkEntry(token, new Headers())).toEqual({
+      kind: 'password',
+      surveyTitle: SURVEY_TITLE,
+      surveyId,
+    });
   });
 
-  it('없는 토큰도 같은 비밀번호 화면이다', async () => {
+  it('없는 토큰도 같은 비밀번호 화면이다 — 이름도 설문 id 도 없다', async () => {
     expect(await resolveClientLinkEntry('noSuchToken_0123456789', new Headers())).toEqual({
       kind: 'password',
+      surveyTitle: null,
+      surveyId: null,
     });
   });
 
@@ -234,12 +239,14 @@ describe.skipIf(!isLocalDb)('클라이언트 링크 세션 (real local DB)', () 
     });
   });
 
-  it('닫힘 화면에도 조사 이름이 실리지 않는다', async () => {
+  it('닫힘 화면에도 조사 이름과 설문 id 가 실린다', async () => {
     const { token } = await issueAndSignIn();
     await setClosed({ surveyId, isClosed: true });
-    const entry = await resolveClientLinkEntry(token, new Headers());
-    expect(entry).toEqual({ kind: 'closed' });
-    expect(JSON.stringify(entry)).not.toContain(SURVEY_TITLE);
+    expect(await resolveClientLinkEntry(token, new Headers())).toEqual({
+      kind: 'closed',
+      surveyTitle: SURVEY_TITLE,
+      surveyId,
+    });
   });
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -259,7 +266,12 @@ describe.skipIf(!isLocalDb)('클라이언트 링크 세션 (real local DB)', () 
       ok: false,
       reason: 'unknown',
     });
-    expect(await resolveClientLinkEntry(link.token, new Headers())).toEqual({ kind: 'password' });
+    // 종류가 어긋난 토큰은 없는 링크다 — 이름도 설문 id 도 새지 않는다.
+    expect(await resolveClientLinkEntry(link.token, new Headers())).toEqual({
+      kind: 'password',
+      surveyTitle: null,
+      surveyId: null,
+    });
   });
 
   it('클라이언트 쿠키를 외주 세션 자리에 들고 와도 외주 콘솔이 열리지 않는다', async () => {
@@ -367,7 +379,11 @@ describe.skipIf(!isLocalDb)('클라이언트 링크 세션 (real local DB)', () 
       ok: false,
       reason: 'closed',
     });
-    expect(await resolveClientLinkEntry(token, new Headers())).toEqual({ kind: 'closed' });
+    expect(await resolveClientLinkEntry(token, new Headers())).toEqual({
+      kind: 'closed',
+      surveyTitle: SURVEY_TITLE,
+      surveyId,
+    });
   });
 
   it('배치 대기 설문의 링크는 닫힌다', async () => {
@@ -409,7 +425,11 @@ describe.skipIf(!isLocalDb)('클라이언트 링크 세션 (real local DB)', () 
       reason: 'unauthenticated',
     });
     // 닫힌 것이 아니다 — 새 비밀번호로 다시 들어온다.
-    expect(await resolveClientLinkEntry(token, headers)).toEqual({ kind: 'password' });
+    expect(await resolveClientLinkEntry(token, headers)).toEqual({
+      kind: 'password',
+      surveyTitle: SURVEY_TITLE,
+      surveyId,
+    });
     expect((await authenticateClientLink(token, 'NextPw2026')).ok).toBe(true);
   });
 

@@ -39,8 +39,11 @@ src/
 │   │                           # ·quota·preview-screen. 게스트 계정 입구(`/guest/surveys/[surveyId]`)와 클라이언트
 │   │                           # 링크 입구(`/client/[token]`)의 page 는 관문과 주소 접두만 준다. **세션을 읽지 않는다** —
 │   │                           # 받는 것은 설문 id 뿐이고 파티션은 실데이터 상수다(계정 없는 링크 세션에서도 돈다)
+│   ├── _link-entry/            # 두 링크 입구(client·fw)가 함께 쓰는 **직원 바로가기** 조각 — 그 설문의 현황을 볼 수 있는 직원이
+│   │                           # 로그인한 채 열면 「담당자 계정 - 현황페이지로 가기」(내부 운영 콘솔로, 링크 세션은 안 만든다).
+│   │                           # 그릴지는 서버 `loadStaffConsoleShortcut`(server/page-survey-access) 가 정한다
 │   ├── client/[token]/         # 클라이언트 링크 (ADR-0029) — 고객사가 계정 없이 그 설문의 현황을 본다
-│   │   ├── page.tsx            # 비밀번호 화면 + 닫힘 안내 (가드 없음). **조사 이름을 받지 않는다** — 접속된
+│   │   ├── page.tsx            # 비밀번호 화면 + 닫힘 안내 (가드 없음). 외주 입구처럼 조사 이름을 보인다(2026-12-02) — 접속된
 │   │   │                       # 세션은 허용된 첫 탭(없으면 미리보기)으로 보낸다. 「탭 없는 주소」가 곧 이 화면이다
 │   │   └── (console)/          # 셸(화면 머리·탭·나가기) + overview·report·contacts·quota·responses(·[responseId]·export)·preview. 라우트 그룹인
 │   │                           # 이유는 입구 화면에 셸이 서면 비밀번호 전에 조사 이름이 그려지기 때문이다.
@@ -144,7 +147,7 @@ GET    /api/legacy-guest-link/[surveyId]/[[...rest]]  # 옛 게스트 주소 다
 /guest/surveys/[surveyId]/overview  # 응답 현황  · report 진척 보고 · contacts 조사 대상(마스킹) · quota 쿼터 현황
                                   # 넷은 전부 탭 화이트리스트가 연다 (.pen FLOW 5-3)
 /client/[token]                   # 클라이언트 링크의 입구 — 비밀번호 화면 + 닫힘 안내 (ADR-0029). 가드가 없는 것이 정의다.
-                                  # **조사 이름이 없다**(외주 입구와 다르다). 닫힘은 링크 종료·설문 종료·삭제·배치 대기 —
+                                  # 조사 이름을 보인다(외주 입구와 같다, 2026-12-02 ADR-0029 덧붙임). 닫힘은 링크 종료·설문 종료·삭제·배치 대기 —
                                   # **설문 중단은 닫힘이 아니다.** 접속된 세션은 허용된 첫 탭(없으면 미리보기)으로 보낸다
 /client/[token]/overview          # 응답 현황 · report 진척 보고 · contacts 조사 대상(마스킹) · quota 쿼터 현황 —
                                   # 연구원이 켠 탭만 열린다. 게스트 콘솔과 **같은 본문**(app/_client-console)

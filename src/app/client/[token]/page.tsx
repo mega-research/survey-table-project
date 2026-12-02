@@ -3,9 +3,11 @@ import { redirect } from 'next/navigation';
 
 import { Lock } from 'lucide-react';
 
+import { StaffConsoleShortcut } from '@/app/_link-entry/staff-console-shortcut';
 import { clientConsoleEntryHref } from '@/features/guest-console/guest-vocabulary';
 import { clientLinkPath } from '@/lib/survey-url';
 import { resolveClientLinkEntry } from '@/server/access-link';
+import { loadStaffConsoleShortcut } from '@/server/page-survey-access';
 
 import { ClientLinkPasswordForm } from './password-form';
 
@@ -16,11 +18,12 @@ import { ClientLinkPasswordForm } from './password-form';
  * 클라이언트가 들어올 방법이 사라진다. `tests/repo/rsc-page-guards.test.ts` 의 공개 허용
  * 목록에 사유와 함께 등재돼 있다.
  *
- * **조사 이름이 이 화면에 없다** — 외주 실사 링크의 입구와 일부러 다르다. 저쪽은 여러 조사를
- * 동시에 뛰는 사람이 어느 링크인지 알아야 해서 이름을 보이지만, 이쪽은 토큰만 가진 사람에게
- * 무슨 조사인지 알려 줄 이유가 없다. 그리지 않는 것이 아니라 **받지 않는다**: 판정 코어가
- * 돌려주는 모양에 이름이 없어 RSC payload 에도 실리지 않는다. 이름은 비밀번호를 넣은 뒤의
- * 화면 머리에서 본다.
+ * **조사 이름을 보인다** — 외주 실사 링크의 입구와 같은 규칙이다(2026-12-02, ADR-0029 덧붙임).
+ * 처음에는 일부러 받지 않았는데(토큰만 가진 사람에게 무슨 조사인지 알려 줄 이유가 없다), 고객사가
+ * 어느 설문 링크인지 몰랐다. 없는 토큰이면 이름이 없어 「조사 현황 열람」으로 둔다.
+ *
+ * 이 설문의 현황을 볼 수 있는 직원이 로그인한 채 열면 두 화면 모두에 운영 콘솔 바로가기가 하나 더
+ * 선다(`loadStaffConsoleShortcut`). 링크 세션이 이미 있으면 그 판정 전에 아래 redirect 가 먼저 선다.
  *
  * 화면은 둘로만 갈린다.
  *  - **닫힘**(링크 종료·설문 종료·설문 삭제·배치 대기) — 말해 준다. 링크를 이미 가진 사람에게만
@@ -43,6 +46,7 @@ export default async function ClientLinkEntryPage({ params }: PageProps) {
   if (entry.kind === 'authenticated') {
     redirect(clientConsoleEntryHref(clientLinkPath(token), entry.tabs));
   }
+  const shortcut = await loadStaffConsoleShortcut(entry.surveyId);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-[#F4F5F8] p-4">
@@ -54,16 +58,23 @@ export default async function ClientLinkEntryPage({ params }: PageProps) {
           <span className="text-[15px] font-semibold text-[#0D1B4C]">메가리서치</span>
         </div>
 
+        <h1 className="mt-5 text-xl font-semibold text-[#1C1C1E]">
+          {entry.surveyTitle ?? '조사 현황 열람'}
+        </h1>
+
         {entry.kind === 'closed' ? (
-          <ClosedNotice />
+          <>
+            <ClosedNotice />
+            {shortcut && <StaffConsoleShortcut {...shortcut} />}
+          </>
         ) : (
           <>
-            <h1 className="mt-5 text-xl font-semibold text-[#1C1C1E]">조사 현황 열람</h1>
             <p className="mt-1.5 text-[13px] text-[#6B7280]">
-              전달받은 비밀번호를 입력해 주세요.
+              클라이언트 현황 열람 · 이 설문 전용 링크
             </p>
             {/* 회원가입·이메일 칸이 없다 — 고객사에게 계정을 만들지 않는 것이 이 모델의 전부다. */}
             <ClientLinkPasswordForm token={token} />
+            {shortcut && <StaffConsoleShortcut {...shortcut} />}
             <p className="mt-5 flex items-start gap-2 rounded-lg bg-[#F4F5F8] p-3 text-[12px] leading-[1.6] text-[#6B7280]">
               <Lock className="mt-[2px] h-3.5 w-3.5 shrink-0" />
               <span>이 링크는 조사 한 건의 현황만 보여 줍니다. 열람 전용이며 응답이 남지 않습니다.</span>
@@ -85,7 +96,7 @@ export default async function ClientLinkEntryPage({ params }: PageProps) {
 function ClosedNotice() {
   return (
     <>
-      <p className="mt-5 text-[15px] font-medium text-[#1C1C1E]">열람 기간이 끝났습니다</p>
+      <p className="mt-1.5 text-[15px] font-medium text-[#1C1C1E]">열람 기간이 끝났습니다</p>
       <p className="mt-2.5 text-[13px] leading-[1.7] text-[#6B7280]">
         이 링크로는 더 이상 현황을 볼 수 없습니다. 자료가 필요하시면 담당 연구원에게 문의해
         주세요.

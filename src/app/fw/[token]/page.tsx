@@ -3,8 +3,10 @@ import { redirect } from 'next/navigation';
 
 import { Lock } from 'lucide-react';
 
+import { StaffConsoleShortcut } from '@/app/_link-entry/staff-console-shortcut';
 import { fieldworkLinkOperationsPaths } from '@/utils/operations-paths';
 import { resolveAccessLinkEntry } from '@/server/access-link';
+import { loadStaffConsoleShortcut } from '@/server/page-survey-access';
 
 import { FieldworkLinkPasswordForm } from './password-form';
 
@@ -23,6 +25,10 @@ import { FieldworkLinkPasswordForm } from './password-form';
  *    주소 스캔이 링크의 존재를 확인하는 창구가 된다.
  *
  * 이미 접속한 세션은 조사 대상 목록으로 보낸다. 그 화면은 티켓 06 이 세운다.
+ *
+ * 이 설문의 현황을 볼 수 있는 직원이 로그인한 채 열면 두 화면 모두에 운영 콘솔 바로가기가 하나 더
+ * 선다(`loadStaffConsoleShortcut`, 2026-12-02) — 외주 화면이 아니라 직원 화면으로 보낸다. 링크 세션이 이미
+ * 있으면 그 판정 전에 위 redirect 가 먼저 선다.
  */
 interface PageProps {
   params: Promise<{ token: string }>;
@@ -35,6 +41,7 @@ export default async function FieldworkLinkEntryPage({ params }: PageProps) {
   if (entry.kind === 'authenticated') {
     redirect(fieldworkLinkOperationsPaths(token).contacts);
   }
+  const shortcut = await loadStaffConsoleShortcut(entry.surveyId);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-[#F4F5F8] p-4">
@@ -52,7 +59,10 @@ export default async function FieldworkLinkEntryPage({ params }: PageProps) {
         )}
 
         {entry.kind === 'closed' ? (
-          <ClosedNotice />
+          <>
+            <ClosedNotice />
+            {shortcut && <StaffConsoleShortcut {...shortcut} />}
+          </>
         ) : (
           <>
             <p className="mt-1.5 text-[13px] text-[#6B7280]">
@@ -60,6 +70,7 @@ export default async function FieldworkLinkEntryPage({ params }: PageProps) {
             </p>
             {/* 회원가입·이메일 칸이 없다 — 단기 인력이 당일 투입되는 것이 이 모델의 전부다. */}
             <FieldworkLinkPasswordForm token={token} />
+            {shortcut && <StaffConsoleShortcut {...shortcut} />}
             <p className="mt-5 flex items-start gap-2 rounded-lg bg-[#F4F5F8] p-3 text-[12px] leading-[1.6] text-[#6B7280]">
               <Lock className="mt-[2px] h-3.5 w-3.5 shrink-0" />
               <span>

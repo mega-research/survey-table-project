@@ -48,6 +48,7 @@ src/
 │   ├── page-survey-access.ts   # 관문의 RSC 페이지 어댑터 — assertSurveyCapabilityPage(사유 불문 notFound 접기)
 │   │                           # + assertSurveyConsolePageAccess(게스트 허용 콘솔 페이지용 — requireAuth 포함, viewer 반환)
 │   │                           # 판정은 요청 단위 캐시 loadPageSurveyCapabilities 하나를 지난다(레이아웃·페이지가 나눠 갖는다 — 운영 레이아웃도 이것)
+│   │                           # + loadStaffConsoleShortcut(링크 입구의 직원 바로가기 — 거부를 notFound 가 아니라 「안 그림」(null)으로 접는다)
 │   ├── response-filters.ts     # 어느 응답 행이 보이는가 (활성·삭제됨·완료·비테스트) — data-scope 의 형제, 8구역 공용
 │   └── <domain>/               # survey-builder · survey-response · survey-document · operations · contacts
 │       │                       # · mail · analytics · library · auth · media · quota · workspace
