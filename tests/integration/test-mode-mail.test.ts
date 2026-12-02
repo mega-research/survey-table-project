@@ -213,7 +213,7 @@ describe('테스트 모드 메일 캠페인 생성', () => {
     state.surveyMode = true;
     state.targets = [{ id: TEST_ID, surveyId: SURVEY_ID, isTest: true }];
 
-    await createCampaign(input([TEST_ID]), USER_ID, false, { share: FIELDWORK_SHARE_ALL });
+    await createCampaign(input([TEST_ID]), { accountUserId: USER_ID, fieldworkLinkId: null }, false, { share: FIELDWORK_SHARE_ALL });
 
     expect(state.surveyShareLocks).toBe(1);
     expect(state.executeQueries[0]?.sql).toContain('next_campaign_run_number');
@@ -232,7 +232,7 @@ describe('테스트 모드 메일 캠페인 생성', () => {
     state.surveyMode = false;
     state.targets = [{ id: TEST_ID, surveyId: SURVEY_ID, isTest: true }];
 
-    await expect(createCampaign(input([TEST_ID]), USER_ID, false, { share: FIELDWORK_SHARE_ALL })).rejects.toThrow('화면을 새로고침');
+    await expect(createCampaign(input([TEST_ID]), { accountUserId: USER_ID, fieldworkLinkId: null }, false, { share: FIELDWORK_SHARE_ALL })).rejects.toThrow('화면을 새로고침');
     expect(state.campaignValues).toBeNull();
     expect(state.recipientIds).toEqual([]);
   });
@@ -244,7 +244,7 @@ describe('테스트 모드 메일 캠페인 생성', () => {
       { id: REAL_ID, surveyId: SURVEY_ID, isTest: false },
     ];
 
-    await expect(createCampaign(input([TEST_ID, REAL_ID]), USER_ID, false, { share: FIELDWORK_SHARE_ALL })).rejects.toThrow(
+    await expect(createCampaign(input([TEST_ID, REAL_ID]), { accountUserId: USER_ID, fieldworkLinkId: null }, false, { share: FIELDWORK_SHARE_ALL })).rejects.toThrow(
       '화면을 새로고침',
     );
     expect(state.campaignValues).toBeNull();
@@ -258,7 +258,7 @@ describe('테스트 모드 메일 캠페인 생성', () => {
       { id: OTHER_SURVEY_TARGET_ID, surveyId: OTHER_SURVEY_ID, isTest: false },
     ];
 
-    await createCampaign(input([REAL_ID], '  1차 안내  '), USER_ID, false, { share: FIELDWORK_SHARE_ALL });
+    await createCampaign(input([REAL_ID], '  1차 안내  '), { accountUserId: USER_ID, fieldworkLinkId: null }, false, { share: FIELDWORK_SHARE_ALL });
 
     expect(state.executeQueries[0]?.params).toContain(false);
     expect(state.campaignValues).toMatchObject({
@@ -277,7 +277,7 @@ describe('테스트 모드 메일 캠페인 생성', () => {
       { id: OTHER_SURVEY_TARGET_ID, surveyId: OTHER_SURVEY_ID, isTest: true },
     ];
 
-    await createCampaign(input([TEST_ID]), USER_ID, false, { share: FIELDWORK_SHARE_ALL });
+    await createCampaign(input([TEST_ID]), { accountUserId: USER_ID, fieldworkLinkId: null }, false, { share: FIELDWORK_SHARE_ALL });
 
     expect(state.recipientIds).toEqual([TEST_ID]);
   });
@@ -290,7 +290,7 @@ describe('테스트 모드 메일 캠페인 생성', () => {
     ];
 
     await expect(
-      createCampaign(input([TEST_ID, OTHER_SURVEY_TARGET_ID]), USER_ID, false, { share: FIELDWORK_SHARE_ALL }),
+      createCampaign(input([TEST_ID, OTHER_SURVEY_TARGET_ID]), { accountUserId: USER_ID, fieldworkLinkId: null }, false, { share: FIELDWORK_SHARE_ALL }),
     ).rejects.toThrow('화면을 새로고침');
     expect(state.campaignValues).toBeNull();
   });
@@ -300,7 +300,7 @@ describe('테스트 모드 메일 캠페인 생성', () => {
     state.templateSubject = ' [TEST] [TEST] 설문 참여 ';
     state.targets = [{ id: TEST_ID, surveyId: SURVEY_ID, isTest: true }];
 
-    await createCampaign(input([TEST_ID], ' [TEST] [TEST] 1차 안내 '), USER_ID, false, { share: FIELDWORK_SHARE_ALL });
+    await createCampaign(input([TEST_ID], ' [TEST] [TEST] 1차 안내 '), { accountUserId: USER_ID, fieldworkLinkId: null }, false, { share: FIELDWORK_SHARE_ALL });
 
     expect(state.campaignValues?.['title']).toBe('[TEST] 1차 안내');
     // subject는 접두어 정규화 대상이 아님 — 템플릿 원문 그대로 스냅샷 (5a73506b)

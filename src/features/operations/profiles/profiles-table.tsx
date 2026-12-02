@@ -84,12 +84,13 @@ interface Props {
   view: ProfilesView;
   /** 설문에 컨택 타겟이 존재하는지 — false 면 시스템ID 열을 만들지 않는다 (엑셀 내보내기와 동일 규칙) */
   hasContacts: boolean;
-  /** 게스트 세션 — 행 액션에서 admin 전용 메뉴(삭제·초기화·복원)를 숨긴다. */
-  isGuest: boolean;
-  /** 보기만 하는 게스트 — 편집 열(수정·삭제·초기화 메뉴)을 통째로 뺀다. */
-  viewOnly?: boolean;
-  /** 보기만 하는 게스트 중 응답 조회를 허용한 grant — 행마다 「조회」 링크를 둔다. */
-  canViewResponse?: boolean;
+  /** 이 콘솔의 주소 접두 — 행의 「수정」이 여는 응답 수정 화면이 이 아래에 있다. */
+  basePath: string;
+  /**
+   * 응답 삭제·초기화·복원을 그릴 것인가 (`responses.manage`). 외주 링크(ADR-0027)는 수정만
+   * 갖는다 — 그 셋은 서버가 authed 베이스와 이 칸으로 이중으로 막는다.
+   */
+  canManageResponses: boolean;
   /** 표시 컬럼 스킴 — visibleProfileColumns 결과 (order 순, hidden 제외). */
   columnScheme: ProfileColumnDef[];
   /** contactTargetId → columnKey → 복호화 평문. 표시 스킴의 pii.* 키만 채워진다. */
@@ -154,9 +155,8 @@ export function ProfilesTable({
   surveyId,
   view,
   hasContacts,
-  isGuest,
-  viewOnly = false,
-  canViewResponse = false,
+  basePath,
+  canManageResponses,
   columnScheme,
   piiByTarget,
   answerValues = EMPTY_ANSWER_VALUES,
@@ -236,13 +236,15 @@ export function ProfilesTable({
             if (!value) return '—';
             return (
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <span
-                    className="inline-block truncate align-bottom"
-                    style={{ maxWidth: `${ENTRY_PARAM_DISPLAY_LEN + 1}ch` }}
-                  >
-                    {value}
-                  </span>
+                <TooltipTrigger
+                  render={
+                    <span
+                      className="inline-block truncate align-bottom"
+                      style={{ maxWidth: `${ENTRY_PARAM_DISPLAY_LEN + 1}ch` }}
+                    />
+                  }
+                >
+                  {value}
                 </TooltipTrigger>
                 <TooltipContent className="font-mono">{value}</TooltipContent>
               </Tooltip>
@@ -392,29 +394,6 @@ export function ProfilesTable({
     const dataColumns = columnScheme
       .map(buildColumn)
       .filter((c): c is ColumnDef<DisplayRow> => c !== null);
-    if (viewOnly) {
-      // 응답 조회를 허용한 보기 전용 grant — 수정 메뉴와 같은 열·같은 ⋯ 메뉴에 「조회」 하나만 둔다
-      // (따로 만든 버튼은 기존 편집 열과 어울리지 않았다 — 2026-11-16 사용자). 휴지통 뷰에는 두지 않는다.
-      if (!canViewResponse || view !== 'active') return dataColumns;
-      return [
-        ...dataColumns,
-        {
-          id: 'actions',
-          header: '조회',
-          cell: ({ row }) => (
-            <ProfilesRowActions
-              surveyId={surveyId}
-              responseId={row.original.id}
-              idx={row.original.idx}
-              view={view}
-              isGuest={isGuest}
-              viewOnly
-            />
-          ),
-          meta: meta('center', false),
-        },
-      ];
-    }
     return [
       ...dataColumns,
       {
@@ -426,7 +405,8 @@ export function ProfilesTable({
             responseId={row.original.id}
             idx={row.original.idx}
             view={view}
-            isGuest={isGuest}
+            basePath={basePath}
+            canManage={canManageResponses}
             status={row.original.status}
           />
         ),
@@ -437,9 +417,8 @@ export function ProfilesTable({
     surveyId,
     view,
     hasContacts,
-    isGuest,
-    viewOnly,
-    canViewResponse,
+    basePath,
+    canManageResponses,
     columnScheme,
     piiByTarget,
     answerValues,
@@ -481,7 +460,7 @@ export function ProfilesTable({
   }
 
   return (
-    <TooltipProvider delayDuration={150}>
+    <TooltipProvider delay={150}>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>

@@ -44,10 +44,13 @@ beforeEach(() => {
 const testRouter = {
   ping: base.use(withRateLimit('lookup')).handler(() => 'ok'),
   echo: base.use(withRateLimit('response-mutation')).handler(() => 'ok'),
+  bySurvey: base
+    .use(withRateLimit('access-link-auth', { clientIdKeys: ['surveyId'] }))
+    .handler(() => 'ok'),
 };
 
 function ctx(headers: Headers): ORPCContext {
-  return { db: {} as never, supabase: {} as never, user: null, headers };
+  return { db: {} as never, user: null, headers };
 }
 
 const TRUSTED = () => new Headers({ 'x-real-ip': '203.0.113.7' });
@@ -88,6 +91,20 @@ describe('withRateLimit', () => {
     ]);
   });
 
+  it('sessionId·responseId 가 없으면 token 으로 폴백한다 — 외주 실사 링크 축', async () => {
+    // 링크 비밀번호 검증의 클라이언트 축은 링크 토큰이다(ADR-0026). 맨 뒤에 둔 것이 계약이다 —
+    // 앞의 두 키가 있으면 그것이 이기므로 기존 표면의 버킷 키가 바뀌지 않는다.
+    const client = createRouterClient(testRouter, { context: ctx(TRUSTED()) });
+    await client.echo({ token: 'uNk2IUsrRx_Zk-R0' });
+    expect(state.calls).toEqual([
+      { group: 'response-mutation', ip: '203.0.113.7', clientId: 'uNk2IUsrRx_Zk-R0' },
+    ]);
+
+    state.calls.length = 0;
+    await client.echo({ responseId: 'resp-9', token: 'uNk2IUsrRx_Zk-R0' });
+    expect(state.calls.map((call) => call.clientId)).toEqual(['resp-9']);
+  });
+
   it('식별자가 없거나 비정상(비문자열/과대 길이)이면 clientId 는 null 이다', async () => {
     const client = createRouterClient(testRouter, { context: ctx(TRUSTED()) });
     await client.echo({ surveyId: 's1' });
@@ -95,5 +112,19 @@ describe('withRateLimit', () => {
     await client.echo({ sessionId: 'x'.repeat(129) });
     await client.echo(undefined);
     expect(state.calls.map((call) => call.clientId)).toEqual([null, null, null, null]);
+  });
+
+  it('표면이 고른 키로만 클라이언트 축을 읽는다 — 옛 주소 다리는 설문 id 가 축이다', async () => {
+    // 기본 목록에 surveyId 를 더하지 않은 것이 계약이다 — 위 케이스처럼 기본 표면에서는
+    // surveyId 가 여전히 축이 아니다(기존 버킷 키가 바뀌지 않는다).
+    const client = createRouterClient(testRouter, { context: ctx(TRUSTED()) });
+    await client.bySurvey({ surveyId: '9f550d8b-24d2-4b19-b5d7-00684e0d8644', token: 'uNk2IUsrRx_Zk-R0' });
+    expect(state.calls).toEqual([
+      {
+        group: 'access-link-auth',
+        ip: '203.0.113.7',
+        clientId: '9f550d8b-24d2-4b19-b5d7-00684e0d8644',
+      },
+    ]);
   });
 });

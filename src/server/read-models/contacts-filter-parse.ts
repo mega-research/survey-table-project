@@ -62,7 +62,7 @@ export interface ParseExtraHooks {
   idLists?: ReadonlyMap<string, number[]>;
   /**
    * 이 설문·이 세션 파티션의 컨택원 id — 「현재 컨택원」 절 검증용(결과코드 목록과 같은 역할).
-   * 넘기지 않으면 그 절을 만들지 않는다 — 게스트 표면처럼 컨택원 조건이 없는 표면이
+   * 넘기지 않으면 그 절을 만들지 않는다 — 외부 주체 표면처럼 컨택원 조건이 없는 표면이
    * 주소 조작으로 이 조건을 받지 않게 하는 기본값이다.
    */
   assignmentIds?: ReadonlySet<string>;

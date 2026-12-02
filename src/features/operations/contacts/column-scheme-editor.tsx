@@ -35,6 +35,7 @@ import {
 import { piiFieldLabel } from '@/lib/crypto/pii-fields';
 import { piiKeyOf } from '@/lib/operations/contacts-format';
 import { client } from '@/shared/lib/rpc';
+import { internalOperationsPaths } from '@/utils/operations-paths';
 
 interface ColumnSchemeEditorProps {
   surveyId: string;
@@ -119,7 +120,7 @@ export function ColumnSchemeEditor({ surveyId, scheme }: ColumnSchemeEditorProps
     startTransition(async () => {
       try {
         await client.contacts.columns.update({ surveyId, scheme: { ...scheme, columns } });
-        router.push(`/admin/surveys/${surveyId}/operations/contacts`);
+        router.push(internalOperationsPaths(surveyId).contacts);
         router.refresh();
       } catch (e) {
         setError((e as Error).message);
@@ -198,10 +199,18 @@ export function ColumnSchemeEditor({ surveyId, scheme }: ColumnSchemeEditorProps
                   >
                     {canGroupBy ? (
                       <Select
-                        value={col.groupLevel != null ? String(col.groupLevel) : '_none'}
-                        onValueChange={(v) =>
-                          setGroupLevel(i, v === '_none' ? null : (Number(v) as GroupLevel))
-                        }
+                        items={[
+                          { value: '_none', label: '없음' },
+                          ...GROUP_LEVELS.map((l) => ({
+                            value: String(l),
+                            label: GROUP_LEVEL_LABELS[l],
+                          })),
+                        ]}
+                        value={(col.groupLevel != null ? String(col.groupLevel) : '_none') || null}
+                        onValueChange={(v) => {
+                          if (v !== null)
+                            setGroupLevel(i, v === '_none' ? null : (Number(v) as GroupLevel));
+                        }}
                       >
                         <SelectTrigger className="h-8 w-[110px] text-sm">
                           <SelectValue />
@@ -270,8 +279,17 @@ export function ColumnSchemeEditor({ surveyId, scheme }: ColumnSchemeEditorProps
                     >
                       {canOrderMailEmail(col) ? (
                         <Select
-                          value={col.mailOrder != null ? String(col.mailOrder) : '_none'}
-                          onValueChange={(v) => setMailOrder(i, v === '_none' ? null : Number(v))}
+                          items={[
+                            { value: '_none', label: '지정 안 함' },
+                            ...mailOrderRanks.map((rank) => ({
+                              value: String(rank),
+                              label: <>{rank}순위</>,
+                            })),
+                          ]}
+                          value={(col.mailOrder != null ? String(col.mailOrder) : '_none') || null}
+                          onValueChange={(v) => {
+                            if (v !== null) setMailOrder(i, v === '_none' ? null : Number(v));
+                          }}
                         >
                           <SelectTrigger
                             className="h-8 w-[110px] text-sm"

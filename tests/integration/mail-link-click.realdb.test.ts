@@ -41,7 +41,7 @@ vi.mock('@/lib/inngest/client', () => ({ inngest: { send: vi.fn(async () => unde
 // 요청 밖이라 쿠키가 없다 — 콘솔은 실데이터 파티션을 본다(server/data-scope).
 vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => undefined }) }));
 // 「필터 결과 전체 선택」이 읽기 파티션을 정할 때 요청 세션을 본다 — 요청 밖이라 관리자로 둔다.
-vi.mock('@/lib/auth/guest-viewer', () => ({ isGuestViewer: () => Promise.resolve(false) }));
+vi.mock('@/lib/auth/external-viewer', () => ({ isExternalViewer: () => Promise.resolve(false) }));
 
 const dbUrl = process.env['DATABASE_URL'] ?? '';
 const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
@@ -586,7 +586,7 @@ run('링크 클릭 (mail link click)', () => {
     /** 주소의 필터 매개변수로 조사 대상 목록을 읽어, 걸린 대상 id 를 돌려준다. */
     async function filteredIds(params: ContactListFilterParams, mode: 'read' | 'write' = 'read') {
       const ctx = await loadContactFilterContext(surveyId, 'real', {
-        isGuest: false,
+        isExternal: false,
         surface: 'contacts',
         share: FIELDWORK_SHARE_ALL,
       });
@@ -714,7 +714,7 @@ run('링크 클릭 (mail link click)', () => {
     /** 위저드 미리보기 표가 그 조건으로 보이는 후보. */
     async function preview(input: typeof NOT_CLICKED | { clauses: []; headerClauses: [] }) {
       const ctx = await loadContactFilterContext(surveyId, 'real', {
-        isGuest: false,
+        isExternal: false,
         surface: 'mail',
         share: FIELDWORK_SHARE_ALL,
       });
@@ -797,7 +797,7 @@ run('링크 클릭 (mail link click)', () => {
   describe('컨택원 교체 적용 조건 (범위 밖)', () => {
     async function assignmentContext() {
       return loadContactFilterContext(surveyId, 'real', {
-        isGuest: false,
+        isExternal: false,
         surface: 'assignments',
         share: FIELDWORK_SHARE_ALL,
       });

@@ -24,6 +24,7 @@ import {
 import type { HeaderFilterEntry } from '@/features/operations/filters/header-filter-url';
 
 import { RecipientStatusBadge } from './recipient-status-badge';
+import { internalOperationsPaths } from '@/utils/operations-paths';
 
 interface Props {
   surveyId: string;
@@ -103,7 +104,7 @@ function buildHref(
   if (overrides.recipPage && overrides.recipPage !== 1)
     params.set('recipPage', String(overrides.recipPage));
   const qs = params.toString();
-  return `/admin/surveys/${surveyId}/operations/mail/campaigns/${campaignId}${qs ? `?${qs}` : ''}`;
+  return `${internalOperationsPaths(surveyId).mailCampaign(campaignId)}${qs ? `?${qs}` : ''}`;
 }
 
 export function CampaignRecipientsTable({

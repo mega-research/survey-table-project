@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 
-import { CheckCircle2, Loader2 } from 'lucide-react';
+import { CheckCircle2} from 'lucide-react';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
@@ -19,6 +20,7 @@ import { RichTextEditor, type RichTextEditorHandle } from '@/components/ui/rich-
 import { MetaFields, type MetaFieldValues } from './meta-fields';
 import { MailPreviewDialog } from './preview-dialog';
 import type { VariableDef } from '@/shared/contracts/template-variables';
+import { internalOperationsPaths } from '@/utils/operations-paths';
 
 interface Props {
   surveyId: string;
@@ -90,7 +92,6 @@ export function TemplateEditForm({ surveyId, fromDomain, catalog, template, curr
     state.subject.trim().length > 0 &&
     state.fromLocal.trim().length > 0 &&
     state.fromName.trim().length > 0 &&
-    state.replyTo.trim().length > 0 &&
     !isUploading &&
     !pending;
 
@@ -145,7 +146,7 @@ export function TemplateEditForm({ surveyId, fromDomain, catalog, template, curr
           // 신규 생성 → 새 id 의 edit URL 로 자리 잡음 (full page reload 없이 URL 만 교체).
           // 다음 저장은 update 경로로 가도록 함.
           router.replace(
-            `/admin/surveys/${surveyId}/operations/mail/templates/${result.id}/edit`,
+            internalOperationsPaths(surveyId).mailTemplateEdit(result.id),
           );
         }
       } catch (err) {
@@ -230,7 +231,7 @@ export function TemplateEditForm({ surveyId, fromDomain, catalog, template, curr
           <Button type="button" onClick={onSave} disabled={!canSave}>
             {pending ? (
               <>
-                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                <Spinner aria-hidden className="mr-1.5 size-3.5" />
                 저장 중...
               </>
             ) : isUploading ? (

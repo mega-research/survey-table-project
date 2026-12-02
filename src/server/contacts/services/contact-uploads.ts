@@ -32,7 +32,6 @@ import {
   upsertPiiValue,
 } from '@/lib/crypto/contact-pii-repo';
 import type { PiiFieldType } from '@/lib/crypto/pii-fields';
-import { getGuestTargetShareAttrsKeys } from '@/lib/auth/guest-grants';
 import { logger } from '@/lib/logger';
 import { RESID_DEFAULT_LABEL } from '@/lib/operations/contacts-format';
 import { LINK_CLICK_COLUMN_LABEL } from '@/lib/operations/filter-shared';
@@ -182,15 +181,6 @@ export async function ingestContactUpload(
   const groupKeyCandidate =
     (level1Key != null && headerKeys.includes(level1Key) ? level1Key : null) ??
     (mapping.systemFields.group != null ? (headerKeys[mapping.systemFields.group] ?? null) : null);
-  // 담당 범위를 가르는 열은 분류 기준이 될 수 없다 — 대분류는 group_value 로 복제돼 그룹 이름으로 드러나는데
-  // 그 열의 값은 관리자만 본다(`getGuestTargetShareAttrsKeys`). 명단을 지우기 전에 거부한다.
-  const shareKeys = getGuestTargetShareAttrsKeys(surveyId);
-  const leveledKeys = [...Object.keys(mapping.groupLevels ?? {}), groupKeyCandidate];
-  if (leveledKeys.some((key) => key != null && shareKeys.includes(key))) {
-    throw new ORPCError('BAD_REQUEST', {
-      message: '실사 업체를 가르는 열은 분류 기준으로 쓸 수 없습니다.',
-    });
-  }
   let groupKey: string | null = null;
 
   let uploadedRows = 0;
@@ -228,6 +218,9 @@ export async function ingestContactUpload(
     if (mode === 'replace') {
       // 시나리오 B: 기존 컨택 통째 DELETE.
       // FK 동작: survey_responses 는 SET NULL (응답 보존), contact_attempts/contact_pii 는 CASCADE.
+      // 외주 담당 범위(fieldwork_link_shares)도 CASCADE 로 풀린다 — 「나눈 적 있음」은 링크 칸이라 남아
+      // 나눈 링크는 다시 나눌 때까지 0명을 본다(티켓 09). 위 설문 행 FOR UPDATE 가 나누기 적용·링크
+      // 종료(둘 다 설문 행 FOR SHARE 가 첫 잠금)와 이 DELETE 를 직렬화한다.
       await tx
         .delete(contactTargets)
         .where(and(eq(contactTargets.surveyId, surveyId), eq(contactTargets.isTest, false)));

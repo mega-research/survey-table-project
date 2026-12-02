@@ -1,5 +1,7 @@
-import { assertSurveyAccessInShare, scoped } from '@/server/orpc';
 import { loadOperationsDataScope } from '@/server/data-scope';
+import { resolveFieldworkShare } from '@/server/fieldwork-share-scope';
+import { scoped } from '@/server/orpc';
+import { assertScopedSurveyCapabilityRpc } from '@/server/rpc-survey-access';
 
 import {
   CountNonNumericAttrValuesOutput,
@@ -10,7 +12,7 @@ import * as svc from '../services/contact-attr-values';
 
 /**
  * 헤더 필터 드롭다운 — attrs 컬럼 distinct 값 조회.
- * 컨택 목록은 게스트 grant 콘솔 표면이므로 scoped + assertSurveyAccess
+ * 컨택 목록은 게스트 grant 콘솔 표면이므로 scoped + 게스트 겸용 관문
  * (attempts/targets 와 동일 패턴). 스킴 화이트리스트 검증은 service 가 수행
  * (ForbiddenAttrColumnError → 403).
  */
@@ -24,9 +26,10 @@ const list = scoped
   .input(ListContactAttrValuesInput)
   .output(ListContactAttrValuesOutput)
   .handler(async ({ input, context, errors }) => {
-    // 담당 범위에 묶인 게스트에게도 연다 — 값 목록이 그 범위 대상의 값만 담는다.
-    const share = assertSurveyAccessInShare(context.user.id, input.surveyId);
-    const scope = await loadOperationsDataScope(input.surveyId);
+    await assertScopedSurveyCapabilityRpc(context.actor, input.surveyId, 'contacts.view');
+    const scope = await loadOperationsDataScope(input.surveyId, context.actor);
+    // 외주 링크는 자기 담당 범위 대상의 값만 — 값 목록으로 남의 대상이 새지 않게(티켓 03).
+    const share = resolveFieldworkShare(context.actor, input.surveyId);
     try {
       return await svc.listContactAttrValues({ ...input, scope, share });
     } catch (error) {
@@ -51,8 +54,10 @@ const nonNumericCount = scoped
   .input(ListContactAttrValuesInput)
   .output(CountNonNumericAttrValuesOutput)
   .handler(async ({ input, context, errors }) => {
-    const share = assertSurveyAccessInShare(context.user.id, input.surveyId);
-    const scope = await loadOperationsDataScope(input.surveyId);
+    await assertScopedSurveyCapabilityRpc(context.actor, input.surveyId, 'contacts.view');
+    const scope = await loadOperationsDataScope(input.surveyId, context.actor);
+    // 외주 링크는 자기 담당 범위 대상의 값만 — 값 목록으로 남의 대상이 새지 않게(티켓 03).
+    const share = resolveFieldworkShare(context.actor, input.surveyId);
     try {
       return { count: await svc.countNonNumericAttrValues({ ...input, scope, share }) };
     } catch (error) {

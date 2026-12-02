@@ -1,5 +1,5 @@
-import { NextRequest } from 'next/server';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest, NextResponse } from 'next/server';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // export·split-preview 라우트가 includeNonRespondents 파라미터를 로더에 그대로 넘기는지,
 // 그리고 .sav 경로는 그 파라미터를 읽지 않는지 본다. 로더 자체는 raw-export-load.test.ts 몫.
@@ -23,12 +23,23 @@ const {
   loadFieldCompletedCodesMock: vi.fn(async (): Promise<string[]> => []),
 }));
 
-vi.mock('@/lib/supabase/server', () => ({
-  createClient: vi.fn(async () => ({
-    auth: {
-      getUser: vi.fn(async () => ({ data: { user: authState.user }, error: null })),
-    },
-  })),
+vi.mock('@/lib/auth', () => ({
+  requireAuth: vi.fn(async () => {
+    if (!authState.user) throw new Error('인증이 필요합니다.');
+    return {
+      id: authState.user.id,
+      email: 'a@b.com',
+      name: '테스트',
+      status: 'active',
+      isSuperadmin: false,
+      userType: 'internal',
+    };
+  }),
+}));
+
+// 설문 관문은 통과로 둔다 — 이 파일의 관심사는 파라미터 전달이다. 관문 자체는 route-auth.test.ts 가 본다.
+vi.mock('@/server/rest-survey-access', () => ({
+  checkScopedSurveyCapabilityRest: vi.fn(async () => null),
 }));
 
 vi.mock('@/server/data-scope', async (importOriginal) => {
@@ -67,10 +78,7 @@ vi.mock('./raw-export-load', () => ({
   loadRawExportRows: loadRawExportRowsMock,
   countRawExportPopulation: countRawExportPopulationMock,
   rawResponseWhere: vi.fn(() => undefined),
-  // .sps 경로는 이 스위트가 보지 않지만, 모듈에 있는 export 를 빠뜨리면 그 경로를
-  // 건드리는 순간 "mock 에 없는 export" 로 엉뚱하게 깨진다.
-  loadUsedRepeatCounts: vi.fn(async () => new Map<string, number>()),
-  loadUnusedColumnIds: vi.fn(async () => new Map<string, Set<string>>()),
+  // 모듈에 있는 export 를 빠뜨리면 그 경로를 건드리는 순간 "mock 에 없는 export" 로 엉뚱하게 깨진다.
   loadLanguageSetLocales: vi.fn(async () => new Map()),
   loadFieldCompletedCodes: loadFieldCompletedCodesMock,
   buildRawExportContext: vi.fn(async () => ({
@@ -100,7 +108,9 @@ vi.mock('@/lib/analytics/split-workbook', () => ({
   })),
 }));
 
-vi.mock('@/lib/spss/sav-builder', () => ({
+// .sps 변수 사전이 toSavVariable 을 그대로 부르므로 나머지는 실물로 둔다 — .sav 생성만 바꿔 끼운다
+vi.mock('@/lib/spss/sav-builder', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/spss/sav-builder')>()),
   generateSavBuffer: vi.fn(async () => Buffer.alloc(0)),
 }));
 
@@ -108,7 +118,7 @@ import { GET as exportGet } from '@/app/api/surveys/[surveyId]/export/route';
 import { GET as splitPreviewGet } from '@/app/api/surveys/[surveyId]/export/split-preview/route';
 import { buildRawExportContext } from './raw-export-load';
 import { normalizeContactColumnScheme } from '@/lib/operations/contacts-format';
-import { generateSavBuffer } from '@/lib/spss/sav-builder';
+import { checkScopedSurveyCapabilityRest } from '@/server/rest-survey-access';
 
 const surveyId = 'survey-params';
 const params = { params: Promise.resolve({ surveyId }) };
@@ -216,6 +226,26 @@ describe('GET /export — includeNonRespondents 파라미터', () => {
       contactColumns: [],
       questions: expect.any(Array),
     });
+  });
+
+  it('sps 는 Raw 와 같은 옵션으로 같은 행을 읽는다 — 변수 사전이 Raw 3행과 같은 변수 집합이어야 한다', async () => {
+    surveyFindFirstMock.mockResolvedValueOnce({
+      ...SURVEY_FIXTURE,
+      questions: [{ ...SURVEY_FIXTURE.questions[0], questionCode: 'Q1' }],
+    });
+    const res = await exportGet(
+      exportRequest('type=sps&includeNonRespondents=1&includePriorAnswers=1'),
+      params,
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Disposition')).toContain('.sps');
+    expect(loadRawExportRowsMock).toHaveBeenCalledWith(surveyId, 'real', {
+      includeNonRespondents: true,
+      includePriorAnswers: true,
+      contactColumns: [],
+      questions: expect.any(Array),
+    });
+    expect(vi.mocked(buildRawExportContext)).toHaveBeenCalled();
   });
 
   it('파라미터가 없으면 false 다', async () => {
@@ -408,87 +438,54 @@ describe('GET /export — 조사 대상 명단 열 (응답 내역 컬럼 설정 
 });
 
 /**
- * 게스트의 내려받기 (2026-11-16) — 게스트는 grant 가 허용한 종류만 받는다. 지금 허용하는 것은 응답 내역
- * 목록(`response-list`)뿐이고 답이 든 파일(Raw·분할·SPSS)은 어느 게스트도 받지 못한다.
- * 버튼은 화면에서 숨기지만 이 주소는 직접 부를 수 있어 여기서 막는다.
+ * 응답 내역 목록(`type=response-list`) — 응답 내역 화면의 열 그대로 한 시트, 답은 없다.
+ *
+ * 운영(main)에서는 보기 전용 게스트 grant(`allowExport`)에게 여는 파일이다. 이 브랜치에는 그 grant 모델이
+ * 없어 다른 형식과 같은 관문(`export.download` — 내부 계정)만 지난다. 그래서 개인정보 가리기는 켜지지
+ * 않는다(외부 주체에게 열 때 라우트가 켠다).
  */
-describe('GET /export — 게스트의 내려받기', () => {
-  // guest9 — guest-grants.ts 의 VIEW_ONLY_GUEST_GRANTS 에서 allowExport: 'response-list' 인 실제 쌍.
-  const GUEST9 = 'c79af8a1-186a-4157-be4c-2bebfbde4a8d';
-  const AI_2026_PUBLIC = '253534a5-913a-4891-a019-f9643ccea0a7';
-  // dairy@ — 보기 전용이지만 allowExport 가 없다.
-  const DAIRY = '75060289-51b4-44e7-8fd1-dabf73a0bfaf';
-  const DAIRY_2026 = '24b15972-36fe-400a-adfe-7d4c80438204';
-  const DATA_TYPES = ['raw', 'raw-split', 'sav', 'sps'];
-
+describe('GET /export — 응답 내역 목록', () => {
   const paramsOf = (id: string) => ({ params: Promise.resolve({ surveyId: id }) });
   const requestOf = (id: string, query: string) =>
     new NextRequest(`http://localhost/api/surveys/${id}/export?${query}`);
-  const previewOf = (id: string) =>
-    new NextRequest(`http://localhost/api/surveys/${id}/export/split-preview`);
+  const LIST_SURVEY_ID = '253534a5-913a-4891-a019-f9643ccea0a7';
 
   beforeEach(() => {
-    process.env['ADMIN_USER_IDS'] = 'admin';
-    process.env['GUEST_SURVEY_GRANTS'] =
-      `${GUEST9}:${AI_2026_PUBLIC},${DAIRY}:${DAIRY_2026},field-1:${AI_2026_PUBLIC}`;
-    surveyFindFirstMock.mockResolvedValue({ ...SURVEY_FIXTURE, id: AI_2026_PUBLIC });
+    authState.user = { id: 'admin' };
+    surveyFindFirstMock.mockResolvedValue({ ...SURVEY_FIXTURE, id: LIST_SURVEY_ID });
     loadResponseListTableMock.mockReset();
     loadResponseListTableMock.mockResolvedValue({
       kind: 'ok',
       headers: ['순번', '유저ID'],
       rows: [[2, 'panel-77']],
     });
-    vi.mocked(generateSavBuffer).mockClear();
-  });
-  afterEach(() => {
-    delete process.env['ADMIN_USER_IDS'];
-    delete process.env['GUEST_SURVEY_GRANTS'];
   });
 
-  it('내려받기를 허용하지 않은 게스트는 어떤 형식도 받지 못한다 — 보기 전용이든 일반 게스트든', async () => {
-    for (const [userId, id] of [
-      [DAIRY, DAIRY_2026],
-      ['field-1', AI_2026_PUBLIC],
-    ] as const) {
-      authState.user = { id: userId };
-      for (const type of [...DATA_TYPES, 'response-list', 'bogus']) {
-        const res = await exportGet(requestOf(id, `type=${type}&basis=basis`), paramsOf(id));
-        expect(res.status, `${userId} ${type}`).toBe(403);
-      }
-      const preview = await splitPreviewGet(previewOf(id), paramsOf(id));
-      expect(preview.status, `${userId} split-preview`).toBe(403);
-    }
-    expect(loadRawExportRowsMock).not.toHaveBeenCalled();
-    expect(loadResponseListTableMock).not.toHaveBeenCalled();
-    expect(generateSavBuffer).not.toHaveBeenCalled();
-  });
-
-  it('응답 내역 목록만 허용한 게스트는 답이 든 파일(Raw·분할·SPSS)과 그 미리보기를 받지 못한다', async () => {
-    authState.user = { id: GUEST9 };
-    for (const type of DATA_TYPES) {
-      const res = await exportGet(
-        requestOf(AI_2026_PUBLIC, `type=${type}&basis=basis`),
-        paramsOf(AI_2026_PUBLIC),
-      );
-      expect(res.status, type).toBe(403);
-    }
-    const preview = await splitPreviewGet(previewOf(AI_2026_PUBLIC), paramsOf(AI_2026_PUBLIC));
-    expect(preview.status).toBe(403);
-    expect(loadRawExportRowsMock).not.toHaveBeenCalled();
-    expect(generateSavBuffer).not.toHaveBeenCalled();
-  });
-
-  it('그 게스트는 응답 내역 목록 엑셀을 받는다 — 개인정보는 가리게 부르고 캐시에 남기지 않는다', async () => {
-    authState.user = { id: GUEST9 };
+  it('관문이 막으면 목록도 받지 못한다 — 다른 형식과 같은 문이다', async () => {
+    vi.mocked(checkScopedSurveyCapabilityRest).mockResolvedValueOnce(
+      NextResponse.json({ error: '권한이 없습니다.' }, { status: 403 }),
+    );
     const res = await exportGet(
-      requestOf(AI_2026_PUBLIC, 'type=response-list'),
-      paramsOf(AI_2026_PUBLIC),
+      requestOf(LIST_SURVEY_ID, 'type=response-list'),
+      paramsOf(LIST_SURVEY_ID),
+    );
+    expect(res.status).toBe(403);
+    expect(vi.mocked(checkScopedSurveyCapabilityRest).mock.lastCall?.slice(1)).toEqual([
+      LIST_SURVEY_ID,
+      'export.download',
+    ]);
+    expect(loadResponseListTableMock).not.toHaveBeenCalled();
+  });
+
+  it('목록 엑셀은 시트 하나이고 캐시에 남기지 않는다 — 내부 계정이라 가리지 않는다', async () => {
+    const res = await exportGet(
+      requestOf(LIST_SURVEY_ID, 'type=response-list'),
+      paramsOf(LIST_SURVEY_ID),
     );
     expect(res.status).toBe(200);
-    // 보기 전용 게스트 = 고객 계정 — 시작일시·소요시간 열을 빼게 부른다
-    expect(loadResponseListTableMock).toHaveBeenCalledWith(AI_2026_PUBLIC, 'real', {
-      maskPii: true,
-      forClient: true,
+    expect(loadResponseListTableMock).toHaveBeenCalledWith(LIST_SURVEY_ID, 'real', {
+      maskPii: false,
+      forClient: false,
     });
     expect(res.headers.get('Cache-Control')).toBe('no-store');
     expect(res.headers.get('Content-Disposition')).toContain(encodeURIComponent('응답내역'));
@@ -505,29 +502,17 @@ describe('GET /export — 게스트의 내려받기', () => {
     expect((sheet.getRow(2).values as unknown[]).slice(1)).toEqual([2, 'panel-77']);
   });
 
-  it('관리자가 받는 목록은 가리지 않고, 관리자의 Raw 는 평문 그대로다', async () => {
-    authState.user = { id: 'admin' };
-    const list = await exportGet(
-      requestOf(AI_2026_PUBLIC, 'type=response-list'),
-      paramsOf(AI_2026_PUBLIC),
-    );
-    expect(list.status).toBe(200);
-    expect(loadResponseListTableMock).toHaveBeenCalledWith(AI_2026_PUBLIC, 'real', {
-      maskPii: false,
-      forClient: false,
-    });
-
-    const raw = await exportGet(requestOf(AI_2026_PUBLIC, 'type=raw'), paramsOf(AI_2026_PUBLIC));
+  it('내부 계정의 Raw 는 평문 그대로다 — 가리기 옵션을 싣지 않는다', async () => {
+    const raw = await exportGet(requestOf(LIST_SURVEY_ID, 'type=raw'), paramsOf(LIST_SURVEY_ID));
     expect(raw.status).toBe(200);
     expect(loaderOptions()).not.toHaveProperty('maskAnswers');
   });
 
   it('목록이 한도를 넘으면 413 이다', async () => {
-    authState.user = { id: GUEST9 };
     loadResponseListTableMock.mockResolvedValue({ kind: 'too_many', total: 10001 });
     const res = await exportGet(
-      requestOf(AI_2026_PUBLIC, 'type=response-list'),
-      paramsOf(AI_2026_PUBLIC),
+      requestOf(LIST_SURVEY_ID, 'type=response-list'),
+      paramsOf(LIST_SURVEY_ID),
     );
     expect(res.status).toBe(413);
   });

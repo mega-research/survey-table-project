@@ -25,12 +25,10 @@ export function TruncatedText({ text, className }: Props) {
   };
 
   return (
-    <TooltipProvider delayDuration={150}>
+    <TooltipProvider delay={150}>
       <Tooltip open={open} onOpenChange={handleOpenChange}>
-        <TooltipTrigger asChild>
-          <span ref={ref} className={cn('block truncate', className)}>
-            {text}
-          </span>
+        <TooltipTrigger render={<span ref={ref} className={cn('block truncate', className)} />}>
+          {text}
         </TooltipTrigger>
         <TooltipContent
           side="bottom"

@@ -5,11 +5,11 @@ import { useCallback, useState, useTransition } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { buildSurveyDiffPayload } from '@/features/survey-builder/lib/diff-payload';
-import { surveyKeys } from '@/features/survey-builder/queries/use-surveys';
 import { useSurveyBuilderStore } from '@/features/survey-builder/stores/survey-store';
 import { useTestResponseStore } from '@/features/survey-builder/stores/test-response-store';
 import { useSurveyUIStore } from '@/features/survey-builder/stores/ui-store';
 import { client } from '@/shared/lib/rpc';
+import { surveyKeys } from '@/shared/lib/survey-list-queries';
 
 /**
  * 빌더 저장은 한 줄로 선다 — 앞 저장이 끝난 뒤에 다음 저장이 시작한다.

@@ -4,8 +4,8 @@ import 'server-only';
 
 import { db } from '@/db';
 import { contactTargets } from '@/db/schema/contacts';
-import { latestResultUnsubscribedSql } from '@/lib/operations/contacts-filter-sql.server';
 import { type FieldworkShare, shareTargetCondition } from '@/server/fieldwork-share-scope';
+import { latestResultUnsubscribedSql } from '@/lib/operations/contacts-filter-sql.server';
 import { loadMailEmailOrder, resolveSendAddresses } from '@/server/read-models/send-address';
 import {
   buildNegativeCodeExists,
@@ -14,6 +14,7 @@ import {
 
 import type { CreateCampaignResult, SendSingleCampaignInput } from '../domain/mail-campaign';
 import { createCampaign } from './campaigns';
+import type { ActorAttribution } from '@/server/survey-access';
 import { getMailTemplate } from './templates';
 
 /**
@@ -22,14 +23,18 @@ import { getMailTemplate } from './templates';
  * 가드는 createCampaign 내부(수신거부/이메일/부정 결과코드 제외)에도 있지만,
  * 단건은 "왜 안 되는지"를 사용자에게 정확히 알려야 하므로 여기서 선검증한다 (fail-closed).
  *
+ * **담당 범위 밖 대상은 없는 대상과 같은 문구로 거부한다** (fieldwork-multi-company 티켓 05) — 첫 조회의
+ * 조건이라 수신거부·연락금지·주소 같은 다음 사유는 범위 밖 대상에 대해 묻지도 않는다(그 사유가 대상의
+ * 상태를 드러내므로).
+ *
  * 거부는 코드 있는 ORPCError 로 던진다 — 일반 Error 는 oRPC 가 운영에서 'Internal server error' 로
  * 갈아 끼워 사유가 화면에 닿지 않고, Sentry 에는 장애로 쌓인다(2026-11-11 실제 발생).
  */
 export async function sendSingleCampaign(
   input: SendSingleCampaignInput,
-  userId: string,
-  isGuest: boolean,
-  /** 열람자의 담당 범위 — 범위 밖 대상은 없는 대상과 같은 NOT_FOUND 다(아래 조회의 조건). */
+  creator: ActorAttribution,
+  isExternal: boolean,
+  /** 주체의 담당 범위(`resolveFieldworkShare`) — 외주 링크에 열린 표면이라 필수다. */
   share: FieldworkShare,
 ): Promise<CreateCampaignResult> {
   const [contact] = await db
@@ -110,8 +115,8 @@ export async function sendSingleCampaign(
       title: `단건: ${template.name}`,
       contactTargetIds: [input.contactTargetId],
     },
-    userId,
-    isGuest,
+    creator,
+    isExternal,
     // 위 사전 확인은 잠금 밖이다 — 캠페인 생성이 설문 행 잠금 아래에서 범위를 다시 본다.
     { kind: 'single', share },
   );

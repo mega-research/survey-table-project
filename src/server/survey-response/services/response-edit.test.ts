@@ -1,3 +1,4 @@
+import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 import { Param } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -5,7 +6,6 @@ import { db } from '@/db';
 import { responseMigrationHistory } from '@/db/schema';
 
 import { saveAdminEdit } from './response-edit';
-import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 
 // 이 브라우저가 「테스트 모드로 보기」를 켠 상태 — 전역 테스트 모드가 켜지면 콘솔이 테스트 파티션을 본다.
 // (쿠키가 없으면 전역 플래그가 켜져 있어도 실데이터다 — server/data-scope)
@@ -153,7 +153,7 @@ vi.mock('@/db', () => ({
 
 const SURVEY_ID = '11111111-1111-4111-8111-111111111111';
 const RESPONSE_ID = '22222222-2222-4222-8222-222222222222';
-const EDITOR = { id: 'admin-1', email: 'a@b.com' };
+const EDITOR = { attribution: { accountUserId: 'admin-1', fieldworkLinkId: null }, email: 'a@b.com' };
 
 // metadata sql 조각(jsonb_set(...) 중첩 템플릿) 안에 박힌 리터럴 텍스트를 전부 모아
 // 이어붙인다 — 실 SQL 을 실행하지 않고도 '{migratedFromVersionId}' 같은 키 리터럴의
@@ -215,7 +215,8 @@ describe('saveAdminEdit 파티션 가드', () => {
       saveAdminEdit(
         { surveyId: SURVEY_ID, responseId: RESPONSE_ID, questionResponses: {}, versionId: null },
         EDITOR,
-        true, FIELDWORK_SHARE_ALL,
+        true,
+        FIELDWORK_SHARE_ALL,
       ),
     ).rejects.toMatchObject({ reason: 'response_not_found' });
 
@@ -240,7 +241,8 @@ describe('saveAdminEdit 파티션 가드', () => {
       saveAdminEdit(
         { surveyId: SURVEY_ID, responseId: RESPONSE_ID, questionResponses: {}, versionId: null },
         EDITOR,
-        true, FIELDWORK_SHARE_ALL,
+        true,
+        FIELDWORK_SHARE_ALL,
       ),
     ).resolves.toEqual({ ok: true });
   });
@@ -262,7 +264,8 @@ describe('saveAdminEdit 파티션 가드', () => {
       saveAdminEdit(
         { surveyId: SURVEY_ID, responseId: RESPONSE_ID, questionResponses: {}, versionId: null },
         EDITOR,
-        false, FIELDWORK_SHARE_ALL,
+        false,
+        FIELDWORK_SHARE_ALL,
       ),
     ).resolves.toEqual({ ok: true });
   });
@@ -301,7 +304,8 @@ describe('saveAdminEdit 이탈 응답 완료 전환', () => {
           versionId: null,
         },
         EDITOR,
-        false, FIELDWORK_SHARE_ALL,
+        false,
+        FIELDWORK_SHARE_ALL,
       ),
     ).resolves.toEqual({ ok: true });
 
@@ -323,7 +327,8 @@ describe('saveAdminEdit 이탈 응답 완료 전환', () => {
         versionId: null,
       },
       EDITOR,
-      false, FIELDWORK_SHARE_ALL,
+      false,
+      FIELDWORK_SHARE_ALL,
     );
 
     const row = h.responses[0]!;
@@ -343,7 +348,8 @@ describe('saveAdminEdit 이탈 응답 완료 전환', () => {
         versionId: null,
       },
       EDITOR,
-      false, FIELDWORK_SHARE_ALL,
+      false,
+      FIELDWORK_SHARE_ALL,
     );
 
     const row = h.responses[0]!;
@@ -387,7 +393,8 @@ describe('버전 가드와 이관', () => {
       saveAdminEdit(
         { surveyId: SURVEY_ID, responseId: RESPONSE_ID, questionResponses: {}, versionId: 'v84' },
         EDITOR,
-        false, FIELDWORK_SHARE_ALL,
+        false,
+        FIELDWORK_SHARE_ALL,
       ),
     ).rejects.toMatchObject({ reason: 'version_conflict' });
 
@@ -408,7 +415,8 @@ describe('버전 가드와 이관', () => {
           versionId: 'v84',
         },
         EDITOR,
-        false, FIELDWORK_SHARE_ALL,
+        false,
+        FIELDWORK_SHARE_ALL,
       ),
     ).resolves.toEqual({ ok: true });
 
@@ -427,7 +435,7 @@ describe('버전 가드와 이관', () => {
         answersBefore: { q1: '원본값' },
         answersAfter: { q1: '수정값' },
         actor: 'admin',
-        editedBy: EDITOR.id,
+        editedBy: EDITOR.attribution.accountUserId,
         editorEmail: EDITOR.email,
       },
     ]);
@@ -445,7 +453,8 @@ describe('버전 가드와 이관', () => {
         versionId: 'v84',
       },
       EDITOR,
-      false, FIELDWORK_SHARE_ALL,
+      false,
+      FIELDWORK_SHARE_ALL,
     );
 
     expect(h.lastSetPayload?.['versionId']).toBe('v84');
@@ -465,7 +474,8 @@ describe('버전 가드와 이관', () => {
           versionId: 'v84',
         },
         EDITOR,
-        false, FIELDWORK_SHARE_ALL,
+        false,
+        FIELDWORK_SHARE_ALL,
       ),
     ).resolves.toEqual({ ok: true });
 
@@ -488,7 +498,8 @@ describe('버전 가드와 이관', () => {
           versionId: 'v84',
         },
         EDITOR,
-        false, FIELDWORK_SHARE_ALL,
+        false,
+        FIELDWORK_SHARE_ALL,
       ),
     ).resolves.toEqual({ ok: true });
 
@@ -510,7 +521,8 @@ describe('버전 가드와 이관', () => {
       saveAdminEdit(
         { surveyId: SURVEY_ID, responseId: RESPONSE_ID, questionResponses: {}, versionId: null },
         EDITOR,
-        false, FIELDWORK_SHARE_ALL,
+        false,
+        FIELDWORK_SHARE_ALL,
       ),
     ).resolves.toEqual({ ok: true });
 

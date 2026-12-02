@@ -5,9 +5,10 @@ import type { ContactAssignmentOption } from '@/shared/contracts/contacts-io';
 import {
   defaultFilterValueForSource,
   formatIdListToken,
+  type ClientFilterClause,
   type ColumnCandidate,
 } from '@/lib/operations/filter-shared';
-import { describeIdListValue, expandRangesToIds } from '@/lib/operations/id-list-paste';
+import { describeIdListValue, expandRangesToIds } from './id-list-paste';
 import {
   MAX_STORED_ID_LIST,
   parseIdListDetailed,
@@ -15,7 +16,6 @@ import {
 } from '@/lib/operations/range-list';
 import { client } from '@/shared/lib/rpc';
 
-import type { ClientFilterClause } from '@/features/operations/filters/filter-bar-core';
 import { UrlFilterBar } from '@/features/operations/filters/url-filter-bar';
 
 import { ValueWidget } from './value-widget';

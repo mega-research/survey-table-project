@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { TruncatedText } from './truncated-text';
@@ -19,9 +19,13 @@ describe('TruncatedText', () => {
     const trigger = screen.getByText(LONG);
     setOverflow(trigger, true);
 
+    fireEvent.pointerEnter(trigger, { pointerType: 'mouse' });
+    fireEvent.mouseEnter(trigger);
     fireEvent.pointerMove(trigger, { pointerType: 'mouse' });
+    fireEvent.mouseMove(trigger);
 
-    expect(await screen.findByRole('tooltip')).toHaveTextContent(LONG);
+    // Base UI 툴팁 팝업은 role 을 달지 않는다 — 잘린 글자 옆에 전체 글자가 한 번 더 그려지는지로 본다.
+    await waitFor(() => expect(screen.getAllByText(LONG)).toHaveLength(2));
   });
 
   it('잘리지 않은 글자는 팝오버를 띄우지 않는다', async () => {
@@ -29,9 +33,10 @@ describe('TruncatedText', () => {
     const trigger = screen.getByText('5. 짧은 제목');
     setOverflow(trigger, false);
 
-    fireEvent.pointerMove(trigger, { pointerType: 'mouse' });
-    await new Promise((r) => setTimeout(r, 300));
+    fireEvent.pointerEnter(trigger, { pointerType: 'mouse' });
+    fireEvent.mouseEnter(trigger);
+    await new Promise((r) => setTimeout(r, 400));
 
-    expect(screen.queryByRole('tooltip')).toBeNull();
+    expect(screen.getAllByText('5. 짧은 제목')).toHaveLength(1);
   });
 });

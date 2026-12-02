@@ -82,6 +82,13 @@ interface ChoiceGroupScaleBarProps {
  * 왼쪽 붉은색 · 가운데 회색 · 오른쪽 파란색이고 양끝 구간은 짙게, 고른 칸의 구간은 가장 짙게 칠한다
  * (resolveScaleBarBandTones). 막대 아래 양끝·가운데 라벨은 검정 글자다.
  *
+ * **슬라이더를 대신하는 막대**(「표 안 슬라이더」를 켠 표의 좁은 화면, CONTEXT.md 「표 안 슬라이더」)는 모델이
+ * 띠 색을 싣고 온다(`model.bandTones` — 투영이 슬라이더 · PC 의 머리글 쪽 색과 같은 근거로 가른 것). 긍정이
+ * 왼쪽이면 왼쪽이 파란색이고, 한가운데는 눈금만으로 가르며, 척도 밖 보기 칸의 띠는 쪽이 없다(회색). 그런
+ * 막대의 띠에만 쪽 표식(`data-band-side` — 머리글 칸의 `data-scale-side` 와 다른 이름이다)을 단다. 띠 색을
+ * 싣지 않은 막대(보기 모양 「척도 막대」·「행별 척도」)는 색도 마크업도 그대로다. 고른 칸의 채움과 선택값
+ * 표시의 색은 방향과 무관하다.
+ *
  * 그리기만 한다. 판정(그릴지·무엇을 쓸지)은 투영이 끝냈고, 선택 읽기·쓰기는 호출부가 세로 타일과
  * 같은 채널로 넘긴다 — 응답 모양·저장·검증은 무변경이다. 표 문항(__choiceGroups)과 보기 소스 표
  * (그룹 맵)는 응답 모양이 달라 채널을 주입받는다.
@@ -132,7 +139,11 @@ export const ChoiceGroupScaleBar = React.memo(function ChoiceGroupScaleBar({
     ? model.bands
     : model.cells.map((_, index) => ({ label: '', start: index, span: 1 }));
   const selectedStrip = hasHeaderBands ? selectedBand : selectedIndex >= 0 ? selectedIndex : null;
-  const bandTones = resolveScaleBarBandTones(stripBands, count);
+  // 슬라이더를 대신하는 막대만 띠 색을 싣고 온다(슬라이더 · PC 머리글과 같은 쪽 — 투영이 갈라 실었다).
+  // 없으면 띠는 지금처럼 왼쪽이 부정이고 칸 수 전체의 한가운데로 가른다
+  const sliderTones = hasHeaderBands ? model.bandTones?.bands : model.bandTones?.cells;
+  const bandTones = sliderTones ?? resolveScaleBarBandTones(stripBands, count);
+  const marksBandSides = sliderTones !== undefined;
   const hasAnchors = left !== undefined || middle !== undefined || right !== undefined;
   const hasLegend = model.cells.some((cell) => cell.legendLabel !== undefined);
   const idPrefix = inputIdScope ? `${inputIdScope}-` : '';
@@ -227,6 +238,7 @@ export const ChoiceGroupScaleBar = React.memo(function ChoiceGroupScaleBar({
             {stripBands.map((band, bandIndex) => (
               <div
                 key={`${band.start}-${band.label}`}
+                {...(marksBandSides ? { 'data-band-side': bandTones[bandIndex]!.side } : {})}
                 className={cn(
                   'h-1 rounded-full',
                   bandToneClass(bandTones[bandIndex]!, bandIndex === selectedStrip),

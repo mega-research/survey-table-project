@@ -1,8 +1,8 @@
+import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 import { Param } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { saveAdminEdit } from './response-edit';
-import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 
 // 관리자 응답 수정의 이탈→완료 전환은 쿼터 「진행 중 마감」 하드 차단을 타지 않는다(ADR 0025 —
 // 운영자의 결정을 뒤집지 않는다). 대신 찬 셀이면 기존 초과 표식(metadata.quotaOverflow)만 남긴다.
@@ -112,7 +112,7 @@ vi.mock('@/db', () => ({
 const SURVEY_ID = '11111111-1111-4111-8111-111111111111';
 const RESPONSE_ID = '22222222-2222-4222-8222-222222222222';
 const CONTACT_ID = '33333333-3333-4333-8333-333333333333';
-const EDITOR = { id: 'admin-1', email: 'a@b.com' };
+const EDITOR = { attribution: { accountUserId: 'admin-1', fieldworkLinkId: null }, email: 'a@b.com' };
 
 function pushResponse(status: string) {
   h.responses.push({
@@ -133,7 +133,8 @@ async function edit() {
   return saveAdminEdit(
     { surveyId: SURVEY_ID, responseId: RESPONSE_ID, questionResponses: { q1: '남' }, versionId: null },
     EDITOR,
-    false, FIELDWORK_SHARE_ALL,
+    false,
+    FIELDWORK_SHARE_ALL,
   );
 }
 

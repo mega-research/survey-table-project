@@ -28,11 +28,13 @@ import { getResultCodeStatuses } from '@/server/read-models/result-code-statuses
  *
  * 실사 완료 처리(조사 대상 수)를 함께 세어 전체에 더한다. 그 사람들의 쿼터마감·불량·이탈 행은
  * `fieldworkCompleted` 표식을 달아 돌려주고 `mapRowsToCounts` 가 자기 버킷에서 뺀다.
+ *
+ * `share` 는 담당 범위 — 나눈 외주 링크면 응답 행도 실사 완료 처리 수도 그 범위 대상의 것만 센다.
+ * 조사 대상에 묶이지 않은 공개 링크 응답은 그때 빠진다(`shareTargetCondition`).
  */
 export async function aggregateStatus(
   surveyId: string,
   scope: OperationsDataScope,
-  /** 담당 범위 — 범위 게스트면 응답 행도 실사 완료 처리 수도 그 범위 대상의 것만 센다(대상 없는 응답은 빠진다). */
   share: FieldworkShare,
 ): Promise<StatusCounts> {
   const isTest = testFlagForScope(scope);

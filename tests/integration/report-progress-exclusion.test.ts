@@ -252,9 +252,10 @@ describe('getProgressTotals — negative exclusion', () => {
       { groupValue: '(미분류)' },     // 리터럴 (미분류) 그룹 — NULL 과 별개
     ]);
     const totals = await getProgressTotals(SURVEY_ID, 'real', FIELDWORK_SHARE_ALL, null);
-    const rows = await getProgressRows({ share: FIELDWORK_SHARE_ALL,
+    const rows = await getProgressRows({
       surveyId: SURVEY_ID,
       scope: 'real',
+      share: FIELDWORK_SHARE_ALL,
       condition: null,
       page: 1,
       size: 100,

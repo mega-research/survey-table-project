@@ -133,7 +133,7 @@ export function TeamManageSurveysTab({ teams, surveys, defaultUnassignedOnly = f
           )}
         </span>
         <div className="ml-auto flex items-center gap-2">
-          <Select value={targetValid ? target : ''} onValueChange={setTarget} disabled={pending}>
+          <Select value={targetValid ? target : ''} onValueChange={(v) => setTarget(v ?? '')} disabled={pending}>
             <SelectTrigger className="h-9 w-48 bg-white" aria-label="지정할 팀">
               <SelectValue placeholder="팀 고르기" />
             </SelectTrigger>
@@ -175,7 +175,8 @@ export function TeamManageSurveysTab({ teams, surveys, defaultUnassignedOnly = f
               <th scope="col" className="w-10 px-3 py-2.5">
                 <Checkbox
                   aria-label="보이는 설문 모두 고르기"
-                  checked={allVisibleSelected ? true : visibleSelected > 0 ? 'indeterminate' : false}
+                  checked={allVisibleSelected}
+                  indeterminate={!allVisibleSelected && visibleSelected > 0}
                   onCheckedChange={(v) => toggleAllVisible(v === true)}
                   disabled={visible.length === 0}
                 />

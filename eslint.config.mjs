@@ -2,7 +2,7 @@ import nextCoreWebVitals from "eslint-config-next/core-web-vitals";
 import nextTypescript from "eslint-config-next/typescript";
 import eslintConfigPrettier from "eslint-config-prettier/flat";
 
-// 조사 대상 필터의 하위 파서 — 저장된 ID 목록 읽기·컨택원 검증·게스트 가리기·해석 안 되는 조건
+// 조사 대상 필터의 하위 파서 — 저장된 ID 목록 읽기·컨택원 검증·외부 주체 가리기·해석 안 되는 조건
 // 거부를 모르는 단계라, 직접 부르면 그 단계가 빠져 조건이 조용히 넓어지거나 0건이 된다.
 // 입구는 contact-filter-resolution 이고, 응답 내역(다른 열을 보는 표면)과 테스트만 예외다.
 const CONTACT_FILTER_PARSE_PATTERN = {
@@ -337,6 +337,81 @@ const eslintConfig = [
               ],
               message:
                 "features/analytics 이 import 할 수 있는 다른 feature 는 없음 입니다. 양쪽이 쓰는 조각은 공용 구역(components/ui·hooks·utils·shared)으로 옮기고, 한쪽 전용이면 호출자가 props 로 주입하세요.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // 워크스페이스(사용자 관리·팀·재배치) — 독립. 기존 5묶음과 상호 참조하지 않는다.
+    files: ["src/features/workspace/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "@/features/*",
+                "@/features/*/**",
+                "**/features/*/**",
+                "!@/features/workspace",
+                "!@/features/workspace/**",
+                "!**/features/workspace/**",
+              ],
+              message:
+                "features/workspace 이 import 할 수 있는 다른 feature 는 없음 입니다. 양쪽이 쓰는 조각은 공용 구역(components/ui·hooks·utils·shared)으로 옮기고, 한쪽 전용이면 호출자가 props 로 주입하세요.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // 게스트 콘솔(홈·열람) — 독립. 기존 묶음과 상호 참조하지 않는다.
+    files: ["src/features/guest-console/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "@/features/*",
+                "@/features/*/**",
+                "**/features/*/**",
+                "!@/features/guest-console",
+                "!@/features/guest-console/**",
+                "!**/features/guest-console/**",
+              ],
+              message:
+                "features/guest-console 이 import 할 수 있는 다른 feature 는 없음 입니다. 양쪽이 쓰는 조각은 공용 구역(components/ui·hooks·utils·shared)으로 옮기고, 한쪽 전용이면 호출자가 props 로 주입하세요.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // 실사 콘솔(홈·조사 대상·대리 응답) — 독립. 기존 묶음과 상호 참조하지 않는다.
+    files: ["src/features/fieldwork-console/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "@/features/*",
+                "@/features/*/**",
+                "**/features/*/**",
+                "!@/features/fieldwork-console",
+                "!@/features/fieldwork-console/**",
+                "!**/features/fieldwork-console/**",
+              ],
+              message:
+                "features/fieldwork-console 이 import 할 수 있는 다른 feature 는 없음 입니다. 양쪽이 쓰는 조각은 공용 구역(components/ui·hooks·utils·shared)으로 옮기고, 한쪽 전용이면 호출자가 props 로 주입하세요.",
             },
           ],
         },

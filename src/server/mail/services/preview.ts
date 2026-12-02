@@ -25,6 +25,7 @@ import { UNSUBSCRIBE_SANDBOX_TOKEN } from '@/lib/mail/constants';
 import { extractMailContentKeys } from '@/server/storage-lifecycle/key-extract';
 import { recordSentKeys } from '@/server/storage-lifecycle/sent-ledger';
 import { renderForTestSend } from './render-for-send';
+import { resolveSendReplyTo } from './reply-to';
 import { sendTestMail } from './send';
 import { MailWrapper } from './template-wrapper';
 import { buildInviteUrl } from '@/lib/survey-url';
@@ -33,13 +34,15 @@ import {
   getFirstContactSample,
   getFirstTestTargetSample,
 } from '@/server/read-models/contact-sample';
-import { loadOperationsDataScope } from '@/server/data-scope';
+import { isExternalActor, loadOperationsDataScope } from '@/server/data-scope';
 import {
-  type FieldworkShare,
+  FIELDWORK_SHARE_ALL,
   isShareRestricted,
+  resolveFieldworkShare,
   withoutShareAttr,
 } from '@/server/fieldwork-share-scope';
 import { InternalFailure } from '@/server/internal-failure';
+import type { Actor } from '@/server/survey-access';
 
 import type {
   GetMailPreviewSampleInput,
@@ -50,10 +53,11 @@ import type {
 
 /**
  * 템플릿 미리보기·테스트 발송이 쓰는 **테스트 조사 대상자** — 설문의 테스트 모드가 켜져 있으면 첫 테스트
- * 대상자, 아니면 null(CONTEXT.md 「테스트 발송」). 게스트는 늘 실데이터라 쓰지 않는다.
+ * 대상자, 아니면 null(CONTEXT.md 「테스트 발송」). 외부 주체(게스트·실사 계정·외주 실사 링크)는 늘
+ * 실데이터라 쓰지 않는다.
  */
-async function loadTestLinkSample(surveyId: string, isGuest: boolean | undefined) {
-  return isGuest ? null : getFirstTestTargetSample(surveyId);
+async function loadTestLinkSample(surveyId: string, actor: Actor | undefined) {
+  return actor && isExternalActor(actor) ? null : getFirstTestTargetSample(surveyId);
 }
 
 /**
@@ -65,22 +69,26 @@ async function loadTestLinkSample(surveyId: string, isGuest: boolean | undefined
  * localhost 미리보기 / 실제 발송 도메인 불일치 문제 발생).
  * 컨택 0건이면 null.
  *
- * `share` 는 열람자의 담당 범위다 — 범위 게스트는 **지목한 대상**(단건 발송 미리보기)만 표본으로 받고 그 대상이
- * 범위 밖이면 null 이다(없는 대상과 같다). 대상을 지목하지 않은 호출(템플릿 편집기)은 범위 게스트에게 표본을
+ * 담당 범위는 주체에서 풀어 쓴다 — 범위에 묶인 주체는 **지목한 대상**(단건 발송 미리보기)만 표본으로 받고 그 대상이
+ * 범위 밖이면 null 이다(없는 대상과 같다). 대상을 지목하지 않은 호출(템플릿 편집기)은 그 주체에게 표본을
  * 주지 않는다 — 「첫 대상」이 남의 범위일 수 있다.
  */
 export async function getMailPreviewSample(
   input: GetMailPreviewSampleInput,
-  opts: { isGuest?: boolean | undefined; share: FieldworkShare },
+  actor?: Actor,
 ): Promise<GetMailPreviewSampleOutput> {
-  const { share } = opts;
+  // 담당 범위는 주체에서 — 범위 밖 대상은 없는 대상과 같은 null(티켓 05). 주체 없이 부르면 설문 전체다.
+  const share = actor ? resolveFieldworkShare(actor, input.surveyId) : FIELDWORK_SHARE_ALL;
+  // 대상을 지목하지 않은 호출(템플릿 편집기)은 범위에 묶인 주체에게 표본을 주지 않는다 — 「첫 대상」이 남의 범위일 수 있다.
   if (!input.contactTargetId && isShareRestricted(share)) return null;
+  // 대상을 지목한 미리보기(단건 발송)는 그 대상 그대로다 — 테스트 대상자로 바꾸지 않는다.
   const testTarget = input.contactTargetId
     ? null
-    : await loadTestLinkSample(input.surveyId, opts.isGuest);
+    : await loadTestLinkSample(input.surveyId, actor);
   let sample = testTarget;
   if (!sample) {
-    const scope = await loadOperationsDataScope(input.surveyId);
+    // 주체를 받으면 그것으로 파티션을 정한다 — 외주 실사 링크에는 세션 계정이 없다(ADR-0027).
+    const scope = await loadOperationsDataScope(input.surveyId, actor);
     sample = input.contactTargetId
       ? await getContactSampleById(input.surveyId, input.contactTargetId, scope, share)
       : await getFirstContactSample(input.surveyId, scope);
@@ -117,7 +125,7 @@ export async function getMailPreviewSample(
  */
 export async function sendTestTemplateMail(
   input: SendTestTemplateMailInput,
-  opts: { isGuest?: boolean | undefined } = {},
+  actor?: Actor,
 ): Promise<SendTestTemplateMailOutput> {
   const fromDomain = process.env['RESEND_FROM_DOMAIN'];
   if (!fromDomain) {
@@ -137,10 +145,13 @@ export async function sendTestTemplateMail(
   // /unsubscribe/[token] 페이지가 sandbox 토큰을 감지해 안내만 표시.
   const unsubscribeUrl = `${baseUrl}/unsubscribe/${UNSUBSCRIBE_SANDBOX_TOKEN}`;
 
-  const testTarget = await loadTestLinkSample(input.surveyId, opts.isGuest);
+  const testTarget = await loadTestLinkSample(input.surveyId, actor);
   const sample =
     testTarget ??
-    (await getFirstContactSample(input.surveyId, await loadOperationsDataScope(input.surveyId)));
+    (await getFirstContactSample(
+      input.surveyId,
+      await loadOperationsDataScope(input.surveyId, actor),
+    ));
 
   // 테스트 발송은 미저장 초안(bodyHtml)을 그대로 받으므로, 클릭 영역이 있으면
   // 저장 전이라도 밴드 슬라이스를 여기서 생성한다 (키가 결정적이라 재실행 무해).
@@ -163,6 +174,17 @@ export async function sendTestTemplateMail(
     extractMailContentKeys({ bodyHtml, attachments: input.attachments }),
   );
 
+  // 캠페인 발송과 같은 해석기를 쓴다(티켓 20) — 비워 둔 템플릿의 테스트 메일에 답장하면
+  // 실제 캠페인과 같은 사람에게 가야 한다. fromDomain 이 이미 확인돼 있어 null 이 나올 수
+  // 없지만 계약상 nullable 이라 발신 주소로 한 번 더 접는다.
+  const replyTo =
+    (await resolveSendReplyTo({
+      surveyId: input.surveyId,
+      replyTo: input.replyTo,
+      fromLocal: input.fromLocal,
+      fromDomain,
+    })) ?? `${input.fromLocal}@${fromDomain}`;
+
   const rendered = renderForTestSend({
     surveyId: input.surveyId,
     subject: input.subject,
@@ -179,7 +201,8 @@ export async function sendTestTemplateMail(
       bodyHtml: rendered.bodyHtml,
       previewText: rendered.subject,
       unsubscribeUrl,
-      testFooterKind: 'template',
+      // 하단 문구는 본문에 실린 링크와 같은 사실에서 나와야 한다 — 아래 `inviteLink` 와 같은 판정.
+      testFooterKind: testTarget ? 'template-live' : 'template',
     }),
   );
 
@@ -190,7 +213,7 @@ export async function sendTestTemplateMail(
       fromName: rendered.fromName,
       fromLocal: input.fromLocal,
       fromDomain,
-      replyTo: input.replyTo,
+      replyTo,
       html,
       attachments: input.attachments,
     });

@@ -42,15 +42,17 @@ import { ensureContactOwnerColumn } from './scheme-helpers';
  * - 컨택원은 실데이터·테스트 데이터에 따로 있다. 쓰기는 lockWriteScope 가 정한 이 세션의
  *   파티션에서만 하고, 대상과 컨택원의 is_test 가 같아야 한다.
  * - 한 대상은 컨택원 하나에만 속한다(contact_targets.assignment_id). 마지막 배정이 이긴다.
- * - 게스트는 procedure 베이스(authed)에서 막힌다 — 서비스는 게스트를 받지 않는다.
+ * - 외부 주체는 procedure 베이스(authed, 내부 계정 전용)에서 막힌다 — 서비스는 외부 주체를 받지 않는다.
  *
  * ── 배선과 규칙 ──
  * - **컨택원 배정** (2026-10-19, 0136): 컨택원은 계정이 아니라 이름 붙은 배정 묶음이고 한 대상은 지금 컨택원
  *   하나에만 속한다(마지막 배정이 이긴다, 응답 상태 무관).
- * - procedure 는 `contacts.assignments.*` 이고 **베이스가 전부 `authed`** 라 게스트는 기존 grant-first 판정으로
- *   FORBIDDEN 이다.
- * - 게스트 화면은 목록 「컨택원」 열·값(`listContactsForSurvey` 의 `includeAssignment:false` +
+ * - procedure 는 `contacts.assignments.*` 이고 **베이스가 전부 `authed`**(내부 계정 전용)라 외부 주체는
+ *   베이스에서 FORBIDDEN 이다.
+ * - 외부 주체의 화면은 목록 「컨택원」 열·값(`listContactsForSurvey` 의 `includeAssignment:false` +
  *   `withoutContactOwnerColumn`)·필터 후보·정렬·상세 드롭다운·진척 보고 칩·관리 메뉴를 전부 받지 않는다.
+ *   예외: **나누지 않은 외주 실사 링크의 목록**은 열·값·필터·정렬을 받는다(`fieldworkListShowsContactOwner`, 2026-12-02).
+ *   배정을 바꾸는 표면은 그래도 `authed` 라 링크는 못 쓴다.
  * - 쓰기는 `lockWriteScope` 파티션 아래서 하고 대상과 컨택원의 `is_test` 가 같아야 한다.
  * - 서비스는 `server/contacts/services/contact-assignments.ts`(만들기·이름·순서·지우기·한 명 바꾸기·관리 목록
  *   통계 — 응답 상태는 목록 web 열과 같은 `matchedResponseSubquery`) · `contact-assignment-apply.ts`(교체

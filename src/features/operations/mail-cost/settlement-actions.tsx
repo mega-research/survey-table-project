@@ -102,9 +102,7 @@ function ConfirmDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogTrigger asChild>
-        <Button size="sm">정산 확정</Button>
-      </DialogTrigger>
+      <DialogTrigger render={<Button size="sm" />}>정산 확정</DialogTrigger>
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>
@@ -238,11 +236,7 @@ function CancelDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogTrigger asChild>
-        <Button size="sm" variant="outline">
-          확정 취소
-        </Button>
-      </DialogTrigger>
+      <DialogTrigger render={<Button size="sm" variant="outline" />}>확정 취소</DialogTrigger>
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>정산 확정 취소 — {cycleLabel}</DialogTitle>

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 
 const TEST_MODE_UPLOAD_MESSAGE = '테스트 모드에서는 실제 조사대상자를 업로드할 수 없습니다.';
@@ -17,25 +17,27 @@ interface ContactUploadActionProps {
 export function ContactUploadAction({ href, label, disabled }: ContactUploadActionProps) {
   if (!disabled) {
     return (
-      <Button asChild variant="outline" size="sm">
-        <Link href={href}>{label}</Link>
-      </Button>
+      <Link href={href} className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+        {label}
+      </Link>
     );
   }
 
   return (
     <TooltipProvider>
       <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            aria-disabled="true"
-            onClick={(event) => event.preventDefault()}
-          >
-            {label}
-          </Button>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-disabled="true"
+              onClick={(event) => event.preventDefault()}
+            />
+          }
+        >
+          {label}
         </TooltipTrigger>
         <TooltipContent>{TEST_MODE_UPLOAD_MESSAGE}</TooltipContent>
       </Tooltip>

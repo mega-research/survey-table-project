@@ -35,6 +35,10 @@ const RESERVED_SLUGS = [
   'private',
   '_next',
   'favicon',
+  // 외주 실사 링크 트리 (ADR-0026)
+  'fw',
+  // 클라이언트 링크 트리 (ADR-0029)
+  'client',
   'robots',
   'sitemap',
   'manifest',
@@ -251,4 +255,44 @@ export function buildInviteUrl(
   baseUrl: string = typeof window !== 'undefined' ? window.location.origin : '',
 ): string {
   return `${baseUrl}/i/${inviteCode}`;
+}
+
+/**
+ * 외주 실사 링크 URL 빌드 — {baseUrl}/fw/{token} (ADR-0026).
+ *
+ * 토큰이 경로에 실리는 것이 계약이다. 쿠키만으로 설문을 기억하면 업체가 두 조사를 병행할 때
+ * 한 브라우저에서 둘을 동시에 열 수 없고, 연구원이 공유 문서에 박아 둔 링크도 「어느 조사인지」를
+ * 말해 주지 못한다. 주소는 설문당 하나로 영구 고정이라 북마크가 유효하게 남는다.
+ */
+export function buildFieldworkLinkUrl(
+  token: string,
+  baseUrl: string = typeof window !== 'undefined' ? window.location.origin : '',
+): string {
+  return `${baseUrl}/fw/${token}`;
+}
+
+/**
+ * 클라이언트 링크 URL 빌드 — {baseUrl}/client/{token} (ADR-0029).
+ *
+ * 설문 제목을 주소에 싣지 않는다. 제목은 추측할 수 있어 첫 번째 자물쇠(추측 불가능한 토큰)가
+ * 사라지고, 제목만 넣어 봐도 「이런 조사를 하고 있다」가 확인된다 — 다른 고객사의 조사 존재가
+ * 드러난다. 한글 주소가 메신저·메일에서 퍼센트 인코딩으로 깨지는 것도 이유다.
+ */
+export function buildClientLinkUrl(
+  token: string,
+  baseUrl: string = typeof window !== 'undefined' ? window.location.origin : '',
+): string {
+  return `${baseUrl}${clientLinkPath(token)}`;
+}
+
+/**
+ * 클라이언트 링크 콘솔의 주소 접두 — `/client/{token}`.
+ *
+ * 입구 화면이 이 주소이고, 그 아래에 열람 화면들이 선다(`/client/{token}/overview` 등).
+ * lib 에 사는 이유는 소비자가 세 층이기 때문이다 — 서버 관문(접속 전이면 입구로 돌려보낸다)·
+ * 라우트·공유 설정 패널. 쿠키의 경로(`lib/auth/access-link-session` 의 `accessLinkCookiePath`)
+ * 도 같은 모양이어야 세션이 자기 콘솔에 실린다.
+ */
+export function clientLinkPath(token: string): string {
+  return `/client/${token}`;
 }

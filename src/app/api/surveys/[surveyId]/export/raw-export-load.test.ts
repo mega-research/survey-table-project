@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Raw 내보내기 로더의 SQL 경계 — 토글이 꺼지면 도입 전과 같은 쿼리만 나가고,
 // 켜지면 미응답 조사 대상 count·조회가 스코프 파티션 안에서만 붙는지 본다.
-// 같은 모듈의 .sps 전용 행 반복 사용 벌 스캔(loadUsedRepeatCounts)도 여기서 고정한다.
 // tests/integration/test-mode-boundaries.test.ts 와 같은 모양으로 db 체인을 가짜로 두고
 // where 를 캡처한다.
 
@@ -82,13 +81,10 @@ import {
   MAX_EXPORT_RESPONSES,
   countRawExportPopulation,
   loadRawExportRows,
-  loadUnusedColumnIds,
-  loadUsedRepeatCounts,
 } from './raw-export-load';
 import type { RawExportContactColumn } from '@/lib/operations/contacts-format';
 import { decryptPiiForExport } from '@/server/operations/services/contacts-export';
 import { NOT_RESPONDED_STATUS } from '@/lib/operations/profiles-format';
-import type { Question } from '@/types/survey';
 
 const dialect = new PgDialect();
 const surveyId = 'survey-loader';
@@ -101,27 +97,13 @@ type SelectKind =
   | 'responseCount'
   | 'nonRespondentCount'
   | 'contactsById'
-  | 'nonRespondentTargets'
-  | 'repeatScanCount'
-  | 'repeatScanRows';
+  | 'nonRespondentTargets';
 
-/**
- * 나가는 select 를 종류로 가른다.
- *
- * 이 스위트가 잡는 select 중 status 술어를 쓰는 것은 행 반복 스캔뿐이다(완료 전용 모수 —
- * 나머지는 삭제·파티션만 건다). 술어의 존재만 보고 상태 값은 보지 않으므로 그 값이
- * completed 인지는 테스트가 따로 단언한다. 그 스캔의 count 와 조각 조회는 where 가 같은
- * 객체라 select 필드로 가른다.
- */
+/** 나가는 select 를 종류로 가른다. */
 function classify(call: SelectCall): SelectKind {
   const { sql } = render(call.where);
   if (sql.includes('not exists')) return call.orderBy ? 'nonRespondentTargets' : 'nonRespondentCount';
   if (sql.includes(' in (')) return 'contactsById';
-  if (sql.includes('"status" =')) {
-    return call.fields && 'questionResponses' in call.fields
-      ? 'repeatScanRows'
-      : 'repeatScanCount';
-  }
   return 'responseCount';
 }
 
@@ -709,177 +691,6 @@ describe('숨은 문항 값 걸러내기 — 손대면 안 되는 행', () => {
       'q-switch': 'v1:복호화실패로남은암호문',
       'q-dep': '하류 답',
     });
-  });
-});
-
-// ============================================================
-// 행 반복 사용 벌 스캔 — .sps 라우트만 부르는 경로
-// ============================================================
-
-/** 3벌까지 펼쳐진 반복 표 — 벌마다 input 셀 하나. */
-const REPEAT_QUESTION = {
-  id: 'q-rep',
-  type: 'table',
-  title: '성과 표',
-  required: false,
-  order: 0,
-  tableRowsData: [1, 2, 3].map((bundle) => ({
-    id: `rep-row${bundle}`,
-    label: '성과',
-    repeatIndex: bundle,
-    cells: [{ id: `rep-cell${bundle}`, type: 'input', content: '' }],
-  })),
-} as unknown as Question;
-
-/** 반복 행이 없는 표 — 스캔 대상이 아니다. */
-const PLAIN_QUESTION = {
-  id: 'q-plain',
-  type: 'table',
-  title: '평범한 표',
-  required: false,
-  order: 0,
-  tableRowsData: [
-    { id: 'plain-row', label: '행', cells: [{ id: 'plain-cell', type: 'input', content: '' }] },
-  ],
-} as unknown as Question;
-
-/** count 는 모수 크기를, 조각 조회는 준 행을 돌려준다. */
-function useScan(opts: { total: number; rows?: unknown[] }) {
-  state.resolve = (call) =>
-    classify(call) === 'repeatScanRows' ? (opts.rows ?? []) : [{ total: opts.total }];
-}
-
-describe('loadUsedRepeatCounts', () => {
-  it('반복 행이 없는 설문은 질의를 아예 하지 않는다', async () => {
-    const result = await loadUsedRepeatCounts(surveyId, 'real', [PLAIN_QUESTION]);
-
-    expect(result.size).toBe(0);
-    expect(state.calls).toHaveLength(0);
-  });
-
-  it('모수를 센 뒤 조각을 읽어 설문 전체의 최대 사용 벌을 돌려준다', async () => {
-    useScan({
-      total: 2,
-      rows: [
-        { questionResponses: { 'q-rep': { 'rep-cell1': '가' } } },
-        { questionResponses: { 'q-rep': { 'rep-cell3': '다' } } },
-      ],
-    });
-
-    const result = await loadUsedRepeatCounts(surveyId, 'real', [REPEAT_QUESTION, PLAIN_QUESTION]);
-
-    expect(kinds()).toEqual(['repeatScanCount', 'repeatScanRows']);
-    // 반복 블록이 없는 문항은 맵에 담기지 않는다.
-    expect([...result]).toEqual([['q-rep', 3]]);
-  });
-
-  it('조각 select 는 반복 문항의 응답만 뽑는다 — JSONB 를 통째로 올리지 않는다', async () => {
-    useScan({ total: 1 });
-
-    await loadUsedRepeatCounts(surveyId, 'real', [REPEAT_QUESTION, PLAIN_QUESTION]);
-
-    const slice = selectFields('repeatScanRows')?.['questionResponses'];
-    expect(slice).toBeDefined();
-    const { sql, params } = render(slice);
-    expect(sql).toContain('jsonb_build_object');
-    expect(sql).toContain('"question_responses"');
-    // 반복 문항 id 만 키와 경로 두 자리에 실린다 — 반복이 없는 문항은 뽑지 않는다.
-    expect(params).toEqual(['q-rep', 'q-rep']);
-  });
-
-  it('모수가 정확히 상한이면 조각까지 읽는다', async () => {
-    useScan({
-      total: MAX_EXPORT_RESPONSES,
-      rows: [{ questionResponses: { 'q-rep': { 'rep-cell2': '나' } } }],
-    });
-
-    const result = await loadUsedRepeatCounts(surveyId, 'real', [REPEAT_QUESTION]);
-
-    expect(kinds()).toEqual(['repeatScanCount', 'repeatScanRows']);
-    expect(result.get('q-rep')).toBe(2);
-  });
-
-  it('상한을 넘으면 조각을 읽지 않고 빈 맵을 준다 — 호출측이 전 벌을 낸다', async () => {
-    useScan({
-      total: MAX_EXPORT_RESPONSES + 1,
-      rows: [{ questionResponses: { 'q-rep': { 'rep-cell3': '다' } } }],
-    });
-
-    const result = await loadUsedRepeatCounts(surveyId, 'real', [REPEAT_QUESTION]);
-
-    expect(kinds()).toEqual(['repeatScanCount']);
-    // 기본값 1 조차 담기지 않는다 — 판정을 포기한 것과 "1벌만 쓰였다" 는 다른 결과다.
-    expect(result.size).toBe(0);
-  });
-
-  it.each([
-    ['real', false, true],
-    ['test', true, false],
-  ] as const)(
-    '%s 스코프의 완료 응답만 모수로 삼는다 — raw 모수와 다르다',
-    async (scope, expected, forbidden) => {
-      useScan({ total: 1 });
-
-      await loadUsedRepeatCounts(surveyId, scope, [REPEAT_QUESTION]);
-
-      const countCall = state.calls.find((c) => classify(c) === 'repeatScanCount');
-      expect(countCall).toBeDefined();
-      const { sql, params } = render(countCall!.where);
-      expect(sql).toContain('deleted_at" is null');
-      // classify 는 status 술어의 존재만 보므로 값이 completed 인지는 여기서 본다.
-      expect(params).toContain('completed');
-      expect(params).toContain(expected);
-      expect(params).not.toContain(forbidden);
-
-      // 조각 조회가 count 와 다른 모수를 보면 상한 판정이 헛돈다.
-      const sliceCall = state.calls.find((c) => classify(c) === 'repeatScanRows');
-      expect(sliceCall).toBeDefined();
-      expect(render(sliceCall!.where).params).toEqual(params);
-    },
-  );
-});
-
-describe('loadUnusedColumnIds', () => {
-  const OMIT_QUESTION = {
-    id: 'q-omit',
-    type: 'table',
-    title: '원료 표',
-    required: false,
-    order: 0,
-    tableColumns: [
-      { id: 'col-milk', label: '원유' },
-      { id: 'col-etc1', label: '기타1', exportOmitIfUnused: true },
-      { id: 'col-etc2', label: '기타2', exportOmitIfUnused: true },
-    ],
-    tableRowsData: [
-      {
-        id: 'omit-row',
-        label: '국내산',
-        cells: ['milk', 'etc1', 'etc2'].map((k) => ({ id: `omit-${k}`, type: 'input', content: '' })),
-      },
-    ],
-  } as unknown as Question;
-
-  it('「안 쓰면 뺀다」 열이 없는 설문은 질의를 하지 않는다', async () => {
-    const result = await loadUnusedColumnIds(surveyId, 'real', [PLAIN_QUESTION, REPEAT_QUESTION]);
-    expect(result.size).toBe(0);
-    expect(state.calls).toHaveLength(0);
-  });
-
-  it('완료 응답 조각을 읽어 아무도 안 쓴 표시 열만 돌려준다', async () => {
-    useScan({ total: 1, rows: [{ questionResponses: { 'q-omit': { 'omit-etc1': '연유' } } }] });
-    const result = await loadUnusedColumnIds(surveyId, 'real', [OMIT_QUESTION, PLAIN_QUESTION]);
-    expect(kinds()).toEqual(['repeatScanCount', 'repeatScanRows']);
-    expect([...result]).toEqual([['q-omit', new Set(['col-etc2'])]]);
-    const { params } = render(selectFields('repeatScanRows')?.['questionResponses']);
-    expect(params).toEqual(['q-omit', 'q-omit']);
-  });
-
-  it('상한을 넘으면 빈 맵 — 호출측이 전 열을 낸다', async () => {
-    useScan({ total: MAX_EXPORT_RESPONSES + 1 });
-    const result = await loadUnusedColumnIds(surveyId, 'real', [OMIT_QUESTION]);
-    expect(kinds()).toEqual(['repeatScanCount']);
-    expect(result.size).toBe(0);
   });
 });
 

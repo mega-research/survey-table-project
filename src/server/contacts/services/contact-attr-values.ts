@@ -39,7 +39,7 @@ export interface ListContactAttrValuesInput {
   scope: OperationsDataScope;
   /**
    * 담당 범위(`server/fieldwork-share-scope`) — 값 목록·숫자 아님 수가 범위 밖 대상의 값으로 새지 않게.
-   * 필수다: 빠뜨린 호출이 설문 전체의 attrs 값을 범위 게스트에게 보내는 일이 타입상 생기지 않게.
+   * 필수다: 빠뜨린 호출이 설문 전체의 attrs 값을 외주에게 보내는 일이 타입상 생기지 않게.
    */
   share: FieldworkShare;
 }

@@ -82,6 +82,7 @@ type MobileTableDisplayFields = Pick<
   | 'mobileDrilldownReverseColumns'
   | 'mobileDrilldownColumnsPerView'
   | 'mobileItemCardBlockColumns'
+  | 'scaleSliderInTable'
 >;
 
 export interface TextQuestion

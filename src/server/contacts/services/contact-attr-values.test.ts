@@ -2,6 +2,7 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 import type { SQL } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 import type { ContactColumnScheme } from '@/shared/contracts/contacts';
 
 // db.select() 호출 순서대로 결과를 돌려주는 큐 기반 mock.
@@ -39,7 +40,6 @@ import {
   ForbiddenAttrColumnError,
   listContactAttrValues,
 } from './contact-attr-values';
-import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 
 function schemeWith(columns: ContactColumnScheme['columns']): ContactColumnScheme {
   return { version: 1, headerRow: 1, columns };
@@ -65,7 +65,7 @@ describe('listContactAttrValues', () => {
     selectResults.push([{ scheme: visibleScheme }]);
     selectResults.push([]);
 
-    await listContactAttrValues({ share: FIELDWORK_SHARE_ALL, surveyId: 'sv-1', attrsKey: '기업유형', scope: 'real' });
+    await listContactAttrValues({ surveyId: 'sv-1', attrsKey: '기업유형', scope: 'real', share: FIELDWORK_SHARE_ALL });
 
     expect(orderByArgs).toHaveLength(1);
     const rendered = new PgDialect().sqlToQuery(orderByArgs[0] as SQL);
@@ -152,7 +152,7 @@ describe('listContactAttrValues', () => {
     selectResults.push([{ scheme: visibleScheme }]);
 
     await expect(
-      listContactAttrValues({ share: FIELDWORK_SHARE_ALL, surveyId: 'sv-1', attrsKey: '없는컬럼', scope: 'real' }),
+      listContactAttrValues({ surveyId: 'sv-1', attrsKey: '없는컬럼', scope: 'real', share: FIELDWORK_SHARE_ALL }),
     ).rejects.toBeInstanceOf(ForbiddenAttrColumnError);
   });
 
@@ -162,7 +162,7 @@ describe('listContactAttrValues', () => {
     selectResults.push([]);
 
     await expect(
-      listContactAttrValues({ share: FIELDWORK_SHARE_ALL, surveyId: 'sv-1', attrsKey: '숨김컬럼', scope: 'real' }),
+      listContactAttrValues({ surveyId: 'sv-1', attrsKey: '숨김컬럼', scope: 'real', share: FIELDWORK_SHARE_ALL }),
     ).rejects.toBeInstanceOf(ForbiddenAttrColumnError);
   });
 
@@ -211,7 +211,7 @@ describe('listContactAttrValues', () => {
     selectResults.push([]);
 
     await expect(
-      listContactAttrValues({ share: FIELDWORK_SHARE_ALL, surveyId: 'sv-1', attrsKey: '기업유형', scope: 'real' }),
+      listContactAttrValues({ surveyId: 'sv-1', attrsKey: '기업유형', scope: 'real', share: FIELDWORK_SHARE_ALL }),
     ).rejects.toBeInstanceOf(ForbiddenAttrColumnError);
   });
 });

@@ -1,7 +1,8 @@
 import * as z from 'zod';
 
 import { loadOperationsDataScope } from '@/server/data-scope';
-import { assertSurveyAccess, authed } from '@/server/orpc';
+import { authed } from '@/server/orpc';
+import { assertSurveyCapabilityRpc } from '@/server/rpc-survey-access';
 import { listAssignmentOptions } from '@/server/read-models/contact-assignment-options';
 
 import type { ContactAssignmentMatchesResult } from '@/shared/contracts/contacts-io';
@@ -28,9 +29,9 @@ import { ForbiddenAttrColumnError } from '../services/contact-attr-values';
 import * as svc from '../services/contact-assignments';
 
 /**
- * 컨택원 배정 — 내부 실사 운영 도구라 게스트(설문 위임 클라이언트)에게 열지 않는다.
- * 베이스를 authed 로 두어 게스트는 기존 grant-first 판정으로 FORBIDDEN 이다
- * (CONTEXT.md 「컨택원」). 설문 접근 검사는 관례대로 첫 줄에 둔다.
+ * 컨택원 배정 — 내부 실사 운영 도구라 외부 주체(외부 계정·외주 실사 링크)에게 열지 않는다.
+ * 베이스를 authed(내부 계정 전용)로 두고, 설문 capability 관문을 관례대로 첫 줄에 둔다 —
+ * 선택지 목록은 contacts.view, 나머지(쓰기와 수정 화면 조회)는 contacts.manage (CONTEXT.md 「컨택원」).
  */
 
 const DUPLICATE_NAME = {
@@ -44,7 +45,7 @@ const list = authed
   .input(ListContactAssignmentsInput)
   .output(ContactAssignmentOptionSchema.array())
   .handler(async ({ context, input }) => {
-    assertSurveyAccess(context.user.id, input.surveyId);
+    await assertSurveyCapabilityRpc(context.user, input.surveyId, 'contacts.view');
     const scope = await loadOperationsDataScope(input.surveyId);
     return listAssignmentOptions(input.surveyId, scope);
   });
@@ -54,7 +55,7 @@ const create = authed
   .input(CreateContactAssignmentInput)
   .output(ContactAssignmentOptionSchema)
   .handler(async ({ context, input, errors }) => {
-    assertSurveyAccess(context.user.id, input.surveyId);
+    await assertSurveyCapabilityRpc(context.user, input.surveyId, 'contacts.manage');
     try {
       return await svc.createAssignment(input);
     } catch (error) {
@@ -68,7 +69,7 @@ const setTarget = authed
   .input(SetTargetAssignmentInput)
   .output(z.object({ ok: z.literal(true) }))
   .handler(async ({ context, input }) => {
-    assertSurveyAccess(context.user.id, input.surveyId);
+    await assertSurveyCapabilityRpc(context.user, input.surveyId, 'contacts.manage');
     await svc.setTargetAssignment(input, contactEditorOf(context.user));
     return { ok: true as const };
   });
@@ -78,7 +79,7 @@ const rename = authed
   .input(RenameContactAssignmentInput)
   .output(z.object({ ok: z.literal(true) }))
   .handler(async ({ context, input, errors }) => {
-    assertSurveyAccess(context.user.id, input.surveyId);
+    await assertSurveyCapabilityRpc(context.user, input.surveyId, 'contacts.manage');
     try {
       await svc.renameAssignment(input);
     } catch (error) {
@@ -92,7 +93,7 @@ const reorder = authed
   .input(ReorderContactAssignmentsInput)
   .output(z.object({ ok: z.literal(true) }))
   .handler(async ({ context, input }) => {
-    assertSurveyAccess(context.user.id, input.surveyId);
+    await assertSurveyCapabilityRpc(context.user, input.surveyId, 'contacts.manage');
     await svc.reorderAssignments(input);
     return { ok: true as const };
   });
@@ -102,7 +103,7 @@ const remove = authed
   .input(RemoveContactAssignmentInput)
   .output(z.object({ unassigned: z.number().int() }))
   .handler(async ({ context, input }) => {
-    assertSurveyAccess(context.user.id, input.surveyId);
+    await assertSurveyCapabilityRpc(context.user, input.surveyId, 'contacts.manage');
     return svc.removeAssignment(input);
   });
 
@@ -111,7 +112,7 @@ const preview = authed
   .input(PreviewAssignmentInput)
   .output(AssignmentChangeSummarySchema)
   .handler(async ({ context, input }) => {
-    assertSurveyAccess(context.user.id, input.surveyId);
+    await assertSurveyCapabilityRpc(context.user, input.surveyId, 'contacts.manage');
     const scope = await loadOperationsDataScope(input.surveyId);
     return applySvc.previewAssignment(input, scope);
   });
@@ -121,7 +122,7 @@ const apply = authed
   .input(ApplyAssignmentInput)
   .output(AssignmentChangeSummarySchema)
   .handler(async ({ context, input }) => {
-    assertSurveyAccess(context.user.id, input.surveyId);
+    await assertSurveyCapabilityRpc(context.user, input.surveyId, 'contacts.manage');
     return applySvc.applyAssignment(input);
   });
 
@@ -131,7 +132,7 @@ const facets = authed
   .input(AssignmentFacetsInput)
   .output(AssignmentFacetsOutput)
   .handler(async ({ context, input, errors }) => {
-    assertSurveyAccess(context.user.id, input.surveyId);
+    await assertSurveyCapabilityRpc(context.user, input.surveyId, 'contacts.manage');
     const scope = await loadOperationsDataScope(input.surveyId);
     try {
       return await facetSvc.listAssignmentFacets(input.surveyId, scope, input.source);
@@ -146,7 +147,7 @@ const matches = authed
   .input(AssignmentMatchesInput)
   .output(z.custom<ContactAssignmentMatchesResult>())
   .handler(async ({ context, input }) => {
-    assertSurveyAccess(context.user.id, input.surveyId);
+    await assertSurveyCapabilityRpc(context.user, input.surveyId, 'contacts.manage');
     const scope = await loadOperationsDataScope(input.surveyId);
     return applySvc.listAssignmentMatches(input, scope);
   });

@@ -279,7 +279,8 @@ describe('updateAttempt 소속 스코프', () => {
           resultCode: '6.거절',
         },
         false,
-        editor, FIELDWORK_SHARE_ALL,
+        editor,
+        FIELDWORK_SHARE_ALL,
       ),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
@@ -295,7 +296,8 @@ describe('updateAttempt 소속 스코프', () => {
           resultCode: '6.거절',
         },
         false,
-        editor, FIELDWORK_SHARE_ALL,
+        editor,
+        FIELDWORK_SHARE_ALL,
       ),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
@@ -312,7 +314,8 @@ describe('updateAttempt 소속 스코프', () => {
           resultCode: '6.거절',
         },
         false,
-        editor, FIELDWORK_SHARE_ALL,
+        editor,
+        FIELDWORK_SHARE_ALL,
       ),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
@@ -329,7 +332,8 @@ describe('updateAttempt 소속 스코프', () => {
           resultCode: '6.거절',
         },
         false,
-        editor, FIELDWORK_SHARE_ALL,
+        editor,
+        FIELDWORK_SHARE_ALL,
       ),
     ).resolves.toBeUndefined();
   });

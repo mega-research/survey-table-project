@@ -2,14 +2,17 @@ import { Fragment } from 'react';
 
 import type { StatusCounts } from '@/lib/operations/aggregate-status-format';
 import { numberFormatter } from '@/features/operations/format';
-import type { QuotaSummary } from '@/lib/quota/quota-status-calc';
+import type { QuotaKpi } from '@/lib/quota/quota-status-calc';
 import { Card, CardContent } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 
 interface KpiRowProps {
   counts: StatusCounts;
-  /** 쿼터 요약. 쿼터 미설정(getQuotaStatus null)이면 카드 값만 '-'로 표시한다. */
-  quota?: QuotaSummary | null;
+  /**
+   * 쿼터 요약. 쿼터 미설정(getQuotaStatus null)이면 카드 값만 '-'로 표시한다.
+   * 나눈 외주 실사 링크는 목표가 빠진 투영(`kind: 'share'` — 내 완료 수·마감 셀 수)을 넘긴다(티켓 08).
+   */
+  quota?: QuotaKpi | null;
 }
 
 interface KpiCellSpec {
@@ -136,16 +139,24 @@ function KpiCell({ label, value, delta, deltaTone, hint }: KpiCellProps) {
  * 「완료」 조건이 있으면 그것이 설문 전체의 목표이므로 큰 숫자는 그 달성률이다(완료 + 실사 완료 처리 /
  * 목표). 셀 목표가 함께 있으면 마감된 셀 수를 뒤에 붙인다.
  */
-function QuotaKpiCell({ quota }: { quota?: QuotaSummary | null }) {
+function QuotaKpiCell({ quota }: { quota: QuotaKpi | null }) {
   const hasQuota = quota != null;
-  const total = quota?.total ?? null;
-  const value = !hasQuota ? '-' : `${total ? total.pct : quota.pct}%`;
+  // 외주 투영에는 목표가 없다 — 달성률 대신 내 완료 수를 크게, 마감 셀 수를 아래에 둔다.
+  // 「완료」 조건(전체 완료 수 목표)도 목표라 외주 투영에는 싣지 않는다.
+  const total = quota?.kind === 'full' ? quota.summary.total : null;
+  const value = !hasQuota
+    ? '-'
+    : quota.kind === 'share'
+      ? numberFormatter.format(quota.mine.mineTotal)
+      : `${total ? total.pct : quota.summary.pct}%`;
   const detail = !hasQuota
     ? '-'
-    : total
-      ? `완료 ${numberFormatter.format(total.current)}/${numberFormatter.format(total.target)}` +
-        (quota.totalCells > 0 ? ` · 셀 ${quota.closedCells} 마감` : '')
-      : `${numberFormatter.format(quota.currentTotal)}/${numberFormatter.format(quota.targetTotal)} · ${quota.closedCells} 마감`;
+    : quota.kind === 'share'
+      ? `내 완료 · ${quota.mine.totalCells}셀 중 ${quota.mine.closedCells} 마감`
+      : total
+        ? `완료 ${numberFormatter.format(total.current)}/${numberFormatter.format(total.target)}` +
+          (quota.summary.totalCells > 0 ? ` · 셀 ${quota.summary.closedCells} 마감` : '')
+        : `${numberFormatter.format(quota.summary.currentTotal)}/${numberFormatter.format(quota.summary.targetTotal)} · ${quota.summary.closedCells} 마감`;
 
   return (
     <Card>

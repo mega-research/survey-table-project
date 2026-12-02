@@ -95,7 +95,7 @@ export function withLinkClickColumn<T extends ContactColumnScheme>(scheme: T): T
 }
 
 /**
- * 「컨택원」 열을 뺀 스킴 — 게스트 화면용. 컨택원은 내부 실사 운영 정보라 게스트에게는
+ * 「컨택원」 열을 뺀 스킴 — 외부 주체 화면용. 컨택원은 내부 실사 운영 정보라 외부 주체에게는
  * 목록 열·필터 후보·상세 어디에도 보이지 않는다(CONTEXT.md 「컨택원」).
  */
 export function withoutContactOwnerColumn<T extends ContactColumnScheme>(

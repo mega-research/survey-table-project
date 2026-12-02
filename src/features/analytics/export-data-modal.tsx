@@ -11,12 +11,12 @@ import {
   FileDown,
   FileSpreadsheet,
   Layers,
-  Loader2,
   Sparkles,
   SplitSquareHorizontal,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -93,13 +93,14 @@ const fmtNum = (n: number) => n.toLocaleString('ko-KR');
 
 /**
  * 내보내기 URL 쿼리 — 한 곳에서 만든다.
- * 미응답 행은 Raw Data 계열(raw/raw-split)에만 붙는다 — .sav/.sps 는 완료 전용 모수다.
+ * 미응답 행·이월 응답은 Raw Data 계열(raw/raw-split)과 .sps 에 붙는다 — .sps 는 Raw 를 SPSS 로 읽은 데이터의
+ * 변수 사전이라 Raw 와 같은 옵션이어야 변수 집합이 같다. .sav 는 완료 전용 모수다.
  * 조사 대상 명단 열은 토글이 아니라 응답 내역 컬럼 설정을 서버가 읽어 항상 붙인다.
  */
 function buildExportQuery(type: string, opts: ExportQueryOptions): string {
   const qs = new URLSearchParams({ type });
   if (opts.basis) qs.set('basis', opts.basis);
-  const isRaw = type === 'raw' || type === 'raw-split';
+  const isRaw = type === 'raw' || type === 'raw-split' || type === 'sps';
   if (isRaw && opts.includeNonRespondents) qs.set('includeNonRespondents', '1');
   if (isRaw && opts.includePriorAnswers) qs.set('includePriorAnswers', '1');
   return qs.toString();
@@ -268,11 +269,9 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
 
   return (
     <Dialog open={isOpen} onOpenChange={handleOpenChange}>
-      <DialogTrigger asChild>
-        <Button variant="outline" size="sm" className="gap-2">
-          <FileSpreadsheet className="h-4 w-4" />
-          엑셀 다운로드
-        </Button>
+      <DialogTrigger render={<Button variant="outline" size="sm" className="gap-2" />}>
+        <FileSpreadsheet className="h-4 w-4" />
+        엑셀 다운로드
       </DialogTrigger>
       <DialogContent className="sm:max-w-[600px]">
         <DialogHeader>
@@ -334,7 +333,7 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
 
             <ExportCard
               title="SPSS .sav 파일"
-              description="SPSS에서 바로 열 수 있는 네이티브 파일입니다. 변수 라벨, 값 라벨, 측정 수준이 포함됩니다."
+              description="SPSS에서 바로 열 수 있는 네이티브 파일입니다. 변수 라벨, 값 라벨, 결측, 측정 수준이 포함됩니다."
               icon={<FileDown className="h-5 w-5 text-red-600" />}
               isLoading={exportingType === 'sav'}
               disabled={!!exportingType}
@@ -342,8 +341,8 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
             />
 
             <ExportCard
-              title="SPSS 보조 문법 (.sps)"
-              description="숫자 표시 형식(FORMATS)과 복수응답 세트(MRSETS)를 등록하는 문법 파일입니다. .sav를 연 뒤 실행하세요."
+              title="SPSS 변수 사전 문법 (.sps)"
+              description="엑셀 Raw Data를 SPSS로 읽은 뒤(머리글 1·2행을 지우고 3행을 변수 이름으로) 실행하면 변수 라벨·값 라벨·결측·측정 수준·복수응답 세트가 들어갑니다."
               icon={<FileDown className="h-5 w-5 text-slate-600" />}
               isLoading={exportingType === 'sps'}
               disabled={!!exportingType}
@@ -579,7 +578,7 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
               {step === 'done' ? (
                 <Check className="h-8 w-8" />
               ) : (
-                <Loader2 className="h-7 w-7 animate-spin" />
+                <Spinner aria-hidden className="size-7" />
               )}
             </div>
             <div className="mb-1.5 text-[17px] font-bold">
@@ -642,45 +641,6 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
   );
 }
 
-/**
- * 응답 내역 목록만 받는 계정의 「엑셀 다운로드」 — 내보내기 창과 같은 자리·같은 모양의 버튼이고,
- * 고를 것이 없어 창을 열지 않고 바로 받는다(응답 내역 화면의 열 그대로 한 시트, `type=response-list`).
- */
-export function ResponseListDownloadButton({ surveyId, surveyTitle }: Props) {
-  const download = useMutation({
-    mutationFn: () =>
-      fetchExportFile(
-        `/api/surveys/${surveyId}/export?type=response-list`,
-        buildSafeFilename(surveyTitle, '응답내역', 'xlsx'),
-        '내보내기에 실패했습니다.',
-      ),
-    onSuccess: (result) => {
-      if (result.kind === 'file') downloadBlob(result.blob, result.filename);
-    },
-    onError: (error) => {
-      toast.error(
-        error instanceof Error ? error.message : '데이터 내보내기 중 오류가 발생했습니다.',
-      );
-    },
-  });
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      className="gap-2"
-      onClick={() => download.mutate()}
-      disabled={download.isPending}
-    >
-      {download.isPending ? (
-        <Loader2 className="h-4 w-4 animate-spin" />
-      ) : (
-        <FileSpreadsheet className="h-4 w-4" />
-      )}
-      엑셀 다운로드
-    </Button>
-  );
-}
-
 interface ExportCardProps {
   title: string;
   description: string;
@@ -701,7 +661,7 @@ function ExportCard({ title, description, icon, isLoading, disabled, onClick }: 
         </div>
       </div>
       <Button variant="secondary" size="sm" onClick={onClick} disabled={isLoading || disabled}>
-        {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : '다운로드'}
+        {isLoading ? <Spinner aria-label="내려받는 중" /> : '다운로드'}
       </Button>
     </div>
   );

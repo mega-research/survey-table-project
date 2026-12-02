@@ -2,8 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { AlertTriangle, CheckCircle2, Loader2, Send } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Send } from 'lucide-react';
 
+import { SkeletonBlock, SkeletonFrame } from '@/components/loading/skeleton-frame';
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -197,7 +199,9 @@ export function MailPreviewDialog({
     subject.trim().length > 0 &&
     fromLocal.trim().length > 0 &&
     fromName.trim().length > 0 &&
-    EMAIL_RE.test(replyTo.trim()) &&
+    // 회신 주소는 선택 입력이다(티켓 20) — 비면 발송 시점 소유자로 해석되므로
+    // 적었을 때만 형식을 본다. 필수로 두면 비워 둔 템플릿이 테스트 발송을 못 한다.
+    (replyTo.trim().length === 0 || EMAIL_RE.test(replyTo.trim())) &&
     !hasUnpromotedAttachment &&
     !sampleFetchFailed &&
     sendState.status !== 'sending';
@@ -251,10 +255,24 @@ export function MailPreviewDialog({
 
         <div className="min-h-0 flex-1 overflow-y-auto">
           {fetchState.status === 'loading' && (
-            <div className="flex items-center justify-center gap-2 px-6 py-12 text-sm text-gray-500">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>샘플 조사 대상을 불러오는 중...</span>
-            </div>
+            // 다 불러온 뒤와 같은 자리 — 메일 머리(From·To·제목) 세 줄 + 본문.
+            <SkeletonFrame label="샘플 조사 대상을 불러오는 중">
+              <div className="grid grid-cols-[64px_1fr] gap-x-3 gap-y-2.5 border-b border-gray-200 bg-gray-50 px-6 py-4">
+                {['w-1/2', 'w-2/5', 'w-3/5'].map((width) => (
+                  <div key={width} className="contents">
+                    <SkeletonBlock className="h-3.5 w-10" />
+                    <SkeletonBlock className={`h-3.5 ${width}`} />
+                  </div>
+                ))}
+              </div>
+              <div className="space-y-3 px-6 py-6">
+                <SkeletonBlock className="h-5 w-2/3" />
+                <SkeletonBlock className="h-3.5 w-full" />
+                <SkeletonBlock className="h-3.5 w-11/12" />
+                <SkeletonBlock className="h-3.5 w-4/5" />
+                <SkeletonBlock className="h-40 w-full rounded-lg" />
+              </div>
+            </SkeletonFrame>
           )}
 
           {fetchState.status === 'error' && (
@@ -352,7 +370,7 @@ export function MailPreviewDialog({
             <Button type="button" onClick={onSendTest} disabled={!canSend} className="h-9 shrink-0">
               {sendState.status === 'sending' ? (
                 <>
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  <Spinner aria-hidden className="mr-1.5 size-3.5" />
                   발송 중…
                 </>
               ) : (

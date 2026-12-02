@@ -12,6 +12,7 @@ import { formatInt, formatKrw } from './_format';
 import { SettledSurveyTable } from './settled-survey-table';
 import { SettlementActions } from './settlement-actions';
 import { OpenTeamManageButton } from './team-manage-dialog';
+import { internalOperationsPaths } from '@/utils/operations-paths';
 
 interface Props {
   cycle: CycleSummary;
@@ -57,12 +58,15 @@ export function CycleSummaryTable({ cycle }: Props) {
           </div>
         </div>
         <div data-cycle-actions className="mt-2 flex flex-wrap items-center justify-end gap-2">
-          <Button variant="outline" size="sm" asChild>
-            {/* 파일은 Route Handler 가 내려 준다 — 숫자는 이 화면과 같은 주기 요약(확정 주기는 굳힌 숫자) */}
-            <a href={`/api/billing/mail-cost/export?cycle=${encodeURIComponent(cycle.cycleKey)}`} download>
-              <Download aria-hidden className="mr-1 h-3 w-3" />
-              엑셀
-            </a>
+          {/* 파일은 Route Handler 가 내려 준다 — 숫자는 이 화면과 같은 주기 요약(확정 주기는 굳힌 숫자) */}
+          <Button
+            variant="outline"
+            size="sm"
+            nativeButton={false}
+            render={<a href={`/api/billing/mail-cost/export?cycle=${encodeURIComponent(cycle.cycleKey)}`} download />}
+          >
+            <Download aria-hidden className="mr-1 h-3 w-3" />
+            엑셀
           </Button>
           <SettlementActions cycle={cycle} confirmEarly={isBeforeConfirmRecommended(cycle)} />
         </div>
@@ -316,7 +320,7 @@ function CampaignTable({ cycle, captionId }: Props & { captionId: string }) {
                 <td className={cn(TH, 'max-w-[200px] truncate text-gray-600')}>
                   {c.archivedAt === null ? (
                     <Link
-                      href={`/admin/surveys/${c.surveyId}/operations/mail/campaigns/${c.campaignId}`}
+                      href={internalOperationsPaths(c.surveyId).mailCampaign(c.campaignId)}
                       className="hover:text-blue-600 hover:underline"
                     >
                       {c.surveyTitle}

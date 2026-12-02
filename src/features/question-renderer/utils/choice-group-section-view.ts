@@ -8,6 +8,7 @@ import {
 import {
   type ChoiceGroupOriginalLine,
   type ProjectChoiceGroupOriginalLineInput,
+  projectChoiceCellsOriginalLine,
   projectChoiceGroupOriginalLine,
 } from './choice-group-original-line';
 import { type ScaleBarModel, projectScaleBar } from './choice-group-scale-bar';
@@ -29,6 +30,19 @@ import { type ScaleSliderModel, projectScaleSlider } from './scale-slider';
  * 종류가 따로다(`ungrouped-scale-slider`) — 그룹이 없어 머리 제목·키를 호출부가 달리 정해야 하고, 방향을
  * 넘기지 않는 호출부(표 문항)에는 생기지 않는다. 그룹 없는 섹션에는 원본 한 줄 설정이 없어, 그 행에서 못
  * 그리면 바로 세로 타일이다. 보기 그룹의 섹션은 이 값을 읽지 않는다.
+ *
+ * ── 슬라이더 묶음을 막대로 (`sliderAsBar`, CONTEXT.md 「표 안 슬라이더」) ──
+ * - 「표 안 슬라이더」를 켠 표의 좁은 화면은 슬라이더가 서던 자리에 척도 막대를 그린다. 호스트는 표 배치
+ *   판정이 낸 모양이 척도 막대일 때만 이 옵션을 켠다. 넘기지 않으면 출력이 지금과 같다.
+ * - 켜면 슬라이더로 그려지는 섹션이 **보기 모양이 척도 막대인 묶음과 같은 사슬**을 탄다 — 막대 → 원본 한 줄
+ *   → 세로 타일. 막대의 모델에는 슬라이더 방향과 띠 색이 실린다(`ScaleBarModel.bandDirection` · `bandTones` —
+ *   띠의 쪽은 슬라이더 · PC 머리글과 같은 근거로 가른다).
+ * - **슬라이더로도 못 그리는 섹션은 막대를 시도하지 않는다** — 옵션이 없을 때와 같은 사슬 그대로다.
+ * - 그룹 없는 섹션(문항 설정으로 켠 슬라이더)의 막대는 종류가 따로다(`ungrouped-scale-bar` — 그룹 없는
+ *   슬라이더와 같은 이유). 막대를 못 그리면 그 칸들의 원본 한 줄이다 — 그룹이 없어 보기 모양 설정을 묻지
+ *   않고 조각을 낸다(13눈금을 세로 타일 13장으로 늘어놓지 않는다).
+ * - 이 투영은 폴백 이유를 싣지 않는다(척도 막대 섹션과 같다). 빌더는 막대 투영(`projectScaleBar`)이나 행
+ *   배치 투영의 막대 폴백(row-scale-bars 의 `fallbacks`)에서 이유를 읽는다.
  */
 export type ChoiceGroupSectionView =
   | { kind: 'scale-bar'; group: ChoiceGroup; model: ScaleBarModel }
@@ -40,7 +54,9 @@ export type ChoiceGroupSliderSectionView =
   | ChoiceGroupSectionView
   | { kind: 'scale-slider'; group: ChoiceGroup; model: ScaleSliderModel }
   /** 그룹 없는 섹션 — 문항 설정으로 켠 슬라이더 */
-  | { kind: 'ungrouped-scale-slider'; model: ScaleSliderModel };
+  | { kind: 'ungrouped-scale-slider'; model: ScaleSliderModel }
+  /** 그룹 없는 섹션 — 문항 설정으로 켠 슬라이더를 대신하는 막대(`sliderAsBar` 를 켠 호출부에만 생긴다) */
+  | { kind: 'ungrouped-scale-bar'; model: ScaleBarModel };
 
 export interface ProjectChoiceGroupSectionViewInput extends ProjectChoiceGroupOriginalLineInput {
   /** 이 그룹의 선택 방식 — 쓰기와 같은 판정이어야 한다(복수 선택이면 막대 대신 폴백) */
@@ -50,6 +66,11 @@ export interface ProjectChoiceGroupSectionViewInput extends ProjectChoiceGroupOr
 export interface ProjectChoiceGroupSliderSectionViewInput extends ProjectChoiceGroupSectionViewInput {
   /** 그룹 없는 섹션의 슬라이더 방향 — 그룹 없는 보기 소스 표의 문항 설정. 없음·null 이면 꺼짐이다 */
   ungroupedSliderDirection?: ScaleSliderDirection | null | undefined;
+  /**
+   * 슬라이더 묶음을 막대로 — 표 배치 판정의 모양이 척도 막대일 때. 슬라이더로 그려지는 섹션을 척도 막대 묶음과
+   * 같은 사슬(막대 → 원본 한 줄 → 세로 타일)로 낸다. 넘기지 않으면 지금과 같다.
+   */
+  sliderAsBar?: boolean | undefined;
 }
 
 export function projectChoiceGroupSectionView(
@@ -93,10 +114,39 @@ export function projectChoiceGroupSectionViewWithSlider(
       direction,
     });
     if (slider.ok) {
+      if (input.sliderAsBar === true) return projectSliderSectionAsBar(input, direction);
       return group
         ? { kind: 'scale-slider', group, model: slider.model }
         : { kind: 'ungrouped-scale-slider', model: slider.model };
     }
   }
   return projectChoiceGroupSectionView(input);
+}
+
+/**
+ * 슬라이더로 그려지는 섹션을 막대로 — 보기 모양이 척도 막대인 묶음과 같은 사슬이다(막대 → 원본 한 줄 → 세로
+ * 타일). 막대에는 슬라이더의 긍정 방향을 싣는다.
+ */
+function projectSliderSectionAsBar(
+  input: ProjectChoiceGroupSliderSectionViewInput,
+  direction: ScaleSliderDirection,
+): ChoiceGroupSliderSectionView {
+  const { group } = input;
+  const scaleBar = projectScaleBar({
+    selectionType: input.selectionType,
+    columns: input.columns,
+    headerGrid: input.headerGrid,
+    row: input.row,
+    targetCells: input.groupCells,
+    middleBandLabel: group?.mobileScaleBarMiddleLabel === true,
+    bandDirection: direction,
+  });
+  if (scaleBar.ok) {
+    return group
+      ? { kind: 'scale-bar', group, model: scaleBar.model }
+      : { kind: 'ungrouped-scale-bar', model: scaleBar.model };
+  }
+  // 슬라이더 그룹은 원본 한 줄을 낼 수 있는 보기 모양이다. 그룹 없는 섹션은 설정을 묻지 않고 그 칸들의 조각을 낸다
+  const line = group ? projectChoiceGroupOriginalLine(input) : projectChoiceCellsOriginalLine(input);
+  return line ? { kind: 'original-line', line } : { kind: 'tiles' };
 }

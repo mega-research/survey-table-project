@@ -5,8 +5,8 @@ import {
   generateSPSSColumns,
 } from '@/lib/analytics/spss-excel-export';
 import type { QuestionVariant } from '@/lib/question';
-import type { Question, SurveySubmission, TableCell } from '@/types/survey';
-import { resolveChoiceOptions } from '@/utils/choice-source';
+import { scaleCodedValues } from '@/lib/spss/mean-excluded-codes';
+import type { Question, SurveySubmission } from '@/types/survey';
 
 /**
  * 척도 평균 (CONTEXT.md 「척도 평균」) — 순수 계산. SQL 부는 server/operations/services/scale-mean.ts.
@@ -63,49 +63,6 @@ function flattenTitle(text: string): string {
   return text.replace(/\s*\n\s*/g, ' ').trim();
 }
 
-function cellsById(question: Question): Map<string, TableCell> {
-  const map = new Map<string, TableCell>();
-  for (const row of question.tableRowsData ?? []) {
-    for (const cell of row.cells) map.set(cell.id, cell);
-  }
-  return map;
-}
-
-/** 값 코드 목록 — [코드, 평균에서 제외 여부]. 척도 줄이 될 수 없는 열이면 null. */
-function codedValuesOf(
-  column: SPSSExportColumn,
-  question: Question,
-): Array<[number, boolean]> | null {
-  switch (column.type) {
-    case 'single':
-      return resolveChoiceOptions(question).map((option, idx) => [
-        option.spssNumericCode ?? idx + 1,
-        option.excludeFromMean === true,
-      ]);
-    case 'choice-group':
-    case 'radio-group': {
-      const valueMap =
-        column.type === 'choice-group'
-          ? column.choiceGroupCellValueMap
-          : column.radioGroupCellValueMap;
-      if (!valueMap) return null;
-      const cells = cellsById(question);
-      return Object.entries(valueMap).map(([cellId, code]) => [
-        code,
-        cells.get(cellId)?.excludeFromMean === true,
-      ]);
-    }
-    case 'table-cell':
-      if (column.tableCellType !== 'radio' || !column.cellOptions) return null;
-      return column.cellOptions.map((option, idx) => [
-        option.spssNumericCode ?? idx + 1,
-        option.excludeFromMean === true,
-      ]);
-    default:
-      return null;
-  }
-}
-
 function labelOf(column: SPSSExportColumn, question: Question): string {
   switch (column.type) {
     case 'single':
@@ -131,7 +88,8 @@ function selectScaleColumns(
   for (const column of columns) {
     const question = byId.get(column.questionId);
     if (!question?.scaleMeanEnabled || !SCALE_QUESTION_TYPES.has(question.type)) continue;
-    const coded = codedValuesOf(column, question);
+    // 언어판끼리 합친 열은 구성원 문항의 표시까지 본다 — .sav·.sps 결측과 같은 판정
+    const coded = scaleCodedValues(column, question, (id) => byId.get(id));
     if (!coded || coded.length === 0) continue;
     result.push({
       column,

@@ -89,7 +89,7 @@ export interface CampaignRecipientRow {
   contactAttrs: Record<string, string>;
   /** 메일 표시를 켠 개인정보 열의 마스킹 힌트 (column_key → 힌트). 켠 열이 없으면 빈 객체 */
   contactPiiMasks: Record<string, string>;
-  /** 대상이 지금 맡겨진 컨택원 이름 — 메일 표시를 켠 비게스트 화면에서만 싣는다. 배정 없음이면 null */
+  /** 대상이 지금 맡겨진 컨택원 이름 — 메일 표시를 켠 내부 콘솔 화면에서만 싣는다. 배정 없음이면 null */
   contactAssignmentName: string | null;
   emailMasked: string;
   status: MailRecipientStatus;
@@ -116,7 +116,7 @@ export interface CampaignCandidateRow {
   attrs: Record<string, string>;
   /** 메일 표시를 켠 개인정보 열의 마스킹 힌트 (column_key → 힌트). 켠 열이 없으면 빈 객체 */
   piiMasks: Record<string, string>;
-  /** 대상이 지금 맡겨진 컨택원 이름 — 메일 표시를 켠 비게스트 화면에서만 싣는다. 배정 없음이면 null */
+  /** 대상이 지금 맡겨진 컨택원 이름 — 메일 표시를 켠 내부 콘솔 화면에서만 싣는다. 배정 없음이면 null */
   assignmentName: string | null;
   respondedAt: Date | null;
   /**
@@ -165,7 +165,7 @@ export interface UnsubscribedContactRow {
   attrs: Record<string, string>;
   /** 메일 표시를 켠 개인정보 열의 마스킹 힌트 (column_key → 힌트). 켠 열이 없으면 빈 객체 */
   piiMasks: Record<string, string>;
-  /** 대상이 지금 맡겨진 컨택원 이름 — 메일 표시를 켠 비게스트 화면에서만 싣는다. 배정 없음이면 null */
+  /** 대상이 지금 맡겨진 컨택원 이름 — 메일 표시를 켠 내부 콘솔 화면에서만 싣는다. 배정 없음이면 null */
   assignmentName: string | null;
   /** 링크 수신거부 시각. 결과코드 축으로만 수신거부면 null */
   unsubscribedAt: Date | null;
@@ -198,7 +198,7 @@ export const BillingForecastSchema = z.object({
 export type BillingForecast = z.infer<typeof BillingForecastSchema>;
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 메일 비용 정산 화면 행 (/admin/billing/mail-cost)
+// 메일 비용 정산 화면 행 (/billing/mail-cost)
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** 회차 한 줄 — 통수는 **그 주기 안에서 나간** 수신자 수다(경계를 넘긴 회차는 두 주기에 나뉜다). */

@@ -21,7 +21,10 @@ const SURVEY = '0f9a2c4e-7d1b-4a3c-9e8f-1b2c3d4e5f60';
 const PERIOD = '5b0c8f1e-2a3d-4c5b-8e7f-9a0b1c2d3e4f';
 
 function contextFor(user: { id: string; email: string } | null): ORPCContext {
-  return { db: {} as never, supabase: {} as never, user };
+  return {
+    db: {} as never,
+    user: user && { ...user, name: user.id, status: 'active', isSuperadmin: false, userType: 'internal' },
+  };
 }
 
 const routerClientFor = (user: { id: string; email: string } | null) =>

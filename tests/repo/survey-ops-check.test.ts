@@ -391,6 +391,114 @@ describe('값 규칙', () => {
   });
 });
 
+describe('척도 밖 보기 (ADR 0046)', () => {
+  const scale = (options: Loose[]) => question({ id: 'q6', type: 'radio', order: 1, options });
+  const points = [1, 2, 3, 4, 5].map((n) => opt(n, `${n}점`));
+
+  it('97·98·99 보기에 「평균에서 제외」가 없으면 알림이다', () => {
+    const found = check([scale([...points, opt(97, '해당없음'), opt(98, '모름')])]).findings;
+    expect(codes(found)).toEqual(['off-scale-unflagged:Q6']);
+    expect(found[0]!.detail).toContain('97 「해당없음」');
+  });
+
+  it('표시가 있으면 알리지 않는다', () => {
+    const flagged = scale([...points, opt(97, '해당없음', { excludeFromMean: true })]);
+    expect(codes(check([flagged]).findings)).toEqual([]);
+  });
+
+  it('99 가 원문 코드표의 기타·직접 입력이면 알리지 않는다 — 유가공업', () => {
+    const other = scale([...points, opt(99, '⑭ 기타')]);
+    const typed = scale([...points, opt(99, '그 밖의 것', { allowTextInput: true })]);
+    expect(codes(check([other]).findings)).toEqual([]);
+    expect(codes(check([typed]).findings)).toEqual([]);
+  });
+
+  it('표시가 있는데 응답값이 97·98·99 가 아니면 알림이다 — 이어지는 번호로 넣은 해당없음', () => {
+    const found = check([scale([...points, opt(6, '해당 없음', { excludeFromMean: true })])]).findings;
+    expect(codes(found)).toEqual(['off-scale-code:Q6']);
+  });
+
+  it('복수 선택의 모름은 정상 응답이라 보지 않는다', () => {
+    const multi = question({
+      id: 'q7',
+      type: 'checkbox',
+      order: 1,
+      options: [opt(1, '가'), opt(2, '나'), opt(98, '모름')],
+    });
+    expect(codes(check([multi]).findings)).not.toContain('off-scale-unflagged:Q7');
+  });
+
+  it('행렬 척도(묶음 라디오)는 칸의 표시를 본다 — 빌더가 칸에 저장한다', () => {
+    const matrix = (cellFlag: boolean, optionFlag: boolean) =>
+      question({
+        id: 'q11',
+        type: 'table',
+        order: 1,
+        required: false,
+        tableColumns: [col(1), col(2), col(3)],
+        tableRowsData: [
+          row(1, [
+            ...[1, 2].map((n) => ({
+              id: `q11-r1-c${n}`,
+              type: 'radio',
+              radioGroupName: 'g1',
+              radioOptions: [opt(n, `${n}점`)],
+            })),
+            {
+              id: 'q11-r1-c3',
+              type: 'radio',
+              radioGroupName: 'g1',
+              ...(cellFlag ? { excludeFromMean: true } : {}),
+              radioOptions: [opt(99, '미참여', optionFlag ? { excludeFromMean: true } : {})],
+            },
+          ]),
+        ],
+      });
+    // 칸에 표시 — 내보내기가 결측으로 거는 자리라 알리지 않는다
+    expect(codes(check([matrix(true, false)]).findings)).not.toContain('off-scale-unflagged:Q11');
+    // 칸 안 보기에만 표시 — 내보내기는 이 표시를 읽지 않아 결측이 빠진다 → 알린다
+    expect(codes(check([matrix(false, true)]).findings)).toContain('off-scale-unflagged:Q11');
+  });
+
+  it('보기가 97개 이상이면 정상 보기 97~99 는 알리지 않고 세 자리 997~999 를 본다', () => {
+    const many = Array.from({ length: 100 }, (_, i) => opt(i + 1, `지역 ${i + 1}`));
+    const ok = question({ id: 'q12', type: 'radio', order: 1, options: many });
+    expect(codes(check([ok]).findings)).not.toContain('off-scale-unflagged:Q12');
+    const missingFlag = question({
+      id: 'q13',
+      type: 'radio',
+      order: 2,
+      options: [...many, opt(998, '모름')],
+    });
+    expect(codes(check([missingFlag]).findings)).toContain('off-scale-unflagged:Q13');
+  });
+
+  it('표 칸 라디오와 표 안 단일 그룹의 보기 칸도 본다', () => {
+    const cellRadio = question({
+      id: 'q8',
+      type: 'table',
+      order: 1,
+      required: false,
+      tableColumns: [col(1)],
+      tableRowsData: [
+        row(1, [
+          {
+            id: 'q8-r1-c1',
+            type: 'radio',
+            radioOptions: [opt(1, '1점'), opt(2, '2점'), opt(99, '미참여')],
+          },
+        ]),
+      ],
+    });
+    const group = choiceTable('q9', 2, { type: 'radio', groupKey: 'rad01' });
+    const lastRow = (group.tableRowsData as unknown as Loose[])[2] as { cells: Loose[] };
+    lastRow.cells[1] = { ...lastRow.cells[1], choiceLabel: '경험없음', spssNumericCode: 99 };
+    const found = codes(check([cellRadio, group]).findings);
+    expect(found).toContain('off-scale-unflagged:Q8');
+    expect(found).toContain('off-scale-unflagged:Q9');
+  });
+});
+
 describe('화면 규칙 (알림)', () => {
   it('순위형이 모든 순위 필수가 아니면 알림', () => {
     const ranking = question({

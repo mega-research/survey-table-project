@@ -15,6 +15,7 @@ import { type MailDisplayColumn, mailColumnValue } from '@/lib/contacts/mail-dis
 import type { UnsubscribedContactRow } from '@/shared/contracts/mail-io';
 
 import { UnsubscribedRevertButton } from './unsubscribed-revert-button';
+import { internalOperationsPaths } from '@/utils/operations-paths';
 
 interface Props {
   surveyId: string;
@@ -160,7 +161,7 @@ export function UnsubscribedSegment({
               </SegPageLink>
               <PagerJump
                 totalPages={totalPages}
-                hrefTemplate={`/admin/surveys/${surveyId}/operations/mail/campaigns?unsubPage=__PAGE__#unsubscribed`}
+                hrefTemplate={`${internalOperationsPaths(surveyId).mailCampaigns}?unsubPage=__PAGE__#unsubscribed`}
               />
             </div>
           ) : null}
@@ -190,7 +191,7 @@ function SegPageLink({
   }
   return (
     <Link
-      href={`/admin/surveys/${surveyId}/operations/mail/campaigns?unsubPage=${page}#unsubscribed`}
+      href={`${internalOperationsPaths(surveyId).mailCampaigns}?unsubPage=${page}#unsubscribed`}
       className={PAGER_ITEM_CLASS}
     >
       {children}

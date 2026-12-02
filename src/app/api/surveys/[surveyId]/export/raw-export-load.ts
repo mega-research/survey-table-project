@@ -9,7 +9,7 @@ import { and, asc, count, eq, inArray, notExists, sql, type SQL } from 'drizzle-
 
 import { db } from '@/db';
 import { contactTargets, surveyResponses, surveyVersions } from '@/db/schema';
-import { completedResponse, notDeletedResponse } from '@/server/response-filters';
+import { notDeletedResponse } from '@/server/response-filters';
 import { loadEditedSources, loadLatestResultCodes } from '@/server/read-models/contact-export-marks';
 import { loadRespondentContactAttrsMany } from '@/server/read-models/respondent-contact-attrs';
 import { getQuestionGroupsBySurvey, mapGroupRow } from '@/server/read-models/survey-structure';
@@ -629,86 +629,4 @@ export async function loadLanguageSetLocales(
 ): Promise<Map<string, SurveyLocale>> {
   const groups = await getQuestionGroupsBySurvey(surveyId);
   return resolveLanguageSetLocales(questions, groups.map(mapGroupRow));
-}
-
-// ============================================================
-// 행 반복 사용 벌 · 안 쓴 열 스캔 — .sps 라우트 전용
-// ============================================================
-
-/**
- * 반복 블록별 "실제로 쓰인 벌" — 모수는 .sav 와 같은 완료 전용이라 raw 모수와 다르다.
- * 응답을 로드하지 않는 .sps 경로가 부르므로 셀 값 판정에 필요한 조각만 따로 읽는다
- * (복호화는 불필요 — 암호문도 "값이 있음"으로 세면 충분하다).
- *
- * 이 경로는 다른 내보내기 형식과 달리 응답 수 상한 가드를 타지 않고 maxDuration 이 30초다.
- * 그래서 (1) 반복을 쓰지 않는 설문은 질의 자체를 건너뛰고, (2) 읽는 것은 반복 문항의
- * 응답 조각뿐이며, (3) 상한을 넘는 모수에서는 판정을 포기하고 빈 맵을 준다 — 호출측이
- * 전 벌을 내게 되어 변수 목록이 넓어질 뿐 문법은 유효하다.
- */
-export async function loadUsedRepeatCounts(
-  surveyId: string,
-  scope: OperationsDataScope,
-  questions: readonly Question[],
-): Promise<Map<string, number>> {
-  const { collectUsedRepeatCounts, repeatQuestionIds } = await import(
-    '@/lib/analytics/row-repeat-usage'
-  );
-  const rows = await loadCompletedAnswerSlices(surveyId, scope, repeatQuestionIds(questions));
-  return rows === null ? new Map() : collectUsedRepeatCounts(questions, rows);
-}
-
-/**
- * 안 쓴 열 빼기 — 아무도 채우지 않은 「안 쓰면 뺀다」 열(질문 id → 열 id). 행 반복 스캔과
- * 같은 모수·같은 가드다(표시 열이 없으면 질의 없음, 상한 초과면 빈 맵 = 전 열을 낸다).
- */
-export async function loadUnusedColumnIds(
-  surveyId: string,
-  scope: OperationsDataScope,
-  questions: readonly Question[],
-): Promise<Map<string, Set<string>>> {
-  const { collectUnusedColumnIds, omittableColumnQuestionIds } = await import(
-    '@/lib/analytics/unused-column-usage'
-  );
-  const rows = await loadCompletedAnswerSlices(surveyId, scope, omittableColumnQuestionIds(questions));
-  return rows === null ? new Map() : collectUnusedColumnIds(questions, rows);
-}
-
-/**
- * 완료 응답에서 지정 문항의 응답 조각만 읽는다. 대상 문항이 없거나 모수가 상한을 넘으면 null
- * (판정 포기 — 호출측이 전 열을 낸다).
- */
-async function loadCompletedAnswerSlices(
-  surveyId: string,
-  scope: OperationsDataScope,
-  scanQuestionIds: readonly string[],
-): Promise<Array<{ questionResponses: Record<string, unknown> }> | null> {
-  if (scanQuestionIds.length === 0) return null;
-
-  const scanScope = and(
-    eq(surveyResponses.surveyId, surveyId),
-    notDeletedResponse,
-    completedResponse,
-    responseScopeCondition(scope),
-  );
-  const scanTotalRows = await db
-    .select({ total: count() })
-    .from(surveyResponses)
-    .where(scanScope);
-  if ((scanTotalRows[0]?.total ?? 0) > MAX_EXPORT_RESPONSES) return null;
-
-  // 문항 조각만 뽑는다 — 응답 JSONB 를 통째로 메모리에 올리지 않는다.
-  const slice = sql<Record<string, unknown>>`jsonb_build_object(${sql.join(
-    scanQuestionIds.flatMap((id) => [
-      sql`${id}`,
-      sql`${surveyResponses.questionResponses} -> ${id}`,
-    ]),
-    sql`, `,
-  )})`;
-  const scanRows = await db
-    .select({ questionResponses: slice })
-    .from(surveyResponses)
-    .where(scanScope);
-  return scanRows.map((r) => ({
-    questionResponses: (r.questionResponses ?? {}) as Record<string, unknown>,
-  }));
 }

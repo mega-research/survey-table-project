@@ -1,3 +1,4 @@
+import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 import { describe, expect, it, vi } from 'vitest';
 
 process.env['CONTACT_PII_AES_KEY'] = Buffer.alloc(32, 7).toString('base64');
@@ -30,7 +31,6 @@ vi.mock('@/db', () => ({
 
 import type { QuotaConfig } from '@/shared/contracts/quota';
 import { encryptAnswerValue } from '@/lib/crypto/response-pii';
-import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 
 describe('data/responses.getResponseById — 복호화 경계', () => {
   it('암호문 답변이 평문으로 복호화되어 반환된다 (평문·비문자열 혼재 보존)', async () => {

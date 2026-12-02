@@ -208,9 +208,10 @@ run('캠페인 필터 실 DB 왕복', () => {
     });
 
     // 단체 메일 깔때기의 응답 열은 스킴과 무관한 고정 열이다(surface: 'mail').
-    const filterCtx = await loadContactFilterContext(surveyId, 'real', { share: FIELDWORK_SHARE_ALL,
-      isGuest: false,
+    const filterCtx = await loadContactFilterContext(surveyId, 'real', {
+      isExternal: false,
       surface: 'mail',
+      share: FIELDWORK_SHARE_ALL,
     });
     const filter = await resolveContactFilter(
       filterCtx,

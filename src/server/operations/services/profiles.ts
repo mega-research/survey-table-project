@@ -45,8 +45,8 @@ export type ListProfilesArgs = Omit<NormalizedListArgs, 'q' | 'col'> & {
   surveyId: string;
   scope: OperationsDataScope;
   /**
-   * 담당 범위 — **필수**. 관리자만 지나는 호출은 `FIELDWORK_SHARE_ALL`, 게스트에게도 여는 화면은
-   * `resolveGuestShare(userId, surveyId)`. 범위 게스트에게는 조사 대상에 묶이지 않은 공개 응답이 빠진다.
+   * 담당 범위(ADR-0035) — **필수**. 내부 콘솔·클라이언트 링크는 `FIELDWORK_SHARE_ALL`, `/fw` 는
+   * `resolveFieldworkShare(actor, surveyId)`. 나눈 링크에서는 조사 대상에 묶이지 않은 공개 응답이 빠진다.
    */
   share: FieldworkShare;
   pageSize: number;
@@ -83,6 +83,8 @@ function orderExpr(col: AnyColumn | SQL, direction: SortDir): SQL {
  *   ct 는 base subquery 에 LEFT JOIN 하되 row_number 는 전체 기준 유지.
  * - **condition 필터**: profilesConditionToSql 로 idx/browser/resid/attrs/pii 를
  *   subquery 위에서 적용. idx 비숫자/빈 입력은 파서가 ranges=[] 으로 넘겨 0건.
+ * - **담당 범위**: base subquery 의 WHERE 에 건다 — 순번이 범위 안에서 다시 매겨져 외주가 남의 응답 수를
+ *   순번으로 읽지 못한다(부정 결과코드 가림과 같은 자리). 대상 없는 응답은 나눈 링크에서 자연히 빠진다.
  * - **page 클램프**: page > totalPages 면 totalPages 로 보정해 마지막 페이지 노출
  *   (검색 0건과 시각적 혼동 방지).
  * - **보안**: raw ip_address 컬럼 제거됨. 접속IP 정보는 수집하지 않음.

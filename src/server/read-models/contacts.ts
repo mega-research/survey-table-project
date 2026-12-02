@@ -14,7 +14,7 @@ import {
 } from 'drizzle-orm';
 import 'server-only';
 
-import { db } from '@/db';
+import { type DbOrTx, db } from '@/db';
 import {
   contactTargets,
   contactUploads,
@@ -59,7 +59,7 @@ import {
   responseScopeCondition,
   targetScopeCondition,
 } from '@/server/data-scope';
-import type { ContactColumnScheme } from '@/shared/contracts/contacts';
+import { type ContactColumnScheme, linkEditorLabel } from '@/shared/contracts/contacts';
 import {
   CONTACT_METHOD_LABEL,
   type ContactMethod,
@@ -82,6 +82,7 @@ import {
   withoutShareAttr,
 } from '../fieldwork-share-scope';
 import { type ResolvedContactFilter, resolvedContactFilterSql } from './contact-filter-resolution';
+import type { FieldworkLinkNames } from './fieldwork-link-names';
 
 // 표가 props 로 받는 행 모양은 계약(@/shared/contracts/contacts-io) 소관 — 여기서 다시 내보내
 // 기존 호출부(RSC·서비스)의 import 경로를 유지한다.
@@ -103,8 +104,17 @@ export interface ListContactsArgs {
   dir: ContactsSortDir;
   pageSize: number;
   /**
-   * 컨택원(지금 맡은 배정)을 행에 싣는가. 게스트 목록은 false — 내부 실사 운영 정보라
-   * 열·값 모두 게스트에게 보내지 않는다. 기본 true.
+   * 그룹(업로드 시점의 `group_value`) 한 값으로 좁힌다 — 필터 DSL 밖의 축이다 (티켓 26).
+   *
+   * DSL(`FILTER_SOURCE`)에 넣지 않은 이유는 그쪽이 **컬럼 스킴 위에** 서 있기 때문이다:
+   * 소스는 `attrs.*`·`pii.*`·system 넷이고 전부 스킴이 그리는 열이다. 그룹은 열이 아니라
+   * 컨택 행 자체의 속성이라 후보 목록에도 헤더 팝오버에도 자리가 없다. 실사 화면의
+   * 「그룹 · 전체」 드롭다운(.pen 10-2)이 첫 소비자다.
+   */
+  groupValue?: string;
+  /**
+   * 컨택원(지금 맡은 배정)을 행에 싣는가. 외부 계정·링크 목록은 false — 내부 실사 운영 정보라
+   * 열·값 모두 외부 주체에게 보내지 않는다. 기본 true.
    */
   includeAssignment?: boolean;
   /**
@@ -187,11 +197,14 @@ export async function listContactsForSurvey(args: ListContactsArgs): Promise<Lis
     filter,
     sort,
     dir,
+    groupValue,
     includeAssignment = true,
     plainPiiKeys = [],
   } = args;
 
   const whereParts: SQL[] = [eq(contactTargets.surveyId, surveyId), targetScopeCondition(scope)];
+
+  if (groupValue !== undefined) whereParts.push(eq(contactTargets.groupValue, groupValue));
 
   // 사용자 조건 + 강제 절(담당 범위) — 강제 절은 화면이 지울 수 없다.
   whereParts.push(resolvedContactFilterSql(filter));
@@ -263,6 +276,7 @@ export async function listContactsForSurvey(args: ListContactsArgs): Promise<Lis
       progressPct: progressPctExpr.as('progress_pct'),
       responseStatus: responseStatusExpr.as('response_status'),
       latestMailStatus: effectiveMailStatusExpr.as('latest_mail_status'),
+      unsubscribedAt: contactTargets.unsubscribedAt,
       linkClick: linkClickStateExpr.as('link_click'),
       assignmentId: contactTargets.assignmentId,
       assignmentName: assignmentNameExpr.as('assignment_name'),
@@ -295,6 +309,7 @@ export async function listContactsForSurvey(args: ListContactsArgs): Promise<Lis
     progressPct: r.progressPct,
     responseStatus: r.responseStatus,
     latestMailStatus: r.latestMailStatus,
+    unsubscribedAt: r.unsubscribedAt,
     linkClick: r.linkClick,
     inviteToken: r.inviteToken,
     createdAt: r.createdAt,
@@ -377,13 +392,17 @@ export async function listContactUploads(surveyId: string): Promise<ContactUploa
 /**
  * surveys.contact_columns 캐시 (RSC pass 내 dedupe).
  * NULL 이면 null 반환 — 호출자가 디폴트 스킴 생성.
+ *
+ * `executor` 는 트랜잭션 안에서 부를 때 그 tx 를 넘긴다 — 공용 db 로 읽으면 연결을 쥔 트랜잭션이
+ * 풀에서 연결을 하나 더 기다린다(운영 풀 5개, 동시 적용 다섯이면 서로를 기다린다).
  */
 export const getContactColumnScheme = cache(
   async (
     surveyId: string,
     scope: OperationsDataScope,
+    executor: DbOrTx = db,
   ): Promise<NormalizedContactColumnScheme | null> => {
-    const [row] = await db
+    const [row] = await executor
       .select({
         scheme: scope === 'test' ? surveys.testContactColumns : surveys.contactColumns,
       })
@@ -403,7 +422,7 @@ export const getContactColumnScheme = cache(
  * 「링크 클릭」(system.link_click)은 includeLinkClick 을 켠 표면(조사 대상 목록·단체 메일 위저드)만 받는다 —
  * 컨택원 교체 적용 조건과 응답 내역은 받지 않는다(범위 밖). 켜지 않으면 빠지는 쪽이 기본이다.
  * 「현재 컨택원」(system.contact_owner)은 includeContactOwner 를 켠 표면(조사 대상 목록·컨택원
- * 수정·단체 메일 위저드)만 받는다 — 셋 다 게스트에게는 끈다. 응답 내역은 받지 않는다.
+ * 수정·단체 메일 위저드)만 받는다 — 셋 다 외부 주체에게는 끈다. 응답 내역은 받지 않는다.
  */
 export function buildColumnCandidates(
   scheme: ContactColumnScheme | null,
@@ -450,7 +469,7 @@ export interface ContactDetailRow {
   respondedAt: Date | null;
   unsubscribedAt: Date | null;
   responseId: string | null;
-  /** 지금 맡은 컨택원 id (배정 없음이면 null). 게스트 화면에는 내리지 않는다. */
+  /** 지금 맡은 컨택원 id (배정 없음이면 null). 외부 주체 화면에는 내리지 않는다. */
   assignmentId: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -467,16 +486,26 @@ export interface ContactDetailResult {
 export async function getContactDetailById(
   id: string,
   /**
-   * 이 컨택이 속해야 하는 설문 — **조회 조건이지 사후 확인이 아니다**. id 로만 찾은 뒤 호출측이 설문을
-   * 대조하면 그 사이에 `decryptForTarget` 이 이미 돌아 남의 설문 컨택의 개인정보가 복호화된다.
+   * 이 컨택이 속해야 하는 설문 — **조회 조건이지 사후 확인이 아니다** (티켓 15).
+   *
+   * 예전에는 id 로만 찾은 뒤 호출측이 `detail.contact.surveyId !== surveyId` 를 봤다.
+   * 그 사이에 `decryptForTarget` 이 이미 돌아 **타 팀 컨택의 PII 가 복호화**됐다 —
+   * 화면에는 안 나가지만 서버 안에서 팀 경계를 넘은 것이고, "권한 확인 후에만 복호화"
+   * 라는 contact-pii-repo 의 전제가 깨진다. 조건을 WHERE 로 내려 아예 못 찾게 한다.
    */
   surveyId: string,
   scope: OperationsDataScope,
   /**
-   * 열람자의 담당 범위 — 설문처럼 **조회 조건이다**. 범위 밖 대상은 없는 대상과 같은 null 이라 화면이
-   * notFound 로 접고, 개인정보 복호화·회차 조회까지 가지 않는다. 관리자만 지나는 호출은 `FIELDWORK_SHARE_ALL`.
+   * 주체의 담당 범위 — 설문처럼 **조회 조건이다** (fieldwork-multi-company 티켓 05). 범위 밖 대상은 없는
+   * 대상과 같은 null 이라 화면이 notFound 로 접고, PII 복호화·회차 조회까지 가지 않는다. 내부 콘솔은
+   * `FIELDWORK_SHARE_ALL`, `/fw` 는 `resolveFieldworkShare(actor, surveyId)`.
    */
   share: FieldworkShare,
+  /**
+   * 내부 콘솔만 넘긴다 — 외주 링크가 남긴 회차의 기록자를 「외주 · <링크 이름>」으로 읽는다
+   * (fieldwork-multi-company 티켓 02). 없으면 저장된 글자(「외주」) 그대로다.
+   */
+  linkNames?: FieldworkLinkNames,
 ): Promise<ContactDetailResult | null> {
   const [contact] = await db
     .select({
@@ -509,7 +538,7 @@ export async function getContactDetailById(
 
   if (!contact) return null;
 
-  const [piiDecrypted, attempts] = await Promise.all([
+  const [piiDecrypted, attemptRows] = await Promise.all([
     decryptForTarget(id),
     db
       .select({
@@ -518,12 +547,19 @@ export async function getContactDetailById(
         resultCode: contactAttempts.resultCode,
         note: contactAttempts.note,
         createdByEmail: contactAttempts.createdByEmail,
+        fieldworkLinkId: contactAttempts.fieldworkLinkId,
         createdAt: contactAttempts.createdAt,
       })
       .from(contactAttempts)
       .where(eq(contactAttempts.contactTargetId, id))
       .orderBy(desc(contactAttempts.attemptNo)),
   ]);
+  // 링크 id 는 행 모양에 싣지 않는다 — 이름으로 바꾸는 데만 쓴다(외주 콘솔에 다른 링크 id 가 실리지 않게).
+  const attempts = attemptRows.map(({ fieldworkLinkId, ...row }) => ({
+    ...row,
+    createdByEmail:
+      linkNames && fieldworkLinkId ? linkEditorLabel(linkNames.get(fieldworkLinkId)) : row.createdByEmail,
+  }));
 
   return {
     contact: {
@@ -566,11 +602,11 @@ export async function getEditableResponseIdForTarget(
 
 /**
  * 결과코드 조회 — surveys.contact_result_codes 가 NULL 이면 DEFAULT_RESULT_CODES 반환.
- * RSC dedupe 위해 React.cache 적용.
+ * RSC dedupe 위해 React.cache 적용. `executor` 는 `getContactColumnScheme` 와 같은 이유다.
  */
 export const getContactResultCodes = cache(
-  async (surveyId: string): Promise<ContactResultCode[]> => {
-    const [row] = await db
+  async (surveyId: string, executor: DbOrTx = db): Promise<ContactResultCode[]> => {
+    const [row] = await executor
       .select({ codes: surveys.contactResultCodes })
       .from(surveys)
       .where(eq(surveys.id, surveyId))
@@ -626,6 +662,8 @@ export async function getMailRecipientsForTarget(
 export async function getResponseEditLogs(
   responseId: string | null,
   contactTargetId?: string | null,
+  /** 내부 콘솔만 넘긴다 — 링크가 고친 행의 기록자를 「외주 · <링크 이름>」으로 읽는다(티켓 02). */
+  linkNames?: FieldworkLinkNames,
 ): Promise<ResponseEditLogRow[]> {
   const conds: SQL[] = [];
   if (responseId) conds.push(eq(responseEditLogs.responseId, responseId));
@@ -637,6 +675,7 @@ export async function getResponseEditLogs(
       action: responseEditLogs.action,
       surveyId: responseEditLogs.surveyId,
       editorEmail: responseEditLogs.editorEmail,
+      fieldworkLinkId: responseEditLogs.fieldworkLinkId,
       changedQuestions: responseEditLogs.changedQuestions,
       changedCount: responseEditLogs.changedCount,
       createdAt: responseEditLogs.createdAt,
@@ -667,7 +706,9 @@ export async function getResponseEditLogs(
   return rows.map((r) => ({
     id: r.id,
     action: r.action,
-    editorEmail: r.editorEmail,
+    editorEmail:
+      linkNames && r.fieldworkLinkId ? linkEditorLabel(linkNames.get(r.fieldworkLinkId)) : r.editorEmail,
+    byFieldworkLink: r.fieldworkLinkId !== null,
     changedQuestions: mergeChangeLabels(r.changedQuestions, labelMap),
     changedCount: r.changedCount,
     createdAt: r.createdAt,

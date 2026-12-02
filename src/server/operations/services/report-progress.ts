@@ -31,6 +31,10 @@ import { InternalFailure } from '@/server/internal-failure';
 
 const EMPTY_SCHEME: ProgressColumnScheme = { version: 1, columns: [] };
 
+// 담당 범위(`shareTargetSql(share, sql\`ct.id\`)`) — 진척 보고는 조사 대상(`ct`) 단위라 범위 밖 대상이
+// 행·합계·분모에서 함께 빠진다. 완료 판정(`buildClosingFilter`)은 대상에 매달려 있으므로 범위를 옮기면 끝난
+// 응답도 따라 옮겨 간다.
+
 /**
  * 클로징 정의 W∪A — 두 EXISTS 의 OR.
  *
@@ -38,7 +42,7 @@ const EMPTY_SCHEME: ProgressColumnScheme = { version: 1, columns: [] };
  * contact_attempts.result_code = ANY(positive codes) (담당자 수동 마감).
  *
  * positive codes 는 `getResultCodeStatuses(surveyId).positive` 동적 추출.
- * DEFAULT 13개에서는 ['1.조사완료'] (기존 하드코딩과 일치).
+ * 기본 목록(DEFAULT_RESULT_CODES)에서는 ['1.조사완료'] (기존 하드코딩과 일치).
  *
  * `getProgressRows` / `getProgressTotals` 의 `COUNT(*) FILTER (...)` 절에서
  * 동일 정의를 사용하므로 모듈 private 헬퍼로 단일화. 클로징 정의 변경 시
@@ -160,7 +164,7 @@ export const getProgressColumnScheme = cache(
  * `cache()` 로 RSC pass dedupe — header / 표 등 다중 RSC 동시 호출 가능성 대비.
  *
  * 담당 범위로 거르지 않는다 — 대상 한 행으로 키를 역추론할 뿐 돌려주는 것은 컬럼 설정의 라벨이라
- * 조사 대상 값이 화면에 실리지 않는다(범위 게스트도 같은 제목을 본다).
+ * 조사 대상 값이 화면에 실리지 않는다(외주 콘솔도 같은 제목을 본다).
  */
 export const getProgressGroupLabel = cache(
   async (surveyId: string, scope: OperationsDataScope): Promise<string> => {
@@ -211,10 +215,7 @@ export const getProgressGroupLabel = cache(
 export interface GetProgressRowsArgs {
   surveyId: string;
   scope: OperationsDataScope;
-  /**
-   * 담당 범위 — 범위 게스트면 그 범위 대상만 센다(`server/fieldwork-share-scope`). 진척 보고는 조사 대상(`ct`)
-   * 단위라 범위 밖 대상이 행·합계·분모에서 함께 빠진다.
-   */
+  /** 담당 범위 — 나눈 외주 링크면 그 범위 대상만 센다(`server/fieldwork-share-scope`). */
   share: FieldworkShare;
   condition: FilterCondition | null;
   page: number;

@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useState, useTransition } from 'react';
 
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
   Select,
@@ -21,8 +21,11 @@ import {
 import { PiiExactMarker } from '@/features/operations/filter-pii-marker';
 import { FilterResetButton } from '@/features/operations/filters/filter-reset-button';
 
+import { operationsPaths } from '@/utils/operations-paths';
+
 interface Props {
-  surveyId: string;
+  /** 이 콘솔의 주소 접두. */
+  basePath: string;
   initialSource: string | null;
   initialValue: string;
   columnCandidates: ColumnCandidate[];
@@ -45,7 +48,7 @@ const placeholderFor = (source: string | null) => sharedPlaceholderFor(source, '
  * 높이는 SelectTrigger 기준 h-10 으로 통일.
  */
 export function ProgressFilterBar({
-  surveyId,
+  basePath,
   initialSource,
   initialValue,
   columnCandidates,
@@ -91,8 +94,21 @@ export function ProgressFilterBar({
     >
       <label htmlFor="filter-column" className="sr-only">검색 컬럼</label>
       <Select
-        value={source ?? ''}
-        onValueChange={(v) => setSource(v || null)}
+        items={[
+          ...columnCandidates.map((c) => ({
+            value: c.source,
+            label: (
+              <>
+                {c.label}
+                <PiiExactMarker source={c.source} />
+              </>
+            ),
+          })),
+        ]}
+        value={source || null}
+        onValueChange={(v) => {
+          if (v !== null) setSource(v || null);
+        }}
       >
         <SelectTrigger id="filter-column" className="w-[180px] shrink-0">
           <SelectValue placeholder="컬럼 선택" />
@@ -135,9 +151,12 @@ export function ProgressFilterBar({
           setValue('');
         }}
       />
-      <Button asChild variant="outline" className="ml-auto h-10">
-        <Link href={`/admin/surveys/${surveyId}/operations/report/columns`}>컬럼 설정</Link>
-      </Button>
+      <Link
+        href={operationsPaths(basePath).reportColumns}
+        className={buttonVariants({ variant: 'outline', className: 'ml-auto h-10' })}
+      >
+        컬럼 설정
+      </Link>
     </form>
   );
 }

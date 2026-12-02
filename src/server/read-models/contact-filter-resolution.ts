@@ -10,12 +10,14 @@ import {
 } from '@/lib/operations/contacts-format';
 import {
   CAMPAIGN_HEADER_FILTER_COLUMNS,
+  FILTER_SOURCE,
   parseIdListToken,
   type ColumnCandidateWithPii,
   type FilterClause,
 } from '@/lib/operations/filter-shared';
 import type { OperationsDataScope } from '@/server/data-scope';
 import {
+  FIELDWORK_SHARE_ALL,
   type FieldworkShare,
   shareTargetCondition,
   withoutShareColumn,
@@ -40,7 +42,7 @@ import {
  * 조사 대상 필터 해석 (CONTEXT.md 「조사 대상 필터 해석」).
  *
  * 조사 대상 목록 주소 · 단체 메일 스냅샷 · 교체 적용 조건 줄을 이 설문 · 이 파티션 · 이 열람자
- * 기준으로 SQL 이 받을 수 있는 절로 바꾼다. 저장된 ID 목록 읽기 · 컨택원 검증 · 게스트 가리기 ·
+ * 기준으로 SQL 이 받을 수 있는 절로 바꾼다. 저장된 ID 목록 읽기 · 컨택원 검증 · 외부 주체(외부 계정·외주 실사 링크) 가리기 ·
  * 검색바와 열 머리 필터 합치기를 이 모듈이 품고, 소비자(목록·후보 조회·교체 적용)는 이 모듈이
  * 만든 결과만 받는다 — 하위 파서로 직접 만든 절은 시그니처가 받지 않는다.
  *
@@ -107,22 +109,22 @@ export type ContactFilterMode = 'read' | 'write';
 declare const contextBrand: unique symbol;
 declare const resolvedBrand: unique symbol;
 
-/** 해석 재료 — `loadContactFilterContext` 만 만든다. 게스트면 컨택원 열·후보·선택지가 빠져 있다. */
+/** 해석 재료 — `loadContactFilterContext` 만 만든다. 외부 주체면 컨택원 열·후보·선택지가 빠져 있다. */
 export type ContactFilterContext = Readonly<{
   surveyId: string;
-  /** 게스트면 컨택원 열을 뺀 스킴 */
+  /** 외부 주체면 컨택원 열을, 메일 축을 못 보면 메일 열을 뺀 스킴 */
   scheme: NormalizedContactColumnScheme | null;
   /** 검색바(조건 줄) 후보 */
   columnCandidates: ColumnCandidateWithPii[];
   /** 열 머리 필터 후보 — 단체 메일은 미리보기 표의 고정 열을 덧붙인다 */
   headerCandidates: ColumnCandidateWithPii[];
   resultCodes: ContactResultCode[];
-  /** 이 파티션의 컨택원 — 게스트면 빈 배열 */
+  /** 이 파티션의 컨택원 — 외부 주체면 빈 배열 */
   assignmentOptions: ContactAssignmentOption[];
-  isGuest: boolean;
+  isExternal: boolean;
   /**
    * 담당 범위(`server/fieldwork-share-scope`) — 해석 결과에 **강제 절**로 실린다. 사용자가 고른 조건과 AND 로
-   * 묶이고 입력으로는 지울 수 없다(입력 모양에 이 칸이 없다). 관리자·범위 등재가 없는 게스트는 `all`.
+   * 묶이고 입력으로는 지울 수 없다(입력 모양에 이 칸이 없다). 계정 주체·안 나눈 링크는 `all`.
    */
   share: FieldworkShare;
 }> & { readonly [contextBrand]: true };
@@ -151,8 +153,8 @@ export type ResolvedContactFilter<M extends ContactFilterMode = ContactFilterMod
   headerClauses: FilterClause[];
   unresolved: UnresolvedClause[];
   /**
-   * 강제 절 — 컨텍스트의 담당 범위. `clauses` 와 따로 두는 이유는 그것이 열 조건이 아니라 열람자의
-   * 경계라서다: 「조건 줄 복원」·「필터가 걸렸는가」에 섞이면 화면에 지울 수 없는 조건이 보인다.
+   * 강제 절 — 컨텍스트의 담당 범위. `clauses` 와 따로 두는 이유는 그것이 열 조건이 아니라 주체의
+   * 경계라서다: 「조건 줄 복원」·「필터가 걸렸는가」에 섞이면 외주 화면에 지울 수 없는 조건이 보인다.
    * SQL 소비자는 `resolvedContactFilterSql` 로 둘을 함께 건다 — `clauses` 만 따로 쓰지 말 것.
    */
   share: FieldworkShare;
@@ -160,7 +162,7 @@ export type ResolvedContactFilter<M extends ContactFilterMode = ContactFilterMod
 
 /**
  * 해석 결과의 SQL — 사용자 조건(`clauses`) AND 강제 절(담당 범위). 조사 대상 행(`contact_targets`)에
- * 거는 술어다. 조사 대상 목록이 필터를 SQL 로 바꿀 때 이것을 쓴다.
+ * 거는 술어다. 필터를 SQL 로 바꾸는 자리는 전부 이것을 쓴다.
  */
 export function resolvedContactFilterSql(filter: ResolvedContactFilter): SQL {
   const forced = shareTargetCondition(filter.share);
@@ -172,31 +174,37 @@ export async function loadContactFilterContext(
   surveyId: string,
   scope: OperationsDataScope,
   opts: {
-    isGuest: boolean;
+    isExternal: boolean;
     surface: ContactFilterSurface;
     /**
-     * 담당 범위 — **필수다**(빠뜨리면 열리는 쪽이라 tsc 가 잡게 한다). 범위 게스트가 지나는 표면은
-     * `resolveGuestShare(userId, surveyId)`, 관리자만 지나는 표면은 `FIELDWORK_SHARE_ALL` 을 명시한다.
+     * 메일 축(「수신 상황」 열)을 볼 수 있는가 — `mail.view`. 기본 true. 거짓이면 스킴에서 메일 열을
+     * 빼 후보·헤더 필터·정렬이 보이지 않는 축을 받지 않는다(외주 실사 링크 목록, ADR-0026).
+     */
+    canViewMail?: boolean;
+    /**
+     * 담당 범위 — **필수다**(빠뜨리면 열리는 쪽이라 tsc 가 잡게 한다). 외주 링크가 지나는 표면은
+     * `resolveFieldworkShare(actor, surveyId)`, 계정만 지나는 표면은 `FIELDWORK_SHARE_ALL` 을 명시한다.
      */
     share: FieldworkShare;
     executor?: DbOrTx;
   },
 ): Promise<ContactFilterContext> {
-  const { isGuest, surface, share, executor } = opts;
+  const { isExternal, surface, canViewMail = true, share, executor } = opts;
   const [loadedScheme, resultCodes, assignmentOptions] = await Promise.all([
-    getContactColumnScheme(surveyId, scope),
-    getContactResultCodes(surveyId),
-    // 컨택원은 내부 실사 운영 정보 — 게스트에게는 열·후보·선택지·절 모두 싣지 않는다.
-    isGuest ? Promise.resolve([]) : listAssignmentOptions(surveyId, scope, executor),
+    // 셋 다 같은 executor — 트랜잭션 안에서 부르면 공용 풀에 연결을 하나 더 청하지 않는다.
+    getContactColumnScheme(surveyId, scope, executor),
+    getContactResultCodes(surveyId, executor),
+    // 컨택원은 내부 실사 운영 정보 — 외부 주체에게는 열·후보·선택지·절 모두 싣지 않는다.
+    isExternal ? Promise.resolve([]) : listAssignmentOptions(surveyId, scope, executor),
   ]);
-  // 범위를 가르는 열도 범위 게스트에게는 없는 열이다 — 목록 열·검색 후보·열 머리 필터에서 함께 빠진다.
-  const scheme = withoutShareColumn(
-    isGuest ? withoutContactOwnerColumn(loadedScheme) : loadedScheme,
-    share,
-  );
+  const ownerScheme = isExternal ? withoutContactOwnerColumn(loadedScheme) : loadedScheme;
+  // 범위를 가르는 열도 범위에 묶인 주체에게는 없는 열이다 — 목록 열·검색 후보·열 머리 필터에서 함께 빠진다.
+  const visibleScheme = withoutShareColumn(ownerScheme, share);
+  const scheme = canViewMail ? visibleScheme : withoutMailColumns(visibleScheme);
   const columnCandidates = buildColumnCandidates(scheme, {
-    includeContactOwner: !isGuest,
-    includeLinkClick: surface !== 'assignments',
+    includeContactOwner: !isExternal,
+    // 링크 클릭은 메일 축이다 — 메일 축을 못 보는 주체와 컨택원 수정 화면(`assignments`)에는 후보로 올리지 않는다.
+    includeLinkClick: surface !== 'assignments' && canViewMail,
   });
   // 단체 메일 미리보기 표는 고정 열이라 깔때기 후보도 스킴과 무관하게 고정 목록을 얹는다.
   const headerCandidates =
@@ -215,7 +223,7 @@ export async function loadContactFilterContext(
     headerCandidates,
     resultCodes,
     assignmentOptions,
-    isGuest,
+    isExternal,
     share,
   } as ContactFilterContext;
 }
@@ -223,13 +231,36 @@ export async function loadContactFilterContext(
 export async function resolveContactFilter<M extends ContactFilterMode>(
   ctx: ContactFilterContext,
   input: ContactFilterInput,
-  opts: { mode: M },
+  /**
+   * `executor` 는 컨텍스트에 싣지 않고 여기서 따로 받는다 — 컨텍스트는 페이지가 후보를 그리는 재료로
+   * 클라이언트까지 건너가는 값이라 트랜잭션 핸들을 담으면 안 된다.
+   */
+  opts: { mode: M; executor?: DbOrTx },
 ): Promise<ResolvedContactFilter<M>> {
   const idLists = await loadIdListsForValues(
     ctx.surveyId,
     (input.clauses ?? []).map((c) => c.value),
+    opts.executor,
   );
   return resolveContactFilterWith(ctx, input, idLists, opts.mode);
+}
+
+/**
+ * 서버 코드가 직접 조립한 절을 해석 결과로 감싼다 — 주소·스냅샷·조건 줄처럼 **사용자가 고른 열 이름을
+ * 읽는 입력에는 쓰지 않는다**(그건 `resolveContactFilter`). 실사 계정·클라이언트 링크 화면처럼
+ * 검색 축이 화면에 고정된 표면이 쓴다 — 열 후보 검증·컨택원 검증·ID 목록 읽기가 필요 없는 절만 온다.
+ */
+export function contactFilterFromServerClauses(
+  clauses: FilterClause[],
+): ResolvedContactFilter<'read'> {
+  return {
+    clauses,
+    builderClauses: clauses,
+    headerClauses: [],
+    unresolved: [],
+    // 서버 고정 절 표면(실사 계정·클라이언트 링크)은 외주 링크가 지나지 않는다 — 담당 범위 축이 없다.
+    share: FIELDWORK_SHARE_ALL,
+  } as unknown as ResolvedContactFilter<'read'>;
 }
 
 /**
@@ -245,8 +276,8 @@ export function resolveContactFilterWith<M extends ContactFilterMode>(
 ): ResolvedContactFilter<M> {
   const hooks: ParseExtraHooks = {
     idLists,
-    // 넘기지 않으면 파서가 「현재 컨택원」 절을 만들지 않는다 — 게스트 표면의 기본값.
-    ...(ctx.isGuest ? {} : { assignmentIds: new Set(ctx.assignmentOptions.map((o) => o.id)) }),
+    // 넘기지 않으면 파서가 「현재 컨택원」 절을 만들지 않는다 — 외부 주체 표면의 기본값.
+    ...(ctx.isExternal ? {} : { assignmentIds: new Set(ctx.assignmentOptions.map((o) => o.id)) }),
   };
   const unresolved: UnresolvedClause[] = [];
 
@@ -319,6 +350,25 @@ export function resolveContactFilterWith<M extends ContactFilterMode>(
     unresolved,
     share: ctx.share,
   } as unknown as ResolvedContactFilter<M>;
+}
+
+/**
+ * 메일 축 열(「수신 상황」·「링크 클릭」)을 뺀 스킴 — 없으면 그대로 없다.
+ *
+ * 스킴은 JSONB 문서라 얕은 사본으로 충분하다(컬럼 배열만 갈아 끼운다). 원본을 건드리면
+ * `getContactColumnScheme` 의 React cache 가 같은 요청 안의 다른 소비자에게 깎인 스킴을
+ * 돌려준다 — 컬럼 설정 화면과 목록이 같은 캐시를 본다.
+ */
+function withoutMailColumns(
+  scheme: NormalizedContactColumnScheme | null,
+): NormalizedContactColumnScheme | null {
+  if (!scheme) return scheme;
+  // 링크 클릭도 메일 축이다 — 메일 열과 함께 뺀다.
+  const columns = scheme.columns.filter(
+    (column) =>
+      column.source !== FILTER_SOURCE.EMAIL && column.source !== FILTER_SOURCE.LINK_CLICK,
+  );
+  return columns.length === scheme.columns.length ? scheme : { ...scheme, columns };
 }
 
 function unresolvedMessage(u: UnresolvedClause): string {

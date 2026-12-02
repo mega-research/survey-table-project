@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest';
  */
 
 const ROOT = process.cwd();
-const ROOT_LIMIT = 45_000;
+const ROOT_LIMIT = 37_000;
 const AREA_LIMIT = 30_000;
 const CAUTION_ITEM_LIMIT = 1_500;
 // 용어집(CONTEXT.md)은 상한이 없어, 상한이 걸린 문서들에서 밀려난 구현 사실이 여기로 쌓였다 —

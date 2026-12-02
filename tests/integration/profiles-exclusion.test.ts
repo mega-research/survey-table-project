@@ -1,3 +1,4 @@
+import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { extractRawSql } from './_helpers/result-code-mock';
 
@@ -389,7 +390,6 @@ import {
   isResponseExcluded,
   listResponsesForProfiles,
 } from '@/server/operations/services/profiles';
-import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 
 const SURVEY_ID = '00000000-0000-4000-8000-000000000040';
 const OTHER_SURVEY_ID = '00000000-0000-4000-8000-000000000041';

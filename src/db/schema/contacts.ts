@@ -163,12 +163,20 @@ export const contactAttempts = pgTable(
     resultCode: text('result_code').notNull(),
     note: text('note'),
     /**
-     * 기록자 id — auth.users(id) FK, ON DELETE SET NULL(0014 가 만들고 0152 가 SET NULL 로 다시 건다).
-     * drizzle 스키마는 auth 스키마를 모르므로 FK 의 정본은 마이그레이션이다. 서비스는 uuid 이고
-     * auth.users 에 있는 id 일 때만 채우고 아니면 NULL 이다(contact-attempts 의 createdByOf).
+     * 기록자 계정 id — public.users(id) FK, ON DELETE RESTRICT(0121 — 계정은 하드 삭제되지 않는다).
+     * 0152 가 운영(옛 auth.users)에서 SET NULL 로 다시 걸지만 재생 순서상 0121 이 뒤라 이쪽이 끝 상태다.
+     * FK 의 정본은 마이그레이션이다(순환 import 를 피한다).
      */
     createdBy: uuid('created_by'),
-    /** 기록자 이메일 스냅샷 (0152) — created_by 와 함께 채운다. 그 전에 적힌 회차는 둘 다 NULL. */
+    // 이 회차를 넣은 외주 실사 링크 — **계정 칸과 배타다** (0127, ADR-0026).
+    // 외주에게는 계정이 없어 `created_by` 에 채울 값이 없다. 둘 다 채운 행을 막는 것은
+    // 서비스가 아니라 CHECK 제약이고(한 행 안의 조건이라 DB 가 강제할 수 있다), FK 는
+    // 마이그레이션이 만든다 — survey_access_links 와 순환 import 를 피한다.
+    fieldworkLinkId: uuid('fieldwork_link_id'),
+    /**
+     * 기록자 이메일 스냅샷 (0152) — 계정이 쓴 회차는 created_by 와 함께 채운다. 외주 링크가 쓴 회차는
+     * 계정이 없어 NULL 이다(화면은 fieldwork_link_id 로 「외주」를 읽는다). 0152 전에 적힌 회차도 NULL.
+     */
     createdByEmail: text('created_by_email'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },

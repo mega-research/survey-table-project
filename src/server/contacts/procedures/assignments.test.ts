@@ -1,12 +1,7 @@
-import { createRouterClient } from '@orpc/server';
+import { createRouterClient, ORPCError } from '@orpc/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ORPCContext } from '@/server/context';
-import { loadOperationsDataScope } from '@/server/data-scope';
-import { listAssignmentOptions } from '@/server/read-models/contact-assignment-options';
-
-import * as svc from '../services/contact-assignments';
-import { assignments } from './assignments';
 
 vi.mock('../services/contact-assignments', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../services/contact-assignments')>();
@@ -25,11 +20,29 @@ vi.mock('@/server/data-scope', () => ({
   loadOperationsDataScope: vi.fn(),
 }));
 
+vi.mock('@/server/rpc-survey-access', () => ({ assertSurveyCapabilityRpc: vi.fn() }));
+
+import { loadOperationsDataScope } from '@/server/data-scope';
+import { assertSurveyCapabilityRpc } from '@/server/rpc-survey-access';
+import { listAssignmentOptions } from '@/server/read-models/contact-assignment-options';
+import * as svc from '../services/contact-assignments';
+import { assignments } from './assignments';
+
 const SURVEY_ID = '00000000-0000-4000-8000-000000000001';
 const TARGET_ID = '00000000-0000-4000-8000-0000000000aa';
 
-function ctx(userId: string): ORPCContext {
-  return { db: {} as never, supabase: {} as never, user: { id: userId, email: 'a@b.com' } };
+function ctx(userId: string, userType: 'internal' | 'guest' | 'fieldwork' = 'internal'): ORPCContext {
+  return {
+    db: {} as never,
+    user: {
+      id: userId,
+      email: 'a@b.com',
+      name: '사용자',
+      status: 'active',
+      isSuperadmin: false,
+      userType,
+    },
+  };
 }
 
 describe('contacts.assignments procedures', () => {
@@ -41,6 +54,11 @@ describe('contacts.assignments procedures', () => {
     vi.mocked(listAssignmentOptions).mockResolvedValue([{ id: 'a1', name: '10차', order: 1 }]);
     const client = createRouterClient({ assignments }, { context: ctx('admin-1') });
     const res = await client.assignments.list({ surveyId: SURVEY_ID });
+    expect(assertSurveyCapabilityRpc).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'admin-1' }),
+      SURVEY_ID,
+      'contacts.view',
+    );
     expect(listAssignmentOptions).toHaveBeenCalledWith(SURVEY_ID, 'test');
     expect(res).toEqual([{ id: 'a1', name: '10차', order: 1 }]);
   });
@@ -63,10 +81,24 @@ describe('contacts.assignments procedures', () => {
     ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
   });
 
-  it('게스트는 grant 설문이어도 모든 컨택원 procedure 가 FORBIDDEN', async () => {
-    vi.stubEnv('ADMIN_USER_IDS', 'admin-1');
-    vi.stubEnv('GUEST_SURVEY_GRANTS', `guest-1:${SURVEY_ID}`);
-    const client = createRouterClient({ assignments }, { context: ctx('guest-1') });
+  it('명단 관리 권한(contacts.manage)이 없으면 쓰기가 관문에서 막히고 서비스에 닿지 않는다', async () => {
+    vi.mocked(assertSurveyCapabilityRpc).mockRejectedValueOnce(
+      new ORPCError('FORBIDDEN', { message: '이 작업을 수행할 권한이 없습니다.' }),
+    );
+    const client = createRouterClient({ assignments }, { context: ctx('member-1') });
+    await expect(
+      client.assignments.create({ surveyId: SURVEY_ID, name: '10차' }),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(assertSurveyCapabilityRpc).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'member-1' }),
+      SURVEY_ID,
+      'contacts.manage',
+    );
+    expect(svc.createAssignment).not.toHaveBeenCalled();
+  });
+
+  it('외부 계정(게스트·실사)은 모든 컨택원 procedure 가 FORBIDDEN', async () => {
+    const client = createRouterClient({ assignments }, { context: ctx('guest-1', 'guest') });
 
     await expect(client.assignments.list({ surveyId: SURVEY_ID })).rejects.toMatchObject({
       code: 'FORBIDDEN',

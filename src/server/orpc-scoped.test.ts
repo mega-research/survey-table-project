@@ -1,194 +1,106 @@
 import { createRouterClient } from '@orpc/server';
-import * as z from 'zod';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
+
+import type { UserStatus, UserType } from '@/shared/contracts/auth';
 
 import type { ORPCContext } from './context';
-import {
-  assertSurveyAccess,
-  assertSurveyAccessInShare,
-  assertSurveyWriteAccess,
-  assertSurveyWriteAccessInShare,
-  authed,
-  scoped,
-} from './orpc';
+import { authed, scoped } from './orpc';
 
-afterEach(() => vi.unstubAllEnvs());
+/**
+ * scoped/authed 베이스의 인증·상태·유형 게이트.
+ *
+ * 설문 접근 판정 자체는 베이스가 아니라 handler 첫 줄의 관문이 한다 —
+ * assertScopedSurveyCapabilityRpc 는 src/server/rpc-survey-access.test.ts,
+ * capability 매트릭스는 src/server/survey-access.test.ts 가 검증한다(티켓 10·21).
+ */
 
-function ctx(userId: string | null): ORPCContext {
+function ctx(
+  userId: string | null,
+  status: UserStatus = 'active',
+  userType: UserType = 'internal',
+): ORPCContext {
   return {
     db: {} as never,
-    supabase: {} as never,
-    user: userId ? ({ id: userId, email: 'x@y.z' } as never) : null,
+    user: userId
+      ? { id: userId, email: 'x@y.z', name: '테스트', status, isSuperadmin: false, userType }
+      : null,
   };
 }
 
-const echo = scoped
-  .input(z.object({ surveyId: z.string() }))
-  .handler(({ context, input }) => {
-    assertSurveyAccess(context.user.id, input.surveyId);
-    return { ok: true };
-  });
+const echo = scoped.handler(() => ({ ok: true }));
 
 describe('scoped 베이스', () => {
   it('미인증은 UNAUTHORIZED', async () => {
     const client = createRouterClient({ echo }, { context: ctx(null) });
-    await expect(client.echo({ surveyId: 's1' })).rejects.toMatchObject({
+    await expect(client.echo()).rejects.toMatchObject({
       code: 'UNAUTHORIZED',
     });
   });
 
-  it('allowlist 밖 + grant 없음은 FORBIDDEN', async () => {
-    vi.stubEnv('ADMIN_USER_IDS', 'admin-1');
-    const client = createRouterClient({ echo }, { context: ctx('nobody') });
-    await expect(client.echo({ surveyId: 's1' })).rejects.toMatchObject({
-      code: 'FORBIDDEN',
-    });
-  });
+  it.each(['pending', 'rejected', 'suspended', 'departed'] as const)(
+    '%s 계정은 FORBIDDEN',
+    async (status) => {
+      const client = createRouterClient({ echo }, { context: ctx('user-1', status) });
+      await expect(client.echo()).rejects.toMatchObject({
+        code: 'FORBIDDEN',
+      });
+    },
+  );
 
-  it('admin 은 어느 설문이든 통과', async () => {
-    vi.stubEnv('ADMIN_USER_IDS', 'admin-1');
+  it('active 계정은 베이스를 통과한다 (설문 접근은 handler 관문 몫)', async () => {
     const client = createRouterClient({ echo }, { context: ctx('admin-1') });
-    await expect(client.echo({ surveyId: 'any' })).resolves.toEqual({ ok: true });
-  });
-
-  it('게스트는 grant 설문만 통과, 다른 설문은 FORBIDDEN', async () => {
-    vi.stubEnv('ADMIN_USER_IDS', 'admin-1');
-    vi.stubEnv('GUEST_SURVEY_GRANTS', 'guest-1:s1');
-    const client = createRouterClient({ echo }, { context: ctx('guest-1') });
-    await expect(client.echo({ surveyId: 's1' })).resolves.toEqual({ ok: true });
-    await expect(client.echo({ surveyId: 's2' })).rejects.toMatchObject({
-      code: 'FORBIDDEN',
-    });
-  });
-
-  it('allowlist 미설정 fail-open + grant 보유 게스트가 타 설문 호출 시 FORBIDDEN', async () => {
-    vi.stubEnv('GUEST_SURVEY_GRANTS', 'guest-1:s1');
-    const client = createRouterClient({ echo }, { context: ctx('guest-1') });
-    await expect(client.echo({ surveyId: 's1' })).resolves.toEqual({ ok: true });
-    await expect(client.echo({ surveyId: 's2' })).rejects.toMatchObject({
-      code: 'FORBIDDEN',
-    });
+    await expect(client.echo()).resolves.toEqual({ ok: true });
   });
 });
 
-// 보기만 하는 게스트 grant (guest-grants 의 VIEW_ONLY_GUEST_GRANTS) — guest9 · 2026 AI 공개본
-const GUEST9 = 'c79af8a1-186a-4157-be4c-2bebfbde4a8d';
-const VIEW_ONLY_SURVEY = '253534a5-913a-4891-a019-f9643ccea0a7';
+const adminOnly = authed.handler(({ context }) => ({ id: context.user.id }));
 
-const write = scoped
-  .input(z.object({ surveyId: z.string() }))
-  .handler(({ context, input }) => {
-    assertSurveyWriteAccess(context.user.id, input.surveyId);
-    return { ok: true };
+describe('authed 베이스', () => {
+  it('미인증은 UNAUTHORIZED', async () => {
+    const client = createRouterClient({ adminOnly }, { context: ctx(null) });
+    await expect(client.adminOnly()).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
   });
 
-describe('assertSurveyWriteAccess — 설문 쓰기 권한', () => {
-  it('보기만 하는 게스트는 자기 grant 설문이어도 쓰기가 FORBIDDEN', async () => {
-    vi.stubEnv('ADMIN_USER_IDS', 'admin-1');
-    vi.stubEnv('GUEST_SURVEY_GRANTS', `${GUEST9}:${VIEW_ONLY_SURVEY}`);
-    const client = createRouterClient({ write, echo }, { context: ctx(GUEST9) });
-    await expect(client.write({ surveyId: VIEW_ONLY_SURVEY })).rejects.toMatchObject({
-      code: 'FORBIDDEN',
-    });
-    // 읽기(assertSurveyAccess)는 그대로 통과
-    await expect(client.echo({ surveyId: VIEW_ONLY_SURVEY })).resolves.toEqual({ ok: true });
-  });
-
-  it('같은 계정의 보기 전용이 아닌 grant 설문은 쓰기 통과', async () => {
-    vi.stubEnv('ADMIN_USER_IDS', 'admin-1');
-    vi.stubEnv('GUEST_SURVEY_GRANTS', `${GUEST9}:${VIEW_ONLY_SURVEY},${GUEST9}:s-other`);
-    const client = createRouterClient({ write }, { context: ctx(GUEST9) });
-    await expect(client.write({ surveyId: 's-other' })).resolves.toEqual({ ok: true });
-  });
-
-  it('일반 게스트는 grant 설문 쓰기 통과, 다른 설문은 FORBIDDEN', async () => {
-    vi.stubEnv('ADMIN_USER_IDS', 'admin-1');
-    vi.stubEnv('GUEST_SURVEY_GRANTS', 'guest-1:s1');
-    const client = createRouterClient({ write }, { context: ctx('guest-1') });
-    await expect(client.write({ surveyId: 's1' })).resolves.toEqual({ ok: true });
-    await expect(client.write({ surveyId: 's2' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
-  });
-
-  it('admin 은 쓰기 통과', async () => {
-    vi.stubEnv('ADMIN_USER_IDS', 'admin-1');
-    const client = createRouterClient({ write }, { context: ctx('admin-1') });
-    await expect(client.write({ surveyId: VIEW_ONLY_SURVEY })).resolves.toEqual({ ok: true });
-  });
-});
-
-const adminOnly = authed.handler(() => ({ ok: true }));
-
-describe('authed 베이스 grant-first', () => {
-  it('admin 은 통과', async () => {
-    vi.stubEnv('ADMIN_USER_IDS', 'admin-1');
+  it('active 계정은 통과', async () => {
     const client = createRouterClient({ adminOnly }, { context: ctx('admin-1') });
-    await expect(client.adminOnly()).resolves.toEqual({ ok: true });
+    await expect(client.adminOnly()).resolves.toEqual({ id: 'admin-1' });
   });
 
-  it('grant 보유자는 allowlist 설정 여부와 무관하게 admin 전용 표면에서 FORBIDDEN', async () => {
-    vi.stubEnv('ADMIN_USER_IDS', 'admin-1');
-    vi.stubEnv('GUEST_SURVEY_GRANTS', 'guest-1:s1');
-    const client = createRouterClient({ adminOnly }, { context: ctx('guest-1') });
-    await expect(client.adminOnly()).rejects.toMatchObject({ code: 'FORBIDDEN' });
-  });
+  it.each(['pending', 'rejected', 'suspended', 'departed'] as const)(
+    '%s 계정은 FORBIDDEN — 세션 발급 후 상태가 바뀐 경우까지 막는다',
+    async (status) => {
+      const client = createRouterClient({ adminOnly }, { context: ctx('admin-1', status) });
+      await expect(client.adminOnly()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    },
+  );
 
-  it('allowlist 미설정 fail-open 이어도 grant 보유자는 admin 전용 표면에서 FORBIDDEN', async () => {
-    vi.stubEnv('GUEST_SURVEY_GRANTS', 'guest-1:s1');
-    const client = createRouterClient({ adminOnly }, { context: ctx('guest-1') });
+  it('게스트 계정은 admin 전용 표면에서 FORBIDDEN', async () => {
+    const client = createRouterClient(
+      { adminOnly },
+      { context: ctx('guest-1', 'active', 'guest') },
+    );
     await expect(client.adminOnly()).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 });
 
 /**
- * 담당 범위에 묶인 게스트(guest-grants 의 GUEST_TARGET_SHARES)는 기본으로 거부된다 — 설문 접근만 확인하는
- * procedure 는 조사 대상을 범위로 거르지 않으므로 그대로 열면 남의 범위 명단이 샌다. 범위를 거르는 procedure 만
- * `…InShare` 확인으로 그 계정을 받고, 돌려받은 범위를 서비스에 넘긴다.
+ * 계정 유형 게이트 — guest/fieldwork 계정은 내부 표면(authed)에 들어오지 못한다.
+ *
+ * 티켓 03 이 사용자 관리에서 guest 유형 계정을 발급할 수 있게 만들었으므로, 그 계정이
+ * 내부 표면에 들어오지 못하게 하는 서버 판정을 함께 둔다. 유형별 라우팅과 각 콘솔 화면은
+ * 티켓 05·22·25 소관이고, scoped 는 게스트에게 열어줄 표면이라 유형으로 막지 않는다 —
+ * 유형별 설문 접근(부여 모델 전 기본 거부)은 capability 코어의 계정 유형 게이트가 정한다.
  */
-describe('담당 범위에 묶인 게스트의 설문 접근 확인', () => {
-  const FROM2 = 'ddcdc638-3cc2-4a84-acd9-204b66b57e28';
-  const PHYSICAL_AI_LINKS = '1b88ae5a-257a-40ad-80a4-a6a698fde05a';
-
-  function stub() {
-    vi.stubEnv('ADMIN_USER_IDS', 'admin-1');
-    vi.stubEnv('GUEST_SURVEY_GRANTS', `${FROM2}:${PHYSICAL_AI_LINKS},guest-1:${PHYSICAL_AI_LINKS}`);
-  }
-
-  it('assertSurveyAccess·assertSurveyWriteAccess 는 범위 게스트를 FORBIDDEN 으로 막는다', () => {
-    stub();
-    expect(() => assertSurveyAccess(FROM2, PHYSICAL_AI_LINKS)).toThrow(
-      expect.objectContaining({ code: 'FORBIDDEN' }),
-    );
-    expect(() => assertSurveyWriteAccess(FROM2, PHYSICAL_AI_LINKS)).toThrow(
-      expect.objectContaining({ code: 'FORBIDDEN' }),
-    );
+describe('계정 유형 게이트', () => {
+  it.each(['guest', 'fieldwork'] as const)('%s 유형 계정은 authed 에서 FORBIDDEN', async (userType) => {
+    const client = createRouterClient({ adminOnly }, { context: ctx('u-1', 'active', userType) });
+    await expect(client.adminOnly()).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 
-  it('InShare 확인은 범위 게스트를 받고 그 계정의 범위를 돌려준다', () => {
-    stub();
-    const expected = {
-      kind: 'targets',
-      surveyId: PHYSICAL_AI_LINKS,
-      attrsKey: '실사업체',
-      value: '프롬',
-    };
-    expect(assertSurveyAccessInShare(FROM2, PHYSICAL_AI_LINKS)).toEqual(expected);
-    expect(assertSurveyWriteAccessInShare(FROM2, PHYSICAL_AI_LINKS)).toEqual(expected);
-  });
-
-  it('관리자와 범위 등재가 없는 게스트는 설문 전체다', () => {
-    stub();
-    expect(assertSurveyAccessInShare('admin-1', PHYSICAL_AI_LINKS)).toEqual({ kind: 'all' });
-    expect(assertSurveyAccessInShare('guest-1', PHYSICAL_AI_LINKS)).toEqual({ kind: 'all' });
-    expect(() => assertSurveyAccess('guest-1', PHYSICAL_AI_LINKS)).not.toThrow();
-  });
-
-  it('InShare 확인도 grant 밖 설문은 FORBIDDEN 이다', () => {
-    stub();
-    expect(() => assertSurveyAccessInShare(FROM2, 'other-survey')).toThrow(
-      expect.objectContaining({ code: 'FORBIDDEN' }),
-    );
-    expect(() => assertSurveyWriteAccessInShare('nobody', PHYSICAL_AI_LINKS)).toThrow(
-      expect.objectContaining({ code: 'FORBIDDEN' }),
-    );
+  it('scoped 베이스 자체는 유형으로 막지 않는다 (게스트·실사 콘솔이 열릴 축)', async () => {
+    // 베이스는 통과시킨다 — 티켓 22·25 의 콘솔이 이 축으로 열린다.
+    const passthrough = scoped.handler(() => ({ ok: true }));
+    const client = createRouterClient({ passthrough }, { context: ctx('u-1', 'active', 'guest') });
+    await expect(client.passthrough()).resolves.toEqual({ ok: true });
   });
 });

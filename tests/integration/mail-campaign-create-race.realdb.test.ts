@@ -552,8 +552,9 @@ run('메일 캠페인 생성 DB 경쟁', () => {
       try {
         const firstCreation = trackOperation(createCampaign(
           campaignInput(fixture, fixture.testTargetId, 'test-a'),
-          randomUUID(),
-          false, { share: FIELDWORK_SHARE_ALL },
+          { accountUserId: randomUUID(), fieldworkLinkId: null },
+          false,
+          { share: FIELDWORK_SHARE_ALL },
         ));
         creations.push(firstCreation);
         const firstIdentity = await observedTransactions.identityAt(0);
@@ -561,8 +562,9 @@ run('메일 캠페인 생성 DB 경쟁', () => {
 
         const secondCreation = trackOperation(createCampaign(
           campaignInput(fixture, fixture.testTargetId, 'test-b'),
-          randomUUID(),
-          false, { share: FIELDWORK_SHARE_ALL },
+          { accountUserId: randomUUID(), fieldworkLinkId: null },
+          false,
+          { share: FIELDWORK_SHARE_ALL },
         ));
         creations.push(secondCreation);
         const secondIdentity = await observedTransactions.identityAt(1);
@@ -600,8 +602,9 @@ run('메일 캠페인 생성 DB 경쟁', () => {
           `, '실제 모드 전환 query', HARNESS_QUERY_BUDGET_MS);
           const realCreation = trackOperation(createCampaign(
             campaignInput(fixture, fixture.realTargetId, 'real-a'),
-            randomUUID(),
-            false, { share: FIELDWORK_SHARE_ALL },
+            { accountUserId: randomUUID(), fieldworkLinkId: null },
+            false,
+            { share: FIELDWORK_SHARE_ALL },
           ));
           await withTimeout(
             realCreation,
@@ -650,8 +653,9 @@ run('메일 캠페인 생성 DB 경쟁', () => {
       try {
         creation = trackOperation(createCampaign(
           campaignInput(fixture, fixture.testTargetId, 'locked-test'),
-          randomUUID(),
-          false, { share: FIELDWORK_SHARE_ALL },
+          { accountUserId: randomUUID(), fieldworkLinkId: null },
+          false,
+          { share: FIELDWORK_SHARE_ALL },
         ));
         operations.push(creation);
         const creationIdentity = await observedTransactions.identityAt(0);
@@ -715,8 +719,9 @@ run('메일 캠페인 생성 DB 경쟁', () => {
 
           const staleCreation = trackOperation(createCampaign(
             campaignInput(fixture, fixture.testTargetId, 'stale-test'),
-            randomUUID(),
-            false, { share: FIELDWORK_SHARE_ALL },
+            { accountUserId: randomUUID(), fieldworkLinkId: null },
+            false,
+            { share: FIELDWORK_SHARE_ALL },
           ));
           await withTimeout(
             expect(staleCreation).rejects.toThrow('화면을 새로고침'),

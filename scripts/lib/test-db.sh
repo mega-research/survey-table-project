@@ -72,14 +72,19 @@ verify_test_db() {
     "select count(*) from pg_tables where schemaname='public' and rowsecurity;" 15 || return 1
 }
 
-# 이 DB 가 "어느 레포 상태로" 만들어졌는지 남긴다 — 재생 태그 목록과 순서의 지문.
+# 이 DB 가 "어느 레포 상태로" 만들어졌는지 남긴다.
+#   $1 컨테이너  $2 DB 이름
 #
-# 로컬 supabase 도커는 워크트리 전체가 공유하는 단일 인스턴스다. 다른 브랜치가 db:setup-test 를
-# 돌리면 공유 DB 는 그쪽 마이그레이션 집합으로 통째 교체된다. 그 상태를 알 방법이 없으면
-# pnpm db:drift 는 남의 DB 를 내 레포와 대조하고(2026-08-31), realdb 테스트는 없는 열에 INSERT 하다
-# 수십 건이 긴 SQL 덤프로 죽는다(2026-11-11). db-drift.mjs 와 tests/realdb-global-setup.ts 가 대조한다.
+# 로컬 supabase 도커는 워크트리 전체가 공유하는 단일 인스턴스다. 다른 브랜치가
+# db:setup-test 를 돌리면 공유 DB 는 그쪽 마이그레이션 집합으로 통째 교체되는데,
+# pnpm db:drift 는 그걸 알 방법이 없어 남의 DB 를 내 레포와 대조하고 조용히
+# 틀린 결과를 낸다 (2026-08-31 실제 발생). realdb 테스트는 없는 열에 INSERT 하다
+# 수십 건이 긴 SQL 덤프로 죽는다 (2026-11-11). 그래서 지문을 찍어두고 db-drift.mjs 와
+# tests/realdb-global-setup.ts 가 대조한다. 격리 DB(db:isolated)에도 찍는다 — 만든 뒤
+# 마이그레이션이 늘면 낡는다.
 #
-# public 이 아니라 _repo_meta 스키마에 둔다 — db:drift 는 public 만 훑으므로 드리프트 항목이 안 된다.
+# public 이 아니라 _repo_meta 스키마에 둔다 — db:drift 는 public 만 훑으므로
+# 이 표가 드리프트 항목으로 잡히지 않는다.
 stamp_test_db() {
   local container="$1" db="$2" stamp total
   stamp="$(node scripts/migration-order.mjs --hash)"

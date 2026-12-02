@@ -71,6 +71,7 @@ import {
   MAIL_FILTER_OPTIONS,
   withNoneOption,
 } from '@/lib/operations/filter-shared';
+import { internalOperationsPaths } from '@/utils/operations-paths';
 
 interface Props {
   surveyId: string;
@@ -86,7 +87,7 @@ interface Props {
   initialTemplateId: string | null;
   columnCandidates: ColumnCandidate[];
   resultCodeOptions: ContactResultCode[];
-  /** 「현재 컨택원」 값 선택지 — 게스트에게는 빈 배열(후보에도 열이 없다). */
+  /** 「현재 컨택원」 값 선택지 — 외부 주체에게는 빈 배열(후보에도 열이 없다). */
   assignmentOptions: ContactAssignmentOption[];
   /**
    * 주소에 실렸지만 지금 해석되지 않아 빠진 조건 수(지워진 컨택원 등). 0 보다 크면 명단이
@@ -329,7 +330,7 @@ export function CampaignWizard({
           contactTargetIds: Array.from(selectedIds),
           filterSnapshot: buildFilterSnapshot(currentFilter),
         });
-        router.push(`/admin/surveys/${surveyId}/operations/mail/campaigns/${result.campaignId}`);
+        router.push(internalOperationsPaths(surveyId).mailCampaign(result.campaignId));
       } catch (err) {
         toast.error(getErrorMessage(err, '단체 메일 생성 실패'));
       }
@@ -345,7 +346,13 @@ export function CampaignWizard({
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div className="space-y-2">
             <Label htmlFor="template">메일 템플릿</Label>
-            <Select value={templateId} onValueChange={changeTemplate}>
+            <Select
+              items={[...templates.map((t) => ({ value: t.id, label: t.name }))]}
+              value={templateId || null}
+              onValueChange={(value) => {
+                if (value !== null) changeTemplate(value);
+              }}
+            >
               <SelectTrigger id="template">
                 <SelectValue placeholder="템플릿 선택" />
               </SelectTrigger>

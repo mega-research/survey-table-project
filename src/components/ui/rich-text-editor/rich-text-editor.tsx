@@ -72,7 +72,7 @@ async function uploadEditorImage(fd: FormData): Promise<string> {
 /**
  * `forwardRef` 로 감싸지 않고 `ref` 를 prop 으로 받는다(React 19). React 19.2.3 은 forwardRef·memo
  * 컴포넌트의 `useEffectEvent` 를 갱신하지 않아, 아래 `syncContentFromProp` 이 첫 렌더 값(편집기
- * 없음)을 계속 읽고 바깥에서 바꾼 `initialHtml` 을 반영하지 못했다(AGENTS.md 주의사항 17).
+ * 없음)을 계속 읽고 바깥에서 바꾼 `initialHtml` 을 반영하지 못했다(AGENTS.md 주의사항 19).
  */
 export function RichTextEditor({
   ref,

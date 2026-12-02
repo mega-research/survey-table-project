@@ -6,7 +6,7 @@
 
 ## 문항 가시성 — 숨은 답 지우기
 
-> 루트 AGENTS.md 주의사항 14에서 옮겨 왔다. 핵심 규칙(지우면 되살리지 않는다 · 초안·구간 저장에는 strip 을 걸지 않는다)은 루트에도 남아 있다.
+> 루트 AGENTS.md 주의사항 15에서 옮겨 왔다. 핵심 규칙(지우면 되살리지 않는다 · 초안·구간 저장에는 strip 을 걸지 않는다)은 루트에도 남아 있다.
 
 표시 조건으로 숨겨진 문항의 응답은 **그 순간 지워진다. 되돌려도 살아나지 않는다** (2026-09-07 결정 — 세션 되돌리기 버퍼는 검토 후 미채택). 판정·삭제는 `lib/survey/question-visibility.ts` 의 `resolveVisibleQuestionIds`/`stripHiddenQuestionValues` 한 곳이다. 복제 금지 — 셀 게이팅(`cell-gating.ts`)과 같은 규약. 저장 경계 순서는 **숨은 문항 strip → 경로 밖 strip(둘을 고정점까지) → 게이팅 strip → calc 재계산**이고, 앞의 세 단계(숨은 문항·경로 밖·게이팅)는 **답할 수 있는 범위** `lib/survey/answerable-scope.ts` 의 `pruneToAnswerableScope` 한 곳이 소유하고(2026-10-23 — 응답 확정과 Raw 내보내기 마지막 그물이 순서를 각자 조립하던 사본을 걷어냈다, CONTEXT.md 「답할 수 있는 범위」), 완료 제출(페이로드·빈 complete)과 관리자 수정은 이 순서를 직접 조립하지 않고 **응답 확정** `server/survey-response/services/answer-finalization.ts` 의 `loadFinalizationMaterial`(잠금 밖) + `finalizeAnswers`(동기, 잠금 아래 가능)를 거친다 — 세 단계는 설문 구성·변경 유무와 무관하게 늘 돌고, 등록 사이드카 정제·자격미달 판정·암호화까지 한 번에 낸다(2026-10-19 — 계산 칸·게이팅 칸 유무로 건너뛰던 시절 표시 조건만 있는 설문의 빈 complete 와 안 고친 이탈 응답의 관리자 저장이 strip 을 빠뜨렸다). **초안·구간 저장에는 걸지 않는다.** 그쪽 answers 는 더티 키만 담은 부분 패치이고 저장이 jsonb 합집합 병합이라, strip 을 걸면 조건이 참조하는 상류 문항이 패치에 없어 멀쩡한 답이 지워진다. 새 저장 경로를 만들 때 이 구분을 지킬 것.
 

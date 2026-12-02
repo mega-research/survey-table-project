@@ -73,21 +73,21 @@ export function CrossTabPanel({ questions, responses }: CrossTabPanelProps) {
       <Collapsible open={isOpen} onOpenChange={setIsOpen}>
         <div className="border-b border-gray-100 p-4">
           <div className="flex items-center justify-between">
-            <CollapsibleTrigger asChild>
-              <button className="flex items-center gap-2 hover:opacity-80">
-                <Grid3X3 className="h-5 w-5 text-purple-500" />
-                <h3 className="font-semibold text-gray-900">교차분석</h3>
-                {crossTabResult && (
-                  <Badge className="bg-purple-100 text-purple-700 hover:bg-purple-100">
-                    n={crossTabResult.grandTotal}
-                  </Badge>
-                )}
-                {isOpen ? (
-                  <ChevronUp className="ml-1 h-4 w-4 text-gray-400" />
-                ) : (
-                  <ChevronDown className="ml-1 h-4 w-4 text-gray-400" />
-                )}
-              </button>
+            <CollapsibleTrigger
+              render={<button className="flex items-center gap-2 hover:opacity-80" />}
+            >
+              <Grid3X3 className="h-5 w-5 text-purple-500" />
+              <h3 className="font-semibold text-gray-900">교차분석</h3>
+              {crossTabResult && (
+                <Badge className="bg-purple-100 text-purple-700 hover:bg-purple-100">
+                  n={crossTabResult.grandTotal}
+                </Badge>
+              )}
+              {isOpen ? (
+                <ChevronUp className="ml-1 h-4 w-4 text-gray-400" />
+              ) : (
+                <ChevronDown className="ml-1 h-4 w-4 text-gray-400" />
+              )}
             </CollapsibleTrigger>
 
             {/* 뷰 모드 전환 */}
@@ -142,10 +142,15 @@ export function CrossTabPanel({ questions, responses }: CrossTabPanelProps) {
                     <div className="flex items-center gap-2">
                       <Label className="text-sm text-gray-600">기준:</Label>
                       <Select
-                        value={percentageBase}
-                        onValueChange={(value: string) =>
-                          setPercentageBase(value as PercentageBase)
-                        }
+                        items={[
+                          { value: 'row', label: '행 기준 %' },
+                          { value: 'column', label: '열 기준 %' },
+                          { value: 'total', label: '전체 기준 %' },
+                        ]}
+                        value={percentageBase || null}
+                        onValueChange={(value) => {
+                          if (value !== null) setPercentageBase(value as PercentageBase);
+                        }}
                       >
                         <SelectTrigger className="w-[130px]">
                           <SelectValue />

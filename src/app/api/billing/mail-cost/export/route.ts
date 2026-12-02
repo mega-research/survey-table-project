@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAuth } from '@/lib/auth';
-import { isAdminUserAllowed } from '@/lib/auth/admin-allowlist';
-import { isGuestUser } from '@/lib/auth/guest-grants';
 import { withRouteLogging, type RouteLogContext } from '@/lib/logger';
 import { computeCycleSummary } from '@/server/mail/services/billing-cycle-summary';
 import {
@@ -19,19 +17,15 @@ function notFound(): NextResponse {
 /**
  * 메일 비용 정산 엑셀 — 주기 하나의 팀별 정산 · 설문별 통수 (PRD §8).
  *
- * 관리자 전용이고 미들웨어는 `/api` 를 막지 않으므로 첫 줄에서 세션 + admin allowlist 를 스스로 본다.
- * 관리자가 아니면 주소가 있다는 것도 알리지 않는다(404). 게스트는 allowlist 와 무관하게 거부한다
- * (`authed` 베이스와 같은 판정 — grant-first). 숫자는 화면과 같은 주기 요약에서 읽는다.
+ * 내부 계정 전용이고 미들웨어는 `/api` 를 막지 않으므로 첫 줄에서 `requireAuth`(세션 + active + 내부 계정,
+ * `authed` 베이스와 같은 판정)를 스스로 본다. 통과하지 못하면 주소가 있다는 것도 알리지 않는다(404).
+ * 숫자는 화면과 같은 주기 요약에서 읽는다.
  */
 async function handleSettlementExport(request: NextRequest, ctx: RouteLogContext) {
   let userId: string;
   try {
     userId = (await requireAuth()).id;
   } catch {
-    return notFound();
-  }
-  if (isGuestUser(userId) || !isAdminUserAllowed(userId)) {
-    ctx.bind({ userId, denied: true });
     return notFound();
   }
 

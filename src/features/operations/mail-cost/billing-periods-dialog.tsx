@@ -28,7 +28,7 @@ interface Props {
 /**
  * 요금제·결제일 시계열 관리 다이얼로그.
  *
- * - /admin/billing/mail-cost 헤더의 트리거 버튼에서 호출.
+ * - /billing/mail-cost 헤더의 트리거 버튼에서 호출.
  * - 첫 진입(periods 0건) 시 자동으로 폼이 열려있어 등록 유도.
  * - 가장 최근 행만 삭제 가능. 중간 행 삭제는 과거 사이클 정합성 깨짐.
  * - 다른 필드 수정은 새 행 등록으로만 (행 UPDATE 는 백엔드에서 note 만 허용).
@@ -89,11 +89,9 @@ export function BillingPeriodsDialog({ periods }: Props) {
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogTrigger asChild>
-        <Button variant="outline" size="sm">
-          <Plus className="mr-1.5 h-4 w-4" />
-          요금제·결제일 관리
-        </Button>
+      <DialogTrigger render={<Button variant="outline" size="sm" />}>
+        <Plus className="mr-1.5 h-4 w-4" />
+        요금제·결제일 관리
       </DialogTrigger>
       <DialogContent className="max-w-4xl">
         <DialogHeader>

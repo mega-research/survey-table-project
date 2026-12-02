@@ -62,11 +62,11 @@ describe('ScaleMeanQuestionPicker', () => {
     render(<ScaleMeanQuestionPicker surveyId={SURVEY_ID} candidates={CANDIDATES} />);
     fireEvent.click(screen.getByRole('button', { name: '전체 선택' }));
     expect(
-      screen.getAllByRole('checkbox').every((el) => el.getAttribute('data-state') === 'checked'),
+      screen.getAllByRole('checkbox').every((el) => el.getAttribute('aria-checked') === 'true'),
     ).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: '전체 해제' }));
     expect(
-      screen.getAllByRole('checkbox').every((el) => el.getAttribute('data-state') === 'unchecked'),
+      screen.getAllByRole('checkbox').every((el) => el.getAttribute('aria-checked') === 'false'),
     ).toBe(true);
   });
 

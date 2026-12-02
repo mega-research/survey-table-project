@@ -19,9 +19,9 @@ import {
   buildResponseListTable,
 } from '@/lib/operations/response-list-sheet';
 import type { OperationsDataScope } from '@/server/data-scope';
+import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 import { getSurveyContactStats } from '@/server/operations/services/contact-stats';
 import { loadProfileAnswerValues } from '@/server/operations/services/profile-answer-values';
-import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 import { listResponsesForProfiles } from '@/server/operations/services/profiles';
 import { getContactColumnScheme } from '@/server/read-models/contacts';
 import {
@@ -56,8 +56,8 @@ export type ResponseListLoadResult =
  * (`lib/crypto/export-pii-mask` — 성명은 마지막 글자만). 화면은 그 값을 그대로 보이지만 파일은 밖으로
  * 나가는 사본이라 한 단계 더 가린다.
  *
- * `forClient`(고객 계정 = 보기 전용 게스트가 받는 파일)면 시작일시·소요시간 열을 뺀다 — 화면이 그 계정에
- * 그 두 열을 보이지 않으므로 파일도 같다.
+ * `forClient`(고객 계정이 받는 파일)면 시작일시·소요시간 열을 뺀다 — 화면이 그 계정에 그 두 열을 보이지
+ * 않으므로 파일도 같다. 지금 이 주소는 내부 계정만 지나므로(export.download) 라우트가 언제나 false 로 부른다.
  */
 export async function loadResponseListTable(
   surveyId: string,
@@ -93,8 +93,6 @@ export async function loadResponseListTable(
     listResponsesForProfiles({
       surveyId,
       scope,
-      // 내려받기는 담당 범위에 묶인 게스트에게 닫혀 있다(`canExportSurveyData`) — 여기는 설문 전체를 읽는다.
-      share: FIELDWORK_SHARE_ALL,
       pageSize: MAX_EXPORT_RESPONSES,
       page: 1,
       status: 'all',
@@ -103,6 +101,8 @@ export async function loadResponseListTable(
       view: 'active',
       clauses: [],
       answerChoices,
+      // 이 주소를 지나는 사람은 내부 계정뿐이다(export.download 관문) — 외주 담당 범위로 깎지 않는다.
+      share: FIELDWORK_SHARE_ALL,
       includeBrowserSignals: !options.maskPii,
     }),
     db

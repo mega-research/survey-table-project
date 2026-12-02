@@ -75,13 +75,16 @@ describe('KpiRow', () => {
       <KpiRow
         counts={counts}
         quota={{
-          targetTotal: 0,
-          currentTotal: 0,
-          pct: 0,
-          closedCells: 0,
-          totalCells: 0,
-          unclassified: 0,
-          total: { target: 1100, current: 886, pct: 81, tone: 'good' },
+          kind: 'full',
+          summary: {
+            targetTotal: 0,
+            currentTotal: 0,
+            pct: 0,
+            closedCells: 0,
+            totalCells: 0,
+            unclassified: 0,
+            total: { target: 1100, current: 886, pct: 81, tone: 'good' },
+          },
         }}
       />,
     );
@@ -96,13 +99,16 @@ describe('KpiRow', () => {
       <KpiRow
         counts={counts}
         quota={{
-          targetTotal: 60,
-          currentTotal: 30,
-          pct: 50,
-          closedCells: 2,
-          totalCells: 6,
-          unclassified: 0,
-          total: { target: 100, current: 40, pct: 40, tone: 'warn' },
+          kind: 'full',
+          summary: {
+            targetTotal: 60,
+            currentTotal: 30,
+            pct: 50,
+            closedCells: 2,
+            totalCells: 6,
+            unclassified: 0,
+            total: { target: 100, current: 40, pct: 40, tone: 'warn' },
+          },
         }}
       />,
     );

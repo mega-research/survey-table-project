@@ -10,16 +10,24 @@ import { Button } from '@/components/ui/button';
 import { LocalDateTime } from '@/components/ui/local-date-time';
 import { useAutoFadeMessage } from '@/features/operations/hooks/use-auto-fade-message';
 import { getErrorMessage } from '@/lib/get-error-message';
-import { resultCodeToneClass } from '@/lib/operations/contacts-shared';
 import type { ContactResultCode } from '@/shared/contracts/contacts';
 import type { ContactAttemptRow } from '@/shared/contracts/contacts-io';
 import { client } from '@/shared/lib/rpc';
+
+import { resultCodeToneClass } from './result-code-tone';
 
 interface ContactAttemptHistoryCardProps {
   contactTargetId: string;
   surveyId: string;
   attempts: ContactAttemptRow[];
   resultCodes: ContactResultCode[];
+  /**
+   * 회차를 지울 수 있는가 (`contacts.writeAttempts`).
+   *
+   * 이력 자체는 회차를 못 쓰는 주체도 본다 — 「이 대상에 누가 언제 무엇을 남겼나」는 읽기
+   * 축이라 `contacts.view` 로 열린다. 지우는 것만 쓰기 축이다.
+   */
+  canDelete?: boolean;
 }
 
 export function ContactAttemptHistoryCard({
@@ -27,6 +35,7 @@ export function ContactAttemptHistoryCard({
   surveyId,
   attempts,
   resultCodes,
+  canDelete = true,
 }: ContactAttemptHistoryCardProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -96,15 +105,17 @@ export function ContactAttemptHistoryCard({
                 >
                   {`기록자 ${a.createdByEmail ?? '-'}`}
                 </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={isPending}
-                  className="text-red-600"
-                  onClick={() => remove(a.id)}
-                >
-                  삭제
-                </Button>
+                {canDelete && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={isPending}
+                    className="text-red-600"
+                    onClick={() => remove(a.id)}
+                  >
+                    삭제
+                  </Button>
+                )}
               </div>
             );
           })

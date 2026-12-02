@@ -2,55 +2,50 @@ import { type SQL, sql } from 'drizzle-orm';
 import type { PgColumn } from 'drizzle-orm/pg-core';
 import 'server-only';
 
-import { contactTargets } from '@/db/schema';
-import { getGuestSurveyIds, getGuestTargetShare } from '@/lib/auth/guest-grants';
+import { contactTargets, fieldworkLinkShares, surveyAccessLinks } from '@/db/schema';
+
+import { type Actor, isLinkActor } from './survey-access';
 
 /**
- * 담당 범위 해석 — 운영 버전(main)의 **게스트 계정판** (`.scratch/guest-target-share/PRD.md`, 2026-11-19).
+ * 담당 범위 해석 (CONTEXT.md 「담당 범위」, ADR-0035, fieldwork-multi-company 티켓 03).
  *
- * 열람자가 이 설문에서 **어느 조사 대상을 볼 수 있는가**를 셋 중 하나로 접는다.
+ * 요청 주체가 이 설문에서 **어느 조사 대상을 볼 수 있는가**를 셋 중 하나로 접는다.
  *
- * - `all` — 설문 전체. 관리자, 그리고 담당 범위 등재(`guest-grants` 의 `GUEST_TARGET_SHARES`)가 없는 게스트.
- * - `targets` — 명단의 `attrsKey` 열이 `value` 인 대상만. 그런 대상이 하나도 없으면 0명이다(넓어지지 않는다).
- * - `none` — 0명으로 닫는다. 게스트가 **자기 grant 밖 설문**을 물을 때다(관문이 먼저 막지만 해석이 혼자
- *   불려도 넓어지지 않게 fail closed).
+ * - `all` — 설문 전체. 계정 주체, 클라이언트 링크(담당 범위가 없는 종류), 그리고 **한 번도 나누지 않은**
+ *   외주 링크(업체 하나인 설문은 아무것도 하지 않아도 지금과 같다).
+ * - `targets` — 그 링크의 담당 범위 표에 든 대상만. 나눈 적 있는 링크는 표가 비어도(다른 링크가 다
+ *   가져가도, 명단 교체 업로드로 풀려도) 0명이다 — 빼앗긴 쪽이 전체로 넓어지면 안 된다.
+ * - `none` — 0명으로 닫는다. 링크 주체가 **자기 설문이 아닌 설문**을 물을 때다(관문이 먼저 막지만
+ *   해석이 혼자 불려도 넓어지지 않게 fail closed).
  *
- * 「운영 데이터 스코프」(실데이터/테스트 파티션, `data-scope`) 옆에 서는 **두 번째 축**이다. 파티션을 대체하지 않고
- * (게스트는 늘 실데이터), 관문(`assertSurveyAccess` 계열·`requireSurveyConsolePage`)도 대체하지 않는다 — 소비자는
- * 관문을 지난 뒤 이 술어를 **추가로** 건다.
+ * 「운영 데이터 스코프」(실데이터/테스트 파티션) 옆에 서는 **두 번째 축**이다. 파티션을 대체하지 않는다 —
+ * 외부 주체는 늘 실데이터이고, 담당 범위 표도 실데이터 대상만 담는다. 관문(capability)도 대체하지 않는다:
+ * 소비자는 관문을 지난 뒤 이 술어를 **추가로** 건다.
  *
- * 응답·회차·메일은 모두 「그 대상의 것」으로 걸러진다. 조사 대상에 묶이지 않은 응답은 `all` 일 때만 보인다.
+ * 매 요청 DB 에서 읽는다 — 「나눈 적 있음」은 세션 판정이 링크 행에서 읽어 주체에 싣고(`shareDivided`),
+ * 대상은 소비자의 쿼리가 서브쿼리로 건다. 쿠키에 싣지 않으므로 범위를 바꾸면 다음 요청에 반영된다.
  *
- * **모양은 staging 의 외주 링크 담당 범위(ADR-0035)와 같다** — 타입·함수 이름과 서비스 함수의 `share` 인자를
- * 그대로 맞춰 두었다. 다른 것은 주체(외주 링크 → 게스트 계정)와 범위의 재료(대상×링크 표 → 명단 열 값)뿐이라,
- * 승격 때 이 파일을 staging 것으로 바꾸면 소비자 줄은 그대로 남는다. 술어를 표면마다 새로 쓰지 말고 여기
- * 헬퍼를 쓸 것(사본이 생기면 한쪽만 고쳐진다).
- *
- * 어느 표면이 거르고 어느 것이 닫혀 있는지는 `tests/helpers/guest-share-surfaces.ts` 등재표가 쥔다.
+ * **소비자는 외주 링크가 지나는 모든 표면이다.** 어느 표면이 거르고 어느 것이 해당 없는지(사유)는
+ * `tests/helpers/fieldwork-share-surfaces.ts` 등재표가 쥐고, 외주 링크 음성 스위트가 라우터·`/fw` 트리와
+ * 합을 맞춘다 — 새 표면이 링크에 열리면 등재하기 전까지 빨개진다. 술어를 표면마다 새로 쓰지 말고
+ * 여기 헬퍼를 쓸 것(사본이 생기면 한쪽만 고쳐진다).
  */
 export type FieldworkShare =
-  | { kind: 'all' }
-  | { kind: 'targets'; surveyId: string; attrsKey: string; value: string }
-  | { kind: 'none' };
+  { kind: 'all' } | { kind: 'targets'; linkId: string } | { kind: 'none' };
 
 export const FIELDWORK_SHARE_ALL: FieldworkShare = { kind: 'all' };
 
 /**
- * 계정·설문 → 담당 범위. DB 를 치지 않는다 — 등재는 코드에 있고 대상은 소비자의 쿼리가 서브쿼리로 건다.
- * 그래서 관리자가 명단 값을 바꾸면 다음 요청에 반영된다.
+ * 주체·설문 → 담당 범위. DB 를 치지 않는다 — 「나눈 적 있음」은 주체에 이미 실려 있다.
  *
- * 주체를 받지 않는 호출(백그라운드 잡·관리자만 지나는 내부 RSC)은 `FIELDWORK_SHARE_ALL` 을 직접 쓴다.
+ * 주체를 받지 않는 호출(백그라운드 잡·계정만 지나는 내부 RSC)은 `FIELDWORK_SHARE_ALL` 을 직접 쓴다.
  */
-export function resolveGuestShare(userId: string, surveyId: string): FieldworkShare {
-  const granted = getGuestSurveyIds(userId);
-  // 관리자(grant 없음) — 설문 전체. 관리자인지는 관문이 이미 확인했다.
-  if (granted.length === 0) return FIELDWORK_SHARE_ALL;
-  if (!granted.includes(surveyId)) return { kind: 'none' };
-  const share = getGuestTargetShare(userId, surveyId);
-  if (!share) return FIELDWORK_SHARE_ALL;
-  // 등재가 비어 있으면 넓히지 않고 닫는다
-  if (!share.attrsKey || !share.value) return { kind: 'none' };
-  return { kind: 'targets', surveyId, attrsKey: share.attrsKey, value: share.value };
+export function resolveFieldworkShare(actor: Actor, surveyId: string): FieldworkShare {
+  if (!isLinkActor(actor)) return FIELDWORK_SHARE_ALL;
+  if (actor.surveyId !== surveyId) return { kind: 'none' };
+  // 클라이언트 링크에는 담당 범위 축이 없다 — 조사 대상(마스킹본) 탭은 설문 전체를 본다(ADR-0029).
+  if (actor.linkKind === 'client') return FIELDWORK_SHARE_ALL;
+  return actor.shareDivided ? { kind: 'targets', linkId: actor.linkId } : FIELDWORK_SHARE_ALL;
 }
 
 /** 이 해석이 무언가를 거르는가 — `all` 이면 술어를 붙일 필요가 없다. */
@@ -59,48 +54,51 @@ export function isShareRestricted(share: FieldworkShare): boolean {
 }
 
 /**
- * 범위 게스트가 만드는 대상에 찍을 명단 값 — `targets` 면 `{ 열: 값 }`, 아니면 null.
- * 대상 추가·수정 서비스가 범위 열을 지키는 데 쓴다(게스트가 자기 범위 밖 대상을 만들거나 옮기지 못하게).
+ * 외주 링크의 조사 대상 목록에 「컨택원」 열(값·열 머리 필터·정렬)을 싣는가 — **나누지 않은 링크만**.
+ *
+ * 컨택원은 내부 실사 운영 정보라 외부 주체에게 감춰 왔으나(2026-10-16), 2026-12-02 사용자 지시로 외주 실사
+ * 링크 목록에는 연다 — 유가공업처럼 외주가 컨택원별로 전화를 나눠 돌리는 설문이 있다. 나눈 링크는 계속 닫는다:
+ * 열 머리 필터의 선택지가 설문의 컨택원 전부라, 다른 업체 이름(「프라임」 같은)이 보이면 「어느 업체에
+ * 맡겼는가는 관리자만 안다」(CONTEXT.md 「담당 범위」)가 깨진다. 배정을 바꾸는 표면은 여전히 내부 계정
+ * 전용(`authed`)이고, 상세 드롭다운·진척 보고 칩·클라이언트 링크·게스트에는 열지 않는다.
  */
-export function shareAttrStamp(share: FieldworkShare): { attrsKey: string; value: string } | null {
-  return share.kind === 'targets' ? { attrsKey: share.attrsKey, value: share.value } : null;
+export function fieldworkListShowsContactOwner(share: FieldworkShare): boolean {
+  return share.kind === 'all';
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 범위 열 가리기 — 범위를 가르는 명단 열 자체는 범위 게스트에게 보이지 않는다 (2026-11-20 요청)
+// 범위 열 — 운영판(게스트 계정 + 명단 열 값)과 소비자 줄을 맞추는 자리
 // ─────────────────────────────────────────────────────────────────────────────
 //
-// 「어느 업체에 맡겼는가」는 관리자만 안다. 범위 게스트의 화면에는 그 열이 목록 열·필터 후보·값 목록·상세·
-// 수정 기록 어디에도 실리지 않는다(값도 RSC props 로 나가지 않는다). 컨택원 열을 게스트에게 감추는 것과 같은 결이다.
-// 운영판(게스트 계정 + 명단 열 값)에만 있는 조각이다 — staging 의 외주 링크 담당 범위는 범위가 명단 열이 아니라
-// 따로 둔 표라 감출 열이 없다. 승격 때 이 절과 이 헬퍼를 부르는 줄을 함께 걷는다.
+// 운영판의 담당 범위는 명단 열 값으로 가르므로 그 열 자체를 범위 게스트에게 감추고(스킴·명단 값), 게스트가 만드는
+// 대상에 그 열 값을 찍는다. 외주 링크의 담당 범위는 명단 열이 아니라 따로 둔 표(`fieldwork_link_shares`)라
+// 감출 열도 찍을 값도 없다 — 아래 넷은 그래서 아무것도 하지 않는다. 소비자(목록·상세·응답 내역·값 목록)의
+// 호출 줄을 두 판이 같게 두려고 이름과 모양만 맞춘다. 범위를 명단 열로 가르는 주체가 생기면 여기서 채운다.
 
-/** 범위 게스트에게 감출 명단 열 이름(`attrs` 의 키) — 범위가 걸리지 않았으면 null. */
-export function shareHiddenAttrsKey(share: FieldworkShare): string | null {
-  return share.kind === 'targets' ? share.attrsKey : null;
+/** 범위를 가진 주체가 만드는 대상에 찍을 명단 값 — 링크 범위에는 없다(대상×링크 표가 범위다). */
+export function shareAttrStamp(_share: FieldworkShare): { attrsKey: string; value: string } | null {
+  return null;
 }
 
-/** 범위 열을 뺀 컬럼 스킴 — 없으면 그대로. 원본을 고치지 않는다(스킴은 요청 안에서 캐시된다). */
+/** 범위를 가진 주체에게 감출 명단 열 이름 — 링크 범위에는 없다. */
+export function shareHiddenAttrsKey(_share: FieldworkShare): string | null {
+  return null;
+}
+
+/** 범위 열을 뺀 컬럼 스킴 — 링크 범위에는 감출 열이 없어 그대로 돌려준다. */
 export function withoutShareColumn<T extends { columns: ReadonlyArray<{ source: string }> }>(
   scheme: T | null,
-  share: FieldworkShare,
+  _share: FieldworkShare,
 ): T | null {
-  const key = shareHiddenAttrsKey(share);
-  if (!scheme || key === null) return scheme;
-  const source = `attrs.${key}`;
-  if (!scheme.columns.some((c) => c.source === source)) return scheme;
-  return { ...scheme, columns: scheme.columns.filter((c) => c.source !== source) };
+  return scheme;
 }
 
-/** 범위 열 값을 뺀 명단 값 — 화면으로 내보내기 직전에 부른다. 원본을 고치지 않는다. */
+/** 범위 열 값을 뺀 명단 값 — 링크 범위에는 감출 열이 없어 그대로 돌려준다. */
 export function withoutShareAttr<T extends Record<string, string> | null | undefined>(
   attrs: T,
-  share: FieldworkShare,
+  _share: FieldworkShare,
 ): T {
-  const key = shareHiddenAttrsKey(share);
-  if (!attrs || key === null || !(key in attrs)) return attrs;
-  const { [key]: _hidden, ...rest } = attrs;
-  return rest as T;
+  return attrs;
 }
 
 /**
@@ -108,7 +106,7 @@ export function withoutShareAttr<T extends Record<string, string> | null | undef
  *
  * `column` 은 조사 대상 id 를 담은 칸이다: 대상 표면 `contact_targets.id`(기본), 응답 표면은
  * `survey_responses.contact_target_id` 처럼. 응답 칸이 NULL(조사 대상에 묶이지 않은 공개 링크 응답)이면
- * `IN` 이 참이 아니므로 **범위 게스트에게서 자연히 빠진다** — `all` 일 때만 보인다.
+ * `IN` 이 참이 아니므로 **나눈 링크에서 자연히 빠진다** — `all` 일 때만 보인다(CONTEXT 「담당 범위」).
  * 결과는 NULL 이 섞이지 않는 불리언이다(`NOT` 으로 뒤집어도 3값 논리로 새지 않게).
  */
 export function shareTargetCondition(
@@ -117,7 +115,7 @@ export function shareTargetCondition(
 ): SQL | undefined {
   if (share.kind === 'all') return undefined;
   if (share.kind === 'none') return sql`FALSE`;
-  return targetInShare(share, column);
+  return targetInLinkShare(share.linkId, column);
 }
 
 /**
@@ -131,30 +129,60 @@ export function shareTargetSql(
   return shareTargetCondition(share, column) ?? sql`TRUE`;
 }
 
-// 서브쿼리의 표는 별칭을 박아 쓴다 — drizzle 관계 쿼리(`db.query.<표>.findFirst`)는 where 의 sql 조각에 든
-// 다른 표의 칸까지 바깥 표 별칭으로 고쳐 써서 칸 객체를 넣으면 깨진다. 칸 이름은 schema 객체에서 읽어 개명이
-// 따라오게 한다. 상수가 아니라 함수인 것은 모듈 평가 시점에 스키마 객체를 읽지 않기 위해서다 — `@/db/schema` 를
-// 통째로 목으로 세운 테스트에서 import 만으로 깨지지 않게.
-const gst = () => ({
-  id: sql.identifier(contactTargets.id.name),
-  surveyId: sql.identifier(contactTargets.surveyId.name),
-  isTest: sql.identifier(contactTargets.isTest.name),
-  attrs: sql.identifier(contactTargets.attrs.name),
+// ─────────────────────────────────────────────────────────────────────────────
+// 링크 하나의 범위 — 나누기 서비스·링크 목록이 함께 쓰는 조각
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// 서브쿼리의 표는 별칭을 박아 쓴다 — drizzle 관계 쿼리(`db.query.<표>.findFirst`)는 where 의 sql 조각에
+// 든 **다른 표의 칸까지** 바깥 표 별칭으로 고쳐 써서(`"surveyResponses"."link_id"`) 칸 객체를 넣으면
+// 깨진다(티켓 06 에서 응답 단건 조회가 밟았다). 표·칸 이름은 schema 객체에서 읽어 개명이 따라오게 한다.
+
+// 상수가 아니라 함수인 것은 **모듈 평가 시점에 스키마 객체를 읽지 않기** 위해서다 — 이 파일은 현황·내보내기
+// 경로의 import 사슬에 들어가고, `@/db/schema` 를 통째로 목으로 세운 테스트에서 최상위 상수가 없는 표의 칸을
+// 읽으면 import 만으로 깨진다(`server/access-link` 의 `linkRowColumns` 와 같은 이유).
+const fls = () => ({
+  link: sql.identifier(fieldworkLinkShares.linkId.name),
+  target: sql.identifier(fieldworkLinkShares.contactTargetId.name),
+});
+const sal = () => ({
+  id: sql.identifier(surveyAccessLinks.id.name),
+  surveyId: sql.identifier(surveyAccessLinks.surveyId.name),
+  closedAt: sql.identifier(surveyAccessLinks.closedAt.name),
 });
 
-/**
- * 이 대상(`column`)이 범위에 있는가 — NULL 없는 불리언.
- * 범위는 실데이터 대상만이다(게스트는 테스트 파티션을 보지 않는다). 값 비교는 글자 그대로다(공백·대소문자 구분).
- */
-function targetInShare(
-  share: Extract<FieldworkShare, { kind: 'targets' }>,
-  column: PgColumn | SQL,
-): SQL {
-  const c = gst();
+/** 이 대상(`column`)이 이 링크의 범위에 있는가 — NULL 없는 불리언. */
+export function targetInLinkShare(linkId: string, column: PgColumn | SQL = contactTargets.id): SQL {
   return sql`COALESCE(${column} IN (
-    SELECT gst.${c.id} FROM ${contactTargets} gst
-    WHERE gst.${c.surveyId} = ${share.surveyId}
-      AND gst.${c.isTest} = FALSE
-      AND gst.${c.attrs} ->> ${share.attrsKey} = ${share.value}
+    SELECT fls.${fls().target} FROM ${fieldworkLinkShares} fls WHERE fls.${fls().link} = ${linkId}
   ), FALSE)`;
+}
+
+/**
+ * 이 설문의 **다른 열린** 외주 링크 id 들(서브쿼리) — 종료된 링크는 몫이 없다. 겹침·가져오기·링크별 겹침 인원이
+ * 모두 이 정의 하나를 쓴다. 범위 표에는 외주 링크만 서므로 종류는 묻지 않는다.
+ */
+export function otherOpenLinkIds(surveyId: string, linkId: string): SQL {
+  return sql`(
+    SELECT sal.${sal().id} FROM ${surveyAccessLinks} sal
+    WHERE sal.${sal().surveyId} = ${surveyId} AND sal.${sal().closedAt} IS NULL AND sal.${sal().id} <> ${linkId}
+  )`;
+}
+
+/** 이 대상이 이 설문의 다른 열린 외주 링크 범위에 있는가 — 겹침의 재료. */
+export function targetInOtherOpenLinkShare(
+  surveyId: string,
+  linkId: string,
+  column: PgColumn | SQL = contactTargets.id,
+): SQL {
+  return sql`EXISTS (
+    SELECT 1 FROM ${fieldworkLinkShares} fls
+    WHERE fls.${fls().target} = ${column} AND fls.${fls().link} IN ${otherOpenLinkIds(surveyId, linkId)}
+  )`;
+}
+
+/** 링크(`linkIdColumn` — 보통 `survey_access_links.id`)의 범위 인원 — 링크 목록·수정 화면의 「나눔 · N명」. */
+export function linkShareCount(linkIdColumn: PgColumn | SQL = surveyAccessLinks.id): SQL<number> {
+  return sql<number>`(
+    SELECT count(*)::int FROM ${fieldworkLinkShares} fls WHERE fls.${fls().link} = ${linkIdColumn}
+  )`;
 }

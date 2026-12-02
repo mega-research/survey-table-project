@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import 'server-only';
 
 import { db, type DbOrTx } from '@/db';
@@ -42,7 +42,8 @@ export async function loadQuotaPlan(
   executor: DbOrTx = db,
 ): Promise<NormalizedQuotaConfig | null> {
   const row = await executor.query.surveys.findFirst({
-    where: eq(surveys.id, surveyId),
+    // soft delete 된 설문의 플랜은 없는 것으로 본다(역할 v2 — 설문 휴지통).
+    where: and(eq(surveys.id, surveyId), isNull(surveys.deletedAt)),
     columns: { quotaConfig: true },
   });
   // JSONB 드리프트 보정 — 소비처(deriveCategoryIds·findTarget·countCell)는
@@ -125,10 +126,10 @@ export async function countQuotaTotalCompleted(
         responseScopeCondition(scope),
       ),
     );
-  // 쿼터 「완료」 조건은 설문 전체의 완료 수로 판정한다 — 담당 범위(게스트 콘솔의 축)와 무관하다.
   const fieldwork = await getFieldworkCompletedCounts(
     [surveyId],
     scope === 'test',
+    // 「완료」 조건은 설문 전체의 수다 — 외주 담당 범위로 깎지 않는다.
     FIELDWORK_SHARE_ALL,
     executor,
   );

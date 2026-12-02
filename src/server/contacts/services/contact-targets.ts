@@ -30,6 +30,7 @@ import type {
   AddContactTargetInput,
   ContactTargetRow,
   DeleteContactTargetInput,
+  SetContactTargetMemoInput,
   UpdateContactTargetInput,
 } from '../domain/contact-target';
 import { prepareContactInsertScope } from './contact-insert-scope';
@@ -60,11 +61,16 @@ function assertStorablePiiUpdates(piiUpdates: UpdateContactTargetInput['piiUpdat
  *
  * 목록을 연 뒤 테스트 모드가 전환된 경우에도 이전 탭이 반대 스코프 행을 수정·삭제하지
  * 못하도록, 설문 행과 대상 행을 같은 트랜잭션에서 순서대로 잠근다.
+ *
+ * 담당 범위(`share`)도 같은 잠금 조회의 조건이다 — 범위 밖 대상은 없는 대상과 같은 `NOT_FOUND`
+ * (fieldwork-multi-company 티켓 05). 외주 링크에 열린 쓰기는 메모(`setContactTargetMemo`)뿐이고 명단
+ * 추가·수정은 `contacts.manage` 라 링크에 닫혀 있지만, 범위는 어느 쓰기든 procedure 가 주체에서 풀어 넘긴다
+ * (`resolveFieldworkShare`) — 그 관문이 넓어져도 범위가 따라오게.
  */
 async function lockTargetAndReadCurrent(
   tx: DbTransaction,
   input: { id: string; surveyId: string },
-  isGuest: boolean,
+  isExternal: boolean,
   share: FieldworkShare,
 ): Promise<{
   isTest: boolean;
@@ -72,7 +78,7 @@ async function lockTargetAndReadCurrent(
   /** 잠금 아래에서 읽은 지금 값 — 「대상 정보 수정 현황」의 이전 값이다. */
   current: ContactTargetInfoValues;
 }> {
-  const scope = await lockCurrentSurveyScope(tx, input.surveyId, isGuest);
+  const scope = await lockCurrentSurveyScope(tx, input.surveyId, isExternal);
 
   const [target] = await tx
     .select({
@@ -103,9 +109,9 @@ async function lockTargetAndReadCurrent(
 async function lockCurrentSurveyScope(
   tx: DbTransaction,
   surveyId: string,
-  isGuest: boolean,
+  isExternal: boolean,
 ): Promise<{ isTest: boolean; scheme: NormalizedContactColumnScheme | null }> {
-  const locked = await lockWriteScope(tx, surveyId, isGuest, {
+  const locked = await lockWriteScope(tx, surveyId, isExternal, {
     lock: 'update',
     columns: ['contactColumns', 'testContactColumns'],
   });
@@ -120,9 +126,9 @@ async function lockCurrentSurveyScope(
 }
 
 /**
- * 담당 범위에 묶인 게스트가 쓰는 명단 값에 범위 열을 박는다 — 입력이 그 열을 비우거나 다른 값으로 보내도
- * 자기 범위 값이 저장된다. 범위 게스트가 대상을 남의 범위로 옮기거나(수정) 범위 밖에 만들지(추가) 못하게
- * 하는 유일한 자리다 — 범위 열은 명단 값(JSONB)이라 DB 제약이 없다. `all` 이면 입력 그대로다.
+ * 담당 범위에 묶인 주체가 쓰는 명단 값에 범위 열을 박는다 — 입력이 그 열을 비우거나 다른 값으로 보내도
+ * 자기 범위 값이 저장된다. 범위를 명단 열 값으로 가르는 운영판(게스트 계정)의 장치이고, 외주 링크의 범위는
+ * 따로 둔 표라 찍을 값이 없다(`shareAttrStamp` 가 null) — 그때는 입력 그대로다. `none` 은 어느 판이든 닫는다.
  */
 function withShareStamp(attrs: Record<string, string>, share: FieldworkShare): Record<string, string> {
   if (share.kind === 'none') {
@@ -139,14 +145,14 @@ function withShareStamp(attrs: Record<string, string>, share: FieldworkShare): R
  *
  * 인증은 authed 미들웨어가 담당. 캐시 갱신은 소비처 router.refresh 로 대체.
  *
- * isGuest 는 procedure 가 이미 인증한 context.user.id 에서 파생해 전달한다 — 서비스가
+ * isExternal 는 procedure 가 이미 인증한 context.user.id 에서 파생해 전달한다 — 서비스가
  * auth 를 재조회하면 그 실패가 fail-open(어드민 취급)으로 이어질 수 있다.
  *
  * `share` 는 열람자의 담당 범위다 — 범위 게스트가 추가한 대상에는 자기 범위 값이 찍힌다(`withShareStamp`).
  */
 export async function addContactTarget(
   input: AddContactTargetInput,
-  isGuest: boolean,
+  isExternal: boolean,
   share: FieldworkShare,
 ): Promise<ContactTargetRow> {
   const { surveyId, attrs: rawAttrs, piiUpdates, memo, contactMethod } = input;
@@ -157,7 +163,7 @@ export async function addContactTarget(
       surveyId,
       requestedCount: 1,
       requireEmptyTestScope: false,
-      isGuest,
+      isExternal,
     });
     // 잠금 뒤 읽은 현재 스코프의 스킴으로 평문 PII 누적을 차단한다.
     const attrs = withShareStamp(sanitizeAttrsAgainstPiiScheme(rawAttrs, prepared.scheme), share);
@@ -192,6 +198,59 @@ export async function addContactTarget(
 }
 
 /**
+ * 메모·연락 방법만 덮어쓴다 (티켓 26 — 실사의 좁은 쓰기 표면).
+ *
+ * `updateContactTarget` 과 나란하지만 `attrs`·PII·group_value 를 **건드리지 않는다**.
+ * 실사에게 열리는 유일한 컨택 쓰기라(ADR-0019 「컨택 업로드/수정은 차단」) 명단에 닿는
+ * 필드가 이 함수의 `set` 에 들어가서는 안 된다.
+ *
+ * 잠금은 같은 헬퍼를 쓴다 — 파티션 확정과 대상 소속 확인이 같은 스냅샷이어야 한다. 바뀐 메모·연락
+ * 방법은 같은 트랜잭션에서 「대상 정보 수정 현황」에 남긴다(바뀐 것이 없으면 기록하지 않는다).
+ */
+export async function setContactTargetMemo(
+  input: SetContactTargetMemoInput,
+  isExternal: boolean,
+  editor: ContactEditor,
+  /** 주체의 담당 범위(`resolveFieldworkShare`) — 외주 링크에 열린 유일한 대상 쓰기라 필수다. */
+  share: FieldworkShare,
+): Promise<void> {
+  const { id, surveyId, memo, contactMethod } = input;
+
+  await db.transaction(async (tx) => {
+    const { isTest, scheme, current } = await lockTargetAndReadCurrent(
+      tx,
+      { id, surveyId },
+      isExternal,
+      share,
+    );
+
+    const updated = await tx
+      .update(contactTargets)
+      .set({ memo, contactMethod, updatedAt: new Date() })
+      .where(
+        and(
+          eq(contactTargets.id, id),
+          eq(contactTargets.surveyId, surveyId),
+          eq(contactTargets.isTest, isTest),
+        ),
+      )
+      .returning({ id: contactTargets.id });
+    if (updated.length === 0) {
+      throw new ORPCError('NOT_FOUND', { message: '조사 대상을 찾을 수 없습니다.' });
+    }
+
+    // 메모·연락 방법도 「대상 정보 수정 현황」에 남긴다 — attrs 는 이 표면이 건드리지 않아 그대로 비교한다.
+    await recordContactTargetEdit(tx, {
+      surveyId,
+      contactTargetId: id,
+      action: 'info_edit',
+      changes: diffContactTargetInfo(current, { attrs: current.attrs, memo, contactMethod }, scheme),
+      editor,
+    });
+  });
+}
+
+/**
  * 행 단위 갱신 — attrs/memo/contactMethod + PII 변경분 upsert. 그룹 값(group_value)은 쓰지 않는다.
  *
  * 바뀐 칸이 있으면 같은 트랜잭션에서 「대상 정보 수정 현황」 한 줄(`info_edit`)을 남긴다. 개인정보 열은
@@ -205,7 +264,7 @@ export async function addContactTarget(
  */
 export async function updateContactTarget(
   input: UpdateContactTargetInput,
-  isGuest: boolean,
+  isExternal: boolean,
   editor: ContactEditor,
   share: FieldworkShare,
 ): Promise<void> {
@@ -216,7 +275,7 @@ export async function updateContactTarget(
     const { isTest, scheme, current } = await lockTargetAndReadCurrent(
       tx,
       { id, surveyId },
-      isGuest,
+      isExternal,
       share,
     );
     // 모드·대상 소속과 같은 잠금 스냅샷에서 확정한 스킴으로 PII 평문을 제거한다.
@@ -291,11 +350,11 @@ export async function updateContactTarget(
  */
 export async function deleteContactTarget(
   input: DeleteContactTargetInput,
-  isGuest: boolean,
+  isExternal: boolean,
 ): Promise<void> {
   const { id, surveyId } = input;
   await db.transaction(async (tx) => {
-    const { isTest } = await lockCurrentSurveyScope(tx, surveyId, isGuest);
+    const { isTest } = await lockCurrentSurveyScope(tx, surveyId, isExternal);
     const [target] = await tx
       .select({ id: contactTargets.id })
       .from(contactTargets)

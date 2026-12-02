@@ -16,6 +16,7 @@ import { logger } from '@/lib/logger';
 import { resolveSendAddress } from '@/lib/mail/send-address';
 import { withTestPrefix } from './test-campaign';
 import { loadOperationsDataScope, lockWriteScope } from '@/server/data-scope';
+import type { ActorAttribution } from '@/server/survey-access';
 import {
   FIELDWORK_SHARE_ALL,
   type FieldworkShare,
@@ -63,19 +64,19 @@ import { loadSendForecastBasis } from './send-forecast';
  *     실패 시 campaign status → 'draft' 보상 롤백 (비-트랜잭션 db.update).
  *
  * 인증/캐시 갱신은 procedure(scoped) + 소비처 router.push 가 담당.
- * userId 는 인증된 context.user.id 를 procedure 가 주입. isGuest 도 procedure 가
- * context.user.id 에서 파생해 주입 — 서비스는 auth 를 재조회하지 않는다.
+ * creator 는 인증된 주체에서 procedure 가 파생해 주입한다 — 계정이면 created_by, 외주 실사
+ * 링크(단건 발송, ADR-0027)면 fieldwork_link_id 가 채워진다(0133 배타 CHECK). isExternal 도
+ * procedure 가 주체에서 파생해 주입 — 서비스는 auth 를 재조회하지 않는다.
  *
- * `opts.share` 는 발송자의 담당 범위다 — **필수**. 단체 발송은 범위 게스트에게 닫혀 있어 `FIELDWORK_SHARE_ALL`
+ * `opts.share` 는 발송자의 담당 범위다 — **필수**. 단체 발송은 계정만 지나는 표면이라 `FIELDWORK_SHARE_ALL`
  * 이고, 단건 발송(`sendSingleCampaign`)이 발송자의 범위를 넘긴다. 범위는 **설문 행 잠금 아래에서** 다시 본다 —
- * 단건 발송의 사전 확인과 이 트랜잭션 사이에 관리자가 대상을 다른 범위로 옮기면 여기서 걸린다(대상 정보 수정은
- * 같은 설문 행을 FOR UPDATE 로 잠그므로 이 트랜잭션이 쥔 FOR SHARE 와 줄을 선다). 범위 밖 대상은 주소를
+ * 단건 발송의 사전 확인과 이 트랜잭션 사이에 대상이 다른 범위로 옮겨지면 여기서 걸린다. 범위 밖 대상은 주소를
  * 복호화하기 전에 NOT_FOUND 로 끝난다.
  */
 export async function createCampaign(
   input: CreateCampaignInput,
-  userId: string,
-  isGuest: boolean,
+  creator: ActorAttribution,
+  isExternal: boolean,
   opts: { kind?: MailCampaignKind; share: FieldworkShare },
 ): Promise<CreateCampaignResult> {
   const { share } = opts;
@@ -91,7 +92,7 @@ export async function createCampaign(
   const result = await db.transaction(async (tx) => {
     // a. 현재 운영 scope 잠금. 모드 전환과 캠페인 생성을 직렬화하고 클라이언트 값은 신뢰하지 않는다.
     //    같은 잠금으로 컬럼 설정도 읽는다 — 발송 주소 순서가 캠페인 생성 도중 바뀌지 않는다.
-    const locked = await lockWriteScope(tx, input.surveyId, isGuest, {
+    const locked = await lockWriteScope(tx, input.surveyId, isExternal, {
       lock: 'share',
       columns: ['contactColumns', 'testContactColumns'],
     });
@@ -169,7 +170,8 @@ export async function createCampaign(
         replyToSnapshot: template.replyTo,
         attachmentsSnapshot: template.attachments,
         filterSnapshot,
-        createdBy: userId,
+        createdBy: creator.accountUserId,
+        fieldworkLinkId: creator.fieldworkLinkId,
         status: 'queued',
       })
       .returning({ id: mailCampaigns.id });
@@ -314,14 +316,14 @@ export async function createCampaign(
  * 'sending' 진행 중 단체 메일은 Inngest dispatcher 가 status='queued' 가드로 이미
  * 발송된 row 는 그대로 두고 미발송 row 만 영향. 단순화를 위해 sending 이후는 취소 불가.
  *
- * isGuest 는 procedure 가 인증된 context.user.id 에서 파생해 전달한다 — 게스트는 전역
+ * isExternal 는 procedure 가 인증된 context.user.id 에서 파생해 전달한다 — 외부 계정은 전역
  * 테스트 모드 플래그와 무관하게 항상 real 파티션만 쓴다. UPDATE WHERE 에 isTest 조건을
  * 넣어, 게스트가 테스트 파티션 campaignId 를 알아내도 취소가 닿지 않게 한다 — 파티션이
  * 안 맞으면 상태가 안 맞는 캠페인과 동일하게 처리(별도 에러 계약을 만들지 않는다).
  */
-export async function cancelCampaign(input: CancelCampaignInput, isGuest: boolean): Promise<void> {
+export async function cancelCampaign(input: CancelCampaignInput, isExternal: boolean): Promise<void> {
   // createCampaign(a단계)과 동일한 최소 조회 — 쓰기 파티션 산정을 위해서만 필요.
-  const locked = await lockWriteScope(db, input.surveyId, isGuest, { lock: 'none' });
+  const locked = await lockWriteScope(db, input.surveyId, isExternal, { lock: 'none' });
   const isTest = locked?.isTest ?? false;
 
   const updated = await db
@@ -370,7 +372,7 @@ export async function resyncCampaign(input: ResyncCampaignInput): Promise<Resync
  */
 export async function fetchCandidateIds(
   input: FetchCandidateIdsInput,
-  isGuest: boolean,
+  isExternal: boolean,
 ): Promise<FetchCandidateIdsResult> {
   const { surveyId, filter } = input;
 
@@ -385,9 +387,9 @@ export async function fetchCandidateIds(
   // 명단과 다른 집합을 고른다. 화면을 연 뒤 조건의 컨택원이 지워지는 등으로 해석되지 않는
   // 조건이 생기면 write 해석이 거부한다 — 버리면 화면보다 넓은 명단(빈 조건이면 전체)을 고른다.
   const filterCtx = await loadContactFilterContext(surveyId, scope, {
-    isGuest,
+    isExternal,
     surface: 'mail',
-    // 단체 메일 후보 조회는 담당 범위에 묶인 게스트에게 닫혀 있다(`assertSurveyAccess` 가 거부한다).
+    // 위저드 후보 고르기는 메일 탭(mail.view) 표면이라 외주 링크가 지나지 않는다.
     share: FIELDWORK_SHARE_ALL,
   });
   const resolved = await resolveContactFilter(filterCtx, filter, { mode: 'write' });

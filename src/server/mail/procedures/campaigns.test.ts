@@ -1,7 +1,9 @@
-import { createRouterClient } from '@orpc/server';
+import { createRouterClient, ORPCError } from '@orpc/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ORPCContext } from '@/server/context';
+import { linkActorContext } from '@tests/helpers/rpc-context';
+import { assertScopedSurveyCapabilityRpc } from '@/server/rpc-survey-access';
 
 vi.mock('../services/campaigns', () => ({
   createCampaign: vi.fn(),
@@ -15,12 +17,29 @@ vi.mock('../services/single-send', () => ({
   sendSingleCampaign: vi.fn(),
 }));
 
+vi.mock('@/server/rpc-survey-access', () => ({ assertScopedSurveyCapabilityRpc: vi.fn() }));
+
 import * as svc from '../services/campaigns';
 import * as singleSvc from '../services/single-send';
 import { campaigns } from './campaigns';
 
+/**
+ * 링크 세션 해석만 대역으로 둔다 — 이 파일이 묻는 것은 **주체가 어떻게 귀속으로 바뀌는가**다
+ * (쿠키의 유효성은 `fieldwork-link.realdb` 가 실 DB 로 진다). attempts.test.ts 와 같은 대역이다.
+ */
+vi.mock('@/server/access-link', () => ({
+  resolveLinkActorForSurvey: vi.fn(
+    async (sessions: readonly { claim: { linkId: string } }[] | undefined, surveyId: string) =>
+      sessions?.length
+        ? { kind: 'ok' as const, actor: { kind: 'link' as const, linkId: LINK_ID, surveyId, linkKind: 'fieldwork' as const, shareDivided: true } }
+        : { kind: 'no_session' as const },
+  ),
+}));
+
+const LINK_ID = 'e1000000-0000-4000-8000-00000000b002';
+
 function authedContext(): ORPCContext {
-  return { db: {} as never, supabase: {} as never, user: { id: 'admin-1', email: 'a@b.com' } };
+  return { db: {} as never, user: { id: 'admin-1', email: 'a@b.com', name: '관리자', status: 'active', isSuperadmin: false , userType: 'internal'} };
 }
 
 const SURVEY_ID = '11111111-1111-4111-8111-111111111111';
@@ -38,7 +57,8 @@ describe('mail.campaigns procedures', () => {
       queuedCount: 1,
       skippedCount: 0,
     } as never);
-    const client = createRouterClient({ campaigns }, { context: authedContext() });
+    const context = authedContext();
+    const client = createRouterClient({ campaigns }, { context });
     const input = {
       surveyId: SURVEY_ID,
       mailTemplateId: TEMPLATE_ID,
@@ -46,26 +66,46 @@ describe('mail.campaigns procedures', () => {
       contactTargetIds: [CONTACT_ID],
     };
     const res = await client.campaigns.create(input);
-    expect(svc.createCampaign).toHaveBeenCalledWith(input, 'admin-1', false, {
-      share: { kind: 'all' },
-    });
+    expect(assertScopedSurveyCapabilityRpc).toHaveBeenCalledWith(
+      context.user,
+      SURVEY_ID,
+      'mail.send',
+    );
+    expect(svc.createCampaign).toHaveBeenCalledWith(
+      input,
+      { accountUserId: 'admin-1', fieldworkLinkId: null },
+      false,
+      { share: { kind: 'all' } },
+    );
     expect(res).toEqual({ campaignId: CAMPAIGN_ID, queuedCount: 1, skippedCount: 0 });
   });
 
   it('cancel은 service.cancelCampaign에 위임하고 {ok:true}를 반환한다', async () => {
     vi.mocked(svc.cancelCampaign).mockResolvedValue(undefined as never);
-    const client = createRouterClient({ campaigns }, { context: authedContext() });
+    const context = authedContext();
+    const client = createRouterClient({ campaigns }, { context });
     const input = { surveyId: SURVEY_ID, campaignId: CAMPAIGN_ID };
     const res = await client.campaigns.cancel(input);
+    expect(assertScopedSurveyCapabilityRpc).toHaveBeenCalledWith(
+      context.user,
+      SURVEY_ID,
+      'mail.send',
+    );
     expect(svc.cancelCampaign).toHaveBeenCalledWith(input, false);
     expect(res).toEqual({ ok: true });
   });
 
   it('resync는 service.resyncCampaign에 위임하고 checked/updated를 반환한다', async () => {
     vi.mocked(svc.resyncCampaign).mockResolvedValue({ checked: 11, updated: 9 } as never);
-    const client = createRouterClient({ campaigns }, { context: authedContext() });
+    const context = authedContext();
+    const client = createRouterClient({ campaigns }, { context });
     const input = { surveyId: SURVEY_ID, campaignId: CAMPAIGN_ID };
     const res = await client.campaigns.resync(input);
+    expect(assertScopedSurveyCapabilityRpc).toHaveBeenCalledWith(
+      context.user,
+      SURVEY_ID,
+      'mail.send',
+    );
     expect(svc.resyncCampaign).toHaveBeenCalledWith(input);
     expect(res).toEqual({ checked: 11, updated: 9 });
   });
@@ -76,9 +116,15 @@ describe('mail.campaigns procedures', () => {
       total: 1,
       truncated: false,
     } as never);
-    const client = createRouterClient({ campaigns }, { context: authedContext() });
+    const context = authedContext();
+    const client = createRouterClient({ campaigns }, { context });
     const input = { surveyId: SURVEY_ID, filter: { unrespondedOnly: true } };
     const res = await client.campaigns.fetchCandidateIds(input);
+    expect(assertScopedSurveyCapabilityRpc).toHaveBeenCalledWith(
+      context.user,
+      SURVEY_ID,
+      'mail.send',
+    );
     expect(svc.fetchCandidateIds).toHaveBeenCalledWith(input, false);
     expect(res).toEqual({ ids: [CONTACT_ID], total: 1, truncated: false });
   });
@@ -93,9 +139,15 @@ describe('mail.campaigns procedures', () => {
       notFoundCount: 0,
       billingForecast: null,
     } as never);
-    const client = createRouterClient({ campaigns }, { context: authedContext() });
+    const context = authedContext();
+    const client = createRouterClient({ campaigns }, { context });
     const input = { surveyId: SURVEY_ID, selectedContactIds: [CONTACT_ID] };
     const res = await client.campaigns.previewPreflight(input);
+    expect(assertScopedSurveyCapabilityRpc).toHaveBeenCalledWith(
+      context.user,
+      SURVEY_ID,
+      'mail.send',
+    );
     expect(svc.previewPreflight).toHaveBeenCalledWith(input, { billingForecast: true });
     expect(res).toEqual({
       validCount: 1,
@@ -108,8 +160,7 @@ describe('mail.campaigns procedures', () => {
     });
   });
 
-  it('previewPreflight — 관리자는 정산 예측을 켜서 부르고 결과의 billingForecast 를 그대로 받는다', async () => {
-    vi.stubEnv('ADMIN_USER_IDS', 'admin-1');
+  it('previewPreflight — 내부 계정은 정산 예측을 켜서 부르고 결과의 billingForecast 를 그대로 받는다', async () => {
     const forecast = {
       remainingIncluded: 12_000,
       team: { name: '1팀', remainingShare: -300 },
@@ -134,9 +185,7 @@ describe('mail.campaigns procedures', () => {
     expect(res.billingForecast).toEqual(forecast);
   });
 
-  it('previewPreflight — 게스트는 정산 예측을 끄고 부른다(allowlist 가 비어 fail-open 이어도)', async () => {
-    vi.stubEnv('ADMIN_USER_IDS', '');
-    vi.stubEnv('GUEST_SURVEY_GRANTS', `guest-1:${SURVEY_ID}`);
+  it('previewPreflight — 게스트 계정은 정산 예측을 끄고 부른다', async () => {
     vi.mocked(svc.previewPreflight).mockResolvedValue({
       validCount: 3,
       unsubscribedCount: 0,
@@ -146,33 +195,13 @@ describe('mail.campaigns procedures', () => {
       notFoundCount: 0,
       billingForecast: null,
     });
-    const client = createRouterClient(
-      { campaigns },
-      { context: { db: {} as never, supabase: {} as never, user: { id: 'guest-1', email: 'g@b.com' } } },
-    );
+    const base = authedContext();
+    const context: ORPCContext = { ...base, user: { ...base.user!, id: 'guest-1', userType: 'guest' } };
+    const client = createRouterClient({ campaigns }, { context });
     const input = { surveyId: SURVEY_ID, selectedContactIds: [CONTACT_ID] };
     const res = await client.campaigns.previewPreflight(input);
     expect(svc.previewPreflight).toHaveBeenCalledWith(input, { billingForecast: false });
     expect(res.billingForecast).toBeNull();
-  });
-
-  it('보기만 하는 게스트는 자기 grant 설문이어도 sendSingle 이 FORBIDDEN — 메일이 나가지 않는다', async () => {
-    const guest9 = 'c79af8a1-186a-4157-be4c-2bebfbde4a8d';
-    const viewOnlySurvey = '253534a5-913a-4891-a019-f9643ccea0a7';
-    vi.stubEnv('ADMIN_USER_IDS', 'admin-1');
-    vi.stubEnv('GUEST_SURVEY_GRANTS', `${guest9}:${viewOnlySurvey}`);
-    const client = createRouterClient(
-      { campaigns },
-      { context: { db: {} as never, supabase: {} as never, user: { id: guest9, email: 'g9@b.com' } } },
-    );
-    await expect(
-      client.campaigns.sendSingle({
-        surveyId: viewOnlySurvey,
-        contactTargetId: CONTACT_ID,
-        mailTemplateId: TEMPLATE_ID,
-      }),
-    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
-    expect(singleSvc.sendSingleCampaign).not.toHaveBeenCalled();
   });
 
   it('sendSingle은 input과 context.user.id를 sendSingleCampaign에 위임하고 결과를 반환한다', async () => {
@@ -181,21 +210,32 @@ describe('mail.campaigns procedures', () => {
       queuedCount: 1,
       skippedCount: 0,
     } as never);
-    const client = createRouterClient({ campaigns }, { context: authedContext() });
+    const context = authedContext();
+    const client = createRouterClient({ campaigns }, { context });
     const input = {
       surveyId: SURVEY_ID,
       contactTargetId: CONTACT_ID,
       mailTemplateId: TEMPLATE_ID,
     };
     const res = await client.campaigns.sendSingle(input);
-    expect(singleSvc.sendSingleCampaign).toHaveBeenCalledWith(input, 'admin-1', false, { kind: 'all' });
+    expect(assertScopedSurveyCapabilityRpc).toHaveBeenCalledWith(
+      context.user,
+      SURVEY_ID,
+      'mail.sendSingle',
+    );
+    expect(singleSvc.sendSingleCampaign).toHaveBeenCalledWith(
+      input,
+      { accountUserId: 'admin-1', fieldworkLinkId: null },
+      false,
+      { kind: 'all' },
+    );
     expect(res).toEqual({ campaignId: CAMPAIGN_ID, queuedCount: 1, skippedCount: 0 });
   });
 
   it('인증 없으면 create가 UNAUTHORIZED로 막힌다', async () => {
     const client = createRouterClient(
       { campaigns },
-      { context: { db: {} as never, supabase: {} as never, user: null } },
+      { context: { db: {} as never, user: null } },
     );
     await expect(
       client.campaigns.create({
@@ -207,9 +247,8 @@ describe('mail.campaigns procedures', () => {
     ).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
   });
 
-  it('게스트는 grant 설문이면 sendSingle 이 위임된다', async () => {
-    vi.stubEnv('ADMIN_USER_IDS', 'admin-1');
-    vi.stubEnv('GUEST_SURVEY_GRANTS', `guest-1:${SURVEY_ID}`);
+  // 관문(mock)이 통과시킨 뒤 서비스로 넘어가는 파티션 플래그가 계정 유형에서 나온다(티켓 21).
+  it('게스트 계정이면 sendSingle 이 실데이터 파티션으로 위임된다', async () => {
     vi.mocked(singleSvc.sendSingleCampaign).mockResolvedValue({
       campaignId: CAMPAIGN_ID,
       queuedCount: 1,
@@ -217,7 +256,7 @@ describe('mail.campaigns procedures', () => {
     } as never);
     const client = createRouterClient(
       { campaigns },
-      { context: { db: {} as never, supabase: {} as never, user: { id: 'guest-1', email: 'g@b.com' } } },
+      { context: { db: {} as never, user: { id: 'guest-1', email: 'g@b.com', name: '게스트', status: 'active', isSuperadmin: false, userType: 'guest' } } },
     );
     const input = {
       surveyId: SURVEY_ID,
@@ -225,13 +264,16 @@ describe('mail.campaigns procedures', () => {
       mailTemplateId: TEMPLATE_ID,
     };
     const res = await client.campaigns.sendSingle(input);
-    expect(singleSvc.sendSingleCampaign).toHaveBeenCalledWith(input, 'guest-1', true, { kind: 'all' });
+    expect(singleSvc.sendSingleCampaign).toHaveBeenCalledWith(
+      input,
+      { accountUserId: 'guest-1', fieldworkLinkId: null },
+      true,
+      { kind: 'all' },
+    );
     expect(res).toEqual({ campaignId: CAMPAIGN_ID, queuedCount: 1, skippedCount: 0 });
   });
 
-  it('게스트는 grant 설문이면 create 가 isGuest=true 로 위임된다', async () => {
-    vi.stubEnv('ADMIN_USER_IDS', 'admin-1');
-    vi.stubEnv('GUEST_SURVEY_GRANTS', `guest-1:${SURVEY_ID}`);
+  it('게스트 계정이면 create 가 실데이터 파티션으로 위임된다', async () => {
     vi.mocked(svc.createCampaign).mockResolvedValue({
       campaignId: CAMPAIGN_ID,
       queuedCount: 1,
@@ -239,7 +281,7 @@ describe('mail.campaigns procedures', () => {
     } as never);
     const client = createRouterClient(
       { campaigns },
-      { context: { db: {} as never, supabase: {} as never, user: { id: 'guest-1', email: 'g@b.com' } } },
+      { context: { db: {} as never, user: { id: 'guest-1', email: 'g@b.com', name: '게스트', status: 'active', isSuperadmin: false, userType: 'guest' } } },
     );
     const input = {
       surveyId: SURVEY_ID,
@@ -248,15 +290,16 @@ describe('mail.campaigns procedures', () => {
       contactTargetIds: [CONTACT_ID],
     };
     const res = await client.campaigns.create(input);
-    expect(svc.createCampaign).toHaveBeenCalledWith(input, 'guest-1', true, {
-      share: { kind: 'all' },
-    });
+    expect(svc.createCampaign).toHaveBeenCalledWith(
+      input,
+      { accountUserId: 'guest-1', fieldworkLinkId: null },
+      true,
+      { share: { kind: 'all' } },
+    );
     expect(res).toEqual({ campaignId: CAMPAIGN_ID, queuedCount: 1, skippedCount: 0 });
   });
 
-  it('게스트의 fetchCandidateIds 는 isGuest=true 로 위임된다 — 컨택원 조건을 해석하지 않는다', async () => {
-    vi.stubEnv('ADMIN_USER_IDS', 'admin-1');
-    vi.stubEnv('GUEST_SURVEY_GRANTS', `guest-1:${SURVEY_ID}`);
+  it('외부 계정의 fetchCandidateIds 는 isExternal=true 로 위임된다 — 컨택원 조건을 해석하지 않는다', async () => {
     vi.mocked(svc.fetchCandidateIds).mockResolvedValue({
       ids: [],
       total: 0,
@@ -264,27 +307,71 @@ describe('mail.campaigns procedures', () => {
     } as never);
     const client = createRouterClient(
       { campaigns },
-      { context: { db: {} as never, supabase: {} as never, user: { id: 'guest-1', email: 'g@b.com' } } },
+      { context: { db: {} as never, user: { id: 'guest-1', email: 'g@b.com', name: '게스트', status: 'active', isSuperadmin: false, userType: 'guest' } } },
     );
     const input = { surveyId: SURVEY_ID, filter: { unrespondedOnly: true } };
     await client.campaigns.fetchCandidateIds(input);
     expect(svc.fetchCandidateIds).toHaveBeenCalledWith(input, true);
   });
 
-  it('게스트가 다른 설문 surveyId 로 sendSingle 하면 FORBIDDEN', async () => {
-    vi.stubEnv('ADMIN_USER_IDS', 'admin-1');
-    vi.stubEnv('GUEST_SURVEY_GRANTS', `guest-1:${SURVEY_ID}`);
-    const client = createRouterClient(
-      { campaigns },
-      { context: { db: {} as never, supabase: {} as never, user: { id: 'guest-1', email: 'g@b.com' } } },
+  it('타 팀 설문 id 로 create 하면 관문 NOT_FOUND — 서비스에 닿지 않는다', async () => {
+    vi.mocked(assertScopedSurveyCapabilityRpc).mockRejectedValueOnce(
+      new ORPCError('NOT_FOUND', { message: '설문을 찾을 수 없습니다.' }),
     );
+    const client = createRouterClient({ campaigns }, { context: authedContext() });
+    await expect(
+      client.campaigns.create({
+        surveyId: SURVEY_ID,
+        mailTemplateId: TEMPLATE_ID,
+        title: '제목',
+        contactTargetIds: [CONTACT_ID],
+      }),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(svc.createCampaign).not.toHaveBeenCalled();
+  });
+
+  it('발송 권한 없는 설문에 sendSingle 하면 관문 FORBIDDEN — 서비스에 닿지 않는다', async () => {
+    vi.mocked(assertScopedSurveyCapabilityRpc).mockRejectedValueOnce(
+      new ORPCError('FORBIDDEN', { message: '이 작업을 수행할 권한이 없습니다.' }),
+    );
+    const client = createRouterClient({ campaigns }, { context: authedContext() });
     await expect(
       client.campaigns.sendSingle({
-        surveyId: '55555555-5555-4555-8555-555555555555',
+        surveyId: SURVEY_ID,
         contactTargetId: CONTACT_ID,
         mailTemplateId: TEMPLATE_ID,
       }),
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(singleSvc.sendSingleCampaign).not.toHaveBeenCalled();
+  });
+});
+
+describe('mail.campaigns — 외주 실사 링크 (ADR-0027)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('단건 발송은 mail.sendSingle 을 묻고 링크 칸에 귀속된다 — 실 파티션으로 위임된다', async () => {
+    vi.mocked(singleSvc.sendSingleCampaign).mockResolvedValue({
+      campaignId: CAMPAIGN_ID,
+      queuedCount: 1,
+      skippedCount: 0,
+    } as never);
+    const client = createRouterClient(
+      { campaigns },
+      { context: linkActorContext({ linkId: LINK_ID, surveyId: SURVEY_ID }) },
+    );
+    const input = { surveyId: SURVEY_ID, contactTargetId: CONTACT_ID, mailTemplateId: TEMPLATE_ID };
+    await client.campaigns.sendSingle(input);
+    expect(assertScopedSurveyCapabilityRpc).toHaveBeenCalledWith(
+      { kind: 'link', linkId: LINK_ID, surveyId: SURVEY_ID, linkKind: 'fieldwork', shareDivided: true },
+      SURVEY_ID,
+      'mail.sendSingle',
+    );
+    // 나눈 적 있는 링크 — 범위 밖 대상은 서비스의 첫 조회에서 「없음」이 된다(티켓 05).
+    expect(singleSvc.sendSingleCampaign).toHaveBeenCalledWith(
+      input,
+      { accountUserId: null, fieldworkLinkId: LINK_ID },
+      true,
+      { kind: 'targets', linkId: LINK_ID },
+    );
   });
 });

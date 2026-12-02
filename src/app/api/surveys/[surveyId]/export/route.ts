@@ -15,12 +15,7 @@ import { decryptQuestionResponses } from '@/lib/crypto/response-pii';
 import { normalizeQuestions } from '@/lib/question';
 import { normalizePassParamNames } from '@/lib/survey/end-redirect';
 import { requireAuth } from '@/lib/auth';
-import {
-  canAccessSurvey,
-  canExportSurveyData,
-  isGuestUser,
-  isViewOnlyGuest,
-} from '@/lib/auth/guest-grants';
+import { checkScopedSurveyCapabilityRest } from '@/server/rest-survey-access';
 import {
   collectPiiAnswerFormats,
   maskContactPiiValues,
@@ -41,8 +36,6 @@ import {
   loadFieldCompletedCodes,
   loadLanguageSetLocales,
   loadRawExportRows,
-  loadUnusedColumnIds,
-  loadUsedRepeatCounts,
   type RawExportLoadOptions,
   type RawExportLoadResult,
 } from './raw-export-load';
@@ -85,36 +78,29 @@ async function handleExport(
   { params }: { params: Promise<{ surveyId: string }> },
 ) {
   try {
-    // 인증 + 게스트 설문 스코프 가드. oRPC authed 미들웨어와 동일한 canAccessSurvey 를
-    // 적용해, ADMIN_USER_IDS 로 어드민을 잠갔을 때 이 REST 라우트가 형제 우회 경로가
-    // 되지 않도록 한다(게스트는 grant 된 설문만, 그 외 임의 인증사용자는 전체 차단).
+    // 인증 + 설문 관문. requireAuth 가 세션 + active + **내부 계정**을 보장하고, 관문이
+    // capability(export.download)로 판정한다 — oRPC 표면과 같은 정책이라 이 REST 라우트가
+    // 형제 우회 경로가 되지 않는다. 게스트·실사에게 export 는 항상 차단이다(스펙 §8):
+    // 문 앞에서 유형으로 한 번, 들어와도 capability 로 한 번 (티켓 21).
+    // role 이 상수인 것도 그 결과다 — 이 문을 지난 사람은 언제나 내부 계정이다.
     const user = await requireAuth();
     const { surveyId } = await params;
     // 다운로드 발생 사실 자체를 access 로그에 남긴다 — 법정 감사기록(접속기록)과는
     // 별개의 운영 기록. 로그에는 쿼리 파라미터·행수만 싣는다 (응답 본문 금지).
     ctx.bind({
       userId: user.id,
-      role: isGuestUser(user.id) ? 'guest' : 'admin',
+      role: 'admin',
       surveyId,
     });
-    if (!canAccessSurvey(user.id, surveyId)) {
-      return NextResponse.json({ error: '권한이 없습니다.' }, { status: 403 });
-    }
-    // 게스트가 받는 파일은 개인정보로 표시된 값을 가린다(lib/crypto/export-pii-mask). 관리자는 평문 그대로.
-    // 지금 게스트에게 여는 것은 응답 내역 목록뿐이라 아래 Raw·SPSS 의 가리기는 닿지 않는다 —
-    // 게스트에게 답이 든 파일을 열게 되면 그때도 가려져 나가도록 남겨 둔다.
-    const maskPii = isGuestUser(user.id);
-    ctx.bind({ maskPii });
+    const denied = await checkScopedSurveyCapabilityRest(user, surveyId, 'export.download');
+    if (denied) return denied;
+    // 개인정보 가리기(lib/crypto/export-pii-mask)는 외부 주체가 받는 파일용 장치다. 이 문을 지나는 사람은
+    // 언제나 내부 계정이라(위 주석) 지금은 켜지는 길이 없다 — 운영(main)에서는 보기 전용 게스트의 응답 내역
+    // 목록이 이 장치로 가려져 나간다. 외부 주체(클라이언트 링크)에게 이 주소를 열게 되면 여기서 켠다.
+    const maskPii = false as boolean;
 
     const type = request.nextUrl.searchParams.get('type') as ExportType | null;
     if (type) ctx.bind({ exportType: type });
-
-    // 게스트는 grant 가 허용한 종류만 받는다 — 버튼은 화면에서 숨기지만 이 주소는 직접 부를 수 있다.
-    // 형식 검사보다 먼저 본다(권한 없는 계정에 「지원하는 형식」을 알려 주지 않는다).
-    const exportKind = type === 'response-list' ? 'response-list' : 'data';
-    if (!canExportSurveyData(user.id, surveyId, exportKind)) {
-      return NextResponse.json({ error: '이 계정은 데이터를 내려받을 수 없습니다.' }, { status: 403 });
-    }
 
     if (!type || !ALLOWED_EXPORT_TYPES.includes(type)) {
       return NextResponse.json({ error: '지원하지 않는 내보내기 형식입니다.' }, { status: 400 });
@@ -151,7 +137,8 @@ async function handleExport(
     if (type === 'response-list') {
       const loaded = await loadResponseListTable(surveyId, scope, {
         maskPii,
-        forClient: isViewOnlyGuest(user.id, surveyId),
+        // 고객 계정(시작일시·소요시간을 감추는 열람 주체)은 이 주소를 지나지 않는다 — export.download 는 내부 계정의 칸이다.
+        forClient: false,
       });
       if (loaded.kind === 'too_many') {
         return NextResponse.json(
@@ -181,8 +168,8 @@ async function handleExport(
 
     // 조사 대상 명단 열 — Raw Data 계열(raw/raw-split)에 항상 붙는다. 열은 응답 내역 컬럼 설정에서
     // 표시 중인 attrs·pii 열이라 토글이 없고, 설정이 없거나 명단 미업로드면 열 0개로 정상 진행한다.
-    // 조사 대상 명단 열은 PII 평문이 나가는 경로다: 인증·게스트 가드는 contacts/export 와 같고
-    // (requireAuth + canAccessSurvey, 위), 복호화도 같은 decryptPiiForExport 를 로더가 탄다.
+    // 조사 대상 명단 열은 PII 평문이 나가는 경로다: 인증·관문은 contacts/export 와 같고
+    // (requireAuth + export.download 관문, 위), 복호화도 같은 decryptPiiForExport 를 로더가 탄다.
     // 로그에는 열 수만 싣는다 — 라벨·값·컨택 id 금지.
     const isRawExport = type === 'raw' || type === 'raw-split';
     const contactScheme = isRawExport ? await getContactColumnScheme(surveyId, scope) : null;
@@ -308,35 +295,28 @@ async function handleExport(
     const dateSlice = new Date().toISOString().slice(0, 10);
     const safeTitle = encodeURIComponent(surveyData.title);
 
-    // 3-0. SPSS 보조 문법 .sps 파일 (표시 형식 FORMATS + 복수응답 세트 MRSETS - .sav 보조 파일)
+    // 3-0. SPSS 변수 사전 문법 .sps — 엑셀 Raw Data 를 SPSS 로 읽은 뒤 돌린다(라벨·결측·측정수준·형식·복수응답 세트)
     if (type === 'sps') {
-      const { generateSPSSColumns } = await import('@/lib/analytics/spss-excel-export');
-      const { generateMrsetsSyntax } = await import('@/lib/spss/mrsets-syntax');
-      // 변동 확인 변수는 MRSETS·FORMATS 대상이 아니지만, 같은 설문의 변수 집합이
-      // 내보내기 형식마다 갈리지 않도록 여기서도 같은 옵션으로 만든다.
-      // 파티션은 다른 내보내기 형식과 동일하게 현재 스코프를 따른다.
-      const changeConfirmQuestionIds = await loadChangeConfirmQuestionIds(surveyId, {
-        isTest: testFlagForScope(scope),
-      });
-      // 행 반복의 뒤쪽 미사용 벌은 .sav 에서 열이 없다 — 여기서도 같은 판정을 써야
-      // FORMATS 가 존재하지 않는 변수를 가리키지 않는다. 빈 맵이면 전 벌을 낸다.
-      const usedRepeatCounts = await loadUsedRepeatCounts(surveyId, scope, hydratedQuestions);
-      // 안 쓴 열 빼기도 .sav 와 같은 판정이어야 FORMATS 가 없는 변수를 가리키지 않는다
-      const unusedColumnIds = await loadUnusedColumnIds(surveyId, scope, hydratedQuestions);
-      const syntax = generateMrsetsSyntax(
-        generateSPSSColumns(hydratedQuestions, {
-          changeConfirmQuestionIds,
-          languageSetLocales,
-          ...(usedRepeatCounts.size > 0 ? { usedRepeatCounts } : {}),
-          ...(unusedColumnIds.size > 0 ? { unusedColumnIds } : {}),
-        }),
-        hydratedQuestions,
+      const { generateSpssSyntax } = await import('@/lib/spss/sps-syntax');
+      const { rawExportColumns } = await import('@/lib/analytics/raw-workbook');
+      // .sps 는 Raw 엑셀을 SPSS 로 읽은 데이터에 돌린다 — 변수 집합이 Raw 3행과 같아야 한다. 같은 옵션
+      // (미응답 행·이월 응답)으로 같은 행을 읽고 Raw 워크북과 같은 함수로 열을 고른다. 완료 응답만 세면
+      // 진행 중·이월 값으로만 채워진 벌·열이 Raw 에는 있고 사전에는 없다.
+      const loaded = await loadRawExportRows(surveyId, scope, rawOptions);
+      if (loaded.kind === 'too_many') return tooManyRowsResponse(loaded, includeNonRespondents);
+      const exportCtx = await buildRawExportContext(
+        surveyId,
+        scope,
+        surveyData.questions,
+        rawOptions,
       );
+      const { columns } = rawExportColumns(hydratedQuestions, maskRawRows(loaded.rows), exportCtx);
+      const syntax = generateSpssSyntax(columns, hydratedQuestions);
       if (syntax === null) {
         return NextResponse.json(
           {
             error:
-              '복수응답(checkbox) 변수와 숫자 표시 형식 설정이 없어 .sps 문법을 생성할 항목이 없습니다.',
+              '내보낼 변수가 없어 .sps 문법을 만들 수 없습니다.',
           },
           { status: 400 },
         );

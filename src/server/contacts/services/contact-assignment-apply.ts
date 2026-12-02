@@ -5,13 +5,13 @@ import 'server-only';
 import { type DbOrTx, db } from '@/db';
 import { contactAssignments, contactTargets } from '@/db/schema';
 import { resolveDefaultSortKey } from '@/lib/contacts/default-sort';
-import { buildContactsFilterSql } from '@/lib/operations/contacts-filter-sql.server';
-import { type OperationsDataScope, lockWriteScope, testFlagForScope } from '@/server/data-scope';
 import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
+import { type OperationsDataScope, lockWriteScope, testFlagForScope } from '@/server/data-scope';
 import {
   type ResolvedContactFilter,
   loadContactFilterContext,
   resolveContactFilter,
+  resolvedContactFilterSql,
 } from '@/server/read-models/contact-filter-resolution';
 import { listContactsForSurvey } from '@/server/read-models/contacts';
 import type { ContactAssignmentClause } from '@/shared/contracts/contacts';
@@ -36,7 +36,7 @@ import { retryAssignmentWrite } from './contact-assignments';
  * 조건 줄 → 해석 결과(write). 조사 대상 목록과 같은 해석이되, 목록 검색은 해석이 안 되는 조건을
  * 조용히 버리지만 교체 적용에서 조건 하나가 빠지면 조건이 넓어져 남의 배정을 끌어오거나 빠질
  * 대상이 남는다 — write 해석은 그런 조건(읽지 못한 ID 목록 포함)이 하나라도 있으면 거부한다.
- * 교체 적용은 게스트가 없다(authed). 컨택원은 호출자의 트랜잭션으로 읽는다.
+ * 교체 적용은 외부 주체가 없다(authed, 내부 계정 전용). 컨택원은 호출자의 트랜잭션으로 읽는다.
  */
 async function resolveAssignmentFilter(
   surveyId: string,
@@ -45,13 +45,13 @@ async function resolveAssignmentFilter(
   executor: DbOrTx = db,
 ): Promise<ResolvedContactFilter<'write'>> {
   const ctx = await loadContactFilterContext(surveyId, scope, {
-    isGuest: false,
+    isExternal: false,
     surface: 'assignments',
-    // 컨택원 배정은 관리자 전용이다(procedure 가 authed) — 담당 범위 축이 없다.
+    // 컨택원 배정은 내부 계정 전용이다(procedure 가 authed) — 담당 범위 축이 없다.
     share: FIELDWORK_SHARE_ALL,
     executor,
   });
-  return resolveContactFilter(ctx, { clauses }, { mode: 'write' });
+  return resolveContactFilter(ctx, { clauses }, { mode: 'write', executor });
 }
 
 /**
@@ -102,7 +102,7 @@ async function summarize(
 
 /** NULL 없는 불리언 — 조건 밖을 셀 때·풀 때 3값 논리로 빠지는 행이 없게. */
 function matchOf(filter: ResolvedContactFilter<'write'>): SQL {
-  return sql`COALESCE((${buildContactsFilterSql(filter.clauses)}), FALSE)`;
+  return sql`COALESCE((${resolvedContactFilterSql(filter)}), FALSE)`;
 }
 
 async function assertAssignmentInScope(
@@ -205,8 +205,9 @@ export async function listAssignmentMatches(
   input: AssignmentMatchesInput,
   scope: OperationsDataScope,
 ): Promise<ContactAssignmentMatchesResult> {
+  // resolveAssignmentFilter 와 같은 해석 — 기본 정렬 열을 읽으려고 컨텍스트(스킴)를 여기서 쥔다.
   const ctx = await loadContactFilterContext(input.surveyId, scope, {
-    isGuest: false,
+    isExternal: false,
     surface: 'assignments',
     share: FIELDWORK_SHARE_ALL,
   });

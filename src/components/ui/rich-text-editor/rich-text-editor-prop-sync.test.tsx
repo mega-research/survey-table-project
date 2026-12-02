@@ -19,7 +19,7 @@ async function flush() {
 /**
  * 바깥에서 바꾼 `initialHtml`(보관함 불러오기·템플릿 다시 읽기)이 편집기 본문에 반영된다.
  * 편집기는 첫 렌더에 아직 없으므로(`immediatelyRender: false`), 동기화가 첫 렌더 값을 읽으면
- * 늘 「편집기 없음」으로 끝나 반영되지 않는다(주의사항 17).
+ * 늘 「편집기 없음」으로 끝나 반영되지 않는다(AGENTS.md 주의사항 19).
  */
 describe('RichTextEditor — initialHtml 동기화', () => {
   afterEach(cleanup);

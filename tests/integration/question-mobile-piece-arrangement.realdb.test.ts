@@ -14,7 +14,7 @@
 
 import { createRouterClient } from '@orpc/server';
 import { eq } from 'drizzle-orm';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { db } from '@/db';
 import {
@@ -22,6 +22,9 @@ import {
   savedQuestions as savedQuestionsTable,
   surveyVersions as surveyVersionsTable,
   surveys as surveysTable,
+  teamMembers as teamMembersTable,
+  teams as teamsTable,
+  users as usersTable,
 } from '@/db/schema';
 import type { ORPCContext } from '@/server/context';
 import { savedQuestions } from '@/server/library/procedures/saved-questions';
@@ -34,11 +37,22 @@ import { surveys } from '@/server/survey-builder/procedures/surveys';
 const dbUrl = process.env['DATABASE_URL'] ?? '';
 const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
 
+// 역할 모델 v2: 생성은 팀 범위를, 저장·발행은 capability 를 요구하므로 실사용자·팀·멤버십 픽스처가 있어야 한다.
+const ACTOR_ID = crypto.randomUUID();
+const TEAM_ID = crypto.randomUUID();
+const ACTOR_EMAIL = `mobile-piece-${ACTOR_ID}@example.com`;
+
 function authedContext(): ORPCContext {
   return {
     db,
-    supabase: {} as never,
-    user: { id: 'admin-mobile-piece', email: 'admin@example.com' },
+    user: {
+      id: ACTOR_ID,
+      email: ACTOR_EMAIL,
+      name: '테스트관리자',
+      status: 'active',
+      isSuperadmin: false,
+      userType: 'internal',
+    },
   };
 }
 
@@ -68,6 +82,20 @@ describe.skipIf(!isLocalDb)('조각 표현 설정 — 실 DB 왕복', () => {
   const createdSurveyIds: string[] = [];
   const createdSavedIds: string[] = [];
 
+  beforeAll(async () => {
+    await db.insert(usersTable).values({
+      id: ACTOR_ID,
+      name: '테스트관리자',
+      email: ACTOR_EMAIL,
+      emailVerified: true,
+      status: 'active',
+      isSuperadmin: false,
+      userType: 'internal',
+    });
+    await db.insert(teamsTable).values({ id: TEAM_ID, name: `문항칸팀-${TEAM_ID.slice(0, 8)}` });
+    await db.insert(teamMembersTable).values({ teamId: TEAM_ID, userId: ACTOR_ID, role: 'member' });
+  });
+
   afterAll(async () => {
     for (const id of createdSurveyIds) {
       await db.delete(surveysTable).where(eq(surveysTable.id, id));
@@ -75,6 +103,9 @@ describe.skipIf(!isLocalDb)('조각 표현 설정 — 실 DB 왕복', () => {
     for (const id of createdSavedIds) {
       await db.delete(savedQuestionsTable).where(eq(savedQuestionsTable.id, id));
     }
+    await db.delete(teamMembersTable).where(eq(teamMembersTable.userId, ACTOR_ID));
+    await db.delete(teamsTable).where(eq(teamsTable.id, TEAM_ID));
+    await db.delete(usersTable).where(eq(usersTable.id, ACTOR_ID));
   });
 
   async function newSurvey(title: string): Promise<string> {

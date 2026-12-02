@@ -1,11 +1,11 @@
 import ExcelJS from 'exceljs';
 import { NextRequest } from 'next/server';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CycleSummary } from '@/shared/contracts/mail-io';
 
 /**
- * 정산 엑셀 라우트 — 관문(세션 + admin allowlist, 아니면 404)과 주기 고르기.
+ * 정산 엑셀 라우트 — 관문(`requireAuth` = 세션 + active + 내부 계정, 아니면 404)과 주기 고르기.
  * 숫자 자체는 `billing-settlement-workbook.test.ts` 와 실DB `mail-team-billing-export.realdb.test.ts` 가 본다.
  */
 const { authState, summary } = vi.hoisted(() => ({
@@ -13,10 +13,12 @@ const { authState, summary } = vi.hoisted(() => ({
   summary: vi.fn(),
 }));
 
-vi.mock('@/lib/supabase/server', () => ({
-  createClient: vi.fn(async () => ({
-    auth: { getUser: vi.fn(async () => ({ data: { user: authState.user }, error: null })) },
-  })),
+// requireAuth 가 게스트·실사·비활성 계정을 거르는 판정은 `src/lib/auth` 쪽 테스트가 본다 — 여기서는 통과·거부만 흉내 낸다.
+vi.mock('@/lib/auth', () => ({
+  requireAuth: vi.fn(async () => {
+    if (!authState.user) throw new Error('인증이 필요합니다.');
+    return authState.user;
+  }),
 }));
 vi.mock('@/server/mail/services/billing-cycle-summary', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/server/mail/services/billing-cycle-summary')>()),
@@ -53,8 +55,6 @@ const cycle: CycleSummary = {
   campaigns: [],
 };
 
-const GUEST_ID = 'c79af8a1-186a-4157-be4c-2bebfbde4a8d';
-
 function get(query: string) {
   return GET(new NextRequest(`http://localhost/api/billing/mail-cost/export${query}`));
 }
@@ -64,30 +64,9 @@ describe('GET /api/billing/mail-cost/export', () => {
     authState.user = null;
     summary.mockReset();
     summary.mockImplementation(async (key: string) => (key === cycle.cycleKey ? cycle : null));
-    process.env['ADMIN_USER_IDS'] = 'admin-1';
-    process.env['GUEST_SURVEY_GRANTS'] = `${GUEST_ID}:253534a5-913a-4891-a019-f9643ccea0a7`;
-  });
-  afterEach(() => {
-    delete process.env['ADMIN_USER_IDS'];
-    delete process.env['GUEST_SURVEY_GRANTS'];
   });
 
-  it('로그인하지 않았으면 404 — 집계를 부르지 않는다', async () => {
-    const res = await get(`?cycle=${cycle.cycleKey}`);
-    expect(res.status).toBe(404);
-    expect(summary).not.toHaveBeenCalled();
-  });
-
-  it('관리자 목록 밖 사용자는 404', async () => {
-    authState.user = { id: 'intruder' };
-    const res = await get(`?cycle=${cycle.cycleKey}`);
-    expect(res.status).toBe(404);
-    expect(summary).not.toHaveBeenCalled();
-  });
-
-  it('게스트는 관리자 목록이 비어 있어도(fail-open) 404', async () => {
-    delete process.env['ADMIN_USER_IDS'];
-    authState.user = { id: GUEST_ID };
+  it('내부 계정이 아니면(로그인 안 함·게스트·실사·비활성) 404 — 집계를 부르지 않는다', async () => {
     const res = await get(`?cycle=${cycle.cycleKey}`);
     expect(res.status).toBe(404);
     expect(summary).not.toHaveBeenCalled();
@@ -99,7 +78,7 @@ describe('GET /api/billing/mail-cost/export', () => {
     expect((await get('')).status).toBe(404);
   });
 
-  it('관리자는 그 주기의 엑셀을 받는다 — 파일명·no-store·두 시트', async () => {
+  it('내부 계정은 그 주기의 엑셀을 받는다 — 파일명·no-store·두 시트', async () => {
     authState.user = { id: 'admin-1' };
     const res = await get(`?cycle=${encodeURIComponent(cycle.cycleKey)}`);
     expect(res.status).toBe(200);

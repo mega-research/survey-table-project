@@ -1,3 +1,4 @@
+import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -6,7 +7,6 @@ import {
   quoteFromOptionResponses,
   quoteFromOtherTextResponses,
 } from '../helpers/answer-quote-condition-survey';
-import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 
 /**
  * 저장 경계의 숨은 문항 strip — **호출부** 계약 검증.
@@ -326,8 +326,9 @@ describe('saveAdminEdit — 숨은 문항 strip 게이트', () => {
         questionResponses: { 'q-ctrl': 'yes', 'q-later': '수집된 답', 'q-free': '고침' },
         versionId: VERSION_ID,
       },
-      { id: 'admin-1', email: 'a@b.com' },
-      false, FIELDWORK_SHARE_ALL,
+      { attribution: { accountUserId: 'admin-1', fieldworkLinkId: null }, email: 'a@b.com' },
+      false,
+      FIELDWORK_SHARE_ALL,
     );
 
     const setArg = updateSetLogMock.mock.calls[0]![0] as {
@@ -359,8 +360,9 @@ describe('saveAdminEdit — 숨은 문항 strip 게이트', () => {
         questionResponses: { 'q-ctrl': 'yes', 'q-later': '수집된 답', 'q-free': '고침' },
         versionId: VERSION_ID,
       },
-      { id: 'admin-1', email: 'a@b.com' },
-      false, FIELDWORK_SHARE_ALL,
+      { attribution: { accountUserId: 'admin-1', fieldworkLinkId: null }, email: 'a@b.com' },
+      false,
+      FIELDWORK_SHARE_ALL,
     );
 
     const setArg = updateSetLogMock.mock.calls[0]![0] as {
@@ -658,8 +660,9 @@ describe('저장 경계 — 응답 인용값을 읽는 조건', () => {
         questionResponses: { ...input, 'q-dep': '고친 답' },
         versionId: VERSION_ID,
       },
-      { id: 'admin-1', email: 'a@b.com' },
-      false, FIELDWORK_SHARE_ALL,
+      { attribution: { accountUserId: 'admin-1', fieldworkLinkId: null }, email: 'a@b.com' },
+      false,
+      FIELDWORK_SHARE_ALL,
     );
 
     const setArg = updateSetLogMock.mock.calls[0]![0] as {

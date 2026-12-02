@@ -17,6 +17,7 @@ import {
 import { useSearchParamsMutator } from '@/features/operations/hooks/use-search-params-mutator';
 import { getErrorMessage } from '@/lib/get-error-message';
 import type { ColumnCandidate } from '@/lib/operations/filter-shared';
+import type { ClientFilterClause } from '@/lib/operations/filter-shared';
 import {
   clearHeaderFilterParams,
   hasHeaderFilterParams,
@@ -26,7 +27,6 @@ import {
   clausesToDraftRows,
   draftRowsToClauses,
   FilterBarCore,
-  type ClientFilterClause,
   type FilterDraftRow,
   type RenderValueWidget,
 } from './filter-bar-core';

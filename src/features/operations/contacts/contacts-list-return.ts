@@ -8,19 +8,22 @@
  */
 export const LIST_QUERY_PARAM = 'list';
 
-/** 목록 주소 — listQuery 가 없으면 첫 페이지 목록이다. */
-export function contactsListHref(surveyId: string, listQuery: string | null | undefined): string {
-  const base = `/admin/surveys/${surveyId}/operations/contacts`;
-  return listQuery ? `${base}?${listQuery.replace(/^\?/, '')}` : base;
+/**
+ * 목록 주소 — listQuery 가 없으면 첫 페이지 목록이다.
+ * contactsPath 는 이 콘솔의 조사 대상 목록 주소(`operationsPaths(basePath).contacts`) — 내부 콘솔과
+ * 외주 실사 링크 콘솔이 같은 조립을 쓴다.
+ */
+export function contactsListHref(contactsPath: string, listQuery: string | null | undefined): string {
+  return listQuery ? `${contactsPath}?${listQuery.replace(/^\?/, '')}` : contactsPath;
 }
 
 /** 단건(또는 새 대상) 주소에 목록 쿼리를 실어 보낸다. contactPath 는 contactId 또는 'new'. */
 export function contactDetailHref(
-  surveyId: string,
+  contactsPath: string,
   contactPath: string,
   listQuery: string | null | undefined,
 ): string {
-  const base = `/admin/surveys/${surveyId}/operations/contacts/${contactPath}`;
+  const base = `${contactsPath}/${contactPath}`;
   return listQuery
     ? `${base}?${new URLSearchParams({ [LIST_QUERY_PARAM]: listQuery }).toString()}`
     : base;

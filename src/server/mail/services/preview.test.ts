@@ -9,6 +9,8 @@ vi.mock('@/server/read-models/contact-sample', () => ({
 }));
 vi.mock('@/server/data-scope', () => ({
   loadOperationsDataScope: vi.fn(),
+  // 실물과 같은 술어의 계정 쪽 — 내부 계정이 아니면 외부 주체다(링크 주체는 이 스위트에 없다).
+  isExternalActor: vi.fn((actor: { userType?: string }) => actor.userType !== 'internal'),
 }));
 vi.mock('./send', () => ({
   sendTestMail: vi.fn(),
@@ -33,7 +35,6 @@ import { loadOperationsDataScope } from '@/server/data-scope';
 import { MailWrapper } from './template-wrapper';
 
 import { getMailPreviewSample, sendTestTemplateMail } from './preview';
-import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 
 const sampleData: FirstContactSample = {
   id: 'ct-1',
@@ -44,6 +45,8 @@ const sampleData: FirstContactSample = {
 };
 
 const SURVEY_ID = 'sv-1';
+/** 외부 주체(게스트 계정) — 늘 실데이터를 보므로 테스트 대상자 샘플을 쓰지 않는다. */
+const guestActor = { id: 'guest-1', isSuperadmin: false, userType: 'guest' as const };
 const CONTACT_ID = '22222222-2222-4222-8222-222222222222';
 
 const testTarget: FirstContactSample = {
@@ -65,7 +68,7 @@ describe('getMailPreviewSample', () => {
     vi.mocked(getFirstTestTargetSample).mockResolvedValue(testTarget);
     vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://survey.example.com');
 
-    const res = await getMailPreviewSample({ surveyId: 'sv-1' }, { share: FIELDWORK_SHARE_ALL });
+    const res = await getMailPreviewSample({ surveyId: 'sv-1' });
 
     expect(res).toEqual({
       attrs: testTarget.attrs,
@@ -78,13 +81,13 @@ describe('getMailPreviewSample', () => {
     expect(getFirstContactSample).not.toHaveBeenCalled();
   });
 
-  it('게스트는 테스트 대상자를 보지 않는다(늘 실데이터)', async () => {
+  it('외부 주체(게스트)는 테스트 대상자를 보지 않는다(늘 실데이터)', async () => {
     vi.mocked(loadOperationsDataScope).mockResolvedValue('real');
     vi.mocked(getFirstTestTargetSample).mockResolvedValue(testTarget);
     vi.mocked(getFirstContactSample).mockResolvedValue(sampleData);
     vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://survey.example.com');
 
-    const res = await getMailPreviewSample({ surveyId: 'sv-1' }, { share: FIELDWORK_SHARE_ALL, isGuest: true });
+    const res = await getMailPreviewSample({ surveyId: 'sv-1' }, guestActor);
 
     expect(getFirstTestTargetSample).not.toHaveBeenCalled();
     expect(res?.inviteUrl).toBe('https://survey.example.com/i/abc123');
@@ -96,7 +99,7 @@ describe('getMailPreviewSample', () => {
     vi.mocked(loadOperationsDataScope).mockResolvedValue('test');
     vi.mocked(getFirstContactSample).mockResolvedValue(null);
     vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://survey.example.com');
-    const res = await getMailPreviewSample({ surveyId: 'sv-1' }, { share: FIELDWORK_SHARE_ALL });
+    const res = await getMailPreviewSample({ surveyId: 'sv-1' });
     expect(res).toBeNull();
     expect(getFirstContactSample).toHaveBeenCalledWith('sv-1', 'test');
   });
@@ -105,7 +108,7 @@ describe('getMailPreviewSample', () => {
     vi.mocked(loadOperationsDataScope).mockResolvedValue('real');
     vi.mocked(getFirstContactSample).mockResolvedValue(sampleData);
     vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://survey.example.com/');
-    const res = await getMailPreviewSample({ surveyId: 'sv-1' }, { share: FIELDWORK_SHARE_ALL });
+    const res = await getMailPreviewSample({ surveyId: 'sv-1' });
     expect(res).toEqual({
       attrs: sampleData.attrs,
       inviteUrl: 'https://survey.example.com/i/abc123',
@@ -119,7 +122,7 @@ describe('getMailPreviewSample', () => {
     vi.mocked(loadOperationsDataScope).mockResolvedValue('real');
     vi.mocked(getFirstContactSample).mockResolvedValue(sampleData);
     vi.stubEnv('NEXT_PUBLIC_APP_URL', '');
-    await expect(getMailPreviewSample({ surveyId: 'sv-1' }, { share: FIELDWORK_SHARE_ALL })).rejects.toThrow(
+    await expect(getMailPreviewSample({ surveyId: 'sv-1' })).rejects.toThrow(
       'NEXT_PUBLIC_APP_URL 환경변수가 설정되지 않았습니다.',
     );
   });
@@ -134,12 +137,12 @@ describe('getMailPreviewSample', () => {
       resid: 4,
     });
     vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://survey.example.com');
-    const res = await getMailPreviewSample({ surveyId: SURVEY_ID, contactTargetId: CONTACT_ID }, { share: FIELDWORK_SHARE_ALL });
+    const res = await getMailPreviewSample({ surveyId: SURVEY_ID, contactTargetId: CONTACT_ID });
     expect(getContactSampleById).toHaveBeenCalledWith(
       SURVEY_ID,
       CONTACT_ID,
       expect.anything(),
-      FIELDWORK_SHARE_ALL,
+      { kind: 'all' },
     );
     expect(getFirstContactSample).not.toHaveBeenCalled();
     expect(res?.resid).toBe(4);
@@ -205,8 +208,9 @@ describe('sendTestTemplateMail', () => {
     expect(sent?.html).not.toContain('/i/abc123');
     expect(getFirstContactSample).not.toHaveBeenCalled();
     expect(result).toEqual({ ok: true, id: 'message-1', inviteLink: 'live' });
-    // 수신거부는 여전히 견본 토큰이다
+    // 수신거부는 여전히 견본 토큰이다. 하단 문구는 열리는 링크용이다 — 「비활성화」 문구가 붙으면 안 된다.
     expect(vi.mocked(MailWrapper).mock.calls.at(-1)?.[0]).toMatchObject({
+      testFooterKind: 'template-live',
       unsubscribeUrl: 'https://survey.example.com/unsubscribe/__test__',
     });
   });
@@ -220,10 +224,10 @@ describe('sendTestTemplateMail', () => {
     expect(result).toEqual({ ok: true, id: 'message-1', inviteLink: 'sandbox' });
   });
 
-  it('게스트는 테스트 대상자 링크를 쓰지 않는다', async () => {
+  it('외부 주체(게스트)는 테스트 대상자 링크를 쓰지 않는다', async () => {
     vi.mocked(getFirstTestTargetSample).mockResolvedValue(testTarget);
     vi.mocked(getFirstTestTargetSample).mockClear();
-    const result = await sendTestTemplateMail(liveInput, { isGuest: true });
+    const result = await sendTestTemplateMail(liveInput, guestActor);
     expect(getFirstTestTargetSample).not.toHaveBeenCalled();
     expect(vi.mocked(sendTestMail).mock.calls.at(-1)?.[0]?.html).toContain('/i/__test__');
     expect(result.inviteLink).toBe('sandbox');

@@ -15,24 +15,54 @@ import { flushLogs, withContext } from '@/lib/logger';
  */
 const inngestLogger = withContext({ source: 'inngest' });
 
+/** 이보다 오래 걸린 Inngest 요청만 처리 시간을 남긴다 — 평소(청크 몇 개 + 보고)는 10초 남짓이다. */
+export const SLOW_INNGEST_REQUEST_MS = 20_000;
+
 /**
- * 요청 종료 시 Axiom 배치 flush 미들웨어.
+ * 로그에 실을 실행 id. SDK 는 서명 검증 전에 본문의 `ctx.run_id` 를 미들웨어에 넘기므로, 서명이 거부된 요청이면
+ * 아무 글자나 들어올 수 있다 — Inngest 실행 id 모양(ULID 26자)일 때만 싣는다.
+ */
+export function loggableRunId(runId: string): string | null {
+  return /^[0-9A-HJKMNP-TV-Z]{26}$/.test(runId) ? runId : null;
+}
+
+/**
+ * 요청 종료 시 Axiom 배치 flush 미들웨어 + 느린 요청의 처리 시간 1줄.
  *
  * 내장 미들웨어의 ProxyLogger.flush() 는 pino 스트림만 비우고 @axiomhq/js 의
  * ingest 배치는 전송하지 못한다. Inngest 핸들러는 장수 실행이라 Next after()
  * 대신 flushLogs() 를 직접 await 한다 (lib/logger/flush.ts 참조).
- * Axiom 미설정(현 운영 상태)이면 no-op.
+ *
+ * 처리 시간 줄(`[inngest] 느린 요청`, 2026-11-30): 단계 코드가 끝난 뒤 요청이 30~50초 더 열려 있던 일이
+ * 있었는데 남은 기록으로 원인을 못 찾았다. `handledMs` 는 SDK 처리(단계 실행 + Inngest 보고)까지의 시간이고
+ * flush 전에 남긴다. Inngest trace 의 바깥 요청 시간이 길 때 이 줄이 있으면 지연은 SDK 처리 안, 없으면
+ * flush·Vercel·네트워크 쪽이다. **느린 요청만 남기는 이유**: 줄이 생기면 빈 배치였던 flush 가 Axiom 전송을
+ * 기다리게 되어 모든 요청이 그만큼 늦어진다(Codex 리뷰). 내장 logger 는 재실행 구간에서 꺼지므로 ctx.logger 가
+ * 아니라 이 모듈의 로거로 남긴다.
  */
 class LogFlushMiddleware extends Middleware.BaseMiddleware {
   override readonly id = 'app:log-flush';
 
   // 반환은 inngest 자체 Middleware.Response (fetch Response 아님 — d.ts 137행)
   override async wrapRequest({
+    fn,
     next,
+    runId,
   }: Middleware.WrapRequestArgs): Promise<Middleware.Response> {
+    const startedAt = Date.now();
+    let status: number | null = null;
     try {
-      return await next();
+      const response = await next();
+      status = response.status;
+      return response;
     } finally {
+      const handledMs = Date.now() - startedAt;
+      if (handledMs >= SLOW_INNGEST_REQUEST_MS) {
+        inngestLogger.warn(
+          { functionId: fn?.id() ?? null, runId: loggableRunId(runId), status, handledMs },
+          '[inngest] 느린 요청',
+        );
+      }
       await flushLogs();
     }
   }

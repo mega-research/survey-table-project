@@ -39,13 +39,19 @@ interface MobilePieceArrangementFieldsProps {
   issues?: readonly MobilePieceIssue[] | undefined;
 }
 
-/** 선택 상자의 「비움」 값 — Radix Select 는 빈 문자열을 값으로 받지 않는다 */
+/** 선택 상자의 「비움」 값 — 칸 수가 없음을 글자 값 하나로 적는다 */
 const OFF = 'off';
 
 const COUNT_OPTIONS = Array.from(
   { length: MOBILE_PIECE_COLUMNS_PER_VIEW_MAX - MOBILE_PIECE_COLUMNS_PER_VIEW_MIN + 1 },
   (_, index) => MOBILE_PIECE_COLUMNS_PER_VIEW_MIN + index,
 );
+
+/** 닫힌 상자에 보일 글자 — Base UI Select 는 `items` 가 없으면 값(off·6)을 그대로 그린다 */
+const COUNT_ITEMS = [
+  { value: OFF, label: '비움' },
+  ...COUNT_OPTIONS.map((option) => ({ value: String(option), label: `${option}칸` })),
+];
 
 export function MobilePieceArrangementFields({
   reverseColumns,
@@ -80,10 +86,12 @@ export function MobilePieceArrangementFields({
         <div className="space-y-1.5">
           <Label htmlFor={`${id}-per-view`}>한 화면에 보일 칸 수</Label>
           <Select
+            items={COUNT_ITEMS}
             value={count === null ? OFF : String(count)}
-            onValueChange={(next) =>
-              onChange({ columnsPerView: next === OFF ? null : Number(next) })
-            }
+            onValueChange={(next) => {
+              if (next === null) return;
+              onChange({ columnsPerView: next === OFF ? null : Number(next) });
+            }}
           >
             <SelectTrigger id={`${id}-per-view`} aria-describedby={`${id}-per-view-help`}>
               <SelectValue />

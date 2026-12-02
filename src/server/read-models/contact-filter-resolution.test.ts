@@ -27,7 +27,7 @@ function ctx(over: Partial<Omit<ContactFilterContext, never>> = {}): ContactFilt
     headerCandidates: CANDIDATES,
     resultCodes: [],
     assignmentOptions: [{ id: A1, name: '10차', order: 1 }],
-    isGuest: false,
+    isExternal: false,
     ...over,
   } as ContactFilterContext;
 }
@@ -103,7 +103,7 @@ describe('조사 대상 필터 해석 — 컨택원 조건', () => {
 
   it('게스트에게는 컨택원 절을 만들지 않는다 — 후보에 열이 남아 있어도 같다', () => {
     const r = resolveContactFilterWith(
-      ctx({ isGuest: true, assignmentOptions: [] }),
+      ctx({ isExternal: true, assignmentOptions: [] }),
       {
         clauses: [{ source: 'system.contact_owner', value: FILTER_NONE_VALUE, op: null }],
         headerClauses: [{ source: 'system.contact_owner', mode: 'in', hv: A1 }],

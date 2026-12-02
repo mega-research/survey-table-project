@@ -1,116 +1,63 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import {
-  FIELDWORK_SHARE_ALL,
-  isShareRestricted,
-  resolveGuestShare,
-  shareAttrStamp,
-  shareHiddenAttrsKey,
-  shareTargetCondition,
-  shareTargetSql,
-  withoutShareAttr,
-  withoutShareColumn,
-} from './fieldwork-share-scope';
+vi.mock('server-only', () => ({}));
 
-afterEach(() => vi.unstubAllEnvs());
+import { fieldworkListShowsContactOwner, resolveFieldworkShare } from './fieldwork-share-scope';
 
-// guest-grants.ts 의 GUEST_TARGET_SHARES 에 박힌 실제 쌍
-const FROM2 = 'ddcdc638-3cc2-4a84-acd9-204b66b57e28';
-const PRIME2 = '882ddaa3-f52b-4c7b-8837-0dcffc44575d';
-const SURVEY = '1b88ae5a-257a-40ad-80a4-a6a698fde05a';
+const SURVEY = '0b000000-0000-4000-8000-000000000001';
+const OTHER_SURVEY = '0b000000-0000-4000-8000-000000000002';
+const LINK = '0c000000-0000-4000-8000-000000000001';
 
-/**
- * 담당 범위 해석 — 계정·설문을 「전체 · 이 대상들 · 0명」으로 접는다. 술어가 실제로 무엇을 거르는지(SQL)는
- * 실DB 스위트(tests/integration/guest-target-share.realdb.test.ts)가 본다.
- */
-describe('resolveGuestShare', () => {
-  it('grant 가 없는 계정(관리자)은 설문 전체다', () => {
-    vi.stubEnv('GUEST_SURVEY_GRANTS', `${FROM2}:${SURVEY}`);
-    expect(resolveGuestShare('admin-1', SURVEY)).toEqual(FIELDWORK_SHARE_ALL);
+const account = {
+  id: '0d000000-0000-4000-8000-000000000001',
+  isSuperadmin: false,
+  userType: 'internal' as const,
+};
+
+function fieldworkLink(shareDivided: boolean, surveyId = SURVEY) {
+  return { kind: 'link' as const, linkId: LINK, surveyId, linkKind: 'fieldwork' as const, shareDivided };
+}
+
+describe('담당 범위 해석 — 주체·설문 → 설문 전체 | 이 대상들 | 0명', () => {
+  it('계정 주체는 설문 전체를 본다', () => {
+    expect(resolveFieldworkShare(account, SURVEY)).toEqual({ kind: 'all' });
   });
 
-  it('범위 등재가 없는 게스트는 자기 grant 설문 전체다', () => {
-    vi.stubEnv('GUEST_SURVEY_GRANTS', `guest-1:${SURVEY}`);
-    expect(resolveGuestShare('guest-1', SURVEY)).toEqual(FIELDWORK_SHARE_ALL);
+  it('한 번도 나누지 않은 외주 링크는 설문 전체를 본다 — 업체 하나인 설문은 지금 그대로다', () => {
+    expect(resolveFieldworkShare(fieldworkLink(false), SURVEY)).toEqual({ kind: 'all' });
   });
 
-  it('등재된 게스트는 그 명단 값의 대상만이다 — 계정마다 값이 다르다', () => {
-    vi.stubEnv('GUEST_SURVEY_GRANTS', `${FROM2}:${SURVEY},${PRIME2}:${SURVEY}`);
-    expect(resolveGuestShare(FROM2, SURVEY)).toEqual({
-      kind: 'targets',
+  it('나눈 적 있는 외주 링크는 그 링크의 범위만 본다', () => {
+    expect(resolveFieldworkShare(fieldworkLink(true), SURVEY)).toEqual({ kind: 'targets', linkId: LINK });
+  });
+
+  it('링크가 자기 설문이 아닌 설문을 물으면 0명으로 닫는다 — 나누지 않았어도', () => {
+    expect(resolveFieldworkShare(fieldworkLink(false, OTHER_SURVEY), SURVEY)).toEqual({ kind: 'none' });
+    expect(resolveFieldworkShare(fieldworkLink(true, OTHER_SURVEY), SURVEY)).toEqual({ kind: 'none' });
+  });
+
+  it('클라이언트 링크에는 담당 범위 축이 없다', () => {
+    const client = {
+      kind: 'link' as const,
+      linkId: LINK,
       surveyId: SURVEY,
-      attrsKey: '실사업체',
-      value: '프롬',
-    });
-    expect(resolveGuestShare(PRIME2, SURVEY)).toMatchObject({ kind: 'targets', value: '프라임' });
-  });
-
-  it('게스트가 자기 grant 밖 설문을 물으면 0명으로 닫는다(넓어지지 않는다)', () => {
-    vi.stubEnv('GUEST_SURVEY_GRANTS', `${FROM2}:${SURVEY}`);
-    expect(resolveGuestShare(FROM2, 'other-survey')).toEqual({ kind: 'none' });
+      linkKind: 'client' as const,
+      clientTabs: { overview: true, report: false, contacts: false, quota: false } as never,
+    };
+    expect(resolveFieldworkShare(client, SURVEY)).toEqual({ kind: 'all' });
   });
 });
 
-describe('담당 범위 술어', () => {
-  const targets = { kind: 'targets', surveyId: SURVEY, attrsKey: '실사업체', value: '프롬' } as const;
-
-  it('전체면 조건이 없고(and 가 건너뛴다), 날 SQL 자리에는 TRUE 다', () => {
-    expect(shareTargetCondition(FIELDWORK_SHARE_ALL)).toBeUndefined();
-    expect(shareTargetSql(FIELDWORK_SHARE_ALL)).toBeDefined();
-    expect(isShareRestricted(FIELDWORK_SHARE_ALL)).toBe(false);
+describe('외주 링크 목록의 컨택원 열 — 나누지 않은 링크만 (2026-12-02)', () => {
+  it('설문 전체를 보는 링크는 컨택원 열을 받는다', () => {
+    expect(fieldworkListShowsContactOwner({ kind: 'all' })).toBe(true);
   });
 
-  it('범위가 걸리면 조건이 생긴다 — 0명도 조건이다', () => {
-    expect(shareTargetCondition(targets)).toBeDefined();
-    expect(shareTargetCondition({ kind: 'none' })).toBeDefined();
-    expect(isShareRestricted(targets)).toBe(true);
-    expect(isShareRestricted({ kind: 'none' })).toBe(true);
+  it('나눈 링크는 받지 않는다 — 필터 선택지에 다른 업체의 컨택원 이름이 실린다', () => {
+    expect(fieldworkListShowsContactOwner({ kind: 'targets', linkId: 'l1' })).toBe(false);
   });
 
-  it('범위 게스트가 쓰는 대상에 찍을 값은 범위가 걸렸을 때만 있다', () => {
-    expect(shareAttrStamp(targets)).toEqual({ attrsKey: '실사업체', value: '프롬' });
-    expect(shareAttrStamp(FIELDWORK_SHARE_ALL)).toBeNull();
-    expect(shareAttrStamp({ kind: 'none' })).toBeNull();
-  });
-});
-
-/**
- * 범위를 가르는 명단 열은 범위 게스트에게 보이지 않는다(2026-11-20) — 「어느 업체에 맡겼는가」는 관리자만 안다.
- */
-describe('범위 열 가리기', () => {
-  const targets = { kind: 'targets', surveyId: SURVEY, attrsKey: '실사업체', value: '프롬' } as const;
-  const scheme = {
-    version: 1,
-    columns: [
-      { key: 'resid', source: 'system.resid' },
-      { key: '실사업체', source: 'attrs.실사업체' },
-      { key: '기업체명', source: 'attrs.기업체명' },
-    ],
-  };
-
-  it('범위가 걸리면 그 열과 값을 뺀다 — 원본은 그대로다', () => {
-    expect(shareHiddenAttrsKey(targets)).toBe('실사업체');
-    expect(withoutShareColumn(scheme, targets)?.columns.map((c) => c.key)).toEqual([
-      'resid',
-      '기업체명',
-    ]);
-    expect(scheme.columns).toHaveLength(3);
-
-    const attrs = { 실사업체: '프롬', 기업체명: '메가' };
-    expect(withoutShareAttr(attrs, targets)).toEqual({ 기업체명: '메가' });
-    expect(attrs).toEqual({ 실사업체: '프롬', 기업체명: '메가' });
-  });
-
-  it('관리자(전체)에게는 아무것도 빼지 않는다', () => {
-    expect(shareHiddenAttrsKey(FIELDWORK_SHARE_ALL)).toBeNull();
-    expect(withoutShareColumn(scheme, FIELDWORK_SHARE_ALL)).toBe(scheme);
-    const attrs = { 실사업체: '프롬' };
-    expect(withoutShareAttr(attrs, FIELDWORK_SHARE_ALL)).toBe(attrs);
-  });
-
-  it('스킴·값이 없으면 그대로 돌려준다', () => {
-    expect(withoutShareColumn(null, targets)).toBeNull();
-    expect(withoutShareAttr(null, targets)).toBeNull();
-    expect(withoutShareAttr({ 기업체명: '메가' }, targets)).toEqual({ 기업체명: '메가' });
+  it('남의 설문(0명)은 받지 않는다', () => {
+    expect(fieldworkListShowsContactOwner({ kind: 'none' })).toBe(false);
   });
 });

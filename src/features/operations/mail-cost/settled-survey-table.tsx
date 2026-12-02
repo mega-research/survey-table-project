@@ -2,6 +2,7 @@ import Link from 'next/link';
 
 import { cn } from '@/lib/utils';
 import type { CycleSummary } from '@/shared/contracts/mail-io';
+import { internalOperationsPaths } from '@/utils/operations-paths';
 
 import { formatInt } from './_format';
 
@@ -53,7 +54,7 @@ export function SettledSurveyTable({ cycle, captionId }: { cycle: CycleSummary; 
             <tr key={s.surveyId ?? `deleted-${i}`} className="border-b border-gray-50 hover:bg-gray-50/40">
               <th scope="row" className={cn(TH, 'max-w-[280px] truncate pl-5 text-left font-normal text-gray-700')}>
                 {s.surveyId ? (
-                  <Link href={`/admin/surveys/${s.surveyId}/operations/mail/campaigns`} className="hover:text-blue-600 hover:underline">
+                  <Link href={internalOperationsPaths(s.surveyId).mailCampaigns} className="hover:text-blue-600 hover:underline">
                     {s.title}
                   </Link>
                 ) : (

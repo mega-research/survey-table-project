@@ -16,6 +16,7 @@ import {
 import { toast } from 'sonner';
 import { useShallow } from 'zustand/react/shallow';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -641,19 +642,15 @@ export function CellContentModal({
   return (
     <Dialog
       open={isOpen}
+      // X 버튼이나 ESC만 닫기 가능 (배경 클릭은 disablePointerDismissal 로 막음)
+      disablePointerDismissal
       onOpenChange={(open) => {
-        // X 버튼이나 ESC만 닫기 가능 (배경 클릭은 onInteractOutside에서 막음)
         if (!open && !isSaving) {
           handleCancel();
         }
       }}
     >
-      <DialogContent
-        className="max-h-[90vh] max-w-2xl overflow-y-auto"
-        onInteractOutside={(e) => {
-          e.preventDefault();
-        }}
-      >
+      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>셀 내용 편집</DialogTitle>
         </DialogHeader>
@@ -1313,7 +1310,7 @@ export function CellContentModal({
           <Button onClick={handleSave} disabled={isSaving}>
             {isSaving ? (
               <div className="flex items-center space-x-2">
-                <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-white"></div>
+                <Spinner aria-hidden className="text-white" />
                 <span>저장 중...</span>
               </div>
             ) : (

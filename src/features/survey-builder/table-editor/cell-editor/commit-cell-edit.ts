@@ -317,6 +317,7 @@ export async function commitCellEdit({
               collapseAttachToPrevious: question.collapseAttachToPrevious,
               distinctGroup: question.distinctGroup,
               scaleSlider: question.scaleSlider,
+              scaleSliderInTable: question.scaleSliderInTable,
               tableValidationRules: question.tableValidationRules,
               sumConstraints: question.sumConstraints,
               dynamicRowConfigs: question.dynamicRowConfigs,

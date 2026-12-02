@@ -36,7 +36,7 @@ export function ExcludeFromMeanSwitch({
           id={id}
           aria-describedby={`${id}-help`}
           checked={checked}
-          onCheckedChange={onCheckedChange}
+          onCheckedChange={(next) => onCheckedChange(next)}
         />
       </div>
       <p id={`${id}-help`} className="text-xs text-gray-500">

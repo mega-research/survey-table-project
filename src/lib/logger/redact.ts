@@ -64,6 +64,25 @@ export const REDACT_PATHS: string[] = [
   'representative',
   '*.representative',
 
+  // 외주 실사 링크의 공유 비밀번호 (ADR-0026) — 발급·재설정 입력과 평문 조회 응답에 실린다.
+  // 암호문(passwordCipher)까지 함께 거는 것은 이 값이 가역 암호화라 로그에 남으면 복호 가능한
+  // 자료가 되기 때문이다 — cipher 계열과 같은 취급이다.
+  // pino 와일드카드는 **접미 매칭을 하지 않는다** — `*Password` 같은 패턴이 없으므로
+  // 실제 키 이름을 하나씩 적는다. 비밀번호 변경 입력(auth-io)의 두 칸이 그래서 따로 있다.
+  'password',
+  '*.password',
+  'passwordCipher',
+  '*.passwordCipher',
+  'currentPassword',
+  '*.currentPassword',
+  'newPassword',
+  '*.newPassword',
+
+  // 설문 그룹 삭제의 이름 겹침 거부(CONFLICT)가 응답 값으로 싣는 그룹 이름 — 직원 이름이 들어갈 수
+  // 있다. RPC 실패 로그는 에러를 통째로 싣고 표준 직렬화가 에러의 `data` 까지 옮기므로, 응답으로만
+  // 가야 할 이름이 여기서 새지 않게 막는다(성공 로그가 그룹 이름을 싣지 않는 것과 같은 기준).
+  'err.data.conflictingNames',
+
   // HTTP 표준
   'req.headers.cookie',
   'req.headers.authorization',

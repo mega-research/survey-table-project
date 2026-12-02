@@ -47,12 +47,15 @@ import type {
   ContactUploadMode,
 } from '@/shared/contracts/contacts';
 import type {
+  FieldworkShareReleaseRow,
   IngestContactUploadResult,
   MatchContactUploadResult,
   ParseExcelPreviewResult,
 } from '@/shared/contracts/contacts-io';
 
+import { ShareReleaseWarning } from './share-release-warning';
 import { UploadMatchStep } from './upload-match-step';
+import { internalOperationsPaths } from '@/utils/operations-paths';
 
 type Step = 'file' | 'mapping' | 'match' | 'result';
 
@@ -70,6 +73,11 @@ interface UploadWizardProps {
    * (컨택원은 남는다). 병합·추가 업로드는 배정을 그대로 둔다.
    */
   existingAssignedCount?: number;
+  /**
+   * 링크별 풀릴 외주 담당 범위 — replace 는 조사 대상을 새로 만들어 담당 범위가 전부 풀리고, 나눈 링크는
+   * 다시 나눌 때까지 0명을 본다(티켓 09). 열린 외주 링크 중 범위가 있는 것만. 병합·추가 업로드는 그대로 둔다.
+   */
+  existingShareRelease?: readonly FieldworkShareReleaseRow[];
   /** 기존 컬럼 스킴 — 병합/추가 모드의 컬럼 잠금·라우팅 표시 기준 */
   existingScheme: ContactColumnScheme | null;
 }
@@ -206,6 +214,9 @@ function HiddenChoice({
 }
 
 /** 시트가 아직 선택되지 않았을 때만 첫 시트명을 돌려준다(선택돼 있으면 null). */
+/** 기본값을 렌더마다 새 배열로 만들지 않는다. */
+const NO_SHARE_RELEASE: readonly FieldworkShareReleaseRow[] = [];
+
 function pickInitialSheetName(current: string, sheetNames: string[]): string | null {
   if (current) return null;
   return sheetNames[0] ?? null;
@@ -216,6 +227,7 @@ export function UploadWizard({
   existingContactsCount,
   existingPriorAnswerCount,
   existingAssignedCount = 0,
+  existingShareRelease = NO_SHARE_RELEASE,
   existingScheme,
 }: UploadWizardProps) {
   const router = useRouter();
@@ -630,8 +642,10 @@ export function UploadWizard({
               <div className="flex items-center gap-3">
                 <Label>시트 선택</Label>
                 <Select
-                  value={sheetName}
+                  items={[...preview.sheetNames.map((s) => ({ value: s, label: s }))]}
+                  value={sheetName || null}
                   onValueChange={(v) => {
+                    if (v === null) return;
                     setSheetName(v);
                     setPreview(null);
                     setStep('file');
@@ -832,8 +846,16 @@ export function UploadWizard({
                               </div>
                             ) : (
                               <Select
-                                value={pii ?? '_none'}
-                                onValueChange={(v) => updatePii(h, v as PiiFieldType | '_none')}
+                                items={[
+                                  ...PII_OPTIONS.map((opt) => ({
+                                    value: opt.value,
+                                    label: opt.label,
+                                  })),
+                                ]}
+                                value={(pii ?? '_none') || null}
+                                onValueChange={(v) => {
+                                  if (v !== null) updatePii(h, v as PiiFieldType | '_none');
+                                }}
                               >
                                 <SelectTrigger className="w-full">
                                   <SelectValue />
@@ -899,17 +921,25 @@ export function UploadWizard({
                               </span>
                             ) : (
                               <Select
+                                items={[
+                                  { value: '_none', label: '없음' },
+                                  ...GROUP_LEVELS.map((l) => ({
+                                    value: String(l),
+                                    label: GROUP_LEVEL_LABELS[l],
+                                  })),
+                                ]}
                                 value={
-                                  mapping.groupLevels[h] != null
+                                  (mapping.groupLevels[h] != null
                                     ? String(mapping.groupLevels[h])
-                                    : '_none'
+                                    : '_none') || null
                                 }
-                                onValueChange={(v) =>
-                                  setHeaderGroupLevel(
-                                    h,
-                                    v === '_none' ? null : (Number(v) as GroupLevel),
-                                  )
-                                }
+                                onValueChange={(v) => {
+                                  if (v !== null)
+                                    setHeaderGroupLevel(
+                                      h,
+                                      v === '_none' ? null : (Number(v) as GroupLevel),
+                                    );
+                                }}
                               >
                                 <SelectTrigger
                                   className="w-full"
@@ -990,6 +1020,7 @@ export function UploadWizard({
                       </li>
                     </>
                   )}
+                  <ShareReleaseWarning rows={existingShareRelease} />
                   <li>응답 본체는 보존되지만 조사 대상 매칭이 끊겨 익명 응답으로 표시됨</li>
                 </ul>
                 <label className="mt-3 flex items-center gap-2 text-red-800">
@@ -1074,7 +1105,7 @@ export function UploadWizard({
               </div>
             </div>
             <div className="flex gap-2">
-              <Button onClick={() => router.push(`/admin/surveys/${surveyId}/operations/contacts`)}>
+              <Button onClick={() => router.push(internalOperationsPaths(surveyId).contacts)}>
                 조사 대상 목록 보기
               </Button>
               <Button

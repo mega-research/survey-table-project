@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
@@ -221,6 +222,7 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
     let originalStickyColumnCount: Question['stickyColumnCount'];
     let originalFitTableToWidth: Question['fitTableToWidth'];
     let originalMobileItemCardBlockColumns: Question['mobileItemCardBlockColumns'];
+    let originalScaleSliderInTable: Question['scaleSliderInTable'];
     if (isOpen && questionId) {
       setEditingQuestionId(questionId);
       const q = useSurveyBuilderStore
@@ -237,6 +239,7 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
       originalStickyColumnCount = q?.stickyColumnCount;
       originalFitTableToWidth = q?.fitTableToWidth;
       originalMobileItemCardBlockColumns = q?.mobileItemCardBlockColumns;
+      originalScaleSliderInTable = q?.scaleSliderInTable;
       didSaveRef.current = false;
     }
     return () => {
@@ -304,6 +307,11 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
                   delete restoredQuestion.fitTableToWidth;
                 } else {
                   restoredQuestion.fitTableToWidth = originalFitTableToWidth;
+                }
+                if (originalScaleSliderInTable === undefined) {
+                  delete restoredQuestion.scaleSliderInTable;
+                } else {
+                  restoredQuestion.scaleSliderInTable = originalScaleSliderInTable;
                 }
                 return restoredQuestion;
               }),
@@ -522,6 +530,10 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
       ...(storeQuestion?.mobileDrilldownColumnsPerView !== undefined
         ? { mobileDrilldownColumnsPerView: storeQuestion.mobileDrilldownColumnsPerView }
         : {}),
+      // 표 안 슬라이더도 같은 경로(표 에디터의 스위치 → store)다. 끈 값(false)도 그대로 싣는다.
+      ...(storeQuestion?.scaleSliderInTable !== undefined
+        ? { scaleSliderInTable: storeQuestion.scaleSliderInTable }
+        : {}),
       ...(storeQuestion?.choiceGroups !== undefined
         ? { choiceGroups: storeQuestion.choiceGroups }
         : {}),
@@ -687,6 +699,10 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
                 currentFormData.scaleSlider !== undefined
                   ? currentFormData.scaleSlider
                   : question?.scaleSlider,
+              // 표 안 슬라이더는 표 에디터의 스위치가 store 에만 쓴다(위 currentFormData 머지). 건드리지
+              // 않았으면 저장본의 값을 그대로 실어 CREATE 가 켠 값을 떨어뜨리지 않게 한다.
+              scaleSliderInTable:
+                currentFormData.scaleSliderInTable ?? question?.scaleSliderInTable,
               // pageBreakBefore 는 질문 목록의 가위 토글로 store 에만 쓰여 formData 가
               // 소유하지 않는다 — hideColumnLabels 와 동일한 silent drop 방지 머지.
               pageBreakBefore: currentFormData.pageBreakBefore ?? question?.pageBreakBefore,
@@ -806,22 +822,19 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
   return (
     <Dialog
       open={isOpen}
-      onOpenChange={(open) => {
-        // X 버튼으로만 닫기 가능 (배경 클릭과 Escape는 차단)
+      // X 버튼으로만 닫기 가능 (배경 클릭과 Escape는 차단)
+      disablePointerDismissal
+      onOpenChange={(open, eventDetails) => {
+        if (eventDetails.reason === 'escape-key') {
+          eventDetails.cancel();
+          return;
+        }
         if (!open && !isSaving) {
           onClose();
         }
       }}
     >
-      <DialogContent
-        className={`${modalSize} flex max-h-[95vh] flex-col p-0`}
-        onInteractOutside={(e) => {
-          e.preventDefault();
-        }}
-        onEscapeKeyDown={(event) => {
-          event.preventDefault();
-        }}
-      >
+      <DialogContent className={`${modalSize} flex max-h-[95vh] flex-col p-0`}>
         {/* 고정 헤더 */}
         <DialogHeader className="flex-shrink-0 border-b border-gray-200 px-6 py-4">
           <DialogTitle className="flex items-center justify-between">
@@ -1040,7 +1053,7 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
             <div className="flex items-center text-sm text-gray-600">
               {isSaving && (
                 <div className="flex items-center space-x-2">
-                  <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-blue-600"></div>
+                  <Spinner aria-hidden className="text-blue-600" />
                   <span>저장 중...</span>
                 </div>
               )}
@@ -1074,7 +1087,7 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
               >
                 {isSaving ? (
                   <div className="flex items-center space-x-2">
-                    <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-white"></div>
+                    <Spinner aria-hidden className="text-white" />
                     <span>저장</span>
                   </div>
                 ) : (

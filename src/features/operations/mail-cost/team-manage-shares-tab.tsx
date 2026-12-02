@@ -119,7 +119,7 @@ export function TeamManageSharesTab({ teams, periods, defaultPeriodId }: Props) 
           value={period.periodId}
           onValueChange={(next) => {
             setError(null);
-            setPeriodId(next);
+            if (next) setPeriodId(next);
           }}
           disabled={pending}
         >

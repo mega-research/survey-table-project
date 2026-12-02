@@ -9,156 +9,149 @@ Next.js 16 기반의 고급 설문조사 빌더 + 운영 플랫폼. 복잡한 �
 ## 문서 지도
 
 이 파일은 **매 세션 실리는 공통 규칙**만 담는다. 영역별 상세는 그 코드 옆의 `AGENTS.md` 에 있다
-(각 폴더의 `CLAUDE.md` 는 그 파일의 심볼릭 링크). Claude Code 는 그 폴더의 파일을 읽을 때 자동으로
-싣지만, 다른 도구는 아니므로 **해당 영역을 만지기 전에 직접 읽을 것.**
+(각 폴더의 `CLAUDE.md` 는 그 파일의 심볼릭 링크). 자동으로 실리는 것은 Claude Code 가 그 폴더의
+파일을 **Read 도구로** 읽을 때뿐이다 — 셸(`sed`·`cat`·`grep`)로 읽거나 다른 도구를 쓰면 실리지 않는다.
+**해당 영역을 만지기 전에 아래 표의 문서를 직접 읽을 것.**
 
-| 작업 영역                                                                                        | 읽을 문서                                        |
-| ------------------------------------------------------------------------------------------------ | ------------------------------------------------ |
-| 운영 콘솔 라우트 트리 · 응답 진입 경로(초대 링크·짧은 링크) · API 엔드포인트                     | `src/app/AGENTS.md`                              |
-| 운영 집계·파티션 · 진척 보고 분류 키                                                             | `src/server/operations/AGENTS.md`                |
-| 메일 발송 주소·대체 발송 · 회신 전달(받은 메일 넘기기) · 메일 비용 팀별 정산                    | `src/server/mail/AGENTS.md`                      |
-| procedure 베이스·인증과 권한(게스트·보기 전용 게스트) · 테스트 모드·테스트 버전                  | `src/server/AGENTS.md`                           |
-| 쿼터                                                                                             | `src/server/quota/AGENTS.md`                     |
-| 문항 수요조사 (조사표·영역 앵커·분할 레이아웃)                                                   | `src/server/survey-document/AGENTS.md`           |
-| R2 파일 수명주기                                                                                 | `src/server/storage-lifecycle/AGENTS.md`         |
-| 조사 대상 — 이월 응답 임포트 · 컨택원 배정 · 필터 해석 · ID 목록 검색 · 대상 정보 수정 현황      | `src/server/contacts/AGENTS.md`                  |
-| 운영 콘솔 필터 바 구조                                                                           | `src/features/operations/AGENTS.md`              |
-| DB 스키마 (테이블·컬럼·관계)                                                                     | `src/db/schema/AGENTS.md`                        |
-| 마이그레이션 번호 고르기·배열 순서·배포 전후 · DB 드리프트 점검                                  | `supabase/AGENTS.md`                             |
-| 질문 유형·셀 타입·테이블 검증 규칙 · 행 반복·차례로 열기 · 보기 모양·척도 슬라이더 · 다국어 설문 | `src/features/AGENTS.md`                         |
-| 숨은 답 지우기 — 저장 경계 순서·조건 평가 컨텍스트·경로 밖 문항·표의 숨은 칸                     | `src/lib/survey/AGENTS.md`                       |
-| 레이트리밋 · 로깅 · Sentry                                                                       | `src/lib/AGENTS.md`                              |
-| 기능 개발 체크리스트 (스펙·리뷰·완료 보고)                                                       | `.agents/skills/write-change-checklist/SKILL.md` |
-| 도메인 용어                                                                                      | `CONTEXT.md`                                     |
-| 결정 배경                                                                                        | `docs/adr/`                                      |
+| 작업 영역                                                                                                                                 | 읽을 문서                                        |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| 라우트 트리 · API 엔드포인트 · 운영 콘솔·게스트·링크 콘솔 주소 · 응답 진입 경로(초대 링크·짧은 링크)                                      | `src/app/AGENTS.md`                              |
+| 운영 집계·파티션 · 진척 보고 분류 키                                                                                                      | `src/server/operations/AGENTS.md`                |
+| 메일 발송 주소·대체 발송 · 회신 전달(받은 메일 넘기기) · 메일 비용 팀별 정산                                                                      | `src/server/mail/AGENTS.md`                      |
+| 서버 트리 · 설문 관문·procedure 베이스·capability 코어 · soft delete · 테스트 모드·테스트 버전 · 설문 목록 조회                           | `src/server/AGENTS.md`                           |
+| 팀·소유권·참여자·공개 범위·그룹·재배치 · 외주 링크(업체별 여럿·이름표)/클라이언트 링크 · 설문 종료 · 대리 응답 · 옛 게스트/실사 계정 모델 | `src/server/workspace/AGENTS.md`                 |
+| 설문 그룹 구조 쓰기 — 팀 키 잠금 순서 · 옮기기 · 지우기(한 단계 위로) · 그룹 목록 가시성                                                  | `src/server/workspace/services/AGENTS.md`        |
+| 계정 수명주기 · 프로필 · 계정 발급 입구                                                                                                   | `src/server/auth/AGENTS.md`                      |
+| 세션(Better Auth) · 1차 게이트(proxy) · 로그인 · 유형별 목적지                                                                            | `src/lib/auth/AGENTS.md`                         |
+| 쿼터                                                                                                                                      | `src/server/quota/AGENTS.md`                     |
+| 문항 수요조사 (조사표·영역 앵커·분할 레이아웃)                                                                                            | `src/server/survey-document/AGENTS.md`           |
+| R2 파일 수명주기                                                                                                                          | `src/server/storage-lifecycle/AGENTS.md`         |
+| 조사 대상 — 이월 응답 임포트 · 컨택원 배정 · 외주 담당 범위(업체별로 볼 대상) · 필터 해석 · ID 목록 검색 · 목록 기본 정렬·행 표시·개인정보 열 · 대상 정보 수정 현황 | `src/server/contacts/AGENTS.md`                  |
+| 운영 콘솔 필터 바 구조                                                                                                                    | `src/features/operations/AGENTS.md`              |
+| DB 스키마 (테이블·컬럼·관계)                                                                                                              | `src/db/schema/AGENTS.md`                        |
+| 마이그레이션 번호 고르기·배열 순서·배포 전후 · DB 드리프트 점검                                                                           | `supabase/AGENTS.md`                             |
+| 프론트 기능 묶음 트리 · 질문 유형·셀 타입·테이블 검증 규칙 · 행 반복·차례로 열기 · 다국어 설문                                            | `src/features/AGENTS.md`                         |
+| 응답 화면 렌더 — 보기 모양·척도 슬라이더 · 모바일 원본 표 조각(좌우 반전·한 화면 칸 수) · 표 줄이기                                       | `src/features/question-renderer/AGENTS.md`       |
+| 설문 편집기 하위 폴더 지도 (설문 목록·공유·질문 편집·표 편집기 …)                                                                         | `src/features/survey-builder/AGENTS.md`          |
+| 숨은 답 지우기 — 저장 경계 순서·조건 평가 컨텍스트·경로 밖 문항·표의 숨은 칸                                                              | `src/lib/survey/AGENTS.md`                       |
+| lib 트리 · 레이트리밋 · 로깅 · Sentry                                                                                                     | `src/lib/AGENTS.md`                              |
+| shadcn 받기 · ui 공식 규칙                                                                                                                | `src/components/AGENTS.md`                       |
+| 기능 개발 체크리스트 (스펙·리뷰·완료 보고)                                                                                                | `.agents/skills/write-change-checklist/SKILL.md` |
+| 도메인 용어                                                                                                                               | `CONTEXT.md`                                     |
+| 결정 배경                                                                                                                                 | `docs/adr/`                                      |
 
-**변경 이력은 어느 문서에도 쌓지 않는다** — git log 와 ADR 이 그 자리다. 크기 상한(루트 4.5만·영역 3만 자)과 이 표의 등재는 `tests/repo/agent-docs-size.test.ts` 가 강제한다. 새 상세 절은 루트가 아니라
+**변경 이력은 어느 문서에도 쌓지 않는다** — git log 와 ADR 이 그 자리다. 크기 상한(루트 3.7만·영역 3만 자)과 이 표의 등재는 `tests/repo/agent-docs-size.test.ts` 가 강제한다. 새 상세 절은 루트가 아니라
 해당 영역 문서에 쓴다.
 
 ---
 
 ## 기술 스택
 
-버전은 `package.json` 이 정본이라 여기 적지 않는다 — 무엇을 어디에 쓰는지만 적는다.
-
-| 영역           | 기술                                        |
-| -------------- | ------------------------------------------- |
-| 프레임워크     | Next.js (App Router, Turbopack)             |
-| UI 라이브러리  | React (React Compiler)                      |
-| 스타일링       | TailwindCSS                                 |
-| 컴포넌트       | shadcn/ui (Radix UI)                        |
-| 상태관리       | Zustand + Immer                             |
-| 데이터 페칭    | TanStack Query                              |
-| RPC            | oRPC (server/client/tanstack-query/openapi) |
-| 스키마 검증    | Zod                                         |
-| 테이블         | TanStack Table                              |
-| 텍스트 측정    | @chenglou/pretext                           |
-| 리치 에디터    | TipTap                                      |
-| 드래그앤드롭   | @dnd-kit                                    |
-| ID 생성        | NanoID                                      |
-| ORM            | Drizzle ORM                                 |
-| DB 드라이버    | postgres (postgres-js)                      |
-| 데이터베이스   | PostgreSQL (Supabase)                       |
-| 파일 저장소    | Cloudflare R2 (S3 호환)                     |
-| 이미지 처리    | sharp                                       |
-| HTML sanitize  | sanitize-html                               |
-| 이메일 발송    | Resend + React Email                        |
-| 이메일 webhook | svix                                        |
-| 받은 메일 풀기 | postal-mime (회신 전달)                     |
-| 백그라운드 잡  | Inngest                                     |
-| 레이트리밋     | @upstash/ratelimit + @upstash/redis         |
-| 로깅           | pino + @axiomhq/js                          |
-| PDF 렌더       | pdfjs-dist (조사표 뷰어 + 서버 쪽 수 판독)  |
-| 엑셀 생성      | ExcelJS                                     |
-| SPSS .sav 생성 | sav-writer                                  |
-| 차트           | Recharts + Tremor                           |
-| 에러 모니터링  | Sentry (@sentry/nextjs)                     |
-| 테스트         | Vitest + Testing Library + MSW + Playwright |
-| 언어           | TypeScript (strict)                         |
+버전의 정본은 `package.json` 이다. 뼈대만 적는다 — Next.js 16(App Router·Turbopack) · React 19(React Compiler) ·
+TailwindCSS 4 · shadcn/ui(Base UI) · Zustand + Immer · TanStack Query·Table · oRPC · Zod 4 · Better Auth ·
+Drizzle ORM + postgres-js(Supabase PostgreSQL) · Cloudflare R2 · Resend + React Email · postal-mime(회신 전달 — 받은 메일 풀기) · Inngest · Upstash 레이트리밋 ·
+pino + Axiom · Sentry · TipTap · ExcelJS · sav-writer · pdfjs-dist · Vitest + Testing Library + MSW + Playwright.
 
 > 참고: `xlsx`, `jszip` 의존성은 제거됨(2026-06-05). 엑셀 생성은 ExcelJS, SPSS는 sav-writer 사용.
-> `react-hook-form`, `@tanstack/react-virtual` 도 제거됨(2026-08-22) — 소스 참조가 처음부터 0이었다.
+> sav-writer 1.0.0 은 사용자 결측값을 쓰지 못해 `patches/sav-writer@1.0.0.patch`(`pnpm-workspace.yaml` patchedDependencies)로 연다 — 올리면 패치를 다시 맞추고 `sav-builder-missing.test.ts` 로 확인.
+> postgres 3.4.9 도 `patches/postgres@3.4.9.patch` 로 **바쁜 연결에 쿼리를 이어 보내지 않게** 고쳐 쓴다 — 트랜잭션 풀러(Supavisor)가 이어 보낸 쿼리를 다른 연결로 갈라 멈추게 했다(2026-12-01 운영 장애). 옵션 `max_pipeline: 0` 은 `sql.begin` 을 깨므로 쓰지 않는다. `sql.reserve()` 는 패치 밖이라 쓰지 않는다(`postgres-no-reserve.test.ts`). 올리면 패치를 다시 맞추고 `postgres-no-pipeline.realdb.test.ts` 로 확인.
+> `react-hook-form`, `@tanstack/react-virtual` 도 제거됨(2026-08-22).
 > 폼은 제어 컴포넌트 + zod 로, 목록은 TanStack Table 로 직접 다룬다.
 > sharp 0.35는 Vercel libvips 이슈로 `next.config.ts`의 `outputFileTracingIncludes` 우회가 걸려 있다 (업스트림 수정 시 제거).
 > TipTap 36개 패키지는 `pnpm-workspace.yaml` overrides 로 한 버전에 묶는다 — `@tiptap/react` 가 `@tiptap/core`·`@tiptap/pm` 을 정확히 같은 버전으로 요구해 일부만 올리면 설치가 갈린다.
 > 같은 자리에 `prosemirror-view` 도 묶여 있다. `@tiptap/pm` 은 정확한 버전을 못박는데 형제 `prosemirror-*` 는 `^1.x` 라, 풀어 두면 두 벌이 설치되어 `DecorationSet` 의 private 필드가 서로 다른 선언이 되고 tsc 가 TS2322 를 낸다.
+> Better Auth 가 세션의 유일한 출처다 (티켓 02). Supabase 는 DB 호스팅으로만 남고 `@supabase/ssr` 은 제거됐다 —
+> `@supabase/supabase-js` 는 유지보수 스크립트(`scripts/*.ts`) 전용으로 남아 있다.
 
 ---
 
 ## 프로젝트 구조
 
-폴더마다 **무엇이 어디에 사는가와 그 자리의 규칙**만 적는다. 파일 목록은 `ls` 가 정본이다. 경계 규칙은 전부 ESLint 가 강제한다(아래 "데이터 흐름 아키텍처").
-
 ```
 src/
 ├── app/                        # Next.js App Router
-│   ├── admin/surveys/[id]/     # edit(빌더) · preview · analytics · operations(운영 콘솔 — `src/app/AGENTS.md`)
-│   ├── admin/                  # billing/mail-cost · file-cleanup · login · profile · surveys/create
-│   ├── api/                    # 아래 API 절
-│   ├── survey/[id]/            # 공개 응답 페이지 (?invite=<uuid>) · i/[code]/ 짧은 초대 링크 · preview/[token]/
-│   └── analytics/ · unsubscribe/
-│
-├── server/                     # oRPC 백엔드 — 코어 + 도메인 11개 (경량 DDD: domain 순수 · procedures 얇음 · services)
-│   ├── (코어)                  # context · orpc(base·pub·authed·scoped·withRateLimit) · router · handler · openapi · rpc-logging · rpc-error-policy · rpc-timeout · health
-│   │                           # data-scope = 요청이 어느 파티션(실/테스트)을 보는가 + 쓰기 잠금, response-filters = 어느 응답 행이 보이는가(8구역 공용)
-│   ├── <domain>/               # survey-builder · survey-response · survey-document · operations · contacts · mail · analytics · library · auth · media · quota
-│   │   ├── domain/             # zod 계약 + 순수 규칙. **client-safe** (server-only·Node·DB 의존 0). UI 도 쓰는 모양은 shared/contracts 소관 — 여기는 다시 내보내고 서버 전용 입력·규칙만
-│   │   ├── procedures/         # authed/scoped/pub, 얇은 위임 + 옆에 *.test.ts
-│   │   └── services/           # 비즈 로직 + drizzle (server-only, requireAuth/revalidatePath 없음)
-│   │                           # 도메인 간 직접 import 금지, 내부는 상대경로. 타 도메인 테이블 직접 쿼리는 허용
-│   ├── read-models/            # 여러 도메인 테이블을 **읽기만** 하는 projection. 도메인을 import 하지 않는다
-│   │                           # survey-structure 의 getSurveyById 는 React cache — 사본을 만들지 말 것(RSC dedupe 가 깨진다)
-│   │                           # version-snapshot 의 snapshotQuestions 는 비배열을 빈 배열로 접는다 — "구조가 깨졌다"와 "질문이 없다"를
-│   │                           # 갈라야 하는 자리(응답 이관의 생존 판정 등)에서는 쓰지 말고 호출측이 직접 Array.isArray 로 볼 것
-│   ├── workflows/              # 여러 도메인의 **쓰기를 조율**하는 흐름. 도메인을 부를 수 있는 유일한 층 — 파일이 늘면 그 자체가 신호다
-│   │                           # test-mail-archive · test-version(ensureTestVersion) · jobs/(Inngest 함수 — 아래 백그라운드 잡 절)
-│   └── storage-lifecycle/      # R2 유예 삭제 큐·발송 장부·참조 인덱스 (자기 r2_* 테이블만 만지는 독립 모듈)
-│
-│   ※ "여러 도메인이 쓴다"는 공용의 근거가 아니다 — 역할로 묶이지 않으면 제2의 lib 가 된다
-│
-├── features/                   # 프론트 기능 묶음 5개 (기능 단위 폴더 — 레이어 규약 아님, FSD 아님)
-│   │                           # 방향: survey-builder → survey-response → question-renderer 단방향, operations·analytics 독립
-│   │                           # builder → response 는 2건만 남았고 둘 다 의도된 공유다(옵션 텍스트 사이드카 저장소 —
-│   │                           #   인용값 계산이 양쪽에서 같은 입력을 봐야 한다. 떼면 resetResponseState 의 원자적 리셋이 갈린다)
-│   │                           # UI 는 @/server 전면 금지(타입 포함) — 모양은 @/shared/contracts 로
-│   │                           # 루트 잔류 기준: ① 복수 하위 묶음이 소비하는 공용 조각 ② app 라우트가 직접 여는 진입점. 단일 묶음만 쓰면 그 묶음 안으로.
-│   │                           #   새 묶음의 진입점은 폴더 안(table-editor 방식)
-│   ├── survey-builder/         # 설문 편집기. 폴더 위상: hooks ← lookup ← condition ← table-editor ← question-edit ← question-list (DAG)
-│   │                           # question-list · survey-document(조사표 오서링) · question-edit · table-editor(+cell-editor·bulk-generator) · condition
-│   │                           # lookup(LUT, 공용 리프) · formula · group-manager · hooks · stores(survey-store·ui-store·test-response-store) · queries · lib · utils
-│   ├── question-renderer/      # 빌더 미리보기·응답 페이지가 함께 쓰는 렌더 조각. 어떤 feature 도 import 하지 않는다 — 스토어 대신 response-sources 주입 계약으로 값을 받는다
-│   │                           # 화면 공용 조각(응답 헤더·루트 그룹 배지·검증 배너·cell-text·survey-locale-context)도 여기가 집
-│   │                           # cells/ · hooks/ · utils/(표 그리드·모바일 표시 투영·입력 형식·응답 품질·단독 선택 …)
-│   │                           # 여러 feature 가 쓰는 순수 규칙(input-format·text-quality·exclusive-choice)은 방향상 가장 낮은 이 묶음이 소유
-│   ├── survey-response/        # 응답 흐름 (flow·lifecycle·step-views). 렌더러만 import
-│   │                           # hooks/ · lib/(순수 — version-rebase·검증·프리필·완료 문구·언어별 글자) · step-views/ · stores/(survey-response-store 실응답)
-│   ├── operations/             # 운영 콘솔 — contacts·profiles·report·quota·mail-campaign·mail-template·filters·demand + hooks/·queries/
-│   └── analytics/              # 차트·리포팅
-│
+│                               # 상세 트리 → src/app/AGENTS.md
+├── server/                     # oRPC 백엔드 — 코어 + 도메인 12개 (경량 DDD: domain 순수 · procedures 얇음 · services)
+│                               # 상세 트리 → src/server/AGENTS.md
+├── features/                   # 프론트 기능 묶음 8개 (UI·훅·스토어·query 훅을 기능 단위로 — 레이어 규약 아님, FSD 아님)
+│   │                           # 의존 방향(ESLint): survey-builder → survey-response → question-renderer 단방향
+│   │                           # operations·analytics·workspace·guest-console·fieldwork-console 은 각각 독립(서로 import 0)
+│   │                           # builder → response 는 2건만 남았고 **둘 다 의도된 공유**다(옵션 텍스트 사이드카 저장소).
+│   │                           # 인용값 계산이 양쪽에서 같은 입력을 봐야 해서 저장소를 하나로 둔 것 — 떼면 resetResponseState 의 원자적 리셋이 갈린다
+│   │                           # UI 가 서버에서 가져올 수 있는 건 없다 — @/server 전면 금지(타입 포함), 모양은 @/shared/contracts 로
+│   │                           # 루트 잔류 기준: ① 복수 하위 묶음이 소비하는 공용 조각 ② app 라우트가 직접 여는 진입점만 — 단일 묶음만 소비하면 그 묶음 안으로
+│   │                           # 루트 개수는 목표가 아니라 이 기준의 결과다. 새 묶음의 진입점은 폴더 안(table-editor 방식), 기존 group-manager·condition-card 는 유지
+│                               # 상세 트리 → src/features/AGENTS.md
 ├── shared/                     # 서버·프론트 양쪽 공용 (feature 직접 import 금지의 탈출구)
 │   ├── contracts/              # 서버와 UI 가 합의한 모양 — UI 가 서버에서 가져오는 유일한 출처
-│   │                           #   <domain>.ts    JSONB 문서 어휘 SoT (DB 스키마 $type<> 가 참조, 런타임 의존 없음)
-│   │                           #   <domain>-io.ts 경계를 건너는 모양 — RPC 입출력 zod + RSC 가 props 로 넘기는 read model 행
-│   │                           # 질문 구조 타입은 @/types/survey 소관(겹침 0)
-│   └── lib/                    # rpc(client + orpc) · survey-control · image-utils(브라우저 이미지 압축)
+│   │                           #   <domain>.ts     JSONB 문서 어휘 SoT (DB 에 저장되는 모양, DB 스키마 $type<> 가 참조, 런타임 의존 없음)
+│   │                           #   <domain>-io.ts  경계를 건너는 모양 — RPC 입출력 zod + RSC 가 props 로 넘기는 read model 행
+│   │                           #   survey-document.ts(앵커 스냅샷 어휘)·survey-document-io.ts(조사표·앵커 RPC zod) — 2026-09-03 신설
+│   │                           # 질문 구조 타입은 @/types/survey 소관(겹침 0). 구 db/schema/schema-types.ts
+│   ├── lib/rpc.ts              # 타입드 RPC client: client(plain 호출) + orpc(TanStack utils)
+│   ├── lib/work-scope-cookie.ts   # 작업 범위 쿠키 R/W (브라우저 편의값 — 판정은 server/work-scope)
+│   ├── lib/work-scope-context.tsx # 작업 범위 React 컨텍스트 — 공급은 workspace(AdminShell), 소비는 survey-builder(목록)
+│   │                              # feature 간 직접 import 금지의 탈출구라 모양이 여기 산다 (티켓 08)
+│   ├── lib/survey-group-queries.ts # 설문 그룹 쿼리 키 + 목록 조회 옵션 (티켓 12) — 사이드바 트리(workspace)와
+│   │                              # 목록·모달(survey-builder)이 같은 캐시를 봐야 해서 여기 산다. mutation 은
+│   │                              # 설문 목록 키까지 접어야 해 survey-builder/queries 소유(공유→feature 역전 금지)
+│   ├── lib/survey-list-queries.ts # 설문 목록 쿼리 키 + 조회 옵션 — 목록 화면(survey-builder, listPage)과 실사팀 사이드바
+│   │                              # 참여 트리(workspace, listSummaries)가 같은 lists() 무효화를 받아서 여기 산다. mutation 은 survey-builder
+│   ├── lib/survey-control.ts   # 설문 운영 제어 공용 로직
+│   ├── lib/image-utils.ts      # 브라우저 이미지 리사이즈·압축 (업로드 전 최적화)
+│   └── types/test-attempt.ts
 │
-├── actions/                    # 잔존 서버 액션 3파일 — 의도적 유지(auth login/logout · 수신거부 POST form). 아래 "표면 선택 원칙"
-├── components/                 # 진짜 공용 UI(ui/ shadcn · providers/) — features 를 모른다
-├── stores/                     # error-dialog-store 하나. 기능 스토어는 features/<x>/stores
-├── hooks/                      # 범용 훅 4개(use-latest-ref · use-media-query · use-formatted-numeric-input · use-auto-grow-textarea). 기능 훅은 features 안
-├── lib/                        # 인프라 어댑터 + 서버·프론트가 함께 쓰는 계산 — 무엇이 남는지는 아래 "src/lib 잔류 기준"
-│                               # survey/ = 응답 판정 공용(question-visibility·answer-path·answerable-scope·table-cell-visibility·pii-retention …, 주의사항 14)
-│                               # operations/ = 운영 콘솔 공유 계산(서버 쌍은 *-format.ts, ADR 0016), lib 안 서버 전용은 .server.ts 마킹(contacts-filter-sql.server.ts)
-│                               # mail/ · contacts/ · quota/ · spss/ · analytics/ · question/(row-repeat 포함) · crypto/ · logger/ · rate-limit/ · supabase/ · inngest/(client 만)
-│                               # r2-client.ts 가 S3Client 의 단일 소유자다 — R2 클라이언트를 새로 만들지 말 것
-├── utils/                      # 순수 유틸리티 — 공용 구역이라 lib·server 도 쓴다
-│                               # table-cell-field-policy.ts = 셀 필드 정책. TableCell 새 필드는 여기 한 줄 없으면 tsc 오류, owned 면 serialize-cell 견본 셀도 넣을 것
-│                               # conditional-table-layout(응답 표 가시 투영 — 렌더러·차단 검증·저장 경계 strip 공용) · cell-gate-tree · survey-language · system-strings
-├── db/                         # index.ts(drizzle postgres-js) · schema/(`src/db/schema/AGENTS.md`)
-├── types/                      # 전역 타입·어휘 — survey.ts(질문 구조 SoT, shared/contracts 와 겹침 0) · question-types(배열 ↔ 타입 동치를 tsc 로 강제)
-│                               # mobile-table-display · input-type(입력 형식 SSOT) · survey-locale
-├── instrumentation*.ts         # Sentry
-└── proxy.ts                    # Next 미들웨어 (/admin, /analytics 세션 갱신)
+├── actions/                    # 잔존 서버 액션 — 1파일 (의도적 유지)
+│   ├── unsubscribe-actions.ts  # 수신거부 POST form (메일 클라 JS 비활성 환경 + redirect)
+│   └── index.ts                # 잔존 사유 주석 배럴 (auth 는 Better Auth 로 이관 완료)
+│
+├── components/                 # 진짜 공용 UI 만 — features 를 모른다(ESLint)
+│   ├── ui/                     # shadcn/ui 기반 컴포넌트 (24개 + rich-text-editor/) — list-pagination 은 설문 목록·사용자 관리 공용
+│   ├── auth/                   # logout-button (authClient.signOut 공용 버튼)
+│   └── providers/              # Context providers
+│
+├── stores/                     # error-dialog-store.ts 하나 (전역 에러 다이얼로그). 기능 스토어는 features/<x>/stores
+│
+├── hooks/                      # 범용 훅 4개 — use-latest-ref · use-media-query · use-formatted-numeric-input · use-auto-grow-textarea(renderer 입력칸·컨택원 수정 ID 목록 칸)
+│                               # (기능 전용 훅·query 훅은 features/<x>/hooks·queries 로 흡수, 루트 배럴 없음)
+│
+├── lib/                        # 인프라 어댑터 + 프론트·서버가 함께 쓰는 계산 (도메인 로직 흡수 완료 — 트래커 E-1)
+│                               # 판정은 폴더 이름이 아니라 소비자 실측 — 아래 "src/lib 잔류 기준" 참조
+│                               # 상세 트리 → src/lib/AGENTS.md
+├── utils/                      # 순수 유틸리티 함수
+│   ├── branch-logic / branch-eval.ts # 분기 로직 평가
+│   │                           # (renders-as-table·trailing-coalescer 는 features/question-renderer/utils, classify-table 도 거기)
+│   ├── choice-source / ranking-source / ranking-shared / choice-group-helpers.ts # 옵션 소스 해석
+│   ├── option-code-generator / table-cell-code-generator.ts # 코드 발번 (option-value-remap 은 features/survey-builder/utils)
+│   ├── spss-var-name.ts        # SPSS 변수명 생성
+│   ├── cell-label / cell-style / cell-library-helpers.ts  # (cell-type-detector·serialize-cell 은 survey-builder 아래로 이동)
+│   ├── table-cell-field-policy.ts  # 셀 필드 정책 — TableCell 키마다 폼 소유(owned·kept·dropped)·보관함(carry·drop). 새 필드는 여기 한 줄 없으면 tsc 오류, owned 면 serialize-cell 견본 셀도 넣을 것 (CONTEXT.md 「셀 필드 정책」)
+│   ├── table-merge-helpers / table-cell-optimizer.ts  # (table-grid-utils · expand-header-grid 는 question-renderer/utils)
+│   ├── mobile-drilldown-repeat-header / mobile-table-display-mode.ts  # 서버도 import — 나머지 mobile-* 는 question-renderer/utils
+│   ├── number-format / numeric-input.ts  # (expression-migration 은 survey-builder/condition/utils, header-style 은 table-editor/utils)
+│   ├── table-cell-refs.ts      # 표 셀 참조 재배선 (lib/question/row-repeat 가 import 해 공용 잔류). 입력 형식·응답 품질·순위 클릭·보기 그룹 외곽선/섹션 라벨은 소비자가 features 뿐이라 question-renderer/utils 로 (2026-09-15)
+│   ├── conditional-table-layout.ts  # 응답 표 가시 투영(행·열 표시조건 + 동적 행 선택) — 렌더러·차단 검증·저장 경계 strip 공용이라 공용 구역 (구 question-renderer/utils, 2026-10-22)
+│   ├── cell-gate-tree.ts       # 셀 게이팅 조건 트리 순회(잎 수집·컨트롤러 id·잎 매핑·잎 재해석) — 타입만 import 하는 잎 모듈, lib·utils·features 공용
+│   ├── survey-language / system-strings.ts  # 다국어 판정(언어 문항·현재 언어·언어 묶음)·응답 화면 시스템 글자 사전 ko·zh·en — 공용 구역 (src/features/AGENTS.md "다국어 설문")
+│   ├── survey-group-tree.ts    # 설문 그룹 3단계 트리 — 조립·위쪽 경로·옮길 수 있는 자리 판정. 사이드바(workspace)·설문 목록(survey-builder)·서버(옮기기 재판정) 공용
+│   ├── dynamic-row-selection-sidecar.ts  # 동적 행 선택 사이드카 키·정제 — lib/survey/response-sidecars 등록부가 import 하므로 공용 구역 (구 question-renderer/utils)
+│   └── ...
+│
+├── db/
+│   ├── index.ts                # drizzle(postgres-js) 클라이언트
+│   └── schema/                 # Drizzle ORM 스키마 (src/db/schema/AGENTS.md 참조)
+│
+├── types/                      # 전역 타입·어휘 5파일
+│   ├── survey.ts               # 질문 구조 타입 SoT — TableCell·QuestionOption·조건식 등 (986줄, 비테스트 소비 282파일)
+│   │                           # shared/contracts/survey 와 심볼 겹침 0. 저쪽은 JSONB 문서 어휘라 역할이 다르다
+│   ├── question-types.ts       # 질문 유형 어휘 런타임 SoT — QUESTION_TYPES 배열 ↔ QuestionType 동치를 tsc 로 강제
+│   ├── mobile-table-display.ts # 모바일 표 표시 모드 어휘 + 타입 가드
+│   ├── input-type.ts           # 입력 형식 어휘 SSOT — text·number + 형식 6종(mobile·phone·biz_number·corp_number·email·date)
+│   └── survey-locale.ts        # 다국어 언어 어휘 — SURVEY_LOCALES(ko·zh·en)·DEFAULT_SURVEY_LOCALE·isSurveyLocale
+├── instrumentation.ts          # Sentry 서버 instrumentation
+├── instrumentation-client.ts   # Sentry 클라이언트 instrumentation
+└── proxy.ts                    # Next 미들웨어 (세션 쿠키 1차 게이트 + x-pathname 전달)
+                                # matcher 는 루트 전수 리터럴 — 어휘는 lib/auth/protected-paths
 ```
 
 ---
@@ -176,11 +169,11 @@ RSC (서버 컴포넌트)
 ```
 
 - 서버 상태는 TanStack Query, 클라이언트 상태는 Zustand로 분리. mutation 후 RSC 데이터 갱신은 `router.refresh()` (revalidatePath는 procedure에서 불가).
-- procedure 베이스 3종은 `src/server/AGENTS.md` 「인증과 권한」 참조. 모든 베이스는 `rpcLoggingMiddleware`가 붙은 `base` 파생이라 성공/실패가 구조화 로그 1줄로 남는다.
-- **표면 선택 원칙**: 브라우저 query/mutation 은 oRPC · RSC 는 service 직접 호출 · 업로드·파일 스트리밍·webhook·sendBeacon 은 Route Handler · **JS 없이 동작해야 하는 네이티브 폼과 redirect+쿠키 의미론만 서버 액션**. 서버 액션 0개가 목표가 아니다.
-- 그 원칙에 따라 잔존 서버 액션은 `actions/` 3파일뿐 (auth login/logout + unsubscribe form — 의도적 유지).
+- procedure 베이스 5종은 `src/server/AGENTS.md` 의 "인증과 권한" 참조. 모든 베이스는 `rpcLoggingMiddleware`가 붙은 `base` 파생이라 성공/실패가 구조화 로그 1줄로 남는다.
+- **표면 선택 원칙**: 브라우저 query/mutation 은 oRPC · RSC 는 service 직접 호출 · 업로드·파일 스트리밍·webhook·sendBeacon·외부 프레임워크 핸들러 마운트(`/api/inngest`·`/api/auth`)는 Route Handler · **JS 없이 동작해야 하는 네이티브 폼과 redirect+쿠키 의미론만 서버 액션**. 서버 액션 0개가 목표가 아니다.
+- 그 원칙에 따라 잔존 서버 액션은 `actions/` 1파일뿐 (unsubscribe form — 의도적 유지).
 - **서버 도메인 마이그레이션 패턴/함정**: domain zod는 `@/types/survey` 방향 통일 + null-coalescing(as unknown as 금지), service input은 zod infer, `.returning()` 후 non-null throw, 컴포넌트는 hook/helper 시그니처 유지로 무수정. 질문 영속 쓰기는 explicit field set(spread 금지) + `PERSISTED_QUESTION_FIELDS` SSOT 로 tsc 관할 — 신규 컬럼은 SSOT 등재만 하면 모든 쓰기 지점(survey-save values/onConflict, create, duplicate, updateQuestion 순회)이 컴파일 에러로 호명된다. **읽기 방향은 tsc 가 못 잡는다** — 발행 스냅샷·빌더 로드가 공유하는 행→Question 매퍼(`server/read-models/survey-structure.ts` `mapQuestionRow`)도 명시 나열이라, 누락 시 발행 스냅샷에서 값이 조용히 증발한다(noticeBgColor 실사고). 전수 대조는 `server/read-models/map-question-row.test.ts` 가 잡는다.
-- 경계는 ESLint 가 강제한다 — 서버 도메인 간 직접 import 금지(공용은 `@/shared` 승격 또는 RPC 경유, 타 도메인 테이블 직접 쿼리는 허용) · 프론트 feature 는 builder→response→renderer 한 방향 · 공용 구역(components/hooks/stores/utils/lib/types/shared)과 서버는 features 를 import 하지 않음 · UI 는 `@/server` 전면 금지(타입 포함, 모양은 `@/shared/contracts`) · 클라이언트 트리는 `@/db` 값 import 금지. 규칙은 `no-restricted-imports` 의 gitignore 의미론(상위 디렉터리 매치는 negation 불가, 같은 files 에 같은 규칙 블록 둘이면 마지막이 덮어씀) 위에 쓰여 있으니 새 규칙은 프로브 파일로 발화를 확인할 것.
+- 경계는 ESLint 가 강제한다 — 서버 도메인 간 직접 import 금지(공용은 `@/shared` 승격 또는 RPC 경유, 타 도메인 테이블 직접 쿼리는 허용) · 프론트 feature 는 builder→response→renderer 한 방향(operations·analytics·workspace 는 독립) · 공용 구역(components/hooks/stores/utils/lib/types/shared)과 서버는 features 를 import 하지 않음 · UI 는 `@/server` 전면 금지(타입 포함, 모양은 `@/shared/contracts`) · 클라이언트 트리는 `@/db` 값 import 금지. 규칙은 `no-restricted-imports` 의 gitignore 의미론(상위 디렉터리 매치는 negation 불가, 같은 files 에 같은 규칙 블록 둘이면 마지막이 덮어씀) 위에 쓰여 있으니 새 규칙은 프로브 파일로 발화를 확인할 것.
 
 ---
 
@@ -192,10 +185,10 @@ RSC (서버 컴포넌트)
 | 함수                  | 트리거                            | 역할                                                      |
 | --------------------- | --------------------------------- | --------------------------------------------------------- |
 | `campaignDispatcher`  | event `mail/campaign.queued`      | 캠페인 발송 실행 (수신자 lease 기반)                      |
-| `campaignReconciler`  | event `mail/campaign.dispatched`  | 발송 후 1/5/30분 reconcile — sent 멈춤(webhook race) 복구 |
+| `campaignReconciler`  | event `mail/campaign.dispatched`  | 발송 5분 뒤 reconcile 1회 — sent 멈춤(webhook race) 복구  |
 | `r2DeletionExecutor`  | cron `TZ=Asia/Seoul 0 4 * * *`    | R2 유예 삭제 집행 (일 1회)                                |
 | `r2KeyRefAudit`       | cron `TZ=Asia/Seoul 0 3 1 * *`    | R2 참조 인덱스 전량 재추출 (월 1회)                       |
-| `mailFallbackSweeper` | cron `TZ=Asia/Seoul */10 * * * *` | 대체 발송 누락·큐 미발행 복구 (10분마다)                  |
+| `mailFallbackSweeper` | cron `TZ=Asia/Seoul 0 9-18 * * *` | 대체 발송 누락·큐 미발행 복구 (9~18시 매시 — Inngest 한도) |
 
 로컬 dev: `pnpm inngest`. **Inngest 는 자동으로 sync 하지 않는다 — 함수를 더하거나 빼거나 트리거·예약·재시도 설정을 바꿔 배포했으면 대시보드에서 수동 Resync.** 함수 본문만 고친 배포는 Resync 없이 새 코드가 돈다. 대시보드에는 6개로 보인다 — `campaignDispatcher` 의 `onFailure` 가 `campaign-dispatcher (failure)` 로 따로 등록된다.
 
@@ -203,55 +196,38 @@ RSC (서버 컴포넌트)
 
 ## 개발 스크립트
 
+전체 목록은 `package.json` 의 `scripts` 다. 이름만으로는 알 수 없는 것만 적는다.
+
 ```bash
-pnpm dev              # 개발 서버 (Turbopack)
-pnpm build            # 프로덕션 빌드 (Turbopack)
-pnpm start            # 프로덕션 서버
-pnpm lint             # ESLint 검사 (eslint 9 flat config)
-pnpm lint:fix         # ESLint 자동 수정
 pnpm test             # Vitest 단일 실행 (realdb 스위트는 제외 — 아래 test:integration)
-pnpm test:watch       # Vitest watch
-pnpm test:coverage    # 커버리지 (spss 계열만 집계)
-pnpm test:e2e         # Playwright E2E
-pnpm test:integration # 실DB 왕복 (*.realdb.test.ts) — 워크트리 공유 DB(postgres)를 쓴다
+pnpm test:integration # 실DB 왕복 (*.realdb.test.ts, 로컬 supabase 54322 필요)
+                      # pretest 가드가 「이 브랜치 스키마인가」를 먼저 본다 (아래 주의사항 12)
 pnpm db:setup-test    # 공유 테스트 DB 를 통째로 다시 만든다 — 형제 워크트리의 realdb 가 깨진다
 pnpm db:isolated <이름> # 내 브랜치 전용 테스트 DB(같은 컨테이너, 마이그레이션 전량 재생 = 재생 검증). 실행은 출력된 URL 로
                       #   RUN_REALDB=1 DATABASE_URL=<URL> pnpm exec vitest run <realdb 파일> · 지우기 `--drop`
 pnpm worktree:new <브랜치> [시작점] # .claude/worktrees 에 워크트리 생성 + env·공유 자료 링크 + 설치 (아래 Worktree bootstrap)
 pnpm db:drift         # 실 DB ↔ 레포 객체 대조 (supabase/AGENTS.md 「DB 드리프트 점검」)
-pnpm db:size          # 실 DB 테이블·인덱스 크기와 인덱스 사용 횟수 (읽기 전용 — 대량 작업 뒤·배포 전에 보고, 부풀었으면 손으로 REINDEX CONCURRENTLY)
-pnpm inngest          # Inngest 로컬 dev 서버
+pnpm db:size          # 실 DB 테이블·인덱스 크기·사용 횟수 (읽기 전용 — 부풀었으면 손으로 REINDEX)
 pnpm deploy:wait [sha] # main 에 푸시한 커밋의 Vercel 배포가 끝날 때까지 기다렸다가 결과 한 줄 (에이전트는 백그라운드로)
+pnpm audit:gate       # CI 공급망 감사 게이트를 로컬에서 그대로 (허용 목록은 ci.yml 의 AUDIT_ALLOWLIST 를 읽는다) — 푸시 전에
 pnpm sentry:issues [id | --query 검색어] # Sentry 미해결 이슈·최근 이벤트 태그 조회 (읽기 전용, .env.local 의 SENTRY_READ_TOKEN)
 pnpm review:codex <base> [--spec PRD] [초점] # Codex 적대적 리뷰 — 체크리스트·한국어 출력을 붙여 부른다 (에이전트는 백그라운드로)
 pnpm db:migrate       # 마이그레이션 실행 (_journal.json 기준 — 0019에서 동결, 주의사항 7 참조)
-pnpm db:studio        # Drizzle Studio
-pnpm survey:backup    # 설문 백업
-pnpm survey:restore   # 백업에서 복원
 pnpm survey:find · survey:summary · survey:vars · survey:check · survey:dump · survey:render  # 운영 설문 문구로 찾기 · 구조 요약 · 변수명 계산 · 구조 점검 · 응답 화면 그려 보기 (survey-ops 스킬 — 설문 고치기 도우미 포함)
-pnpm versions:prune   # 버전 스냅샷 정리 (DRY_RUN 기본, :live 로 실행)
-pnpm ledger:seed      # R2 발송 장부 시드
-pnpm spss:migrate     # SPSS 필드 마이그레이션 (DRY_RUN 기본, :live 로 실행)
-pnpm spss:rollback    # SPSS 필드 롤백 (:live 동일)
-pnpm worker:sentry-jandi:dev     # Sentry→잔디 알림 워커 로컬
-pnpm worker:sentry-jandi:deploy  # 워커 배포 (Cloudflare)
+pnpm versions:prune · spss:migrate · spss:rollback  # DRY_RUN 기본, `:live` 를 붙여야 실행
+pnpm auth:seed        # 슈퍼어드민 발급/승격 — <email> <name> <password> (기존 계정이면 승격만)
+pnpm workspace:seed   # 실전 시드 계획 출력(DRY_RUN) — `workspace:seed:live` 가 적용, 재실행 안전
 ```
 
-> `scripts/` 바로 아래는 공유(추적)하는 스크립트, `scripts/private/` 는 공유하지 않는 일회성 스크립트(gitignore)다 — `package.json` 명령·CI·문서가 부르는 스크립트는 `scripts/` 바로 아래에 둘 것. `survey:backup` 이 부르는 `scripts/private/backup-survey.ts` 는 이미 없는 `src/data` 를 import 해 지금 동작하지 않는다.
+> `scripts/` 바로 아래는 공유(추적), `scripts/private/` 는 공유하지 않는 일회성 스크립트(gitignore) — 명령·CI·문서가 부르는 것은 바로 아래에 둔다.
 > `pnpm db:generate` / `pnpm db:push` 는 정의는 살아 있으나 **사용 금지** — 마이그레이션은 수동 SQL 관행이다(주의사항 7).
-
----
-
-## 경로 별칭
-
-`@/*` → `./src/*` (tsconfig.json).
 
 ---
 
 ## 환경 변수
 
 ```env
-# Supabase
+# Supabase (DB 호스팅 전용 — 아래 3키는 앱 런타임 미사용, 유지보수 스크립트만 쓴다)
 NEXT_PUBLIC_SUPABASE_URL=
 NEXT_PUBLIC_SUPABASE_ANON_KEY=
 SUPABASE_SERVICE_ROLE_KEY=
@@ -275,15 +251,15 @@ NEXT_PUBLIC_APP_URL=
 INNGEST_*=
 SENTRY_*=  NEXT_PUBLIC_SENTRY_DSN=
 
+# Better Auth (lib/auth/server.ts)
+BETTER_AUTH_SECRET=             # 세션 서명 비밀키 (openssl rand -base64 32)
+BETTER_AUTH_URL=                # baseURL (로컬 http://localhost:3000)
+BETTER_AUTH_TRUSTED_ORIGINS=    # 콤마 목록 (baseURL 은 자동 포함)
+
 # PII 암호화
 CONTACT_PII_AES_KEY=            # cipher 키 (환경별 분리 필수)
 CONTACT_PII_HMAC_KEY=           # blind index 키
 DUPLICATE_DETECTION_SALT=       # 중복 감지 해시 솔트
-
-# 권한
-ADMIN_USER_IDS=                 # admin 표면 허용 supabase user.id 콤마 목록. 미설정 시 fail-open + 경고
-GUEST_SURVEY_GRANTS=            # "<userId>:<surveyId>[,...]" 게스트 설문 위임
-SURVEY_LIST_GROUPS=             # "<묶음 이름>=<surveyId>,<surveyId>[;...]" 설문 목록에서 카드 한 장으로 접어 두는 묶음 (임시 — staging 병합·승격 때 버린다, lib/survey-list-groups.server.ts)
 
 # 레이트리밋 (미설정이면 limiter no-op)
 UPSTASH_REDIS_REST_URL=
@@ -292,10 +268,11 @@ UPSTASH_REDIS_REST_TOKEN=
 # 로깅 / 기타
 AXIOM_TOKEN=  AXIOM_DATASET=  LOG_LEVEL=
 ENABLE_PUBLIC_API=              # /api/v1 OpenAPI 표면 게이트 (기본 비활성)
+GUEST_SURVEY_GRANTS=            # 옛 게스트 주소 다리의 허용 목록 (<userId>:<surveyId>,… — 설문 id 만 쓴다). 비우면 다리가 꺼진다
 ```
 
 > 메일/컨택 메타(발신 표시명, 수행기관 등)는 env default 금지. DB 컬럼 또는 attrs로 관리. env는 비밀+인프라 상수만.
-> `.env.example`의 `BETTER_AUTH_*` 와 `EMAIL_SEND_MODE` 는 코드 참조 0건이다 — 전자는 미착수 전환 계획의 잔재, 후자는 발송 모드 분기가 구현되지 않은 자리다.
+> `.env.example`의 `EMAIL_SEND_MODE` 는 코드 참조 0건이다 — 발송 모드 분기가 구현되지 않은 자리다. (`BETTER_AUTH_*` 는 2026-08-25 티켓 01부터 실사용.)
 
 ---
 
@@ -306,7 +283,7 @@ lib 은 도메인의 집이 아니라 **소유자를 특정할 수 없는 것들
 1. **인프라** — 외부 자원·프로세스 경계를 감싸는 어댑터(`logger`·`rate-limit`·`supabase`·`inngest`·`crypto`·`r2-env`). 앱 도메인이 아니라 실행 환경에 속해 어느 feature 도 소유하지 않는다.
 2. **서버와 프론트가 함께 쓰는 계산** — 두 런타임이 각자 구현하면 규칙이 갈리는 것(`survey/substitute-tokens`·`survey-url`·`sanitize`·`analytics/analyzer`·`question/*`).
 
-**판정은 폴더 이름이 아니라 소비자 실측으로 한다** (`node .scratch/tools/lib-final.mjs`).
+**판정은 폴더 이름이 아니라 소비자 실측으로 한다** — `tests/repo/lib-residency.test.ts` 가 강제한다(부르는 곳이 `features`·`components` 뿐인 lib 파일이 생기면 빨개진다).
 `src/server`·`src/app`·`src/actions` 중 하나라도 부르면 **잔류**, `features`·`components` 만 부르면 lib 을 떠난다.
 
 행선지:
@@ -328,7 +305,7 @@ lib 은 도메인의 집이 아니라 **소유자를 특정할 수 없는 것들
   호출자가 옛 이름을 계속 거치면 새 경계가 가짜가 된다. 소비자를 새 집으로 재배선하고 통로를 지운다.
 
 판정은 소비자 실측으로 한다. **여러 줄 `import { ... } from` 블록은 한 줄 grep 으로 안 잡히니
-파일 단위로 세거나 tsc 에게 물을 것** — 2026-08-25 리뷰에서 이 착시로 살아 있는 재수출을 죽은 것으로 오판했다.
+파일 단위로 세거나 tsc 에게 물을 것**
 
 ---
 
@@ -342,6 +319,23 @@ lib 은 도메인의 집이 아니라 **소유자를 특정할 수 없는 것들
 - **`.server.ts` 는 lib 등 공유 트리 전용** — "공유 트리 속 서버 전용" 표시. 마킹은 내용물 기준(server-only·DB·서버 env 의존)이며 소비자 기준 금지
 - **서버 파일과 같은 어간의 lib 공유 계산은 역할 접미사** — `-format` 기본(예: `drop-funnel-format.ts` ↔ server `drop-funnel.ts`), 서버가 어간을 소유
 - **도메인명 접두 제거는 services 층 한정** — `domain/` 의 `mail-*`·`contact-*` 는 접두가 아니라 DB 테이블·도메인 어휘와 정합하는 개념명이라 유지한다 (예: `mail-campaign` ↔ `mail_campaigns`)
+
+### 경계 스키마와 z.custom
+
+`z.custom<T>()` 은 **검증 함수를 주지 않으면 런타임에 아무것도 보지 않는다** — 타입만 붙고 값은
+그대로 흐른다. 반대로 `z.object()`(및 `.partial()`)는 unknown 키를 **버린다**(`src/zod-unknown-key-contract.test.ts`
+가 실측으로 못 박는다).
+
+그래서 **요청 객체를 DB 쓰기로 넘기는 입력 스키마에는 z.custom 을 쓰지 않는다.** 실제로
+`UpdateSurveyDataSchema` 가 z.custom 이던 시절 서비스가 그 객체를 drizzle `.set()` 에 펼쳐,
+`survey.edit` 만 가진 팀원이 `ownerUserId` 를 실어 소유자 전권으로 승격하고 `deletedAt` 으로
+삭제 관문까지 우회했다(2026-08-27). 지금은 `.strict()` allowlist + 서비스의 명시 필드 대입 두
+겹이다.
+
+z.custom 이 남아도 되는 자리는 둘이다 — **출력 스키마**(요청자가 못 만진다)와 **JSONB 리프
+필드**(`options`·`displayCondition`·`attachments`·`scheme` 등. 값이 JSONB 컬럼으로만 가고 권한
+컬럼에 닿지 않으며, 형태 드리프트는 로더 정규화가 받는다). 그 경우에도 **쓰기는 명시 필드
+대입**이어야 한다 — 스프레드 한 줄이면 위 사고가 재현된다.
 
 ### 언어/스타일
 
@@ -405,25 +399,31 @@ lib 은 도메인의 집이 아니라 **소유자를 특정할 수 없는 것들
 
 11. **vitest의 `server-only` stub 사각지대**: 클라이언트/서버 경계 위반은 테스트가 통과해도 빌드에서만 드러난다. 경계를 건드렸으면 `pnpm build`로 확인할 것.
 
-12. **drizzle 함정**: timestamptz optimistic lock은 PG μs ↔ JS ms 정밀도 차로 거짓 충돌 (version int 또는 string mode 사용). `ANY(${arr})` 바인딩 금지 (length=1 silent unwrap) → `inArray`/`sql.join` — ESLint 가 막는다. jsonb 컬럼에 `JSON.stringify` 바인딩 금지 (이중 인코딩) → 객체 그대로 전달.
+12. **로컬 테스트 DB 는 워크트리 공용이다**: `question-demand-survey`·`tracking-survey`·`workspace-roles-v2` 가 같은 Supabase 컨테이너 하나(`project_id = survey-table-project`, 54322)를 쓴다. `config.toml` 이 추적 파일이라 포트·project_id 를 워크트리별로 가를 수 없다. `db:setup-test` 는 **전체 드롭 + 그 워크트리 마이그레이션만 재생**이므로 형제의 스키마를 통째로 덮는다. `pnpm test:integration` 앞에 `scripts/check-test-db-schema.ts` 가드가 붙어 있어 스키마가 이 브랜치 것이 아니면 **재생하라는 메시지 하나로 멈춘다** — 그 가드가 없던 동안 47파일 전멸이 코드 회귀처럼 보였다. 가드는 DB 에 마커를 심지 않는다(심으면 `db:drift` 가 레포에 없는 객체로 잡는다) — 마이그레이션 파일에서 기대 테이블을 뽑아 대조하고, 판정이 애매하면 통과시킨다.
 
-13. **응답 루트 사이드카**: `questionResponses` 최상위의 `__` 접두 키(`__optTexts__` 기타/상세 기재, `__changeConfirm__` 추적조사 변동 확인)는 실존 문항이 아니라 저장 경계마다 분기가 필요하다 — 분리를 빠뜨리면 `saveDraft` 는 소속 검증에서 500 이 되고 `complete` 는 멤버십 필터에서 값을 조용히 버린다(둘 다 실제로 겪은 사고). 키와 정제 함수는 `lib/survey/response-sidecars.ts` 한 곳에 등록하고, 저장 경계는 `splitRootSidecars`/`isPersistedRootSidecarKey`/`sanitizeRootSidecar` 로만 판정한다. 등록되지 않은 `__` 키는 **저장에서 빠지고 경고 로그만 남는다** — 거부하면 등록을 빠뜨린 키 하나가 그 응답자의 초안 저장을 통째로 막는다(부분 저장이 없다). 문항 id 는 UUID 라 `__` 접두를 가질 수 없어 진짜 답변이 이 분기로 새지 않는다. `__dynamicRowSelections__` 는 2026-09-09 에 등재했다. `__prefillEdits__`(고친 프리필 칸 id — 응답 확정이 계산해 덮어쓴다, CONTEXT.md 「고친 프리필 따로 내보내기」)는 2026-11-05.
+    **마이그레이션 번호는 그보다 조용한 축이다** — 같은 base 에서 갈라진 브랜치가 같은 번호를 서로 다른 뜻으로 선점할 수 있다(실제로 0101·0102). 번호는 **세 워크트리의 최댓값 + 1**, 배열 append 규칙은 아래 「마이그레이션 번호」.
 
-    **키 상수는 import 0 인 잎 모듈이 소유하고, 어느 키 모듈도 등록부를 되부르면 안 된다.** 순환이 닫히면 등록부가 남의 상수를 초기화 전에 읽어 계산 키가 `undefined` 로 등록되고, 그 사이드카가 등록 목록에서 **조용히 빠진다** — 저장이 거부가 아니라 누락으로 끝나므로 아무도 모른다. 2026-09-16 에 실제로 닫혀 있었고(`__optTexts__` 를 `lib/option-text-read.ts` 로 내려 끊었다), 순환을 만든 것은 등록부의 직접 import 가 아니라 `prior-answers → response-sidecars` 라는 **전이 closure 안쪽 간선**이었다. 그래서 등록부에 새 import 를 들일 때는 그 모듈의 closure 가 등록부로 돌아오지 않는지 봐야 한다. `lib/survey/response-sidecars-import-order.test.ts` 가 소스를 읽어 이 간선을 막고, 등록 키 집합 전체를 리터럴로 못박는다 — 키 문자열은 `question_responses` JSONB 에 그대로 저장되므로 개명하면 이미 저장된 응답의 사이드카가 고아가 된다.
+13. **drizzle 함정**: timestamptz optimistic lock은 PG μs ↔ JS ms 정밀도 차로 거짓 충돌 (version int 또는 string mode 사용). `ANY(${arr})` 바인딩 금지 (length=1 silent unwrap) → `inArray`/`sql.join` — ESLint 가 막는다. jsonb 컬럼에 `JSON.stringify` 바인딩 금지 (이중 인코딩) → 객체 그대로 전달.
 
-14. **문항 가시성**: 표시 조건으로 숨겨진 문항의 응답은 **그 순간 지워진다. 되돌려도 살아나지 않는다** (2026-09-07 결정). 판정·삭제는 `lib/survey` 한 곳이고 복제 금지다. 완료 제출과 관리자 수정은 순서를 직접 조립하지 않고 응답 확정(`server/survey-response/services/answer-finalization.ts`)을 거친다. **초안·구간 저장에는 strip 을 걸지 않는다** — 그쪽 answers 는 더티 키만 담은 부분 패치라, 조건이 참조하는 상류 문항이 없어 멀쩡한 답이 지워진다. 새 저장 경로를 만들 때 이 구분을 지킬 것. 저장 경계 순서 · 조건 평가 컨텍스트 · 경로 밖 문항 · 표의 숨은 칸은 `src/lib/survey/AGENTS.md`.
+14. **응답 루트 사이드카**: `questionResponses` 최상위의 `__` 접두 키(`__optTexts__` 기타/상세 기재, `__changeConfirm__` 추적조사 변동 확인)는 실존 문항이 아니라 저장 경계마다 분기가 필요하다 — 분리를 빠뜨리면 `saveDraft` 는 소속 검증에서 500 이 되고 `complete` 는 멤버십 필터에서 값을 조용히 버린다(둘 다 실제로 겪은 사고). 키와 정제 함수는 `lib/survey/response-sidecars.ts` 한 곳에 등록하고, 저장 경계는 `splitRootSidecars`/`isPersistedRootSidecarKey`/`sanitizeRootSidecar` 로만 판정한다. 등록되지 않은 `__` 키는 **저장에서 빠지고 경고 로그만 남는다** — 거부하면 등록을 빠뜨린 키 하나가 그 응답자의 초안 저장을 통째로 막는다(부분 저장이 없다). 문항 id 는 UUID 라 `__` 접두를 가질 수 없어 진짜 답변이 이 분기로 새지 않는다. `__dynamicRowSelections__` 는 2026-09-09 에 등재했다. `__prefillEdits__`(고친 프리필 칸 id — 응답 확정이 계산해 덮어쓴다, CONTEXT.md 「고친 프리필 따로 내보내기」)는 2026-11-05.
 
-15. **응답 종결 판정은 `status` 로 한다 — `is_completed` 는 종결 게이트가 아니다**: 자격미달(`screened_out`)은 완료 수 분자에서 빠지도록 `is_completed=false` 로 저장된다(`response-completion` 의 `isCompleted: !screenedOut`). 그래서 `is_completed` 를 "끝난 응답인가" 게이트로 쓰면 자격미달만 조용히 빠진다 — 재응답 허용이 `ok:true` 를 돌려주면서 아무것도 안 하던 사고가 이것이다(2026-09-21 수리). 어휘와 술어는 `shared/contracts/survey-response.ts` 가 SSOT 다: 열림 `isOpenResponseStatus` · 종결 `isConcludedResponseStatus` · 재응답 허용 대상 `isReeditableResponseStatus`(completed·screened_out). `is_completed=false` 를 쿼리에 쓰는 것 자체는 무방하나(열린 행 **후보** 조회 범위), 판정은 반드시 status 술어로 한 번 더 한다 — `lifecycle`·`response-row-create` 의 컨택 재사용 조회가 그 패턴이다.
+    **키 상수는 import 0 인 잎 모듈이 소유하고, 어느 키 모듈도 등록부를 되부르면 안 된다.** 순환이 닫히면 등록부가 남의 상수를 초기화 전에 읽어 키가 `undefined` 로 등록되고, 그 사이드카가 **조용히 빠진다** — 저장이 거부가 아니라 누락으로 끝난다. 순환은 직접 import 가 아니라 전이 closure 안쪽 간선으로도 닫히므로(`prior-answers → response-sidecars` 실사례), 등록부에 새 import 를 들일 때는 그 모듈의 closure 가 등록부로 돌아오지 않는지 본다. `lib/survey/response-sidecars-import-order.test.ts` 가 이 간선을 막고 등록 키 집합을 리터럴로 못박는다 — 키 문자열은 `question_responses` JSONB 에 그대로 저장되므로 개명하면 이미 저장된 응답의 사이드카가 고아가 된다.
 
-16. **자격미달은 제출 시점에만 정해지지 않는다**: 관리자 응답 수정(`saveAdminEdit`)이 종결 응답(completed·screened_out)에 대해 `detectScreenOut` 을 다시 돌려 `completed ⇄ screened_out` 을 양방향으로 오간다(2026-09-21). 판정 재료는 평문 `finalResponses`(숨은 문항 strip → 게이팅 strip → calc 재계산 **이후**, PII 암호화 **이전**)여야 분기 매칭이 성립한다. `in_progress` 는 응답자 세션 중이라, `quotaful_out`·`bad` 는 자격미달과 다른 축의 종결이라 재판정하지 않는다. 스냅샷을 못 얻으면 재판정을 건너뛰고 기존 상태를 보존한다(calc 재계산과 같은 fail-safe). 바뀐 문항이 없어도 확정·재판정한다 — 판정은 응답 확정의 `screenedOut` 이다.
+15. **문항 가시성**: 표시 조건으로 숨겨진 문항의 응답은 **그 순간 지워진다. 되돌려도 살아나지 않는다** (2026-09-07 결정). 판정·삭제는 `lib/survey` 한 곳이고 복제 금지다. 완료 제출과 관리자 수정은 순서를 직접 조립하지 않고 응답 확정(`server/survey-response/services/answer-finalization.ts`)을 거친다. **초안·구간 저장에는 strip 을 걸지 않는다** — 그쪽 answers 는 더티 키만 담은 부분 패치라, 조건이 참조하는 상류 문항이 없어 멀쩡한 답이 지워진다. 새 저장 경로를 만들 때 이 구분을 지킬 것. 저장 경계 순서 · 조건 평가 컨텍스트 · 경로 밖 문항 · 표의 숨은 칸은 `src/lib/survey/AGENTS.md`.
 
-17. **`useEffectEvent` 를 `React.memo`·`forwardRef` 컴포넌트 안에 쓰지 말 것**: React 19.2.3 은 그런 컴포넌트의 `useEffectEvent` 를 갱신하지 않아 이벤트가 첫 렌더 값을 계속 읽는다. 19.3.1 에서는 고쳐졌다(2026-11-26 `package.json` 을 19.3.1 로 올리며 시험) — 다만 **운영 화면은 `package.json` 의 React 가 아니라 Next 가 내장한 React 로 돈다**(App Router). 내장 판에서는 확인하지 못했으므로 제약을 그대로 둔다. 컴포넌트 단위로 걸리므로 그 컴포넌트가 부르는 훅 안에 숨어 있어도 같다. ref 가 필요하면 forwardRef 대신 React 19 의 `ref` prop 을, memo 가 필요하면 바깥 컴포넌트를 memo 로 두고 안쪽은 일반 함수 컴포넌트로 둔다. `tests/repo/effect-event-in-memo.test.ts` 가 막는다 — **Next 를 올려 내장 React 에서도 풀린 것을 확인하면 그 테스트를 지울 것.**
+16. **응답 종결 판정은 `status` 로 한다 — `is_completed` 는 종결 게이트가 아니다**: 자격미달(`screened_out`)은 완료 수 분자에서 빠지도록 `is_completed=false` 로 저장된다(`response-completion` 의 `isCompleted: !screenedOut`). 그래서 `is_completed` 를 "끝난 응답인가" 게이트로 쓰면 자격미달만 조용히 빠진다 — 재응답 허용이 `ok:true` 를 돌려주면서 아무것도 안 하던 사고가 이것이다(2026-09-21 수리). 어휘와 술어는 `shared/contracts/survey-response.ts` 가 SSOT 다: 열림 `isOpenResponseStatus` · 종결 `isConcludedResponseStatus` · 재응답 허용 대상 `isReeditableResponseStatus`(completed·screened_out). `is_completed=false` 를 쿼리에 쓰는 것 자체는 무방하나(열린 행 **후보** 조회 범위), 판정은 반드시 status 술어로 한 번 더 한다 — `lifecycle`·`response-row-create` 의 컨택 재사용 조회가 그 패턴이다.
+
+17. **자격미달은 제출 시점에만 정해지지 않는다**: 관리자 응답 수정(`saveAdminEdit`)이 종결 응답(completed·screened_out)에 대해 `detectScreenOut` 을 다시 돌려 `completed ⇄ screened_out` 을 양방향으로 오간다(2026-09-21). 판정 재료는 평문 `finalResponses`(숨은 문항 strip → 게이팅 strip → calc 재계산 **이후**, PII 암호화 **이전**)여야 분기 매칭이 성립한다. `in_progress` 는 응답자 세션 중이라, `quotaful_out`·`bad` 는 자격미달과 다른 축의 종결이라 재판정하지 않는다. 스냅샷을 못 얻으면 재판정을 건너뛰고 기존 상태를 보존한다(calc 재계산과 같은 fail-safe). 바뀐 문항이 없어도 확정·재판정한다 — 판정은 응답 확정의 `screenedOut` 이다.
+
+18. **설문 종료는 「새로 들어오는 사람」만 막는다 — 진행 중 응답은 끝까지 제출된다**(ADR-0030): 응답 접수 판정표(`server/survey-response/domain/acceptance.ts`)의 `survey_closed` 는 **신규 진입과 재응답 허용**만 거부하고 완료 제출·진행 중 계속은 통과시킨다(마감일과 같은 결 — 즉시 전면 중단의 수단은 `isPaused` 다). 술어가 **설문 행만** 본다: 종료는 버전 행을 건드리지 않아 버전은 published 로 남으므로 「설문 또는 버전」으로 물으면 새 응답이 그대로 들어온다. 반대로 `status_not_published` 는 closed 를 「발행된 적 있는 설문」으로 통과시킨다 — 한 술어에 섞으면 완료 게이트가 종료된 설문의 진행 중 응답을 미배포로 잘라낸다. **첫 화면 차단도 같은 범위다**: 종료된 설문은 이어 갈 것이 없는 방문자에게만 접수 종료 화면(`not_accepting`)을 그린다. 「이어 갈 것」은 서버가 초대 토큰의 조사 대상에게 열린 응답이 있는지 본 값(`SurveyControl.resumableByInvite`)과 브라우저의 세션 키 둘로 판정한다(`use-duplicate-guard` 의 `closedEntry`) — 중단처럼 무조건 첫 화면에서 막으면 새로고침 한 번에 진행 중 응답이 버려진다. 새 접수 게이트를 만들 때 종료를 중단과 같은 줄에 넣지 말 것.
+
+19. **`useEffectEvent` 를 `React.memo`·`forwardRef` 컴포넌트 안에 쓰지 말 것**: React 19.2.3 은 그런 컴포넌트의 `useEffectEvent` 를 갱신하지 않아 이벤트가 첫 렌더 값을 계속 읽는다. 19.3.1 에서는 고쳐졌다(2026-11-26 `package.json` 을 19.3.1 로 올리며 시험) — 다만 **운영 화면은 `package.json` 의 React 가 아니라 Next 가 내장한 React 로 돈다**(App Router). 내장 판에서는 확인하지 못했으므로 제약을 그대로 둔다. 컴포넌트 단위로 걸리므로 그 컴포넌트가 부르는 훅 안에 숨어 있어도 같다. ref 가 필요하면 forwardRef 대신 React 19 의 `ref` prop 을, memo 가 필요하면 바깥 컴포넌트를 memo 로 두고 안쪽은 일반 함수 컴포넌트로 둔다. `tests/repo/effect-event-in-memo.test.ts` 가 막는다 — **Next 를 올려 내장 React 에서도 풀린 것을 확인하면 그 테스트를 지울 것.**
 
 ---
 
 ## CI 게이트
 
-`.github/workflows/ci.yml` — 변경 범위 판별 후 아래를 순차 실행한다. 로컬에서 미리 돌려야 할 것은 `pnpm lint`, `pnpm exec tsc --noEmit`, `pnpm test`.
+`.github/workflows/ci.yml` — `main`·`staging` 푸시와 PR 에서 돈다. 변경 범위 판별 후 아래를 순차 실행한다. 로컬에서 미리 돌려야 할 것은 `pnpm lint`, `pnpm exec tsc --noEmit`, `pnpm test`, 그리고 푸시 전 `pnpm audit:gate`(감사 게이트는 CI 맨 앞이라 걸리면 나머지가 안 돈다 — 의존성을 안 바꿔도 새 취약점 공지로 깨진다).
 
 | 게이트                | 스크립트                            | 역할                                          |
 | --------------------- | ----------------------------------- | --------------------------------------------- |
@@ -456,6 +456,6 @@ lib 은 도메인의 집이 아니라 **소유자를 특정할 수 없는 것들
 
 ### 문서 갱신
 
-`update-docs` 스킬(`.agents/skills/update-docs/`)이 이 레포용 대조표를 갖고 있다. 코드가 문서와 어긋났을 때 이 스킬을 따른다 — 갱신 대상은 `AGENTS.md`·`CONTEXT.md` 이고, `docs/superpowers/plans`·`specs` 와 ADR 본문은 시점 기록물이라 최신화 대상이 아니다.
+`update-docs` 스킬(`.agents/skills/update-docs/`)이 이 레포용 대조표를 갖고 있다. 코드가 문서와 어긋났을 때 이 스킬을 따른다 — 갱신 대상은 루트·영역 `AGENTS.md`(위 "문서 지도")와 `CONTEXT.md` 이고, `docs/superpowers/plans`·`specs` 와 ADR 본문은 시점 기록물이라 최신화 대상이 아니다.
 
-> `CLAUDE.md` 는 `AGENTS.md` 를 가리키는 심볼릭 링크다. 문서 수정은 항상 `AGENTS.md` 에 한다.
+> `CLAUDE.md` 는 같은 폴더의 `AGENTS.md` 를 가리키는 심볼릭 링크다(루트와 영역 문서 모두). 문서 수정은 항상 `AGENTS.md` 에 한다.
