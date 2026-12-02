@@ -88,7 +88,7 @@ export function ctxLogger(ctx: object): Logger {
  * 핸들러 안에서 직접 처리 (campaign-dispatcher 의 event.data 캐스팅).
  *
  * 이벤트 카탈로그 (수동 관리):
- *   - mail/campaign.queued    — { campaignId: string; surveyId: string }
+ *   - mail/campaign.queued    — { campaignId: string; surveyId: string; lane: 'fast' | 'bulk' } (campaignQueuedEvent 로만 만든다)
  *   - mail/campaign.dispatched — { campaignId: string; surveyId: string }
  */
 export const inngest = new Inngest({
@@ -97,10 +97,30 @@ export const inngest = new Inngest({
   middleware: [LogFlushMiddleware],
 });
 
+/**
+ * 발송 줄 — `fast` 는 `campaign-dispatcher-fast`(작은 회차 전용, 고정 초당 1건), `bulk` 는 `campaign-dispatcher`
+ * (큰 회차끼리 속도를 나눠 쓴다). 두 함수의 트리거 필터가 이 값을 본다(PRD .scratch/mail-dispatch-fair-share).
+ */
+export type MailDispatchLane = 'fast' | 'bulk';
+
 /** mail/campaign.queued 이벤트 payload (수동 타입 — schemas 미사용 보완) */
 export interface MailCampaignQueuedData {
   campaignId: string;
   surveyId: string;
+  /**
+   * 옛 이벤트(배포 전 발행)에는 없다 — 그래서 읽는 쪽 타입은 선택이다. **내는 쪽은 `campaignQueuedEvent` 로만** 만들어
+   * 언제나 싣는다: Inngest 문서가 필드가 없을 때의 트리거 필터 평가를 정하지 않아, 빠지면 어느 줄에도 안 잡힐 수 있다.
+   * `tests/repo/campaign-queued-event-lane.test.ts` 가 다른 발행 자리를 막는다.
+   */
+  lane?: MailDispatchLane;
+}
+
+/** `mail/campaign.queued` 이벤트를 만드는 유일한 자리 — 줄(lane)을 빠뜨리지 못하게 인자로 강제한다. */
+export function campaignQueuedEvent(data: Required<MailCampaignQueuedData>): {
+  name: 'mail/campaign.queued';
+  data: Required<MailCampaignQueuedData>;
+} {
+  return { name: 'mail/campaign.queued', data };
 }
 
 /** mail/campaign.dispatched 이벤트 payload — 발송 청크 완료 후 reconciler 트리거용 */

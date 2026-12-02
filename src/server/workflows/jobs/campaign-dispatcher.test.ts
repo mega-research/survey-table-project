@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   cleanupAfterDispatchRetryExhaustion,
+  DISPATCH_LANES,
   finishCampaignDispatch,
   runCampaignChunks,
 } from './campaign-dispatcher';
@@ -94,5 +95,25 @@ describe('campaign dispatcher chunk loop', () => {
     )).resolves.toEqual({ terminalized: 1, busyUntil: null });
 
     expect(order).toEqual(['reconcile', 'sleep', 'terminalize']);
+  });
+});
+
+describe('발송 줄 설정', () => {
+  // 필터·동시 개수·id 는 배포 뒤 Inngest Resync 로 대시보드에 올라간다 — 바꾸면 이 표부터 고치고 Resync 를 잊지 않는다.
+  it('큰 회차 줄은 기존 함수 id 로 동시 2개, 작은 회차 줄은 새 함수로 동시 1개다', () => {
+    expect(DISPATCH_LANES).toEqual({
+      bulk: { id: 'campaign-dispatcher', if: "event.data.lane != 'fast'", concurrency: 2 },
+      fast: { id: 'campaign-dispatcher-fast', if: "event.data.lane == 'fast'", concurrency: 1 },
+    });
+  });
+
+  it('마지막 묶음에만 finalChunk 를 붙인다', async () => {
+    const runChunk = vi.fn().mockResolvedValue({ sent: 1, failed: 0 });
+    await runCampaignChunks(['r1', 'r2', 'r3', 'r4', 'r5'], 2, runChunk);
+    expect(runChunk.mock.calls.map(([, index, finalChunk]) => [index, finalChunk])).toEqual([
+      [0, false],
+      [1, false],
+      [2, true],
+    ]);
   });
 });

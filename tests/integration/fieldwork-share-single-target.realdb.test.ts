@@ -62,7 +62,10 @@ vi.mock('next/navigation', () => ({
 
 // 단건 발송은 커밋 뒤 Inngest 이벤트를 낸다 — 큐 등록만 받아 둔다.
 const inngestSend = vi.hoisted(() => vi.fn(async () => ({ ids: [] })));
-vi.mock('@/lib/inngest/client', () => ({ inngest: { send: inngestSend } }));
+vi.mock('@/lib/inngest/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/inngest/client')>()),
+  inngest: { send: inngestSend },
+}));
 
 const { authenticateAccessLink } = await import('@/server/access-link');
 const { router } = await import('@/server/router');

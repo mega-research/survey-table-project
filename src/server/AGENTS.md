@@ -68,7 +68,7 @@ src/
 │   │   ├── test-mail-archive.ts  # 테스트 파티션 메일 보관·삭제 흐름 (mail·contacts 쓰기를 함께 조율)
 │   │   ├── test-version.ts       # 테스트 버전 맞추기 ensureTestVersion — 빌더 진입(survey-read)과 테스트 응답 저장(survey-response)이 부른다
 │   │   ├── user-rehire.ts        # 재입사 — 상태 전이(auth)와 팀 배정(workspace)을 한 트랜잭션으로 (티켓 14)
-│   │   └── jobs/                 # Inngest 함수 5개 + index (구 lib/inngest/functions). 잡은 도메인을 부르므로 여기가 집이다
+│   │   └── jobs/                 # Inngest 함수 6개 + index (구 lib/inngest/functions). 잡은 도메인을 부르므로 여기가 집이다
 │   └── storage-lifecycle/      # R2 유예 삭제 큐·발송 장부·참조 인덱스 (자체 r2_* 테이블만 만지는 독립 모듈)
 │
 │   ※ "여러 도메인이 쓴다"는 공용의 근거가 아니다 — 역할로 묶이지 않으면 제2의 lib 가 된다

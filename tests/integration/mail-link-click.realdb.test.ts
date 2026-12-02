@@ -37,7 +37,10 @@ import type { MailRecipientStatus } from '@/shared/contracts/mail';
 
 import { resolvedFilterForTest } from '../helpers/resolved-contact-filter';
 
-vi.mock('@/lib/inngest/client', () => ({ inngest: { send: vi.fn(async () => undefined) } }));
+vi.mock('@/lib/inngest/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/inngest/client')>()),
+  inngest: { send: vi.fn(async () => undefined) },
+}));
 // 요청 밖이라 쿠키가 없다 — 콘솔은 실데이터 파티션을 본다(server/data-scope).
 vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => undefined }) }));
 // 「필터 결과 전체 선택」이 읽기 파티션을 정할 때 요청 세션을 본다 — 요청 밖이라 관리자로 둔다.

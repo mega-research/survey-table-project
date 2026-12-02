@@ -1,4 +1,4 @@
-export { campaignDispatcher } from './campaign-dispatcher';
+export { campaignDispatcher, campaignDispatcherFast } from './campaign-dispatcher';
 export { campaignReconciler } from './campaign-reconciler';
 export { mailFallbackSweeper } from './mail-fallback-sweeper';
 export { r2DeletionExecutor } from './r2-deletion-executor';

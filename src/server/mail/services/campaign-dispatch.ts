@@ -16,7 +16,12 @@ import { buildInviteUrl } from '@/lib/survey-url';
 import { extractMailContentKeys } from '@/server/storage-lifecycle/key-extract';
 import { recordSentKeys } from '@/server/storage-lifecycle/sent-ledger';
 import { requestRecipientFallbacks } from './campaign-fallback';
-import { createCampaignProviderRateLimiter } from './campaign-send-rate-limit';
+import { clearDispatchHeartbeat, createSharedBulkPace } from './campaign-dispatch-pace';
+import {
+  createCampaignProviderRateLimiter,
+  FAST_LANE_SEND_INTERVAL_MS,
+  fixedCampaignSendPace,
+} from './campaign-send-rate-limit';
 import { finalizeCampaignIfDone } from './recipient-status-transition';
 import { resolveSendReplyTo } from './reply-to';
 import { renderForCampaignSend } from './render-for-send';
@@ -799,10 +804,33 @@ const SLOW_CHUNK_MS = 15_000;
  *   5. 인수된 recipient만 안정 idempotency key로 단건 발송
  *   6. 결과별 mail_recipients UPDATE + mail_campaigns 카운터 atomic delta
  */
+/**
+ * 발송 줄 — 큰 회차(`bulk`)는 동시에 도는 큰 회차끼리 초당 8건을 나눠 쓰고, 작은 회차(`fast`)는 고정 초당 1건이다
+ * (PRD .scratch/mail-dispatch-fair-share). 줄은 Inngest 함수가 정한다 — `campaign-dispatcher` · `campaign-dispatcher-fast`.
+ */
+export type DispatchLane = 'bulk' | 'fast';
+
+export interface DispatchChunkOptions {
+  lane?: DispatchLane;
+  /** 이 회차의 마지막 묶음인가 — 끝나면 발송 중 표시를 지워 남은 회차가 곧바로 제 속도로 돌아가게 한다. */
+  finalChunk?: boolean;
+}
+
+/** Resend 속도 초과(429)를 묶음 안에서 기다렸다 다시 보내는 간격. 다 쓰면 지금처럼 던져 묶음 단계 재시도로 간다. */
+export const RATE_LIMIT_RESEND_DELAYS_MS = [1_000, 2_000, 4_000] as const;
+
+function isProviderRateLimited(error: unknown): boolean {
+  return error instanceof RetryableCampaignSendError && error.reason === 'rate_limited';
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 export async function dispatchCampaignChunk(
   campaignId: string,
   recipientIds: string[],
+  options: DispatchChunkOptions = {},
 ): Promise<DispatchChunkResult> {
+  const lane = options.lane ?? 'bulk';
   const chunkStartedAt = Date.now();
   const [campaign] = await db.select().from(mailCampaigns).where(eq(mailCampaigns.id, campaignId));
   if (!campaign || !canDispatchCampaign(campaign)) {
@@ -959,7 +987,34 @@ export async function dispatchCampaignChunk(
     }),
   );
 
-  const providerRateLimiter = createCampaignProviderRateLimiter();
+  // 큰 회차는 묶음 시작 때 발송 중 표시를 찍고 지금 도는 큰 회차 수를 센 뒤 그 수로 간격을 정한다.
+  // 작은 회차 줄은 나눠 쓰기 대상이 아니다 — 고정 초당 1건(큰 회차 8 + 1 이 Resend 한도 10 안).
+  const pace = lane === 'fast'
+    ? fixedCampaignSendPace(FAST_LANE_SEND_INTERVAL_MS)
+    : createSharedBulkPace(campaignId);
+  await pace.refresh();
+  const providerRateLimiter = createCampaignProviderRateLimiter(undefined, pace);
+
+  /** 레이트리미터 차례를 받아 보낸다. 429 만 묶음 안에서 기다렸다 같은 멱등 키로 다시 보낸다. */
+  const sendWithRateLimitRetry = async (
+    send: () => ReturnType<typeof sendCampaignRecipient>,
+    recipientId: string,
+  ): ReturnType<typeof sendCampaignRecipient> => {
+    for (let attempt = 0; ; attempt += 1) {
+      await providerRateLimiter.waitForTurn();
+      try {
+        return await send();
+      } catch (error) {
+        const delayMs = RATE_LIMIT_RESEND_DELAYS_MS[attempt];
+        if (!isProviderRateLimited(error) || delayMs === undefined) throw error;
+        logger.warn(
+          { campaignId, recipientId, attempt: attempt + 1, delayMs, lane },
+          '[mail-dispatch] Resend 속도 초과 — 기다렸다 다시 보냄',
+        );
+        await sleep(delayMs);
+      }
+    }
+  };
 
   // recipient마다 lease를 인수한 직후 고정 idempotency key로 단건 발송한다.
   const deliverOne = async (
@@ -995,20 +1050,23 @@ export async function dispatchCampaignChunk(
           '첨부 파일이 최초 발송 payload와 달라 webhook 복구를 기다립니다.',
         );
       }
-      await providerRateLimiter.waitForTurn();
-      result = await sendCampaignRecipient({
-        from: claim.payload.from,
-        replyTo: claim.payload.replyTo,
-        campaignId,
-        idempotencyKey: recipientIdempotencyKey(campaignId, proposed.recipientId),
-        recipient: {
-          recipientId: proposed.recipientId,
-          to: claim.payload.to,
-          subject: claim.payload.subject,
-          html: claim.payload.html,
-        },
-        ...(attachments !== undefined ? { attachments } : {}),
-      });
+      const { payload } = claim;
+      result = await sendWithRateLimitRetry(
+        () => sendCampaignRecipient({
+          from: payload.from,
+          replyTo: payload.replyTo,
+          campaignId,
+          idempotencyKey: recipientIdempotencyKey(campaignId, proposed.recipientId),
+          recipient: {
+            recipientId: proposed.recipientId,
+            to: payload.to,
+            subject: payload.subject,
+            html: payload.html,
+          },
+          ...(attachments !== undefined ? { attachments } : {}),
+        }),
+        proposed.recipientId,
+      );
     } catch (error) {
       stop();
       try {
@@ -1053,6 +1111,12 @@ export async function dispatchCampaignChunk(
     }
   }
   const { sent, failed } = counts;
+  if (lane === 'bulk' && (options.finalChunk === true || counts.cancelled)) {
+    // 지우지 못해도 HEARTBEAT_TTL_SECONDS 뒤 저절로 빠진다 — 발송 결과를 깨지 않는다.
+    await clearDispatchHeartbeat(campaignId).catch((err: unknown) => {
+      logger.warn({ err, campaignId }, '[mail-dispatch] 발송 중 표시 지우기 실패');
+    });
+  }
   if (counts.cancelled) return { sent, failed, cancelled: true };
 
   // 전건 failed(message_id 없음)로 끝나면 webhook이 도착하지 않아 finalize가 영영

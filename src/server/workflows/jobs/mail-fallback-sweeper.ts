@@ -3,7 +3,7 @@ import {
   retryPendingRecipientFallbacks,
 } from '@/server/mail/services/campaign-fallback';
 
-import { ctxLogger, inngest } from '@/lib/inngest/client';
+import { campaignQueuedEvent, ctxLogger, inngest } from '@/lib/inngest/client';
 
 /**
  * 메일 대체 발송 정기 점검 — 한국 시간 9시~18시 매시 정각(하루 10번). 두 가지 구멍을 메운다.
@@ -44,10 +44,9 @@ export const mailFallbackSweeper = inngest.createFunction(
 
     await step.sendEvent(
       'requeue-stalled-fallback-campaigns',
-      stalled.map(({ campaignId, surveyId }) => ({
-        name: 'mail/campaign.queued',
-        data: { campaignId, surveyId },
-      })),
+      stalled.map(({ campaignId, surveyId }) =>
+        campaignQueuedEvent({ campaignId, surveyId, lane: 'bulk' }),
+      ),
     );
     logger.info(
       { functionId: FUNCTION_ID, campaignIds: stalled.map((c) => c.campaignId) },

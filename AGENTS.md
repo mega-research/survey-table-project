@@ -179,18 +179,19 @@ RSC (서버 컴포넌트)
 
 ## 백그라운드 잡 (Inngest)
 
-`server/workflows/jobs/` — 5개 함수 (`jobs/index.ts` 등록). 잡은 여러 도메인의 쓰기를 조율하므로 workflows 층이 집이다.
+`server/workflows/jobs/` — 6개 함수 (`jobs/index.ts` 등록). 잡은 여러 도메인의 쓰기를 조율하므로 workflows 층이 집이다.
 클라이언트 어댑터(`lib/inngest/client.ts`)만 인프라로 lib 에 남는다.
 
 | 함수                  | 트리거                            | 역할                                                      |
 | --------------------- | --------------------------------- | --------------------------------------------------------- |
-| `campaignDispatcher`  | event `mail/campaign.queued`      | 캠페인 발송 실행 (수신자 lease 기반)                      |
+| `campaignDispatcher`  | event `mail/campaign.queued`      | 큰 회차 발송 (수신자 lease 기반, 동시 2개 — 초당 8건을 나눠 씀) |
+| `campaignDispatcherFast` | 같은 이벤트, `lane == 'fast'`  | 작은 회차(50명 이하·단건) 발송 — 큰 회차를 기다리지 않음 (`src/server/mail/AGENTS.md` 「발송 줄과 속도」) |
 | `campaignReconciler`  | event `mail/campaign.dispatched`  | 발송 5분 뒤 reconcile 1회 — sent 멈춤(webhook race) 복구  |
 | `r2DeletionExecutor`  | cron `TZ=Asia/Seoul 0 4 * * *`    | R2 유예 삭제 집행 (일 1회)                                |
 | `r2KeyRefAudit`       | cron `TZ=Asia/Seoul 0 3 1 * *`    | R2 참조 인덱스 전량 재추출 (월 1회)                       |
 | `mailFallbackSweeper` | cron `TZ=Asia/Seoul 0 9-18 * * *` | 대체 발송 누락·큐 미발행 복구 (9~18시 매시 — Inngest 한도) |
 
-로컬 dev: `pnpm inngest`. **Inngest 는 자동으로 sync 하지 않는다 — 함수를 더하거나 빼거나 트리거·예약·재시도 설정을 바꿔 배포했으면 대시보드에서 수동 Resync.** 함수 본문만 고친 배포는 Resync 없이 새 코드가 돈다. 대시보드에는 6개로 보인다 — `campaignDispatcher` 의 `onFailure` 가 `campaign-dispatcher (failure)` 로 따로 등록된다.
+로컬 dev: `pnpm inngest`. **Inngest 는 자동으로 sync 하지 않는다 — 함수를 더하거나 빼거나 트리거·예약·재시도 설정을 바꿔 배포했으면 대시보드에서 수동 Resync.** 함수 본문만 고친 배포는 Resync 없이 새 코드가 돈다. 대시보드에는 8개로 보인다 — 발송 함수 둘의 `onFailure` 가 `campaign-dispatcher (failure)`·`campaign-dispatcher-fast (failure)` 로 따로 등록된다.
 
 ---
 

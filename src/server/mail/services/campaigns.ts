@@ -11,8 +11,9 @@ import {
   mailTemplates,
 } from '@/db/schema/mail';
 import { resolveMailEmailOrder } from '@/lib/contacts/mail-email-order';
-import { inngest } from '@/lib/inngest/client';
+import { campaignQueuedEvent, inngest } from '@/lib/inngest/client';
 import { resolveSendAddress } from '@/lib/mail/send-address';
+import { dispatchLaneFor } from './campaign-dispatch-pace';
 import { withTestPrefix } from './test-campaign';
 import { loadOperationsDataScope, lockWriteScope } from '@/server/data-scope';
 import type { ActorAttribution } from '@/server/survey-access';
@@ -289,10 +290,13 @@ export async function createCampaign(
 
   // 트랜잭션 commit 후 Inngest event emit. 실패 시 status='draft' 보상 롤백.
   try {
-    await inngest.send({
-      name: 'mail/campaign.queued',
-      data: { campaignId: result.campaignId, surveyId: input.surveyId },
-    });
+    await inngest.send(
+      campaignQueuedEvent({
+        campaignId: result.campaignId,
+        surveyId: input.surveyId,
+        lane: dispatchLaneFor(result.queuedCount),
+      }),
+    );
   } catch (err) {
     await db
       .update(mailCampaigns)
