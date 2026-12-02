@@ -83,7 +83,8 @@ import { PageStepView } from '@/features/survey-response/step-views/page-step-vi
 import { markSeedWrite } from '@/features/survey-response/stores/live-response-sources';
 import { useSurveyResponseStore } from '@/features/survey-response/stores/survey-response-store';
 import { SurveyResponseLayout } from '@/features/survey-response/survey-response-layout';
-import { SaveStatusBand } from '@/features/survey-response/save-guard-notices';
+import { SaveStatusBand, SubmitRetryBox } from '@/features/survey-response/save-guard-notices';
+import { useSubmitRetryBoxState } from '@/features/survey-response/hooks/use-save-retry';
 import {
   DesktopOnlyScreen,
   EndRedirectNotice,
@@ -1508,6 +1509,8 @@ function SurveyResponseFlowActive({
     waitForResponseId,
     handleSubmit,
     saveBand,
+    submitRetry,
+    retrySubmitNow,
   } = useResponseLifecycle({
     isAdminEdit,
     isPreview,
@@ -1561,6 +1564,12 @@ function SurveyResponseFlowActive({
     buildOptTextsPayload: buildSubmissionPayload,
     setNumericErrorStepIndex,
   });
+  // 제출 자리 상자(응답 유실 방지 1단계) — 휴대폰은 하단 바 위, PC 는 제출 줄 위에 같은 상태를 그린다.
+  const submitRetryBoxState = useSubmitRetryBoxState(
+    submitRetry,
+    isSubmitting,
+    loadedSurvey?.contactEmail ?? null,
+  );
 
   // 조회 전용(응답 조회 화면) — 화면에서 오는 값 쓰기를 여기 한 곳에서 받지 않는다. 아래의 쓰기 창구가
   // 전부 이 함수를 지나므로 보이는 답은 늘 저장된 답 그대로다. 입력칸 자체는 훅이 readOnly 로 잠근다.
@@ -2349,6 +2358,16 @@ function SurveyResponseFlowActive({
                       submittingLabel={submittingLabel}
                       onPrevious={handlePrevious}
                       onNext={handleNext}
+                      notice={
+                        isLastVisibleStep ? (
+                          <SubmitRetryBox
+                            state={submitRetryBoxState}
+                            locale={inlineLocale}
+                            variant="mobile"
+                            onRetryNow={retrySubmitNow}
+                          />
+                        ) : undefined
+                      }
                     />
                   ) : undefined
                 }
@@ -2424,6 +2443,18 @@ function SurveyResponseFlowActive({
                     numericIssues={visibleNumericIssues}
                   />
                 )}
+
+                {/* 제출 자리 상자(PC) — 제출 줄 바로 위. 휴대폰은 하단 바가 그린다 */}
+                {isLastVisibleStep && !isMobile ? (
+                  <div className="mt-8 hidden md:block">
+                    <SubmitRetryBox
+                      state={submitRetryBoxState}
+                      locale={inlineLocale}
+                      variant="desktop"
+                      onRetryNow={retrySubmitNow}
+                    />
+                  </div>
+                ) : null}
 
                 {/* 데스크톱 네비게이션 — 언어 페이지는 「다음」이 없고, 돌아갈 곳이 있을 때만 「이전」 */}
                 <div

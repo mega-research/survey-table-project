@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ORPCError } from '@orpc/client';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SurveyResponseFlow } from '@/features/survey-response/survey-response-flow';
@@ -291,5 +292,155 @@ describe('중간 저장·응답 시작 다시 보내기', () => {
     expect(saveDraft).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(OFFLINE_TEXT)).toBeNull();
     expect(screen.queryByText(UNSAVABLE_TEXT)).toBeNull();
+  });
+});
+
+const onePageSurvey = {
+  ...twoPageSurvey,
+  contactEmail: 'help@example.com',
+  questions: [twoPageSurvey.questions[0]!],
+} as Survey;
+
+const RETRY_TITLE = '제출이 아직 안 됐습니다';
+
+async function answerAndSubmit() {
+  await answerFirst('가');
+  await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole('button', { name: /다음/ }));
+}
+
+describe('완료 제출 다시 보내기 — 제출 자리 상자', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    setOnline(true);
+    forResponse.mockResolvedValue({
+      survey: onePageSurvey,
+      versionId: 'version-1',
+      control: { isPaused: false, pausedMessage: null, testSession: null, testSessionKind: null },
+    });
+    createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-1' });
+    saveDraft.mockResolvedValue({ ok: true, applied: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    setOnline(true);
+  });
+
+  it('5xx 면 토스트 대신 상자, 2초 뒤 다시 보내 성공하면 감사 화면', async () => {
+    complete
+      .mockRejectedValueOnce(new ORPCError('INTERNAL_SERVER_ERROR', { status: 500 }))
+      .mockResolvedValue({ id: 'response-1', status: 'completed' });
+    const toastError = vi.spyOn(toast, 'error');
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
+    await answerAndSubmit();
+
+    expect(await screen.findByText(RETRY_TITLE)).toBeInTheDocument();
+    expect(toastError).not.toHaveBeenCalled();
+    expect(screen.getByText(/^[23]초 뒤 다시 보냅니다\.$/)).toBeInTheDocument();
+    expect(complete).toHaveBeenCalledTimes(1);
+
+    await advance(2_100);
+    expect(await screen.findByText('감사합니다.')).toBeInTheDocument();
+    expect(complete).toHaveBeenCalledTimes(2);
+  });
+
+  it('「지금 다시 보내기」는 예약을 기다리지 않는다', async () => {
+    complete
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue({ id: 'response-1', status: 'completed' });
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
+    await answerAndSubmit();
+    await screen.findByText(RETRY_TITLE);
+
+    fireEvent.click(screen.getByRole('button', { name: '지금 다시 보내기' }));
+    expect(await screen.findByText('감사합니다.')).toBeInTheDocument();
+    expect(complete).toHaveBeenCalledTimes(2);
+  });
+
+  it('처음 실패부터 10분이면 멈춤 상자, 그 뒤 연결이 돌아오면 한 번 보낸다', async () => {
+    complete.mockRejectedValue(new TypeError('Failed to fetch'));
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
+    await answerAndSubmit();
+    await screen.findByText(RETRY_TITLE);
+
+    await advance(11 * 60 * 1000);
+    expect(await screen.findByText('자동으로 다시 보내지 못했습니다')).toBeInTheDocument();
+    const sent = complete.mock.calls.length;
+    await advance(10 * 60 * 1000);
+    expect(complete.mock.calls.length).toBe(sent);
+
+    complete.mockResolvedValue({ id: 'response-1', status: 'completed' });
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(await screen.findByText('감사합니다.')).toBeInTheDocument();
+    expect(complete.mock.calls.length).toBe(sent + 1);
+  });
+
+  it('행 없음(404)이면 다시 보내지 않고 저장 불가 상자 + 문의 이메일', async () => {
+    complete.mockRejectedValue(new ORPCError('NOT_FOUND', { status: 404 }));
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
+    await answerAndSubmit();
+
+    expect(await screen.findByText('응답을 저장할 수 없는 상태입니다')).toBeInTheDocument();
+    expect(screen.getByText('help@example.com')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '지금 다시 보내기' })).toBeNull();
+    await advance(60_000);
+    expect(complete).toHaveBeenCalledTimes(1);
+  });
+
+  it('네트워크 실패 뒤 다시 보낸 제출이 「이미 완료」를 받으면 내 제출이 들어간 것이라 감사 화면', async () => {
+    complete
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue({ id: 'response-1', status: 'completed', alreadyCompleted: true });
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
+    await answerAndSubmit();
+    await screen.findByText(RETRY_TITLE);
+    await advance(2_100);
+
+    expect(await screen.findByText('감사합니다.')).toBeInTheDocument();
+  });
+
+  it('처음 보낸 제출이 「이미 완료」를 받으면 지금처럼 이미 완료 안내(정책 G1)', async () => {
+    complete.mockResolvedValue({ id: 'response-1', status: 'completed', alreadyCompleted: true });
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
+    await answerAndSubmit();
+
+    await waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByPlaceholderText('첫 답변')).toBeNull());
+    expect(screen.queryByText('감사합니다.')).toBeNull();
+    expect(screen.queryByText(RETRY_TITLE)).toBeNull();
+  });
+
+  it('보내는 중에 다시 누르거나 연결 복구가 와도 제출은 한 번만 나간다', async () => {
+    let release!: (value: unknown) => void;
+    complete
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockImplementation(() => new Promise((resolve) => (release = resolve)));
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
+    await answerAndSubmit();
+    await screen.findByText(RETRY_TITLE);
+
+    fireEvent.click(screen.getByRole('button', { name: '지금 다시 보내기' }));
+    await waitFor(() => expect(complete).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('button', { name: '지금 다시 보내기' })).toBeDisabled();
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(complete).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      release({ id: 'response-1', status: 'completed' });
+    });
+    expect(await screen.findByText('감사합니다.')).toBeInTheDocument();
   });
 });

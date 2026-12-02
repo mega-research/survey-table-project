@@ -1,6 +1,8 @@
 'use client';
 
-import { CircleX, LoaderCircle, TriangleAlert, WifiOff } from 'lucide-react';
+import { CircleX, TriangleAlert, WifiOff } from 'lucide-react';
+
+import { Spinner } from '@/components/ui/spinner';
 
 import type { SurveyLocale } from '@/types/survey-locale';
 import { systemText } from '@/utils/system-strings';
@@ -95,8 +97,7 @@ export function SubmitRetryBox({
 
   const tone = BOX_TONE[state.kind];
   const sending = state.kind !== 'unsavable' && state.sending;
-  const Icon =
-    state.kind === 'retrying' ? LoaderCircle : state.kind === 'stopped' ? TriangleAlert : CircleX;
+  const iconClass = `h-[18px] w-[18px] shrink-0 ${tone.icon}`;
   const titleKey =
     state.kind === 'retrying'
       ? 'saveGuard.retryTitle'
@@ -114,12 +115,14 @@ export function SubmitRetryBox({
     <div className={`flex flex-col gap-2.5 ${shape} ${tone.frame}`}>
       <div aria-live="assertive" aria-atomic="true">
         <p className={`flex items-center gap-2 text-sm font-bold ${tone.title}`}>
-          <Icon
-            aria-hidden
-            className={`h-[18px] w-[18px] shrink-0 ${tone.icon} ${
-              state.kind === 'retrying' ? 'motion-safe:animate-spin' : ''
-            }`}
-          />
+          {/* 회전 표시는 공식 부품 — 제목이 상태를 말하므로 낭독에서는 뺀다(알림 칸 안의 영어 「Loading」 방지) */}
+          {state.kind === 'retrying' ? (
+            <Spinner aria-hidden role={undefined} aria-label={undefined} className={iconClass} />
+          ) : state.kind === 'stopped' ? (
+            <TriangleAlert aria-hidden className={iconClass} />
+          ) : (
+            <CircleX aria-hidden className={iconClass} />
+          )}
           {systemText(titleKey, locale)}
         </p>
         <p className="mt-1 text-[13px] leading-relaxed">{systemText(bodyKey, locale)}</p>

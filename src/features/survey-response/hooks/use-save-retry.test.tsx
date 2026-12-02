@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { useSaveRetry } from './use-save-retry';
+import { useSaveRetry, useSubmitRetryBoxState } from './use-save-retry';
 
 const middle = () => 0.5; // 흔들기 0 — 간격이 표 그대로
 
@@ -129,5 +129,51 @@ describe('useSaveRetry — 다시 보내기 채널 하나', () => {
     unmount();
     vi.advanceTimersByTime(60_000);
     expect(onRetry).not.toHaveBeenCalled();
+  });
+});
+
+describe('useSubmitRetryBoxState — 제출 자리 상자 상태', () => {
+  const base = { failures: 0, stopped: false, unsavable: false, nextAttemptAt: null };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T10:00:00Z'));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('실패가 없으면 숨김', () => {
+    const { result } = renderHook(() => useSubmitRetryBoxState(base, false, null));
+    expect(result.current).toEqual({ kind: 'hidden' });
+  });
+
+  it('예약이 있으면 남은 초를 세고 1초마다 줄인다', () => {
+    const at = Date.now() + 5_000;
+    const { result } = renderHook(() =>
+      useSubmitRetryBoxState({ ...base, failures: 1, nextAttemptAt: at }, false, null),
+    );
+    expect(result.current).toEqual({ kind: 'retrying', secondsLeft: 5, sending: false });
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(result.current).toEqual({ kind: 'retrying', secondsLeft: 4, sending: false });
+  });
+
+  it('보내는 중이면 남은 초 대신 null', () => {
+    const { result } = renderHook(() =>
+      useSubmitRetryBoxState({ ...base, failures: 2, nextAttemptAt: null }, true, null),
+    );
+    expect(result.current).toEqual({ kind: 'retrying', secondsLeft: null, sending: true });
+  });
+
+  it('멈춤·저장 불가', () => {
+    expect(
+      renderHook(() => useSubmitRetryBoxState({ ...base, failures: 9, stopped: true }, false, null))
+        .result.current,
+    ).toEqual({ kind: 'stopped', sending: false });
+    expect(
+      renderHook(() =>
+        useSubmitRetryBoxState({ ...base, unsavable: true }, false, 'help@example.com'),
+      ).result.current,
+    ).toEqual({ kind: 'unsavable', contactEmail: 'help@example.com' });
   });
 });

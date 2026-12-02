@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { isRetryWindowOver, nextRetryDelayMs } from '../lib/save-retry-schedule';
+import type { SubmitRetryState } from '../save-guard-notices';
 
 /**
  * 다시 보내기 채널 하나 — 응답 유실 방지 1단계(`.scratch/response-loss-guard/PRD.md`).
@@ -156,4 +157,42 @@ export function useOnlineStatus(): boolean {
     () => navigator.onLine,
     () => true,
   );
+}
+
+function subscribeSecondClock(onChange: () => void): () => void {
+  const id = setInterval(onChange, 1000);
+  return () => clearInterval(id);
+}
+function subscribeNothing(): () => void {
+  return () => {};
+}
+const currentSecond = () => Math.floor(Date.now() / 1000);
+
+/**
+ * 제출 자리 상자의 상태 — 완료 제출 채널 + 보내는 중 여부 + 문의 이메일에서 만든다.
+ * 카운트다운은 예약이 있을 때만 1초 시계를 구독한다(초 단위 값이라 한 초 안에서는 다시 그리지 않는다).
+ */
+export function useSubmitRetryBoxState(
+  channel: Pick<SaveRetryChannel, 'failures' | 'stopped' | 'unsavable' | 'nextAttemptAt'>,
+  sending: boolean,
+  contactEmail: string | null,
+): SubmitRetryState {
+  const ticking = channel.nextAttemptAt !== null && !sending;
+  const nowSecond = useSyncExternalStore(
+    ticking ? subscribeSecondClock : subscribeNothing,
+    currentSecond,
+    () => 0,
+  );
+  if (channel.unsavable) return { kind: 'unsavable', contactEmail };
+  if (channel.stopped) return { kind: 'stopped', sending };
+  if (channel.failures === 0) return { kind: 'hidden' };
+  const secondsLeft =
+    channel.nextAttemptAt === null || sending
+      ? null
+      : Math.ceil(channel.nextAttemptAt / 1000 - nowSecond);
+  return {
+    kind: 'retrying',
+    secondsLeft: secondsLeft !== null && secondsLeft > 0 ? secondsLeft : null,
+    sending,
+  };
 }

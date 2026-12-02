@@ -31,7 +31,7 @@ import {
 import { BAND_FAILURE_THRESHOLD, classifySaveFailure } from '../lib/save-retry-schedule';
 import type { SaveBandState } from '../save-guard-notices';
 import { sendDraftBeacon, sessionStorageKey } from './session-helpers';
-import { useOnlineStatus, useSaveRetry } from './use-save-retry';
+import { type SaveRetryChannel, useOnlineStatus, useSaveRetry } from './use-save-retry';
 import {
   type DuplicateStatus,
   handleInvalidTestLinkMutationError,
@@ -218,6 +218,10 @@ interface UseResponseLifecycleResult {
    * 다시 보내도 안 되는 실패면 'unsavable'. 응답 유실 방지 1단계.
    */
   saveBand: SaveBandState;
+  /** 완료 제출의 다시 보내기 상태 — 제출 자리 상자가 읽는다(`useSubmitRetryBoxState`). */
+  submitRetry: SaveRetryChannel;
+  /** 「지금 다시 보내기」 — 진행 중이면 무시된다. */
+  retrySubmitNow: () => void;
 }
 
 /**
@@ -336,6 +340,17 @@ export function useResponseLifecycle({
   });
   // 재시도 대상 실패로 끝난 응답 생성의 첫 답 — 재시도가 같은 답으로 다시 만든다((surveyId, sessionId) 멱등).
   const failedCreationRef = useRef<{ questionId: string; value: unknown } | null>(null);
+  // 완료 제출의 다시 보내기 채널 — 중간 저장과 따로 센다(제출 자리 상자가 읽는다).
+  const retrySubmitRef = useRef<() => void>(() => {});
+  const submitRetry = useSaveRetry({
+    enabled: saveGuardEnabled,
+    onRetry: () => retrySubmitRef.current(),
+  });
+  // 이 화면에서 보낸 완료 제출이 재시도 대상 실패로 끝난 적이 있는가. 있으면 그 뒤 받은 「이미 완료」는 서버에서는
+  // 성공했는데 응답만 못 받은 **내** 제출이라 감사 화면이 맞다(PRD 「내 재시도가 받은 이미 완료」).
+  const submitFailedRetryableRef = useRef(false);
+  // 제출 진행 중 — 「지금 다시 보내기」·「제출」·예약 재시도가 겹쳐도 한 번만 나간다.
+  const submitInFlightRef = useRef(false);
   const online = useOnlineStatus();
   const saveBand: SaveBandState = !saveGuardEnabled
     ? 'hidden'
@@ -876,6 +891,8 @@ export function useResponseLifecycle({
   }, [isAdminEdit, isPreview, isCompleted, terminalBlocked, testIdentity, hasTestAttemptOwnership]);
 
   const handleSubmit = useCallback(async () => {
+    if (submitInFlightRef.current) return;
+    submitInFlightRef.current = true;
     setIsSubmitting(true);
 
     try {
@@ -1153,9 +1170,11 @@ export function useResponseLifecycle({
           window.localStorage.removeItem(sessionStorageKey(loadedSurvey.id, inviteToken));
         }
 
-        if (completed?.alreadyCompleted) {
+        if (completed?.alreadyCompleted && !submitFailedRetryableRef.current) {
           // 이미 완료된 행에 대한 늦은 complete(다른 화면이 먼저 제출했거나 본인 재시도) —
           // 이번 페이로드는 서버가 버렸으므로 가짜 감사 화면 대신 안내로 접는다 (정책 G1).
+          // 이 화면의 앞선 제출이 재시도 대상 실패로 끝났다면 그 제출이 서버에서는 성공한 것이다 — 아래로 흘려
+          // 감사 화면을 띄운다(완료 결과는 서버 행의 상태).
           resetResponseState();
           setDuplicateStatus({ kind: 'blocked', reason: 'response_concluded' });
           return;
@@ -1198,8 +1217,21 @@ export function useResponseLifecycle({
         return;
       }
       console.error('응답 제출 오류:', error);
+      // 응답 유실 방지 1단계 — 서버가 일부러 막은 경우는 위에서 갈랐다. 다시 보내면 될 실패는 토스트 대신 제출 자리
+      // 상자 + 자동 재시도, 다시 보내도 안 되는 실패는 저장 불가 상자. 그 밖은 지금처럼 토스트.
+      const failure = classifySaveFailure(error);
+      if (failure === 'retry') {
+        submitFailedRetryableRef.current = true;
+        submitRetry.reportRetryable();
+        return;
+      }
+      if (failure === 'unsavable') {
+        submitRetry.reportUnsavable();
+        return;
+      }
       toast.error(systemText('toast.submitFailed', toInlineLocale(localeRef?.current)));
     } finally {
+      submitInFlightRef.current = false;
       setIsSubmitting(false);
     }
     // deps 는 원본 컴포넌트의 handleSubmit useCallback 과 1:1 동일 + contactAttrs(Task 7 추가).
@@ -1242,6 +1274,13 @@ export function useResponseLifecycle({
     hasTestAttemptOwnership,
   ]);
 
+  // 예약 재시도·연결 복구·화면 복귀·「지금 다시 보내기」가 부르는 제출 — 최신 handleSubmit 을 부른다.
+  useEffect(() => {
+    retrySubmitRef.current = () => {
+      void handleSubmit();
+    };
+  });
+
   return {
     handleResponse,
     discardPendingAnswers,
@@ -1251,6 +1290,10 @@ export function useResponseLifecycle({
     waitForResponseId,
     handleSubmit,
     saveBand,
+    submitRetry,
+    retrySubmitNow: () => {
+      void handleSubmit();
+    },
   };
 }
 
