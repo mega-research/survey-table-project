@@ -83,6 +83,7 @@ import { PageStepView } from '@/features/survey-response/step-views/page-step-vi
 import { markSeedWrite } from '@/features/survey-response/stores/live-response-sources';
 import { useSurveyResponseStore } from '@/features/survey-response/stores/survey-response-store';
 import { SurveyResponseLayout } from '@/features/survey-response/survey-response-layout';
+import { SaveStatusBand } from '@/features/survey-response/save-guard-notices';
 import {
   DesktopOnlyScreen,
   EndRedirectNotice,
@@ -1506,6 +1507,7 @@ function SurveyResponseFlowActive({
     flushPendingAnswersInBackground,
     waitForResponseId,
     handleSubmit,
+    saveBand,
   } = useResponseLifecycle({
     isAdminEdit,
     isPreview,
@@ -2303,6 +2305,10 @@ function SurveyResponseFlowActive({
                   <>
                     {/* 봇 방어 허니팟 — 화면에 안 보이는 입력. 봇이 채우면 서버가 차단 */}
                     <HoneypotField ref={honeypotRef} />
+                    {/* 저장 실패 띠(응답 유실 방지 1단계) — 스크롤해도 보이게 위에 붙는다. 평소에는 빈 알림 칸뿐이다 */}
+                    <div className="sticky top-0 z-30">
+                      <SaveStatusBand state={saveBand} locale={inlineLocale} />
+                    </div>
                     {/*
                       대리 응답 배너가 **없다** (ADR-0026, 티켓 09). 외주가 보는 화면은 응답자가
                       보는 것과 글자 하나 다르지 않아야 한다 — 대행 표시는 응답자에게 읽어 주는

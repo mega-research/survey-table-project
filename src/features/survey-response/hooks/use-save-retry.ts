@@ -1,0 +1,159 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+
+import { isRetryWindowOver, nextRetryDelayMs } from '../lib/save-retry-schedule';
+
+/**
+ * 다시 보내기 채널 하나 — 응답 유실 방지 1단계(`.scratch/response-loss-guard/PRD.md`).
+ *
+ * 중간 저장·응답 시작이 한 채널, 완료 제출이 또 한 채널을 쓴다. 채널은 「무엇을 보낼지」 모르고 `onRetry` 를
+ * 부를 때만 정한다 — 보내는 쪽(lifecycle 훅)이 결과를 `reportSuccess`·`reportRetryable`·`reportUnsavable` 로 알려 준다.
+ *
+ * - 재시도 대상 실패면 일정표(2·5·10·30·60초, ±30%)대로 한 번 예약한다. 처음 실패부터 10분이 지나면 예약하지 않는다(멈춤).
+ * - 실패가 남아 있는 동안 브라우저가 「연결됨」(online)을 알리거나 화면으로 돌아오면(visibilitychange → visible)
+ *   예약을 당겨 한 번 보낸다 — 멈춘 뒤에도.
+ * - 저장 불가(행 없음·삭제)는 다시 보내지 않는다.
+ * - `enabled` 가 꺼지면(완료·차단·미리보기·관리자 수정) 예약과 상태를 비운다.
+ */
+export interface SaveRetryChannel {
+  /** 이어진 재시도 대상 실패 횟수 — 성공하면 0. */
+  failures: number;
+  /** 10분이 지나 자동 재시도를 멈췄다. */
+  stopped: boolean;
+  /** 다시 보내도 안 되는 실패를 받았다. */
+  unsavable: boolean;
+  /** 예약된 다음 시도 시각(ms). 예약이 없으면 null. */
+  nextAttemptAt: number | null;
+  reportSuccess: () => void;
+  reportRetryable: () => void;
+  reportUnsavable: () => void;
+}
+
+interface Options {
+  enabled: boolean;
+  onRetry: () => void;
+  /** 흔들기 난수 — 테스트가 고정한다. */
+  random?: () => number;
+}
+
+interface ChannelState {
+  failures: number;
+  stopped: boolean;
+  unsavable: boolean;
+  nextAttemptAt: number | null;
+}
+
+const IDLE: ChannelState = { failures: 0, stopped: false, unsavable: false, nextAttemptAt: null };
+
+export function useSaveRetry({ enabled, onRetry, random = Math.random }: Options): SaveRetryChannel {
+  const [state, setState] = useState<ChannelState>(IDLE);
+  const stateRef = useRef(state);
+  const firstFailedAtRef = useRef<number | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onRetryRef = useRef(onRetry);
+  const randomRef = useRef(random);
+  useEffect(() => {
+    onRetryRef.current = onRetry;
+    randomRef.current = random;
+  });
+
+  const commit = useCallback((next: ChannelState) => {
+    stateRef.current = next;
+    setState(next);
+  }, []);
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  const fire = useCallback(() => {
+    timerRef.current = null;
+    if (stateRef.current.nextAttemptAt !== null) commit({ ...stateRef.current, nextAttemptAt: null });
+    onRetryRef.current();
+  }, [commit]);
+
+  const reportSuccess = useCallback(() => {
+    clearTimer();
+    firstFailedAtRef.current = null;
+    if (stateRef.current !== IDLE) commit(IDLE);
+  }, [clearTimer, commit]);
+
+  const reportRetryable = useCallback(() => {
+    if (stateRef.current.unsavable) return;
+    clearTimer();
+    const now = Date.now();
+    const firstFailedAt = firstFailedAtRef.current ?? now;
+    firstFailedAtRef.current = firstFailedAt;
+    const failures = stateRef.current.failures + 1;
+    if (isRetryWindowOver(firstFailedAt, now)) {
+      commit({ failures, stopped: true, unsavable: false, nextAttemptAt: null });
+      return;
+    }
+    const delay = nextRetryDelayMs(failures, randomRef.current);
+    timerRef.current = setTimeout(fire, delay);
+    commit({ failures, stopped: false, unsavable: false, nextAttemptAt: now + delay });
+  }, [clearTimer, commit, fire]);
+
+  const reportUnsavable = useCallback(() => {
+    clearTimer();
+    commit({ ...stateRef.current, unsavable: true, nextAttemptAt: null });
+  }, [clearTimer, commit]);
+
+  // 실패가 남아 있으면 연결 복구·화면 복귀 때 당겨서 한 번 보낸다(멈춘 뒤에도).
+  useEffect(() => {
+    if (!enabled) return;
+    const pull = () => {
+      const current = stateRef.current;
+      if (current.failures === 0 || current.unsavable) return;
+      clearTimer();
+      fire();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') pull();
+    };
+    window.addEventListener('online', pull);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('online', pull);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [enabled, clearTimer, fire]);
+
+  // 꺼지면 비운다 — 완료·차단 화면 뒤의 유령 재시도를 막는다.
+  useEffect(() => {
+    if (enabled) return;
+    clearTimer();
+    firstFailedAtRef.current = null;
+    if (stateRef.current !== IDLE) commit(IDLE);
+  }, [enabled, clearTimer, commit]);
+
+  useEffect(() => clearTimer, [clearTimer]);
+
+  return { ...state, reportSuccess, reportRetryable, reportUnsavable };
+}
+
+function subscribeOnline(onChange: () => void): () => void {
+  window.addEventListener('online', onChange);
+  window.addEventListener('offline', onChange);
+  return () => {
+    window.removeEventListener('online', onChange);
+    window.removeEventListener('offline', onChange);
+  };
+}
+
+/**
+ * 브라우저가 알려 주는 연결 상태. `navigator.onLine` 이 false 면 확실히 끊긴 것이지만, true 라고 실제 인터넷이
+ * 된다는 보장은 없다(공유기에만 붙은 경우) — 그래서 위쪽 띠는 이 값만이 아니라 「저장 연달아 실패」로도 뜬다.
+ * 서버 렌더에서는 연결됨으로 본다.
+ */
+export function useOnlineStatus(): boolean {
+  return useSyncExternalStore(
+    subscribeOnline,
+    () => navigator.onLine,
+    () => true,
+  );
+}
