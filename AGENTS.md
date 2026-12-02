@@ -209,6 +209,7 @@ pnpm worktree:new <브랜치> [시작점] # .claude/worktrees 에 워크트리 �
 pnpm db:drift         # 실 DB ↔ 레포 객체 대조 (supabase/AGENTS.md 「DB 드리프트 점검」)
 pnpm db:size          # 실 DB 테이블·인덱스 크기·사용 횟수 (읽기 전용 — 부풀었으면 손으로 REINDEX)
 pnpm deploy:wait [sha] # main 에 푸시한 커밋의 Vercel 배포가 끝날 때까지 기다렸다가 결과 한 줄 (에이전트는 백그라운드로)
+pnpm audit:gate       # CI 공급망 감사 게이트를 로컬에서 그대로 (허용 목록은 ci.yml 의 AUDIT_ALLOWLIST 를 읽는다) — 푸시 전에
 pnpm sentry:issues [id | --query 검색어] # Sentry 미해결 이슈·최근 이벤트 태그 조회 (읽기 전용, .env.local 의 SENTRY_READ_TOKEN)
 pnpm review:codex <base> [--spec PRD] [초점] # Codex 적대적 리뷰 — 체크리스트·한국어 출력을 붙여 부른다 (에이전트는 백그라운드로)
 pnpm db:migrate       # 마이그레이션 실행 (_journal.json 기준 — 0019에서 동결, 주의사항 7 참조)
@@ -422,7 +423,7 @@ z.custom 이 남아도 되는 자리는 둘이다 — **출력 스키마**(요�
 
 ## CI 게이트
 
-`.github/workflows/ci.yml` — `main`·`staging` 푸시와 PR 에서 돈다. 변경 범위 판별 후 아래를 순차 실행한다. 로컬에서 미리 돌려야 할 것은 `pnpm lint`, `pnpm exec tsc --noEmit`, `pnpm test`.
+`.github/workflows/ci.yml` — `main`·`staging` 푸시와 PR 에서 돈다. 변경 범위 판별 후 아래를 순차 실행한다. 로컬에서 미리 돌려야 할 것은 `pnpm lint`, `pnpm exec tsc --noEmit`, `pnpm test`, 그리고 푸시 전 `pnpm audit:gate`(감사 게이트는 CI 맨 앞이라 걸리면 나머지가 안 돈다 — 의존성을 안 바꿔도 새 취약점 공지로 깨진다).
 
 | 게이트                | 스크립트                            | 역할                                          |
 | --------------------- | ----------------------------------- | --------------------------------------------- |
