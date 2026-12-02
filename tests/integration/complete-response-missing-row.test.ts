@@ -70,7 +70,7 @@ describe('completeResponse — 대상 행 없음 / 가드 차단 (빈 returning)
     selectLimitMock.mockReset();
   });
 
-  it('UPDATE 가 0행이고 행 자체가 없으면 명시적 에러로 throw 한다 (undefined 접근 크래시 아님)', async () => {
+  it('UPDATE 가 0행이고 행 자체가 없으면 NOT_FOUND 로 거부한다 — 다시 보내도 안 되는 실패(500 아님)', async () => {
     // 가드(deletedAt/status) 또는 존재하지 않는 responseId 로 UPDATE 가 0행 → returning() = []
     updateReturningMock.mockResolvedValue([]);
     // 0행 이후 폴백 SELECT 도 행 없음
@@ -79,9 +79,11 @@ describe('completeResponse — 대상 행 없음 / 가드 차단 (빈 returning)
     const { completeResponse } = await import('@/server/survey-response/services/response-completion');
 
     // data 없이 호출 → prefill SELECT 분기 skip, 곧장 트랜잭션 UPDATE 로 진입
-    await expect(completeResponse({ responseId: 'does-not-exist' })).rejects.toThrow(
-      /완료 처리 불가 행/,
-    );
+    // 500(InternalFailure)이면 응답 화면이 일시 장애로 보고 계속 다시 보낸다 — 중간 저장과 같은
+    // NOT_FOUND 를 돌려줘야 「저장할 수 없음」으로 바로 멈춘다(응답 유실 방지 1단계).
+    await expect(completeResponse({ responseId: 'does-not-exist' })).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
   });
 
   it('정상 in_progress 행이면 갱신된 행을 반환한다', async () => {
@@ -132,7 +134,7 @@ describe('completeResponse — 대상 행 없음 / 가드 차단 (빈 returning)
     });
   });
 
-  it('가드에 막혀 0행이고 soft-delete 된 행이면 (완료여부 무관) 완료 처리를 거부한다 (부활 방지)', async () => {
+  it('가드에 막혀 0행이고 soft-delete 된 행이면 (완료여부 무관) CONFLICT 로 거부한다 (부활 방지)', async () => {
     updateReturningMock.mockResolvedValue([]);
     // 폴백 SELECT: 완료였으나 이후 soft-delete 됨 → 멱등 반환 대상 아님
     selectLimitMock.mockResolvedValue([
@@ -141,6 +143,6 @@ describe('completeResponse — 대상 행 없음 / 가드 차단 (빈 returning)
 
     const { completeResponse } = await import('@/server/survey-response/services/response-completion');
 
-    await expect(completeResponse({ responseId: 'r1' })).rejects.toThrow(/완료 처리 불가 행/);
+    await expect(completeResponse({ responseId: 'r1' })).rejects.toMatchObject({ code: 'CONFLICT' });
   });
 });
