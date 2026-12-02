@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  campaignDispatcher,
+  campaignDispatcherFast,
   cleanupAfterDispatchRetryExhaustion,
   DISPATCH_LANES,
   finishCampaignDispatch,
@@ -105,6 +107,14 @@ describe('발송 줄 설정', () => {
       bulk: { id: 'campaign-dispatcher', if: "event.data.lane != 'fast'", concurrency: 2 },
       fast: { id: 'campaign-dispatcher-fast', if: "event.data.lane == 'fast'", concurrency: 1 },
     });
+  });
+
+  it('같은 회차는 줄마다 한 번에 하나만 돈다 — 대체 회차 이벤트가 겹쳐도 초당 8건을 두 번 쓰지 않는다', () => {
+    for (const fn of [campaignDispatcher, campaignDispatcherFast]) {
+      expect(fn.opts.concurrency).toContainEqual({ key: 'event.data.campaignId', limit: 1 });
+    }
+    expect(campaignDispatcher.opts.concurrency).toContainEqual({ limit: 2 });
+    expect(campaignDispatcherFast.opts.concurrency).toContainEqual({ limit: 1 });
   });
 
   it('마지막 묶음에만 finalChunk 를 붙인다', async () => {

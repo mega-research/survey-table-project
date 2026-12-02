@@ -832,11 +832,23 @@ export async function dispatchCampaignChunk(
 ): Promise<DispatchChunkResult> {
   const lane = options.lane ?? 'bulk';
   const chunkStartedAt = Date.now();
+  /**
+   * 큰 회차의 실행이 이 묶음으로 끝나면(마지막 묶음·취소) 발송 중 표시를 지운다 — 일찍 돌아가는 자리도 모두 지난다.
+   * 지우지 못해도 HEARTBEAT_TTL_SECONDS 뒤 저절로 빠지므로 발송 결과를 깨지 않는다.
+   */
+  const endHeartbeatIfLast = async (cancelled: boolean) => {
+    if (lane !== 'bulk' || (options.finalChunk !== true && !cancelled)) return;
+    await clearDispatchHeartbeat(campaignId).catch((err: unknown) => {
+      logger.warn({ err, campaignId }, '[mail-dispatch] 발송 중 표시 지우기 실패');
+    });
+  };
   const [campaign] = await db.select().from(mailCampaigns).where(eq(mailCampaigns.id, campaignId));
   if (!campaign || !canDispatchCampaign(campaign)) {
+    await endHeartbeatIfLast(true);
     return { sent: 0, failed: 0, cancelled: true };
   }
   if (await isSurveyDeleted(db, campaign.surveyId)) {
+    await endHeartbeatIfLast(true);
     return { sent: 0, failed: 0, cancelled: true };
   }
 
@@ -886,6 +898,7 @@ export async function dispatchCampaignChunk(
 
   if (rows.length === 0) {
     await db.transaction((tx) => finalizeCampaignIfDone(tx, campaignId));
+    await endHeartbeatIfLast(false);
     return { sent: 0, failed: 0 };
   }
 
@@ -995,29 +1008,8 @@ export async function dispatchCampaignChunk(
   await pace.refresh();
   const providerRateLimiter = createCampaignProviderRateLimiter(undefined, pace);
 
-  /** 레이트리미터 차례를 받아 보낸다. 429 만 묶음 안에서 기다렸다 같은 멱등 키로 다시 보낸다. */
-  const sendWithRateLimitRetry = async (
-    send: () => ReturnType<typeof sendCampaignRecipient>,
-    recipientId: string,
-  ): ReturnType<typeof sendCampaignRecipient> => {
-    for (let attempt = 0; ; attempt += 1) {
-      await providerRateLimiter.waitForTurn();
-      try {
-        return await send();
-      } catch (error) {
-        const delayMs = RATE_LIMIT_RESEND_DELAYS_MS[attempt];
-        if (!isProviderRateLimited(error) || delayMs === undefined) throw error;
-        logger.warn(
-          { campaignId, recipientId, attempt: attempt + 1, delayMs, lane },
-          '[mail-dispatch] Resend 속도 초과 — 기다렸다 다시 보냄',
-        );
-        await sleep(delayMs);
-      }
-    }
-  };
-
   // recipient마다 lease를 인수한 직후 고정 idempotency key로 단건 발송한다.
-  const deliverOne = async (
+  const deliverOnce = async (
     proposed: (typeof proposedSends)[number],
     stop: () => void,
   ): Promise<'sent' | 'failed' | 'none' | 'cancelled'> => {
@@ -1050,25 +1042,23 @@ export async function dispatchCampaignChunk(
           '첨부 파일이 최초 발송 payload와 달라 webhook 복구를 기다립니다.',
         );
       }
-      const { payload } = claim;
-      result = await sendWithRateLimitRetry(
-        () => sendCampaignRecipient({
-          from: payload.from,
-          replyTo: payload.replyTo,
-          campaignId,
-          idempotencyKey: recipientIdempotencyKey(campaignId, proposed.recipientId),
-          recipient: {
-            recipientId: proposed.recipientId,
-            to: payload.to,
-            subject: payload.subject,
-            html: payload.html,
-          },
-          ...(attachments !== undefined ? { attachments } : {}),
-        }),
-        proposed.recipientId,
-      );
+      await providerRateLimiter.waitForTurn();
+      result = await sendCampaignRecipient({
+        from: claim.payload.from,
+        replyTo: claim.payload.replyTo,
+        campaignId,
+        idempotencyKey: recipientIdempotencyKey(campaignId, proposed.recipientId),
+        recipient: {
+          recipientId: proposed.recipientId,
+          to: claim.payload.to,
+          subject: claim.payload.subject,
+          html: claim.payload.html,
+        },
+        ...(attachments !== undefined ? { attachments } : {}),
+      });
     } catch (error) {
-      stop();
+      // 429 는 이 수신자만 다시 시도한다(아래 deliverOne) — 묶음의 다른 수신자 인수를 멈추지 않는다.
+      if (!isProviderRateLimited(error)) stop();
       try {
         await releaseRecipientLease(proposed.recipientId, claim.leaseToken);
       } catch (releaseError) {
@@ -1095,6 +1085,34 @@ export async function dispatchCampaignChunk(
     return 'failed';
   };
 
+  /**
+   * Resend 429 는 lease 를 풀고 기다렸다가 **claim 부터 다시** 한다 — 같은 멱등 키·같은 payload 스냅샷으로 다시 보내되,
+   * 그 사이 수신거부·설문 삭제·회차 취소가 커밋됐으면 claim 이 막는다(묶음 단계 재시도와 같은 판정, Codex 리뷰).
+   * lease 를 쥔 채 기다리면 30초 lease 가 끝난 뒤에도 소유권 없이 보낼 수 있다.
+   * 기다림을 다 쓰면 종전대로 던져 묶음 단계 재시도로 간다.
+   */
+  const deliverOne = async (
+    proposed: (typeof proposedSends)[number],
+    stop: () => void,
+  ): Promise<'sent' | 'failed' | 'none' | 'cancelled'> => {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await deliverOnce(proposed, stop);
+      } catch (error) {
+        const delayMs = RATE_LIMIT_RESEND_DELAYS_MS[attempt];
+        if (!isProviderRateLimited(error) || delayMs === undefined) {
+          stop();
+          throw error;
+        }
+        logger.warn(
+          { campaignId, recipientId: proposed.recipientId, attempt: attempt + 1, delayMs, lane },
+          '[mail-dispatch] Resend 속도 초과 — 기다렸다 다시 인수해 보냄',
+        );
+        await sleep(delayMs);
+      }
+    }
+  };
+
   let outcome: 'done' | 'cancelled' | 'error' = 'error';
   let counts = { sent: 0, failed: 0, cancelled: false };
   try {
@@ -1111,12 +1129,7 @@ export async function dispatchCampaignChunk(
     }
   }
   const { sent, failed } = counts;
-  if (lane === 'bulk' && (options.finalChunk === true || counts.cancelled)) {
-    // 지우지 못해도 HEARTBEAT_TTL_SECONDS 뒤 저절로 빠진다 — 발송 결과를 깨지 않는다.
-    await clearDispatchHeartbeat(campaignId).catch((err: unknown) => {
-      logger.warn({ err, campaignId }, '[mail-dispatch] 발송 중 표시 지우기 실패');
-    });
-  }
+  await endHeartbeatIfLast(counts.cancelled);
   if (counts.cancelled) return { sent, failed, cancelled: true };
 
   // 전건 failed(message_id 없음)로 끝나면 webhook이 도착하지 않아 finalize가 영영

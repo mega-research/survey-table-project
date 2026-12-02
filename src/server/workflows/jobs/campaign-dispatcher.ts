@@ -7,6 +7,8 @@ import {
   type DispatchLane,
 } from '@/server/mail/services/campaign-dispatch';
 
+import { BULK_DISPATCH_CONCURRENCY } from '@/server/mail/services/campaign-dispatch-pace';
+
 import { ctxLogger, inngest, type MailCampaignQueuedData } from '@/lib/inngest/client';
 
 const CHUNK_SIZE = 50;
@@ -22,12 +24,16 @@ const CHUNK_SIZE = 50;
  * 필터는 이벤트의 `lane` 을 본다. 큰 회차 쪽을 `!= 'fast'` 로 두는 것은 줄이 정해지지 않은 이벤트가 작은 회차 줄로
  * 새지 않게 하려는 것이다 — 내는 쪽은 `campaignQueuedEvent` 로만 만들어 `lane` 이 언제나 실린다.
  * 두 함수가 같은 회차를 겹쳐 잡아도 수신자 lease·고정 멱등 키가 중복 발송을 막는다.
+ *
+ * **같은 회차는 한 번에 하나만 돈다**(`campaignId` 키 동시 1). 대체 회차는 반송이 쌓일 때마다 같은 회차 id 로 이벤트가
+ * 다시 나와, 키가 없으면 두 실행이 서로 다른 수신자를 맡아 각자 초당 8건을 쓴다 — 발송 중 표시가 한 행이라 둘 다
+ * 혼자라고 센다(Codex 리뷰). 나중 이벤트는 버려지지 않고 앞 실행이 끝날 때까지 기다린다(새로 들어온 대체 수신자가 있다).
  */
 export const DISPATCH_LANES = {
   bulk: {
     id: 'campaign-dispatcher',
     if: "event.data.lane != 'fast'",
-    concurrency: 2,
+    concurrency: BULK_DISPATCH_CONCURRENCY,
   },
   fast: {
     id: 'campaign-dispatcher-fast',
@@ -152,7 +158,10 @@ function createCampaignDispatcher(lane: DispatchLane) {
     {
       id: FUNCTION_ID,
       triggers: [{ event: 'mail/campaign.queued', if: config.if }],
-      concurrency: { limit: config.concurrency },
+      concurrency: [
+        { limit: config.concurrency },
+        { key: 'event.data.campaignId', limit: 1 },
+      ],
       retries: 2,
       onFailure: async ({ event, step }) => {
         const data = event.data.event.data as MailCampaignQueuedData;

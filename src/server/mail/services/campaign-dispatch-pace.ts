@@ -33,6 +33,13 @@ export function dispatchLaneFor(queuedCount: number): MailDispatchLane {
   return queuedCount <= FAST_LANE_MAX_RECIPIENTS ? 'fast' : 'bulk';
 }
 
+/**
+ * 큰 회차 줄의 Inngest 동시 개수(`campaign-dispatcher` 의 concurrency). 회차 수를 이 값으로 자른다 —
+ * Inngest 는 **실행 중인 단계**만 자리로 세서, 단계 재시도를 기다리는 회차의 표시가 남은 사이 다른 회차가 들어올 수
+ * 있다(표시는 4개, 실제로 보내는 묶음은 2개). 자르지 않으면 실제 처리량이 필요 이상으로 떨어진다(Codex 리뷰).
+ */
+export const BULK_DISPATCH_CONCURRENCY = 2;
+
 /** 묶음 사이 공백(Inngest 단계 전환)보다 넉넉해야 한다 — 짧으면 상대가 잠깐 혼자라고 보고 속도를 올린다. */
 export const HEARTBEAT_TTL_SECONDS = 60;
 
@@ -43,7 +50,7 @@ export const PACE_REFRESH_MS = 2_000;
 const ASSUMED_ACTIVE_ON_FAILURE = 2;
 
 /**
- * 자기 회차의 표시를 찍고, 지금 발송 중인 큰 회차 수(자기 포함, 최소 1)를 센다 — 한 문장 한 왕복.
+ * 자기 회차의 표시를 찍고, 지금 발송 중인 큰 회차 수(자기 포함, 1 ~ `BULK_DISPATCH_CONCURRENCY`)를 센다 — 한 문장 한 왕복.
  *
  * CTE 의 UPDATE 결과는 같은 문장의 SELECT 스냅샷에 보이지 않아 자기 회차를 `touched` 로 따로 더한다.
  * 트랜잭션 밖 단독 문장이라 다른 잠금을 쥐지 않는다 — claim·settle 의 짧은 회차 행 잠금 뒤에 잠깐 줄 설 뿐이다.
@@ -64,7 +71,7 @@ export async function touchHeartbeatAndCountActive(campaignId: string): Promise<
        )
   `);
   const active = Number(rows[0]?.active ?? 0);
-  return Math.max(1, active);
+  return Math.min(BULK_DISPATCH_CONCURRENCY, Math.max(1, active));
 }
 
 /** 회차 발송이 끝나면 표시를 지운다 — 남은 회차가 TTL 을 기다리지 않고 곧바로 제 속도로 돌아간다. */

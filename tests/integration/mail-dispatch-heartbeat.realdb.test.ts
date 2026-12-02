@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '@/db';
 import { mailCampaigns, surveys } from '@/db/schema';
 import {
+  BULK_DISPATCH_CONCURRENCY,
   clearDispatchHeartbeat,
   HEARTBEAT_TTL_SECONDS,
   touchHeartbeatAndCountActive,
@@ -21,12 +22,12 @@ const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe
 
 run('발송 중 표시(dispatch_heartbeat_at)', () => {
   const surveyId = randomUUID();
-  const [a, b] = [randomUUID(), randomUUID()];
+  const [a, b, c] = [randomUUID(), randomUUID(), randomUUID()];
 
   beforeAll(async () => {
     await db.insert(surveys).values({ id: surveyId, title: '발송 속도 나눠 쓰기 실DB 테스트' });
     await db.insert(mailCampaigns).values(
-      [a, b].map((id, i) => ({
+      [a, b, c].map((id, i) => ({
         id,
         surveyId,
         runNumber: i + 1,
@@ -46,7 +47,7 @@ run('발송 중 표시(dispatch_heartbeat_at)', () => {
   });
 
   afterAll(async () => {
-    await db.delete(mailCampaigns).where(inArray(mailCampaigns.id, [a, b]));
+    await db.delete(mailCampaigns).where(inArray(mailCampaigns.id, [a, b, c]));
     await db.delete(surveys).where(eq(surveys.id, surveyId));
   });
 
@@ -69,6 +70,12 @@ run('발송 중 표시(dispatch_heartbeat_at)', () => {
     await touchHeartbeatAndCountActive(b);
     await expect(touchHeartbeatAndCountActive(a)).resolves.toBe(2);
     await expect(touchHeartbeatAndCountActive(b)).resolves.toBe(2);
+  });
+
+  it('표시가 셋이어도 큰 회차 줄의 동시 개수(2)로 자른다 — 단계 재시도를 기다리는 회차의 표시가 남아도 처리량이 떨어지지 않게', async () => {
+    await touchHeartbeatAndCountActive(b);
+    await touchHeartbeatAndCountActive(c);
+    await expect(touchHeartbeatAndCountActive(a)).resolves.toBe(BULK_DISPATCH_CONCURRENCY);
   });
 
   it(`${HEARTBEAT_TTL_SECONDS}초가 지난 표시는 세지 않는다`, async () => {

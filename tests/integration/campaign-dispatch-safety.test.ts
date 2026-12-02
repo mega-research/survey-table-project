@@ -1309,6 +1309,56 @@ describe('dispatchCampaignChunk 발송 줄과 Resend 속도 초과', () => {
     }
   });
 
+  it('429 로 기다리는 사이 수신거부되면 다시 인수하다 막혀 두 번째 요청을 보내지 않는다', async () => {
+    vi.useFakeTimers();
+    try {
+      sendRecipientMock.mockImplementationOnce(async () => {
+        state.recipients[0]!.unsubscribedAt = new Date('2026-07-22T00:00:01Z');
+        throw rateLimited();
+      });
+      const run = dispatchCampaignChunk('c1', ['r1']);
+      const outcome = run.then(() => 'resolved', (error: Error) => error.message);
+      await vi.advanceTimersByTimeAsync(1_000);
+
+      await expect(outcome).resolves.toMatch('수신거부');
+      expect(sendRecipientMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('한 수신자의 429 는 묶음의 다른 수신자 발송을 멈추지 않는다', async () => {
+    vi.useFakeTimers();
+    try {
+      state.recipients = [makeRecipient('r1'), makeRecipient('r2')];
+      sendRecipientMock.mockImplementationOnce(async () => {
+        throw rateLimited();
+      });
+      const run = dispatchCampaignChunk('c1', ['r1', 'r2']);
+      await vi.advanceTimersByTimeAsync(1_000);
+
+      await expect(run).resolves.toEqual({ sent: 2, failed: 0 });
+      expect(state.recipients.every((row) => row.status === 'sent')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('일찍 끝나는 마지막 묶음(회차 취소·남은 수신자 없음)도 발송 중 표시를 지운다', async () => {
+    state.campaign.status = 'cancelled';
+    await expect(dispatchCampaignChunk('c1', ['r1'])).resolves.toMatchObject({ cancelled: true });
+    expect(clearHeartbeatMock).toHaveBeenCalledTimes(1);
+
+    clearHeartbeatMock.mockClear();
+    state.campaign.status = 'sending';
+    state.recipients = [];
+    await expect(dispatchCampaignChunk('c1', ['r1'], { finalChunk: true })).resolves.toEqual({
+      sent: 0,
+      failed: 0,
+    });
+    expect(clearHeartbeatMock).toHaveBeenCalledWith('c1');
+  });
+
   it('429 가 아닌 재시도 오류는 기다리지 않고 바로 던진다', async () => {
     sendRecipientMock.mockRejectedValueOnce(new RetryableCampaignSendError('internal_server_error'));
     await expect(dispatchCampaignChunk('c1', ['r1'])).rejects.toThrow('internal_server_error');
