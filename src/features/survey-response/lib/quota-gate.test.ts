@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   allQuotaQuestionsAnswered,
   isQuotaTargetFilled,
+  quotaGateQuestionIds,
   shouldCheckQuota,
 } from '@/features/survey-response/lib/quota-gate';
 
@@ -61,5 +62,21 @@ describe('isQuotaTargetFilled — 필수 검증에 얹는 대상 칸 조건', ()
     expect(isQuotaTargetFilled(gate, 'q2', {})).toBe(true);
     expect(isQuotaTargetFilled({ questionIds: ['q1'] }, 'q1', {})).toBe(true);
     expect(isQuotaTargetFilled(null, 'q1', {})).toBe(true);
+  });
+});
+
+describe('다국어 설문의 언어판 — alternativesByQuestion', () => {
+  const gate = {
+    questionIds: ['q-ko'],
+    alternativesByQuestion: { 'q-ko': ['q-en', 'q-vi'] },
+  };
+  it('쿼터 문항 대신 언어판에 답해도 확인을 발동한다', () => {
+    expect(shouldCheckQuota(gate, { 'q-en': { default: 'c1' } })).toBe(true);
+  });
+  it('어느 언어판에도 답이 없으면 발동하지 않는다', () => {
+    expect(shouldCheckQuota(gate, { other: 'x' })).toBe(false);
+  });
+  it('언어판도 런타임 필수 문항으로 센다', () => {
+    expect([...quotaGateQuestionIds(gate)].sort()).toEqual(['q-en', 'q-ko', 'q-vi']);
   });
 });

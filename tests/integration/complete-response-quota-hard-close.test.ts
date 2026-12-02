@@ -90,6 +90,12 @@ vi.mock('@/db', () => {
   return { db };
 });
 
+// 다국어 언어판 다리 — 이 스위트의 설문은 다국어가 아니다. 다리 조회가 db 목의 질의 순서를 밀지 않게 비운다
+// (다리 자체는 lib/quota/language-bridge.test.ts 가 본다).
+vi.mock('@/server/read-models/quota-language', () => ({
+  loadQuotaLanguageBridge: vi.fn(async () => null),
+}));
+
 vi.mock('next/cache', () => ({
   revalidatePath: vi.fn(),
 }));

@@ -261,6 +261,7 @@ export async function completeResponse(
       if (hardClosePlan && !screenedOut) {
         plainForQuota = validatedResponses;
         hardCloseCell = await resolveQuotaTargetCell(
+          gateRow.surveyId,
           hardClosePlan,
           validatedResponses,
           gateRow.contactTargetId,
@@ -283,7 +284,12 @@ export async function completeResponse(
         (stored?.questionResponses ?? {}) as Record<string, unknown>,
         { responseId },
       );
-      hardCloseCell = await resolveQuotaTargetCell(hardClosePlan, storedPlain, gateRow.contactTargetId);
+      hardCloseCell = await resolveQuotaTargetCell(
+        gateRow.surveyId,
+        hardClosePlan,
+        storedPlain,
+        gateRow.contactTargetId,
+      );
       // 잠금 전에 미분류여도 잠금 아래에서 다시 분류한다 — 그 사이 draft 가 셀을 정했을 수 있다
       hardCloseFromStored = true;
     }
@@ -341,6 +347,7 @@ export async function completeResponse(
         // 응답 행 잠금 아래에서 저장분으로 다시 분류하므로 여기서는 플랜만 갈아 끼운다.
         if (!totalFullUnderLock && plainForQuota) {
           activeCell = await resolveQuotaTargetCell(
+            gateRow.surveyId,
             livePlan,
             plainForQuota,
             gateRow.contactTargetId,
@@ -402,6 +409,7 @@ export async function completeResponse(
       // 되돌린다 — 바깥 재시도가 바뀐 셀의 잠금부터 다시 잡는다. 미분류가 됐으면 쿼터에 걸리지 않는다.
       if (!totalFullUnderLock && hardCloseFromStored && gateRow && activePlan && !screenedOut) {
         const lockedCell = await resolveQuotaTargetCell(
+          gateRow.surveyId,
           activePlan,
           judgedResponses,
           gateRow.contactTargetId,

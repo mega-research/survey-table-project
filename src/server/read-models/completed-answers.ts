@@ -6,6 +6,7 @@ import { db, type DbOrTx } from '@/db';
 import { contactTargets } from '@/db/schema/contacts';
 import { surveyResponses } from '@/db/schema/surveys';
 import { decryptQuestionResponses } from '@/lib/crypto/response-pii';
+import { bridgeQuotaAnswers, type QuotaLanguageBridge } from '@/lib/quota/language-bridge';
 import type { QuotaSubject } from '@/lib/quota/matching';
 import {
   type OperationsDataScope,
@@ -29,11 +30,14 @@ import {
  *
  * `executor` — 제출 시점 하드 차단(response-completion)이 셀 잠금을 잡은 트랜잭션 안에서 다시
  * 셀 때 넘긴다. 생략하면 공용 db 다.
+ *
+ * `languageBridge` — 다국어 설문의 언어판 다리(`read-models/quota-language`). 넘기면 쿼터 문항이 빈 응답에
+ * 언어판의 답을 옮겨 얹는다. 판정하는 쪽(입장·제출·현황판)이 모두 같은 다리를 넘겨야 숫자가 갈리지 않는다.
  */
 export async function loadCompletedQuotaSubjects(
   surveyId: string,
   scope: OperationsDataScope,
-  options: { withAttrs: boolean; executor?: DbOrTx },
+  options: { withAttrs: boolean; executor?: DbOrTx; languageBridge?: QuotaLanguageBridge | null },
 ): Promise<QuotaSubject[]> {
   const rows = await loadCompletedRows(surveyId, scope, options, undefined);
   return rows.map((r) => r.subject);
@@ -52,7 +56,11 @@ export async function loadCompletedQuotaSubjects(
 export async function loadCompletedQuotaSubjectsWithShare(
   surveyId: string,
   scope: OperationsDataScope,
-  options: { withAttrs: boolean; shareCondition: SQL | undefined },
+  options: {
+    withAttrs: boolean;
+    shareCondition: SQL | undefined;
+    languageBridge?: QuotaLanguageBridge | null;
+  },
 ): Promise<{ all: QuotaSubject[]; mine: QuotaSubject[] }> {
   const rows = await loadCompletedRows(surveyId, scope, options, options.shareCondition);
   return {
@@ -64,7 +72,7 @@ export async function loadCompletedQuotaSubjectsWithShare(
 async function loadCompletedRows(
   surveyId: string,
   scope: OperationsDataScope,
-  options: { withAttrs: boolean; executor?: DbOrTx },
+  options: { withAttrs: boolean; executor?: DbOrTx; languageBridge?: QuotaLanguageBridge | null },
   shareCondition: SQL | undefined,
 ): Promise<{ subject: QuotaSubject; inShare: boolean }[]> {
   const dbc = options.executor ?? db;
@@ -100,7 +108,10 @@ async function loadCompletedRows(
 
   return rows.map((r) => ({
     subject: {
-      answers: decryptQuestionResponses((r.questionResponses ?? {}) as Record<string, unknown>),
+      answers: bridgeQuotaAnswers(
+        options.languageBridge,
+        decryptQuestionResponses((r.questionResponses ?? {}) as Record<string, unknown>),
+      ),
       attrs: (r.contactTargetId != null ? attrsById.get(r.contactTargetId) : undefined) ?? null,
     },
     inShare: r.inShare,
