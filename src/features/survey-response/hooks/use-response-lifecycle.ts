@@ -28,6 +28,7 @@ import {
   shouldDisplayRow,
 } from '@/utils/branch-logic';
 
+import { reportSaveFailure } from '../lib/report-save-failure';
 import { BAND_FAILURE_THRESHOLD, classifySaveFailure } from '../lib/save-retry-schedule';
 import type { SaveBandState } from '../save-guard-notices';
 import { sendDraftBeacon, sessionStorageKey } from './session-helpers';
@@ -337,6 +338,13 @@ export function useResponseLifecycle({
   const draftRetry = useSaveRetry({
     enabled: saveGuardEnabled,
     onRetry: () => retryDraftRef.current(),
+    onGiveUp: (reason, failures) =>
+      reportSaveFailure({
+        kind: reason === 'stopped' ? 'draft_stopped' : 'draft_unsavable',
+        surveyId: loadedSurvey?.id ?? null,
+        responseId: activeResponseIdRef.current,
+        attempts: failures,
+      }),
   });
   // 재시도 대상 실패로 끝난 응답 생성의 첫 답 — 재시도가 같은 답으로 다시 만든다((surveyId, sessionId) 멱등).
   const failedCreationRef = useRef<{ questionId: string; value: unknown } | null>(null);
@@ -345,6 +353,13 @@ export function useResponseLifecycle({
   const submitRetry = useSaveRetry({
     enabled: saveGuardEnabled,
     onRetry: () => retrySubmitRef.current(),
+    onGiveUp: (reason, failures) =>
+      reportSaveFailure({
+        kind: reason === 'stopped' ? 'submit_stopped' : 'submit_unsavable',
+        surveyId: loadedSurvey?.id ?? null,
+        responseId: activeResponseIdRef.current,
+        attempts: failures,
+      }),
   });
   // 이 화면에서 보낸 완료 제출이 재시도 대상 실패로 끝난 적이 있는가. 있으면 그 뒤 받은 「이미 완료」는 서버에서는
   // 성공했는데 응답만 못 받은 **내** 제출이라 감사 화면이 맞다(PRD 「내 재시도가 받은 이미 완료」).

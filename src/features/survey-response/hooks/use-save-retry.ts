@@ -34,6 +34,8 @@ export interface SaveRetryChannel {
 interface Options {
   enabled: boolean;
   onRetry: () => void;
+  /** 처음으로 멈추거나(10분) 저장 불가가 됐을 때 한 번 — Sentry 보고 자리. `failures` 는 그때까지 이어진 실패 수. */
+  onGiveUp?: (reason: 'stopped' | 'unsavable', failures: number) => void;
   /** 흔들기 난수 — 테스트가 고정한다. */
   random?: () => number;
 }
@@ -47,16 +49,23 @@ interface ChannelState {
 
 const IDLE: ChannelState = { failures: 0, stopped: false, unsavable: false, nextAttemptAt: null };
 
-export function useSaveRetry({ enabled, onRetry, random = Math.random }: Options): SaveRetryChannel {
+export function useSaveRetry({
+  enabled,
+  onRetry,
+  onGiveUp,
+  random = Math.random,
+}: Options): SaveRetryChannel {
   const [state, setState] = useState<ChannelState>(IDLE);
   const stateRef = useRef(state);
   const firstFailedAtRef = useRef<number | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onRetryRef = useRef(onRetry);
   const randomRef = useRef(random);
+  const onGiveUpRef = useRef(onGiveUp);
   useEffect(() => {
     onRetryRef.current = onRetry;
     randomRef.current = random;
+    onGiveUpRef.current = onGiveUp;
   });
 
   const commit = useCallback((next: ChannelState) => {
@@ -91,7 +100,9 @@ export function useSaveRetry({ enabled, onRetry, random = Math.random }: Options
     firstFailedAtRef.current = firstFailedAt;
     const failures = stateRef.current.failures + 1;
     if (isRetryWindowOver(firstFailedAt, now)) {
+      const wasStopped = stateRef.current.stopped;
       commit({ failures, stopped: true, unsavable: false, nextAttemptAt: null });
+      if (!wasStopped) onGiveUpRef.current?.('stopped', failures);
       return;
     }
     const delay = nextRetryDelayMs(failures, randomRef.current);
@@ -101,7 +112,9 @@ export function useSaveRetry({ enabled, onRetry, random = Math.random }: Options
 
   const reportUnsavable = useCallback(() => {
     clearTimer();
+    const wasUnsavable = stateRef.current.unsavable;
     commit({ ...stateRef.current, unsavable: true, nextAttemptAt: null });
+    if (!wasUnsavable) onGiveUpRef.current?.('unsavable', stateRef.current.failures);
   }, [clearTimer, commit]);
 
   // 실패가 남아 있으면 연결 복구·화면 복귀 때 당겨서 한 번 보낸다(멈춘 뒤에도).

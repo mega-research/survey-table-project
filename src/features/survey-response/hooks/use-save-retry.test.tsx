@@ -123,6 +123,24 @@ describe('useSaveRetry — 다시 보내기 채널 하나', () => {
     expect(onRetry).not.toHaveBeenCalled();
   });
 
+  it('처음 멈출 때와 처음 저장 불가가 될 때 한 번씩 알린다(Sentry 보고 자리)', () => {
+    const onGiveUp = vi.fn();
+    const { result } = renderHook(() =>
+      useSaveRetry({ enabled: true, onRetry: () => {}, onGiveUp, random: middle }),
+    );
+    act(() => result.current.reportRetryable());
+    act(() => vi.advanceTimersByTime(10 * 60 * 1000));
+    act(() => result.current.reportRetryable());
+    act(() => result.current.reportRetryable());
+    expect(onGiveUp).toHaveBeenCalledTimes(1);
+    expect(onGiveUp).toHaveBeenLastCalledWith('stopped', expect.any(Number));
+
+    act(() => result.current.reportUnsavable());
+    act(() => result.current.reportUnsavable());
+    expect(onGiveUp).toHaveBeenCalledTimes(2);
+    expect(onGiveUp).toHaveBeenLastCalledWith('unsavable', expect.any(Number));
+  });
+
   it('언마운트하면 예약을 지운다', () => {
     const { result, onRetry, unmount } = setup();
     act(() => result.current.reportRetryable());
