@@ -12,7 +12,7 @@ import type { SurveyCapability } from '@/shared/contracts/workspace';
 
 /**
  * 외주 실사 링크 — 열람·현황·조사 대상·결과 기록 넷(ADR-0026)에 응답 목록·상세·수정과
- * 조사 대상 단건 메일 둘(ADR-0027), 조사 대상 한 명의 정보 수정 하나(2026-12-02).
+ * 조사 대상 단건 메일 둘(ADR-0027), 조사 대상 정보 수정·추가 둘(2026-12-02).
  * 응답 관리(`responses.manage`)·명단 관리(`contacts.manage`)·메일 탭은 없다.
  */
 export const LINK_CAPABILITIES: readonly SurveyCapability[] = [
@@ -21,6 +21,7 @@ export const LINK_CAPABILITIES: readonly SurveyCapability[] = [
   'responses.view',
   'contacts.view',
   'contacts.editInfo',
+  'contacts.append',
   'contacts.writeAttempts',
   'mail.sendSingle',
 ];
@@ -45,6 +46,7 @@ export const FULL_PARTICIPANT_CAPABILITIES: readonly SurveyCapability[] = [
   'contacts.view',
   'contacts.manage',
   'contacts.editInfo',
+  'contacts.append',
   'contacts.writeAttempts',
   'mail.view',
   'mail.send',

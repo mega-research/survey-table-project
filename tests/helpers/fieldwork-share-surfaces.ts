@@ -38,6 +38,11 @@ export const SCOPED_SHARE_SURFACES: Record<LinkOpenScopedPath, ShareSurfaceStatu
   'contacts.attempts.remove': FILTERED,
   'contacts.targets.setMemo': FILTERED,
   'contacts.targets.update': FILTERED,
+  // 넣은 대상을 나눈 링크의 범위에 넣고, 중복 검사는 범위 안에서만 맞춘다(2026-12-02).
+  'contacts.targets.add': FILTERED,
+  'contacts.uploads.ingest': FILTERED,
+  'contacts.uploads.matchPreview': FILTERED,
+  'contacts.uploads.parsePreview': exempt('올린 파일만 읽는다 — 조사 대상을 읽지도 쓰지도 않는다'),
   'mail.campaigns.sendSingle': FILTERED,
   'mail.preview.contactSample': FILTERED,
 
@@ -62,6 +67,8 @@ export const FW_PAGE_SHARE_SURFACES: Record<string, ShareSurfaceStatus> = {
 
   // 05 — 단건 상세
   'fw/[token]/operations/contacts/[contactId]/page.tsx': FILTERED,
+  'fw/[token]/operations/contacts/new/page.tsx': exempt('컬럼 설정·결과코드만 읽는다 — 기존 대상을 읽지 않는다'),
+  'fw/[token]/operations/contacts/upload/new/page.tsx': exempt('컬럼 설정만 읽는다 — 기존 인원 같은 숫자도 읽지 않는다'),
 
   // 06 — 응답 내역·상세 수정
   'fw/[token]/operations/profiles/page.tsx': FILTERED,

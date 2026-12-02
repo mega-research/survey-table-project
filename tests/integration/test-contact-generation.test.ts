@@ -355,7 +355,7 @@ describe('수동 대상자 생성 스코프', () => {
   it('서버가 현재 실제 모드이면 isTest=false로 저장한다', async () => {
     h.survey.testModeEnabled = false;
 
-    await addContactTarget({ surveyId: SURVEY_ID, attrs: { 소속: '실제 회사' } }, false, FIELDWORK_SHARE_ALL);
+    await addContactTarget({ surveyId: SURVEY_ID, attrs: { 소속: '실제 회사' } }, false, FIELDWORK_SHARE_ALL, null);
 
     expect(h.targets).toHaveLength(1);
     expect(h.targets[0]?.isTest).toBe(false);
@@ -371,10 +371,10 @@ describe('수동 대상자 생성 스코프', () => {
       },
       false,
     );
-    await addContactTarget({ surveyId: SURVEY_ID, attrs: { 소속: '수동 테스트기업' } }, false, FIELDWORK_SHARE_ALL);
+    await addContactTarget({ surveyId: SURVEY_ID, attrs: { 소속: '수동 테스트기업' } }, false, FIELDWORK_SHARE_ALL, null);
 
     await expect(
-      addContactTarget({ surveyId: SURVEY_ID, attrs: { 소속: '한도 초과' } }, false, FIELDWORK_SHARE_ALL),
+      addContactTarget({ surveyId: SURVEY_ID, attrs: { 소속: '한도 초과' } }, false, FIELDWORK_SHARE_ALL, null),
     ).rejects.toMatchObject({
       code: 'BAD_REQUEST',
       message: '테스트 대상자는 20명까지 만들 수 있습니다.',
@@ -393,8 +393,8 @@ describe('수동 대상자 생성 스코프', () => {
     );
 
     const results = await Promise.allSettled([
-      addContactTarget({ surveyId: SURVEY_ID, attrs: { 소속: '수동 A' } }, false, FIELDWORK_SHARE_ALL),
-      addContactTarget({ surveyId: SURVEY_ID, attrs: { 소속: '수동 B' } }, false, FIELDWORK_SHARE_ALL),
+      addContactTarget({ surveyId: SURVEY_ID, attrs: { 소속: '수동 A' } }, false, FIELDWORK_SHARE_ALL, null),
+      addContactTarget({ surveyId: SURVEY_ID, attrs: { 소속: '수동 B' } }, false, FIELDWORK_SHARE_ALL, null),
     ]);
 
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);

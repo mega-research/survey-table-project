@@ -216,6 +216,7 @@ describe('초대된 설문에서도 열리는 것은 조사 대상과 결과코�
       'responses.view',
       'contacts.manage',
       'contacts.editInfo',
+      'contacts.append',
       'mail.view',
       'mail.send',
       'analytics.view',

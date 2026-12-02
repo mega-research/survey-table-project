@@ -5,6 +5,7 @@ import { isExternalAccount } from '@/shared/contracts/auth';
 import { isExternalActor } from '@/server/data-scope';
 import { resolveFieldworkShare } from '@/server/fieldwork-share-scope';
 import { authed, scoped } from '@/server/orpc';
+import { isLinkActor } from '@/server/survey-access';
 import {
   assertScopedSurveyCapabilityRpc,
   assertSurveyCapabilityRpc,
@@ -41,13 +42,14 @@ const add = scoped
   .input(AddContactTargetInput)
   .output(ContactTargetRowSchema)
   .handler(async ({ context, input }) => {
-    // 대상 추가는 명단 관리다 — 실사원의 회차 쓰기(writeAttempts)와 갈라 manage 를 요구한다.
-    await assertScopedSurveyCapabilityRpc(context.actor, input.surveyId, 'contacts.manage');
-    // 인증된 context 에서 1회 파생 — 서비스가 auth 를 재조회하지 않는다. 범위도 주체에서 푼다.
+    // 대상 추가는 기존 대상을 바꾸지 않는 쓰기(contacts.append) — 외주 링크도 갖는다(2026-12-02).
+    await assertScopedSurveyCapabilityRpc(context.actor, input.surveyId, 'contacts.append');
+    // 인증된 context 에서 1회 파생 — 서비스가 auth 를 재조회하지 않는다. 범위·넣은 링크도 주체에서 푼다.
     return svc.addContactTarget(
       input,
       isExternalActor(context.actor),
       resolveFieldworkShare(context.actor, input.surveyId),
+      isLinkActor(context.actor) ? context.actor.linkId : null,
     );
   });
 

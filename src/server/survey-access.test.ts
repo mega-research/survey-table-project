@@ -75,6 +75,7 @@ const PARTICIPANT_COLUMN: SurveyCapability[] = [
   'contacts.view',
   'contacts.manage',
   'contacts.editInfo',
+  'contacts.append',
   'contacts.writeAttempts',
   'mail.view',
   'mail.send',
@@ -539,9 +540,10 @@ describe('resolveSurveyCapabilities — 외주 실사 링크', () => {
    * 옛 칸(`responses.view` 의 관리 4종·`mail.send` 의 메일 탭)을 그대로 주지 않으려고
    * `responses.manage`·`mail.sendSingle` 로 칸을 갈랐다. 그 둘이 **없는** 것이 요점이다.
    */
-  it('자기 설문에서 일곱을 갖는다 — 응답 관리·명단 관리·메일 탭은 없다', () => {
+  it('자기 설문에서 여덟을 갖는다 — 응답 관리·명단 관리·메일 탭은 없다', () => {
     const caps = resolveSurveyCapabilities(link, survey());
     expect([...caps].sort()).toEqual([
+      'contacts.append',
       'contacts.editInfo',
       'contacts.view',
       'contacts.writeAttempts',
@@ -566,7 +568,7 @@ describe('resolveSurveyCapabilities — 외주 실사 링크', () => {
    */
   it('중단 중이면 비어 있고, 재개하면 같은 주체가 그대로 열린다', () => {
     expect([...resolveSurveyCapabilities(link, survey({ isPaused: true }))]).toEqual([]);
-    expect([...resolveSurveyCapabilities(link, survey({ isPaused: false }))].length).toBe(7);
+    expect([...resolveSurveyCapabilities(link, survey({ isPaused: false }))].length).toBe(8);
   });
 
   /**
@@ -588,7 +590,7 @@ describe('resolveSurveyCapabilities — 외주 실사 링크', () => {
    */
   it('종료된 설문에서는 비어 있고, 종료를 취소하면 같은 주체가 그대로 열린다', () => {
     expect([...resolveSurveyCapabilities(link, survey({ isClosed: true }))]).toEqual([]);
-    expect([...resolveSurveyCapabilities(link, survey({ isClosed: false }))].length).toBe(7);
+    expect([...resolveSurveyCapabilities(link, survey({ isClosed: false }))].length).toBe(8);
   });
 
   /** 짝 단언 — 종료도 **링크 축만** 닫는다. 조사가 끝난 뒤의 정리는 그때부터가 본업이다. */
@@ -612,7 +614,7 @@ describe('resolveSurveyCapabilities — 외주 실사 링크', () => {
       survey({ teamId: OTHER_TEAM_ID, ownerUserId: 'someone-else' }),
     ];
     for (const target of variants) {
-      expect([...resolveSurveyCapabilities(link, target)].length).toBe(7);
+      expect([...resolveSurveyCapabilities(link, target)].length).toBe(8);
     }
   });
 

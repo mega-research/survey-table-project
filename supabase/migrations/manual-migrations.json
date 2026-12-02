@@ -147,6 +147,7 @@
     "0173_question_scale_slider",
     "0174_question_mobile_piece_arrangement",
     "0176_question_scale_slider_in_table",
-    "0177_mail_campaign_dispatch_heartbeat"
+    "0177_mail_campaign_dispatch_heartbeat",
+    "0178_fieldwork_link_target_add_attribution"
   ]
 }

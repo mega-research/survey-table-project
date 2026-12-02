@@ -7,6 +7,7 @@ import { logger } from '@/lib/logger';
 import { retryOnTxConflict } from '@/lib/pg-error';
 
 import { lockWriteScope } from './data-scope';
+import type { FieldworkShare } from './fieldwork-share-scope';
 
 /**
  * 담당 범위 표(`fieldwork_link_shares`)에 쓰는 트랜잭션의 공용 조각 (ADR-0035, fieldwork-multi-company 티켓 12).
@@ -102,4 +103,36 @@ export function retryShareWrite<T>(
         '[fieldwork-share] 담당 범위 쓰기 트랜잭션 충돌 — 다시 실행',
       ),
   });
+}
+
+/**
+ * 나눈 외주 링크가 **스스로 넣은** 조사 대상을 그 링크 범위에 넣는다 (2026-12-02, `contacts.append`).
+ *
+ * 나누기(연구원 표면)와 다른 셋째 쓰기다 — 외주가 한 명 추가·추가 업로드로 만든 대상은 어느 범위에도 없어,
+ * 넣지 않으면 넣은 업체가 자기 대상을 못 본다. 방금 이 트랜잭션이 만든 대상만 고르므로 다른 링크의 범위와
+ * 겹칠 일이 없고, 대상 잠금(위 순서의 셋째)도 필요 없다 — 아직 커밋되지 않아 아무도 그 행을 못 본다.
+ * 호출자는 설문 행(추가는 FOR UPDATE)과 링크 행(FOR SHARE, 열림 확인)을 이미 잡고 들어온다 — 같은 순서다.
+ * 나누지 않은 링크(`all`)는 이미 전부를 보므로 아무것도 하지 않는다.
+ */
+export async function shareTargetsAddedByLink(
+  tx: DbOrTx,
+  share: FieldworkShare,
+  added: { targetIds: readonly string[] } | { uploadId: string },
+): Promise<void> {
+  if (share.kind !== 'targets') return;
+  if ('targetIds' in added) {
+    if (added.targetIds.length === 0) return;
+    await tx
+      .insert(fieldworkLinkShares)
+      .values(added.targetIds.map((contactTargetId) => ({ linkId: share.linkId, contactTargetId })))
+      .onConflictDoNothing();
+    return;
+  }
+  await tx.execute(sql`
+    INSERT INTO ${fieldworkLinkShares} (${sql.identifier(fieldworkLinkShares.linkId.name)}, ${sql.identifier(fieldworkLinkShares.contactTargetId.name)})
+    SELECT ${share.linkId}::uuid, ${contactTargets.id}
+    FROM ${contactTargets}
+    WHERE ${contactTargets.uploadId} = ${added.uploadId}::uuid
+    ON CONFLICT DO NOTHING
+  `);
 }

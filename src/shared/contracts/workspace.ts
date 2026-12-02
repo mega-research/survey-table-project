@@ -549,6 +549,12 @@ export const surveyCapabilityValues = [
    * 담당자·연락처를 고치되 명단을 올리거나 지우지는 못해야 해서다(2026-12-02, ADR-0027 덧붙임).
    */
   'contacts.editInfo',
+  /**
+   * 조사 대상 **추가** — 한 명 추가(`contacts.targets.add`)와 추가 업로드(`uploads.ingest` 의 append).
+   * 기존 대상을 바꾸지 않는 쓰기라 외주 링크도 갖는다(2026-12-02) — 교체·병합 업로드는 `contacts.manage` 다.
+   * 외주가 넣은 대상은 `added_by_link_id` 로 남아 골라 지울 수 있다(0178).
+   */
+  'contacts.append',
   /** 결과코드·메모 쓰기 — 실사원도 갖는 유일한 쓰기라 contacts.manage 와 가른다. */
   'contacts.writeAttempts',
   'mail.view',

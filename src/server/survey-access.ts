@@ -208,6 +208,7 @@ const PARTICIPANT_CAPS: readonly SurveyCapability[] = [
   'contacts.view',
   'contacts.manage',
   'contacts.editInfo',
+  'contacts.append',
   'contacts.writeAttempts',
   'mail.view',
   'mail.send',
@@ -316,10 +317,11 @@ const FIELDWORK_ORG_VIEW_CAPS: readonly SurveyCapability[] = FIELDWORK_INVITED_C
  * (`responses.view`)과 **조사 대상 한 명에게 보내는 단건 메일**(`mail.sendSingle`). 외주가
  * 전화로 받은 답을 고치고, 연락이 닿은 사람에게 링크 메일을 다시 보내는 것이 현장 업무라서다.
  *
- * 2026-12-02 에 한 칸을 더 열었다 — **조사 대상 한 명의 정보 수정**(`contacts.editInfo`).
- * 외주가 전화로 확인한 담당자·연락처를 상세 화면에서 바로 고치는 것이 현장 업무라서다(옛
- * 게스트 계정 시절에는 고칠 수 있었고, 링크로 옮기며 막혔다). 명단 **관리**(`contacts.manage`
- * — 업로드·대상 추가·삭제·컬럼 설정·컨택원)는 여전히 없다.
+ * 2026-12-02 에 두 칸을 더 열었다 — **조사 대상 한 명의 정보 수정**(`contacts.editInfo`)과 **조사
+ * 대상 추가**(`contacts.append` — 한 명 추가·추가 업로드). 외주가 전화로 확인한 담당자·연락처를
+ * 바로 고치고 새로 찾은 대상을 넣는 것이 현장 업무라서다(옛 게스트 계정 시절에는 됐고, 링크로
+ * 옮기며 막혔다). 명단 **관리**(`contacts.manage` — 교체·병합 업로드·삭제·컬럼 설정·컨택원)는
+ * 여전히 없다 — 병합은 기존 값을 덮는데 되돌릴 기록이 남지 않는다.
  *
  * 여기 없는 것이 곧 「항상 차단」의 정본이다: 설문 편집·응답 삭제/초기화/재응답 허용
  * (`responses.manage`)·메일 탭(`mail.view`·`mail.send`)·분석·내보내기·명단 관리.
@@ -335,6 +337,7 @@ const LINK_CAPS: readonly SurveyCapability[] = [
   'responses.view',
   'contacts.view',
   'contacts.editInfo',
+  'contacts.append',
   'contacts.writeAttempts',
   'mail.sendSingle',
 ];

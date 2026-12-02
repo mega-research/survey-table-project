@@ -26,7 +26,7 @@ Next.js 16 기반의 고급 설문조사 빌더 + 운영 플랫폼. 복잡한 �
 | 쿼터                                                                                                                                      | `src/server/quota/AGENTS.md`                     |
 | 문항 수요조사 (조사표·영역 앵커·분할 레이아웃)                                                                                            | `src/server/survey-document/AGENTS.md`           |
 | R2 파일 수명주기                                                                                                                          | `src/server/storage-lifecycle/AGENTS.md`         |
-| 조사 대상 — 이월 응답 임포트 · 컨택원 배정 · 외주 담당 범위(업체별로 볼 대상) · 필터 해석 · ID 목록 검색 · 목록 기본 정렬·행 표시·개인정보 열 · 대상 정보 수정 현황 | `src/server/contacts/AGENTS.md`                  |
+| 조사 대상 — 이월 응답 임포트 · 컨택원 배정 · 외주 담당 범위(업체별로 볼 대상) · 필터 해석 · ID 목록 검색 · 목록 기본 정렬·행 표시·개인정보 열 · 대상 정보 수정 현황 · 외주가 넣는 대상(한 명 추가·추가 업로드) | `src/server/contacts/AGENTS.md`                  |
 | 운영 콘솔 필터 바 구조                                                                                                                    | `src/features/operations/AGENTS.md`              |
 | DB 스키마 (테이블·컬럼·관계)                                                                                                              | `src/db/schema/AGENTS.md`                        |
 | 마이그레이션 번호 고르기·배열 순서·배포 전후 · DB 드리프트 점검                                                                           | `supabase/AGENTS.md`                             |

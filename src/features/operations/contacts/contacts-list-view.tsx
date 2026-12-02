@@ -23,9 +23,9 @@ import { ContactsPageClient } from './contacts-page-client';
  *  - `capabilities`  — 액션 버튼이 **그려지느냐**를 정한다.
  *  - `data`          — 조회 결과(read-model 이 조립).
  *
- * **버튼 노출은 근사가 아니라 서버 판정 그대로다.** 다운로드·업로드·이월 임포트·대상 추가·
- * 컬럼 설정은 전부 `contacts.manage`(내보내기만 `export.download`)를 요구하고, 링크 열에는
- * 둘 다 없어 하나도 그려지지 않는다. 화면이 감추는 것과 서버가 막는 것이 같은 값을 보는
+ * **버튼 노출은 근사가 아니라 서버 판정 그대로다.** 이월 임포트·컬럼 설정은 `contacts.manage`,
+ * 내보내기는 `export.download`, 업로드·대상 추가는 `contacts.append` 를 요구한다. 외주 링크는 앞의 둘이
+ * 없고 마지막 하나를 가져(2026-12-02) 업로드(추가만)·대상 추가만 그려진다. 화면이 감추는 것과 서버가 막는 것이 같은 값을 보는
  * 것이 요점이다 — 갈리면 「보이는데 누르면 거부」가 된다.
  *
  * 네 번째로 갈리는 것이 하나 더 있는데 **capability 축이 아니다** — 행 클릭
@@ -64,6 +64,8 @@ export function ContactsListView({
 }: Props) {
   const paths = operationsPaths(basePath);
   const canManage = capabilities.has('contacts.manage');
+  // 업로드(추가만 하는 콘솔은 추가 업로드)·한 명 추가 — 외주 링크도 갖는다.
+  const canAppend = capabilities.has('contacts.append');
   const canDownload = capabilities.has('export.download');
 
   if (!data.scheme) {
@@ -111,27 +113,29 @@ export function ContactsListView({
               candidates={buildDownloadCandidates(data.scheme)}
             />
           )}
+          {canAppend && (
+            <ContactUploadAction
+              href={paths.contactsUploadNew}
+              label="+ 업로드"
+              disabled={data.isTestScope}
+            />
+          )}
           {canManage && (
-            <>
-              <ContactUploadAction
-                href={paths.contactsUploadNew}
-                label="+ 업로드"
-                disabled={data.isTestScope}
-              />
-              {/* 이월 응답은 명단과 다른 경로다 — 명단 업로드의 replace 는 개별 링크를 재발급한다. */}
-              <Link
-                href={`${paths.contacts}/prior-answers`}
-                className={buttonVariants({ variant: 'outline', size: 'sm' })}
-              >
-                이월 응답 임포트
-              </Link>
-              <Link
-                href={contactDetailHref(paths.contacts, 'new', listQuery)}
-                className={buttonVariants({ size: 'sm' })}
-              >
-                + 조사 대상 추가
-              </Link>
-            </>
+            // 이월 응답은 명단과 다른 경로다 — 명단 업로드의 replace 는 개별 링크를 재발급한다.
+            <Link
+              href={`${paths.contacts}/prior-answers`}
+              className={buttonVariants({ variant: 'outline', size: 'sm' })}
+            >
+              이월 응답 임포트
+            </Link>
+          )}
+          {canAppend && (
+            <Link
+              href={contactDetailHref(paths.contacts, 'new', listQuery)}
+              className={buttonVariants({ size: 'sm' })}
+            >
+              + 조사 대상 추가
+            </Link>
           )}
         </div>
       </div>

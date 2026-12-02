@@ -26,7 +26,7 @@ const KNOWN_REFERENCES: Record<string, string> = {
   'src/db/schema/workspace.ts': '표 정의',
   'src/server/fieldwork-share-scope.ts': '술어 정본 — 범위로 거르는 조건과 링크 하나의 범위 조각',
   'src/server/fieldwork-share-write.ts':
-    '쓰기 공용 조각 — 잠금 순서·세기·해제(나누기와 링크 종료가 부른다)',
+    '쓰기 공용 조각 — 잠금 순서·세기·해제(나누기와 링크 종료가 부른다)·외주가 넣은 대상을 자기 범위에(한 명 추가·추가 업로드가 부른다)',
   'src/server/contacts/services/fieldwork-shares.ts': '나누기 서비스 — 적용·없애기·겹침 조회',
   'src/server/contacts/services/fieldwork-share-release.ts':
     '명단 교체 업로드가 풀 범위의 링크별 인원 — 읽기 전용',

@@ -59,13 +59,16 @@ function renderView(capabilities: readonly SurveyCapability[], pageData = data()
   );
 }
 
-/** 명단을 **고치거나 가져가는** 액션 — 링크에게 하나도 그려지면 안 되는 것들. */
-const MANAGE_ACTIONS = [/업로드/, /이월 응답 임포트/, /조사 대상 추가/, /다운로드|내보내기/, /컬럼 설정/];
+/** 명단 **구조를 바꾸거나 통째로 가져가는** 액션 — 링크에게 하나도 그려지면 안 되는 것들. */
+const MANAGE_ACTIONS = [/이월 응답 임포트/, /다운로드|내보내기/, /컬럼 설정/];
+
+/** 명단을 **넓히기만** 하는 액션 — 외주 링크도 갖는다(contacts.append, 2026-12-02). */
+const APPEND_ACTIONS = [/업로드/, /조사 대상 추가/];
 
 describe('ContactsListView — capability 가 액션을 정한다', () => {
   it('전권 주체는 관리 액션을 전부 본다', () => {
     renderView(surveyCapabilityValues);
-    for (const action of MANAGE_ACTIONS) {
+    for (const action of [...MANAGE_ACTIONS, ...APPEND_ACTIONS]) {
       expect(screen.queryAllByText(action).length, `${action} 가 없다`).toBeGreaterThan(0);
     }
   });
@@ -77,6 +80,13 @@ describe('ContactsListView — capability 가 액션을 정한다', () => {
     }
   });
 
+  it('외주 링크는 업로드(추가만)·조사 대상 추가를 본다', () => {
+    renderView(LINK_CAPABILITIES);
+    for (const action of APPEND_ACTIONS) {
+      expect(screen.queryAllByText(action).length, `${action} 가 외주에게 없다`).toBeGreaterThan(0);
+    }
+  });
+
   it('외주 링크도 목록 자체와 총 건수는 본다 — 감추는 것은 액션뿐이다', () => {
     renderView(LINK_CAPABILITIES, data({ total: 1234 }));
     expect(screen.getByText('조사 대상 목록')).toBeTruthy();
@@ -84,7 +94,8 @@ describe('ContactsListView — capability 가 액션을 정한다', () => {
   });
 
   it('명단이 없을 때 외주에게는 업로드를 권하지 않는다', () => {
-    // 외주는 명단을 올릴 수 없다 — 「엑셀로 명단을 업로드하세요」는 할 수 없는 일을 시킨다.
+    // 외주는 첫 명단을 올릴 수 없다(추가 업로드는 연구원이 만든 열에만 쓴다) — 「엑셀로 명단을
+    // 업로드하세요」는 할 수 없는 일을 시킨다.
     // 「아직 업로드된 조사 대상이 없습니다」라는 사실 진술은 남는다(버튼이 아니라 상태다).
     renderView(LINK_CAPABILITIES, data({ scheme: null }));
     expect(screen.queryAllByRole('link', { name: /업로드/ })).toEqual([]);

@@ -35,6 +35,12 @@ import type {
 } from '../domain/contact-target';
 import { prepareContactInsertScope } from './contact-insert-scope';
 import {
+  linkWritableColumns,
+  lockOpenAddingLink,
+  pickKnownKeys,
+} from './link-added-targets';
+import { shareTargetsAddedByLink } from '@/server/fieldwork-share-write';
+import {
   type NormalizedContactColumnScheme,
   normalizeContactColumnScheme,
 } from '@/lib/operations/contacts-format';
@@ -63,9 +69,9 @@ function assertStorablePiiUpdates(piiUpdates: UpdateContactTargetInput['piiUpdat
  * 못하도록, 설문 행과 대상 행을 같은 트랜잭션에서 순서대로 잠근다.
  *
  * 담당 범위(`share`)도 같은 잠금 조회의 조건이다 — 범위 밖 대상은 없는 대상과 같은 `NOT_FOUND`
- * (fieldwork-multi-company 티켓 05). 외주 링크는 메모(`setContactTargetMemo`)와 한 명의 정보 수정
- * (`updateContactTarget` — `contacts.editInfo`, 2026-12-02)을 쓰고, 대상 추가는 `contacts.manage` 라 닫혀
- * 있다. 범위는 어느 쓰기든 procedure 가 주체에서 풀어 넘긴다(`resolveFieldworkShare`) — 관문이 넓어지면
+ * (fieldwork-multi-company 티켓 05). 외주 링크는 메모(`setContactTargetMemo`)·한 명의 정보 수정
+ * (`updateContactTarget` — `contacts.editInfo`)·대상 추가(`addContactTarget` — `contacts.append`, 둘 다 2026-12-02)를
+ * 쓴다. 범위는 어느 쓰기든 procedure 가 주체에서 풀어 넘긴다(`resolveFieldworkShare`) — 관문이 넓어지면
  * 범위가 따라온다.
  */
 async function lockTargetAndReadCurrent(
@@ -150,14 +156,19 @@ function withShareStamp(attrs: Record<string, string>, share: FieldworkShare): R
  * auth 를 재조회하면 그 실패가 fail-open(어드민 취급)으로 이어질 수 있다.
  *
  * `share` 는 열람자의 담당 범위다 — 범위 게스트가 추가한 대상에는 자기 범위 값이 찍힌다(`withShareStamp`).
+ *
+ * `addedByLinkId` 는 외주 실사 링크가 넣을 때 그 링크(`contacts.append`, 2026-12-02)다 — 컬럼 설정에 있는
+ * 열만 저장하고, 대상에 링크를 남기고(0178), 나눈 링크면 자기 범위에 넣는다(`link-added-targets`).
+ * 계정 주체는 null 이다.
  */
 export async function addContactTarget(
   input: AddContactTargetInput,
   isExternal: boolean,
   share: FieldworkShare,
+  addedByLinkId: string | null,
 ): Promise<ContactTargetRow> {
-  const { surveyId, attrs: rawAttrs, piiUpdates, memo, contactMethod } = input;
-  assertStorablePiiUpdates(piiUpdates);
+  const { surveyId, attrs: rawAttrs, memo, contactMethod } = input;
+  assertStorablePiiUpdates(input.piiUpdates);
 
   const result = await db.transaction(async (tx) => {
     const prepared = await prepareContactInsertScope(tx, {
@@ -166,8 +177,17 @@ export async function addContactTarget(
       requireEmptyTestScope: false,
       isExternal,
     });
+    // 외주는 연구원이 만든 열에만 쓴다 — 잠금 아래 스킴으로 고른다(열을 새로 만들지 못한다).
+    let pickedAttrs = rawAttrs;
+    let piiUpdates = input.piiUpdates;
+    if (addedByLinkId) {
+      await lockOpenAddingLink(tx, surveyId, addedByLinkId);
+      const writable = linkWritableColumns(prepared.scheme);
+      pickedAttrs = pickKnownKeys(rawAttrs, writable.attrKeys);
+      piiUpdates = piiUpdates?.filter((p) => writable.piiKeys.has(p.columnKey));
+    }
     // 잠금 뒤 읽은 현재 스코프의 스킴으로 평문 PII 누적을 차단한다.
-    const attrs = withShareStamp(sanitizeAttrsAgainstPiiScheme(rawAttrs, prepared.scheme), share);
+    const attrs = withShareStamp(sanitizeAttrsAgainstPiiScheme(pickedAttrs, prepared.scheme), share);
 
     const resid = await allocateContactResid(tx, surveyId, prepared.isTest);
 
@@ -182,6 +202,7 @@ export async function addContactTarget(
         memo: memo ?? null,
         contactMethod: contactMethod ?? null,
         inviteCode: generateInviteCode(),
+        addedByLinkId,
       })
       .returning({ id: contactTargets.id, resid: contactTargets.resid });
     if (!row) throw new InternalFailure('contact_targets INSERT 실패');
@@ -191,6 +212,9 @@ export async function addContactTarget(
         await upsertPiiValue(tx, row.id, p.columnKey, p.fieldType, p.plain);
       }
     }
+
+    // 나눈 링크가 넣은 대상은 자기 범위에 — 안 넣으면 넣은 업체가 자기 대상을 못 본다.
+    if (addedByLinkId) await shareTargetsAddedByLink(tx, share, { targetIds: [row.id] });
 
     return row;
   });

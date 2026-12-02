@@ -15,6 +15,13 @@
  */
 export const CHILD_ID = crypto.randomUUID();
 
+/** 업로드 표면의 파일 칸 — 관문이 먼저 서서 내용은 읽히지 않는다. */
+function emptyXlsx(): File {
+  return new File([new Uint8Array()], 'scoped-surface.xlsx', {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+}
+
 /** 메일 템플릿 입력의 필수 칸 — 발신 표기까지 전부 요구된다. */
 const MAIL_TEMPLATE_INPUT = {
   name: '주입 템플릿',
@@ -36,6 +43,10 @@ export const SCOPED_INPUTS: Record<string, Record<string, unknown>> = {
   'contacts.targets.add': { attrs: {} },
   'contacts.targets.update': { id: CHILD_ID, attrs: {} },
   'contacts.targets.setMemo': { id: CHILD_ID, memo: null, contactMethod: null },
+  // 업로드 셋 — zod 가 File 인스턴스를 요구한다(내용은 읽히지 않는다). 추가 모드로 두어 첫 관문만 묻는다.
+  'contacts.uploads.parsePreview': { file: emptyXlsx() },
+  'contacts.uploads.ingest': { file: emptyXlsx(), mapping: { mode: 'append' } },
+  'contacts.uploads.matchPreview': { file: emptyXlsx(), mapping: { mode: 'append' } },
   'contacts.attempts.add': { contactTargetId: CHILD_ID, resultCode: 'x' },
   'contacts.attempts.update': { contactTargetId: CHILD_ID, id: CHILD_ID, resultCode: 'x' },
   'contacts.attempts.remove': { contactTargetId: CHILD_ID, id: CHILD_ID },
@@ -94,8 +105,13 @@ export const LINK_OPEN_SCOPED_PATHS = [
   'contacts.attrValues.nonNumericCount',
   'contacts.idLists.create',
   'contacts.targets.setMemo',
-  // 조사 대상 한 명의 정보 수정(`contacts.editInfo`, 2026-12-02) — 추가·삭제는 여전히 막힌 쪽이다.
+  // 조사 대상 한 명의 정보 수정(`contacts.editInfo`, 2026-12-02) — 삭제는 여전히 막힌 쪽이다.
   'contacts.targets.update',
+  // 조사 대상 추가(`contacts.append`, 2026-12-02) — 한 명 추가와 추가 업로드. 교체·병합은 서비스가 다시 막는다.
+  'contacts.targets.add',
+  'contacts.uploads.parsePreview',
+  'contacts.uploads.ingest',
+  'contacts.uploads.matchPreview',
   'mail.campaigns.sendSingle',
   'mail.preview.contactSample',
   'surveyResponse.edit.saveAdminEdit',

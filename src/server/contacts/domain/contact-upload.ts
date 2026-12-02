@@ -29,6 +29,8 @@ export const ContactUploadMappingSchema = z.custom<ContactUploadMapping>();
  * 클라(브라우저) serializer 가 Blob/File 을 multipart 로 직렬화 → fetch 경계에서 FormData 변환.
  */
 export const ParseExcelPreviewInput = z.object({
+  // 파싱 자체는 설문과 무관하지만 외주 링크도 지나는 scoped 문이라 관문을 질 설문 id 를 받는다.
+  surveyId: z.string(),
   file: z.instanceof(File),
   sheetName: z.string().optional(),
   headerRow: z.number().optional(),
