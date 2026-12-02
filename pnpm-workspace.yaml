@@ -66,11 +66,6 @@ overrides:
   # eslint·cross-env·inngest(opentelemetry 경유) 가 7.0.6 을 끌고 온다. 운영(Linux)은 해당하지 않지만 게이트가 막는다
   'cross-spawn@7': '>=7.1.0 <8'
   'ws@8': '>=8.21.0 <9'
-  # tar 7: 2026-12-02 GHSA-25mm-r35j-6hgm(>=7.5.22 <8)은 8.0.0 에만 패치가 있어 ci.yml
-  # AUDIT_ALLOWLIST 로 넘겼다(사유는 거기). 8 로 올리는 override 는 시험해 보고 버렸다 —
-  # 8.x 의 extract() 가 스트림을 돌려주지 않아 inngest-cli postinstall 이 깨지고, 그러면
-  # CI·Vercel 의 pnpm install 이 멈춘다. 7.5.21 이하는 다른 high 공지가 여러 건이라 이 하한을 둔다.
-  'tar@7': '>=7.5.22 <8'
   'protobufjs@7': '>=7.6.1 <8'
   'protobufjs@8': '>=8.6.3 <9'
   # undici 7: 2026-09-30 GHSA-rfgv-xxqx-mfg5(WebSocket 하위 프로토콜 DoS)·GHSA-w293-vg96-wgc3(BalancedPool TLS 검증 우회) 대응으로 하한 7.29.1
@@ -125,7 +120,7 @@ overrides:
 allowBuilds:
   '@sentry/cli': true
   esbuild: true
-  inngest-cli: true
+  inngest-cli: set this to true or false
   msw: true
   protobufjs: true
   unrs-resolver: true
