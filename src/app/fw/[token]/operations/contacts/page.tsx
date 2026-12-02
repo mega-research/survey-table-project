@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import { ContactsListView } from '@/features/operations/contacts/contacts-list-view';
 import { fieldworkLinkOperationsBase } from '@/utils/operations-paths';
 import { getOperationsDataScope } from '@/server/data-scope';
-import { resolveFieldworkShare } from '@/server/fieldwork-share-scope';
+import { fieldworkListShowsContactOwner, resolveFieldworkShare } from '@/server/fieldwork-share-scope';
 import { assertFieldworkLinkPageAccess } from '@/server/page-fieldwork-link-access';
 import { loadContactsListPage } from '@/server/read-models/contacts-list-page';
 
@@ -47,17 +47,18 @@ export default async function FieldworkLinkContactsPage({ params, searchParams }
     'contacts.view',
   );
   const scope = await getOperationsDataScope(surveyId, actor);
+  const share = resolveFieldworkShare(actor, surveyId);
   const data = await loadContactsListPage({
     surveyId,
     scope,
     // 링크에는 메일 탭 열람(`mail.view`)이 없다 — 「수신 상황」 열·필터·정렬이 통째로 빠진다.
     // 단건 발송(`mail.sendSingle`, ADR-0027)은 상세 화면의 일이라 이 표와 무관하다.
     canViewMail: capabilities.has('mail.view'),
-    // 컨택원은 내부 실사 운영 정보 — 외주 실사 링크에는 열·값·필터 후보를 보내지 않는다.
-    includeContactOwner: false,
+    // 컨택원 열 — 나누지 않은 링크만 본다(fieldworkListShowsContactOwner, 2026-12-02).
+    includeContactOwner: fieldworkListShowsContactOwner(share),
     // 자기 담당 범위만 — 나눈 적 없는 링크는 설문 전체, 나눈 링크는 범위 대상만(0명이어도 0명).
     // 해석 컨텍스트의 강제 절이라 주소의 조건으로 지울 수 없다(fieldwork-multi-company 티켓 03).
-    share: resolveFieldworkShare(actor, surveyId),
+    share,
     searchParams: await searchParams,
   });
 

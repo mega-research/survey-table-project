@@ -51,6 +51,8 @@ import { ensureContactOwnerColumn } from './scheme-helpers';
  *   베이스에서 FORBIDDEN 이다.
  * - 외부 주체의 화면은 목록 「컨택원」 열·값(`listContactsForSurvey` 의 `includeAssignment:false` +
  *   `withoutContactOwnerColumn`)·필터 후보·정렬·상세 드롭다운·진척 보고 칩·관리 메뉴를 전부 받지 않는다.
+ *   예외: **나누지 않은 외주 실사 링크의 목록**은 열·값·필터·정렬을 받는다(`fieldworkListShowsContactOwner`, 2026-12-02).
+ *   배정을 바꾸는 표면은 그래도 `authed` 라 링크는 못 쓴다.
  * - 쓰기는 `lockWriteScope` 파티션 아래서 하고 대상과 컨택원의 `is_test` 가 같아야 한다.
  * - 서비스는 `server/contacts/services/contact-assignments.ts`(만들기·이름·순서·지우기·한 명 바꾸기·관리 목록
  *   통계 — 응답 상태는 목록 web 열과 같은 `matchedResponseSubquery`) · `contact-assignment-apply.ts`(교체

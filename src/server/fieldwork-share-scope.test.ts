@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
-import { resolveFieldworkShare } from './fieldwork-share-scope';
+import { fieldworkListShowsContactOwner, resolveFieldworkShare } from './fieldwork-share-scope';
 
 const SURVEY = '0b000000-0000-4000-8000-000000000001';
 const OTHER_SURVEY = '0b000000-0000-4000-8000-000000000002';
@@ -45,5 +45,19 @@ describe('담당 범위 해석 — 주체·설문 → 설문 전체 | 이 대상
       clientTabs: { overview: true, report: false, contacts: false, quota: false } as never,
     };
     expect(resolveFieldworkShare(client, SURVEY)).toEqual({ kind: 'all' });
+  });
+});
+
+describe('외주 링크 목록의 컨택원 열 — 나누지 않은 링크만 (2026-12-02)', () => {
+  it('설문 전체를 보는 링크는 컨택원 열을 받는다', () => {
+    expect(fieldworkListShowsContactOwner({ kind: 'all' })).toBe(true);
+  });
+
+  it('나눈 링크는 받지 않는다 — 필터 선택지에 다른 업체의 컨택원 이름이 실린다', () => {
+    expect(fieldworkListShowsContactOwner({ kind: 'targets', linkId: 'l1' })).toBe(false);
+  });
+
+  it('남의 설문(0명)은 받지 않는다', () => {
+    expect(fieldworkListShowsContactOwner({ kind: 'none' })).toBe(false);
   });
 });

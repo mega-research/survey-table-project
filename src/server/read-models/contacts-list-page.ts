@@ -44,8 +44,8 @@ export interface ContactsListPageArgs {
    */
   canViewMail: boolean;
   /**
-   * 「컨택원」 열·필터·정렬을 싣는가 — 내부 콘솔만 참. 컨택원은 내부 실사 운영 정보라
-   * 외주 실사 링크 목록에는 열·값·후보·선택지 모두 보내지 않는다.
+   * 「컨택원」 열·필터·정렬을 싣는가 — 내부 콘솔과 **나누지 않은** 외주 실사 링크가 참
+   * (`fieldworkListShowsContactOwner`, 2026-12-02). 거짓이면 열·값·후보·선택지 모두 보내지 않는다.
    */
   includeContactOwner: boolean;
   /**
