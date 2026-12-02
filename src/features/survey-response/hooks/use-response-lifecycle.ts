@@ -28,7 +28,15 @@ import {
   shouldDisplayRow,
 } from '@/utils/branch-logic';
 
+import { reportSaveFailure } from '../lib/report-save-failure';
+import {
+  BAND_FAILURE_THRESHOLD,
+  classifySaveFailure,
+  isRejectedBeforeHandling,
+} from '../lib/save-retry-schedule';
+import type { SaveBandState } from '../save-guard-notices';
 import { sendDraftBeacon, sessionStorageKey } from './session-helpers';
+import { type SaveRetryChannel, useOnlineStatus, useSaveRetry } from './use-save-retry';
 import {
   type DuplicateStatus,
   handleInvalidTestLinkMutationError,
@@ -210,6 +218,15 @@ interface UseResponseLifecycleResult {
    */
   waitForResponseId: () => Promise<string | null>;
   handleSubmit: () => Promise<void>;
+  /**
+   * 화면 위쪽 띠 — 중간 저장·응답 시작이 끊겼으면 'offline'(연결 끊김 신호 또는 연달아 3번 실패),
+   * 다시 보내도 안 되는 실패면 'unsavable'. 응답 유실 방지 1단계.
+   */
+  saveBand: SaveBandState;
+  /** 완료 제출의 다시 보내기 상태 — 제출 자리 상자가 읽는다(`useSubmitRetryBoxState`). */
+  submitRetry: SaveRetryChannel;
+  /** 「지금 다시 보내기」 — 진행 중이면 무시된다. */
+  retrySubmitNow: () => void;
 }
 
 /**
@@ -318,6 +335,55 @@ export function useResponseLifecycle({
     if (currentResponseId) activeResponseIdRef.current = currentResponseId;
   }, [currentResponseId]);
 
+  // 응답 유실 방지 1단계 — 중간 저장·응답 시작의 다시 보내기 채널. 실패 결과는 runFlushPendingAnswers 와
+  // 응답 생성이 알려 주고, 채널은 일정표대로 retryDraftRef 를 부른다(`.scratch/response-loss-guard/PRD.md`).
+  const saveGuardEnabled = !isAdminEdit && !isPreview && !isCompleted && !terminalBlocked;
+  const retryDraftRef = useRef<() => void>(() => {});
+  const draftRetry = useSaveRetry({
+    enabled: saveGuardEnabled,
+    onRetry: () => retryDraftRef.current(),
+    onGiveUp: (reason, failures) =>
+      reportSaveFailure({
+        kind: reason === 'stopped' ? 'draft_stopped' : 'draft_unsavable',
+        surveyId: loadedSurvey?.id ?? null,
+        responseId: activeResponseIdRef.current,
+        attempts: failures,
+      }),
+  });
+  // 재시도 대상 실패로 끝난 응답 생성의 첫 답 — 재시도가 같은 답으로 다시 만든다((surveyId, sessionId) 멱등).
+  const failedCreationRef = useRef<{ questionId: string; value: unknown } | null>(null);
+  // 완료 제출의 다시 보내기 채널 — 중간 저장과 따로 센다(제출 자리 상자가 읽는다).
+  const retrySubmitRef = useRef<() => void>(() => {});
+  const submitRetry = useSaveRetry({
+    enabled: saveGuardEnabled,
+    onRetry: () => retrySubmitRef.current(),
+    onGiveUp: (reason, failures) =>
+      reportSaveFailure({
+        kind: reason === 'stopped' ? 'submit_stopped' : 'submit_unsavable',
+        surveyId: loadedSurvey?.id ?? null,
+        responseId: activeResponseIdRef.current,
+        attempts: failures,
+      }),
+  });
+  // 쪽을 옮기면(이전·분기로 새 쪽) 예약한 제출을 버린다 — 응답자가 다시 「제출」을 눌러 확인한 내용으로 보낸다.
+  const cancelSubmitRetry = submitRetry.cancel;
+  useEffect(() => {
+    cancelSubmitRetry();
+  }, [currentStepIndex, cancelSubmitRetry]);
+  // 이 화면에서 보낸 완료 제출이 재시도 대상 실패로 끝난 적이 있는가. 있으면 그 뒤 받은 「이미 완료」는 서버에서는
+  // 성공했는데 응답만 못 받은 **내** 제출이라 감사 화면이 맞다(PRD 「내 재시도가 받은 이미 완료」).
+  const submitFailedRetryableRef = useRef(false);
+  // 제출 진행 중 — 「지금 다시 보내기」·「제출」·예약 재시도가 겹쳐도 한 번만 나간다.
+  const submitInFlightRef = useRef(false);
+  const online = useOnlineStatus();
+  const saveBand: SaveBandState = !saveGuardEnabled
+    ? 'hidden'
+    : draftRetry.unsavable
+      ? 'unsavable'
+      : !online || draftRetry.failures >= BAND_FAILURE_THRESHOLD
+        ? 'offline'
+        : 'hidden';
+
   // 저장 경계(draft flush / complete / beacon / admin-edit)에서 calc 셀 값을 페이로드에 주입.
   // 4지점이 각자 ctx 를 조립하면 한 곳만 어긋나는 버그가 생기므로 클로저 하나로 공유한다.
   //
@@ -401,6 +467,9 @@ export function useResponseLifecycle({
         // "이미 완료된 설문입니다" 안내로 접는다 (동시 세션 정책 G1). pending 은 어떤
         // 재시도로도 적용될 수 없으므로 비워 이탈 beacon 재발사도 멈춘다.
         pendingAnswerSavesRef.current.clear();
+        // 이 화면의 완료 제출이 응답을 못 받은 채 다시 보내기를 기다리는 중이면, 종결은 그 제출이 들어간 것일 수 있다 —
+        // 안내로 접지 않고 제출 재시도가 받을 「이미 완료」에 맡긴다(감사 화면).
+        if (submitFailedRetryableRef.current) return false;
         setDuplicateStatus({ kind: 'blocked', reason: 'response_concluded' });
         return false;
       }
@@ -422,6 +491,7 @@ export function useResponseLifecycle({
       // flush 성공 후 dedupe 캐시 무효화.
       // 잔여 pending 은 서버에 없는 값이므로 다음 이탈 시점에 반드시 발사돼야 한다.
       lastBeaconSnapshotRef.current = null;
+      draftRetry.reportSuccess();
       return true;
     } catch (err) {
       // 재발행으로 버전 스냅샷이 비워진 테스트 응답 — 어떤 재시도로도 저장될 수 없으므로
@@ -460,6 +530,12 @@ export function useResponseLifecycle({
         return false;
       }
       console.error('응답 임시 저장 오류:', err);
+      // 서버가 일부러 막은 경우는 위 헬퍼들이 먼저 갈랐다 — 남은 실패만 다시 보내기 채널로 간다.
+      // pending 은 그대로 남아 재시도·이탈 beacon·최종 complete 에 실린다(지금 동작).
+      const failure = classifySaveFailure(err, { testSession: isTestSession || testIdentity !== null });
+      if (failure === 'retry') draftRetry.reportRetryable();
+      else if (failure === 'unsavable') draftRetry.reportUnsavable();
+      else draftRetry.cancel();
       if (!background) {
         toast.error(systemText('toast.draftSaveFailed', toInlineLocale(localeRef?.current)));
       }
@@ -572,6 +648,144 @@ export function useResponseLifecycle({
     [],
   );
 
+  /**
+   * 첫 답으로 응답 행을 만든다 — handleResponse 의 발사 가드를 지난 뒤, 또는 다시 보내기 채널의 재시도(`isRetry`).
+   * 본문은 handleResponse 에 있던 것 그대로다(응답 유실 방지 1단계에서 재시도가 다시 부르도록 함수로만 뗐다).
+   */
+  const startResponseCreation = (questionId: string, value: unknown, isRetry: boolean) => {
+    if (!loadedSurvey || !currentStep) return;
+    isCreatingResponseRef.current = true;
+    // signalsRef.current 가 null 이면 그대로 전달 — server action 이 신호 기반 검사 skip
+    // (placeholder 신호로 hash 충돌 발생을 방지하기 위함)
+    const creationRequest = client.surveyResponse.response.createWithFirstAnswer({
+      surveyId: loadedSurvey.id,
+      sessionId: testIdentity?.sessionId ?? sessionId,
+      versionId: versionId ?? null,
+      questionId,
+      value,
+      currentStepId: stepIdOf(currentStep),
+      visibleStepIndex: visibleProgressRef.current.index,
+      visibleStepTotal: visibleProgressRef.current.total,
+      ...(inviteToken != null ? { inviteToken } : {}),
+      ...(isTestSession && testToken != null ? { testToken } : {}),
+      ...(testIdentity?.attemptId ? { attemptId: testIdentity.attemptId } : {}),
+      ...(Object.keys(entryParams).length > 0 ? { entryParams } : {}),
+      clientSignals: signalsRef.current,
+      ...(honeypotRef.current?.value ? { honeypot: honeypotRef.current.value } : {}),
+    });
+    const trackedCreation: Promise<string | null> = creationRequest
+      .then((result) => {
+        if (result.kind === 'blocked') {
+          // 서버가 일부러 막았다 — 다시 만들 일이 아니다(차단 화면이 이어받는다).
+          failedCreationRef.current = null;
+          draftRetry.reportSuccess();
+          if (result.reason === 'invalid_test_token') clearInvalidTargetTestSession();
+          setDuplicateStatus({ kind: 'blocked', reason: result.reason });
+          return null;
+        }
+        const { id, contactTargetId } = result;
+        // 무중단 갈아타기(티켓 04): 서버가 구버전 versionId 를 현재 버전으로 재핀했으면
+        // 결과 versionId 가 알던 값과 다르다 — 최신 스냅샷 재취득을 트리거한다.
+        const rebasedVersionId = resolveRebasedVersionId(result.versionId, versionId);
+        if (rebasedVersionId && onVersionRebase) onVersionRebase(rebasedVersionId);
+        activeResponseIdRef.current = id;
+        // 컨택 재사용으로 기존 행을 물려받았을 수 있다(resume 이 호출되지 않는 경로 —
+        // localStorage 없는 다른 기기·시크릿창 재진입). resume seed 와 동일 의미론으로
+        // 올리는 방향으로만 반영한다.
+        draftSeqRef.current = Math.max(draftSeqRef.current, result.draftSeq ?? 0);
+        setCurrentResponseId(id);
+        if (testIdentity) setHasTestAttemptOwnership(true);
+        // invite 토큰이 있었는데 contactTargetId 매칭 실패 → 무효 토큰. 익명 응답으로 폴백 알림.
+        if (inviteToken && !contactTargetId) {
+          setInviteIsInvalid(true);
+        }
+        // 회복용 sessionId localStorage 저장 — 같은 브라우저에서 재진입 시 resumeOrCreate가 이 키로 row 조회
+        if (typeof window !== 'undefined' && loadedSurvey) {
+          window.localStorage.setItem(
+            sessionStorageKey(loadedSurvey.id, inviteToken),
+            sessionId,
+          );
+        }
+        // 응답 유실 방지 1단계 — 생성이 성공했으니 채널을 비운다. 재시도로 만든 것이면 그 사이 쌓인 답을 이어 보낸다
+        // (첫 실패 뒤의 디바운스 저장은 응답 id 가 없어 아무것도 못 보냈다).
+        failedCreationRef.current = null;
+        draftRetry.reportSuccess();
+        if (isRetry) void enqueueFlush(true);
+        return id;
+      })
+      .catch(async (err) => {
+        // 옛 테스트 행을 물려받았는데 그 테스트 버전 스냅샷이 비워졌다 — 초안·제출과 같은 안내.
+        if (handleTestVersionRepublishedError({ err, setDuplicateStatus })) {
+          return null;
+        }
+        if (
+          await handleInvalidTestLinkMutationError({
+            err,
+            surveyId: loadedSurvey?.id,
+            inviteToken,
+            isTargetTestSession: testIdentity !== null,
+            setDuplicateStatus,
+            onInvalid: clearInvalidTargetTestSession,
+          })
+        ) {
+          return null;
+        }
+        // 첫 답변 직전에 설문이 중단된 경우 → 중단 화면으로 전환 (공통 헬퍼).
+        if (
+          await handlePausedMutationError({
+            err,
+            surveyId: loadedSurvey?.id,
+            testToken,
+            isTestSession,
+            setDuplicateStatus,
+            setPausedMessage,
+          })
+        ) {
+          return null;
+        }
+        console.error('응답 시작 오류:', err);
+        // 서버가 일부러 막은 경우는 위에서 갈랐다 — 남은 실패는 다시 보내기 채널로. 재시도는 같은 첫 답으로
+        // 다시 만든다((surveyId, sessionId) 멱등이라 행이 둘 생기지 않는다).
+        const failure = classifySaveFailure(err, { testSession: isTestSession || testIdentity !== null });
+        if (failure === 'retry') {
+          failedCreationRef.current = { questionId, value };
+          draftRetry.reportRetryable();
+        } else {
+          failedCreationRef.current = null;
+          if (failure === 'unsavable') draftRetry.reportUnsavable();
+          else draftRetry.cancel();
+        }
+        return null;
+      })
+      .finally(() => {
+        if (responseCreationPromiseRef.current === trackedCreation) {
+          responseCreationPromiseRef.current = null;
+        }
+        // 가드 해제는 이 finally 단 하나다 — 성공/blocked/reject/핸들러 내부 throw 를 모두
+        // 지난다. 여기서 빠지면 이후 모든 입력이 응답 행을 만들지 못하고 영구 정지한다.
+        isCreatingResponseRef.current = false;
+      });
+    responseCreationPromiseRef.current = trackedCreation;
+
+  };
+
+  // 다시 보내기 채널이 부르는 재시도 — 생성(응답 시작·대상자 테스트의 쓰기 권한 얻기)이 재시도 대상 실패로 끝났으면
+  // 같은 첫 답으로 다시 만들고(진행 중인 생성이 있으면 그 결과가 채널에 알린다), 아니면 미저장 답을 다시 보낸다.
+  // 완료 제출이 진행 중이거나 다시 보내기를 기다리면 보내지 않는다 — 제출이 답 전부를 싣고, 초안이 먼저 「종결」을 받아
+  // 제출의 복구를 가로채면 안 된다.
+  useEffect(() => {
+    retryDraftRef.current = () => {
+      if (submitInFlightRef.current || submitRetry.failures > 0) return;
+      const failedCreation = failedCreationRef.current;
+      if (failedCreation) {
+        if (isCreatingResponseRef.current || responseCreationPromiseRef.current !== null) return;
+        startResponseCreation(failedCreation.questionId, failedCreation.value, true);
+        return;
+      }
+      void enqueueFlush(true);
+    };
+  });
+
   const handleResponse = useCallback(
     (questionId: string, value: unknown) => {
       // 미리 채운 값(prefill·숫자 빈값 기본치)인지 먼저 소비한다. 렌더러가 쓰기 직전에
@@ -591,6 +805,9 @@ export function useResponseLifecycle({
       pendingAnswerSavesRef.current.set(questionId, value);
       // 입력이 잦아들면 백그라운드로 체크포인트 저장 — "다음" 클릭 시 대기 왕복을 없앤다.
       scheduleDraftAutosave();
+      // 제출 다시 보내기를 기다리는 중에 답을 고치면 예약한 제출은 더는 응답자가 확인한 내용이 아니다 — 예약을 버리고
+      // 다시 「제출」을 누르게 한다(제출 확인·변동 확인을 다시 거친다). 화면이 스스로 쓰는 미리 채운 값은 편집이 아니다.
+      if (!isSeedWrite) submitRetry.cancel();
 
       // 운영 현황 콘솔(T5): 첫 답변 시점에 응답 행을 INSERT.
       // - currentResponseId가 null & 진행 중 INSERT가 없을 때만 트리거
@@ -616,103 +833,14 @@ export function useResponseLifecycle({
         (currentResponseId === null || (testIdentity !== null && !hasTestAttemptOwnership)) &&
         !isCreatingResponseRef.current &&
         responseCreationPromiseRef.current === null &&
+        // 응답 시작이 실패해 다시 만들기를 기다리는 동안은 새 입력이 간격을 건너뛰어 생성을 쏘지 않는다 — 입력은 pending 에
+        // 쌓이고, 같은 첫 답으로 다시 만든 뒤 이어 보낸다. 멈춘 뒤(예약 없음)에는 입력이 다시 생성을 시도한다.
+        !(failedCreationRef.current !== null && draftRetry.isScheduled()) &&
         !isRecovering && // I-1 fix: 회복 진행 중에는 INSERT 발사 안 함
         loadedSurvey &&
         currentStep
       ) {
-        isCreatingResponseRef.current = true;
-        // signalsRef.current 가 null 이면 그대로 전달 — server action 이 신호 기반 검사 skip
-        // (placeholder 신호로 hash 충돌 발생을 방지하기 위함)
-        const creationRequest = client.surveyResponse.response.createWithFirstAnswer({
-          surveyId: loadedSurvey.id,
-          sessionId: testIdentity?.sessionId ?? sessionId,
-          versionId: versionId ?? null,
-          questionId,
-          value,
-          currentStepId: stepIdOf(currentStep),
-          visibleStepIndex: visibleProgressRef.current.index,
-          visibleStepTotal: visibleProgressRef.current.total,
-          ...(inviteToken != null ? { inviteToken } : {}),
-          ...(isTestSession && testToken != null ? { testToken } : {}),
-          ...(testIdentity?.attemptId ? { attemptId: testIdentity.attemptId } : {}),
-          ...(Object.keys(entryParams).length > 0 ? { entryParams } : {}),
-          clientSignals: signalsRef.current,
-          ...(honeypotRef.current?.value ? { honeypot: honeypotRef.current.value } : {}),
-        });
-        const trackedCreation: Promise<string | null> = creationRequest
-          .then((result) => {
-            if (result.kind === 'blocked') {
-              if (result.reason === 'invalid_test_token') clearInvalidTargetTestSession();
-              setDuplicateStatus({ kind: 'blocked', reason: result.reason });
-              return null;
-            }
-            const { id, contactTargetId } = result;
-            // 무중단 갈아타기(티켓 04): 서버가 구버전 versionId 를 현재 버전으로 재핀했으면
-            // 결과 versionId 가 알던 값과 다르다 — 최신 스냅샷 재취득을 트리거한다.
-            const rebasedVersionId = resolveRebasedVersionId(result.versionId, versionId);
-            if (rebasedVersionId && onVersionRebase) onVersionRebase(rebasedVersionId);
-            activeResponseIdRef.current = id;
-            // 컨택 재사용으로 기존 행을 물려받았을 수 있다(resume 이 호출되지 않는 경로 —
-            // localStorage 없는 다른 기기·시크릿창 재진입). resume seed 와 동일 의미론으로
-            // 올리는 방향으로만 반영한다.
-            draftSeqRef.current = Math.max(draftSeqRef.current, result.draftSeq ?? 0);
-            setCurrentResponseId(id);
-            if (testIdentity) setHasTestAttemptOwnership(true);
-            // invite 토큰이 있었는데 contactTargetId 매칭 실패 → 무효 토큰. 익명 응답으로 폴백 알림.
-            if (inviteToken && !contactTargetId) {
-              setInviteIsInvalid(true);
-            }
-            // 회복용 sessionId localStorage 저장 — 같은 브라우저에서 재진입 시 resumeOrCreate가 이 키로 row 조회
-            if (typeof window !== 'undefined' && loadedSurvey) {
-              window.localStorage.setItem(
-                sessionStorageKey(loadedSurvey.id, inviteToken),
-                sessionId,
-              );
-            }
-            return id;
-          })
-          .catch(async (err) => {
-            // 옛 테스트 행을 물려받았는데 그 테스트 버전 스냅샷이 비워졌다 — 초안·제출과 같은 안내.
-            if (handleTestVersionRepublishedError({ err, setDuplicateStatus })) {
-              return null;
-            }
-            if (
-              await handleInvalidTestLinkMutationError({
-                err,
-                surveyId: loadedSurvey?.id,
-                inviteToken,
-                isTargetTestSession: testIdentity !== null,
-                setDuplicateStatus,
-                onInvalid: clearInvalidTargetTestSession,
-              })
-            ) {
-              return null;
-            }
-            // 첫 답변 직전에 설문이 중단된 경우 → 중단 화면으로 전환 (공통 헬퍼).
-            if (
-              await handlePausedMutationError({
-                err,
-                surveyId: loadedSurvey?.id,
-                testToken,
-                isTestSession,
-                setDuplicateStatus,
-                setPausedMessage,
-              })
-            ) {
-              return null;
-            }
-            console.error('응답 시작 오류:', err);
-            return null;
-          })
-          .finally(() => {
-            if (responseCreationPromiseRef.current === trackedCreation) {
-              responseCreationPromiseRef.current = null;
-            }
-            // 가드 해제는 이 finally 단 하나다 — 성공/blocked/reject/핸들러 내부 throw 를 모두
-            // 지난다. 여기서 빠지면 이후 모든 입력이 응답 행을 만들지 못하고 영구 정지한다.
-            isCreatingResponseRef.current = false;
-          });
-        responseCreationPromiseRef.current = trackedCreation;
+        startResponseCreation(questionId, value, false);
       }
     },
     // deps 는 원본 컴포넌트의 handleResponse useCallback 과 1:1 동일하되, isCreatingResponse 만
@@ -802,7 +930,13 @@ export function useResponseLifecycle({
   }, [isAdminEdit, isPreview, isCompleted, terminalBlocked, testIdentity, hasTestAttemptOwnership]);
 
   const handleSubmit = useCallback(async () => {
+    if (submitInFlightRef.current) return;
+    submitInFlightRef.current = true;
     setIsSubmitting(true);
+    // 제출이 답 전부를 싣는다 — 기다리던 중간 저장 재시도는 버린다(제출과 엇갈려 「종결」을 받지 않게).
+    draftRetry.cancel();
+    // complete 를 실제로 보냈는가 — 보내기 전(빈 응답 생성 등)의 실패 뒤 「이미 완료」는 내 제출이 아니다.
+    let completeSent = false;
 
     try {
       // 분기 규칙(end/전진 goto)으로 건너뛴 스텝의 질문은 displayCondition 상 표시
@@ -1045,6 +1179,7 @@ export function useResponseLifecycle({
           buildOptTextsPayload(visibleQuestions, responses),
         );
 
+        completeSent = true;
         const completed = await client.surveyResponse.response.complete({
           responseId: effectiveResponseId,
           data: {
@@ -1079,9 +1214,11 @@ export function useResponseLifecycle({
           window.localStorage.removeItem(sessionStorageKey(loadedSurvey.id, inviteToken));
         }
 
-        if (completed?.alreadyCompleted) {
+        if (completed?.alreadyCompleted && !submitFailedRetryableRef.current) {
           // 이미 완료된 행에 대한 늦은 complete(다른 화면이 먼저 제출했거나 본인 재시도) —
           // 이번 페이로드는 서버가 버렸으므로 가짜 감사 화면 대신 안내로 접는다 (정책 G1).
+          // 이 화면의 앞선 제출이 재시도 대상 실패로 끝났다면 그 제출이 서버에서는 성공한 것이다 — 아래로 흘려
+          // 감사 화면을 띄운다(완료 결과는 서버 행의 상태).
           resetResponseState();
           setDuplicateStatus({ kind: 'blocked', reason: 'response_concluded' });
           return;
@@ -1124,8 +1261,30 @@ export function useResponseLifecycle({
         return;
       }
       console.error('응답 제출 오류:', error);
+      // 응답 유실 방지 1단계 — 서버가 일부러 막은 경우는 위에서 갈랐다. 다시 보내면 될 실패는 토스트 대신 제출 자리
+      // 상자 + 자동 재시도, 다시 보내도 안 되는 실패는 저장 불가 상자. 그 밖은 지금처럼 토스트.
+      // 관리자 응답 수정은 이 장치 밖이다(채널이 꺼져 있다) — 지금처럼 토스트.
+      if (!isAdminEdit) {
+        const failure = classifySaveFailure(error, {
+          testSession: isTestSession || testIdentity !== null,
+        });
+        if (failure === 'retry') {
+          // 서버가 처리했을 수도 있는 실패만 「내 제출이 들어갔을 수 있다」로 기억한다(429·complete 전 실패는 아니다).
+          if (completeSent && !isRejectedBeforeHandling(error)) submitFailedRetryableRef.current = true;
+          submitRetry.reportRetryable();
+          return;
+        }
+        if (failure === 'unsavable') {
+          submitRetry.reportUnsavable();
+          return;
+        }
+        // 재시도 대상 밖의 결과 — 기다리던 다시 보내기를 끝낸다(상자가 「보내는 중」에 남지 않게).
+        submitRetry.cancel();
+        submitFailedRetryableRef.current = false;
+      }
       toast.error(systemText('toast.submitFailed', toInlineLocale(localeRef?.current)));
     } finally {
+      submitInFlightRef.current = false;
       setIsSubmitting(false);
     }
     // deps 는 원본 컴포넌트의 handleSubmit useCallback 과 1:1 동일 + contactAttrs(Task 7 추가).
@@ -1168,6 +1327,13 @@ export function useResponseLifecycle({
     hasTestAttemptOwnership,
   ]);
 
+  // 예약 재시도·연결 복구·화면 복귀·「지금 다시 보내기」가 부르는 제출 — 최신 handleSubmit 을 부른다.
+  useEffect(() => {
+    retrySubmitRef.current = () => {
+      void handleSubmit();
+    };
+  });
+
   return {
     handleResponse,
     discardPendingAnswers,
@@ -1176,6 +1342,11 @@ export function useResponseLifecycle({
     flushPendingAnswersInBackground,
     waitForResponseId,
     handleSubmit,
+    saveBand,
+    submitRetry,
+    retrySubmitNow: () => {
+      void handleSubmit();
+    },
   };
 }
 

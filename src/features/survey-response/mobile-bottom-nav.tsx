@@ -23,6 +23,8 @@ interface MobileBottomNavProps {
    * 넘어가므로 「다음」과 쪽수가 없고, 돌아갈 곳만 남긴다.
    */
   previousOnly?: boolean;
+  /** 버튼 줄 위에 붙는 안내 — 마지막 쪽의 제출 자리 상자(응답 유실 방지 1단계). 평소에는 빈 알림 칸만 그린다. */
+  notice?: React.ReactNode;
 }
 
 const primaryButtonCls =
@@ -48,6 +50,7 @@ export function MobileBottomNav({
   onPrevious,
   onNext,
   previousOnly = false,
+  notice,
 }: MobileBottomNavProps) {
   const nextLabel = systemText('nav.next', locale);
   return (
@@ -57,6 +60,7 @@ export function MobileBottomNav({
       }`}
       style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
     >
+      {notice}
       <div className="flex items-center justify-between px-4 py-3">
         <button
           onClick={onPrevious}

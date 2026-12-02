@@ -1,0 +1,258 @@
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { useSaveRetry, useSubmitRetryBoxState } from './use-save-retry';
+
+const middle = () => 0.5; // 흔들기 0 — 간격이 표 그대로
+
+function setup(enabled = true) {
+  const onRetry = vi.fn();
+  const hook = renderHook((props: { enabled: boolean }) =>
+    useSaveRetry({ enabled: props.enabled, onRetry, random: middle }),
+  { initialProps: { enabled } });
+  return { onRetry, ...hook };
+}
+
+describe('useSaveRetry — 다시 보내기 채널 하나', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T10:00:00Z'));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('재시도 대상 실패면 2초 뒤 다시 보내고, 실패가 이어지면 5·10초 간격으로 늘린다', () => {
+    const { result, onRetry } = setup();
+    act(() => result.current.reportRetryable());
+    expect(result.current.failures).toBe(1);
+    act(() => vi.advanceTimersByTime(1_999));
+    expect(onRetry).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    act(() => result.current.reportRetryable());
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(onRetry).toHaveBeenCalledTimes(2);
+
+    act(() => result.current.reportRetryable());
+    act(() => vi.advanceTimersByTime(9_999));
+    expect(onRetry).toHaveBeenCalledTimes(2);
+    act(() => vi.advanceTimersByTime(1));
+    expect(onRetry).toHaveBeenCalledTimes(3);
+  });
+
+  it('다음 시도 시각을 알려 준다 — 화면 카운트다운 재료', () => {
+    const { result } = setup();
+    act(() => result.current.reportRetryable());
+    expect(result.current.nextAttemptAt).toBe(Date.now() + 2_000);
+  });
+
+  it('성공하면 실패 기록과 예약을 모두 지운다', () => {
+    const { result, onRetry } = setup();
+    act(() => result.current.reportRetryable());
+    act(() => result.current.reportSuccess());
+    expect(result.current).toMatchObject({ failures: 0, stopped: false, nextAttemptAt: null });
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(onRetry).not.toHaveBeenCalled();
+  });
+
+  it('처음 실패부터 10분이 지나면 자동 재시도를 멈춘다', () => {
+    const { result, onRetry } = setup();
+    act(() => result.current.reportRetryable());
+    act(() => vi.advanceTimersByTime(10 * 60 * 1000));
+    const before = onRetry.mock.calls.length;
+    act(() => result.current.reportRetryable());
+    expect(result.current.stopped).toBe(true);
+    expect(result.current.nextAttemptAt).toBeNull();
+    act(() => vi.advanceTimersByTime(10 * 60 * 1000));
+    expect(onRetry.mock.calls.length).toBe(before);
+  });
+
+  it('멈춘 뒤에도 연결이 돌아오면(online) 한 번 보낸다', () => {
+    const { result, onRetry } = setup();
+    act(() => result.current.reportRetryable());
+    act(() => vi.advanceTimersByTime(10 * 60 * 1000));
+    act(() => result.current.reportRetryable());
+    const before = onRetry.mock.calls.length;
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(onRetry.mock.calls.length).toBe(before + 1);
+  });
+
+  it('멈춘 뒤 화면으로 돌아오면(visibilitychange → visible) 한 번 보낸다', () => {
+    const { result, onRetry } = setup();
+    act(() => result.current.reportRetryable());
+    act(() => vi.advanceTimersByTime(10 * 60 * 1000));
+    act(() => result.current.reportRetryable());
+    const before = onRetry.mock.calls.length;
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(onRetry.mock.calls.length).toBe(before + 1);
+  });
+
+  it('실패가 없으면 online·화면 복귀에 아무것도 보내지 않는다', () => {
+    const { onRetry } = setup();
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(onRetry).not.toHaveBeenCalled();
+  });
+
+  it('저장 불가는 예약을 지우고 다시 보내지 않는다 — online 에도', () => {
+    const { result, onRetry } = setup();
+    act(() => result.current.reportRetryable());
+    act(() => result.current.reportUnsavable());
+    expect(result.current.unsavable).toBe(true);
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(onRetry).not.toHaveBeenCalled();
+  });
+
+  it('꺼지면(완료·차단·미리보기) 예약을 지우고 상태를 비운다', () => {
+    const { result, onRetry, rerender } = setup();
+    act(() => result.current.reportRetryable());
+    rerender({ enabled: false });
+    expect(result.current.failures).toBe(0);
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(onRetry).not.toHaveBeenCalled();
+  });
+
+  it('처음 멈출 때와 처음 저장 불가가 될 때 한 번씩 알린다(Sentry 보고 자리)', () => {
+    const onGiveUp = vi.fn();
+    const { result } = renderHook(() =>
+      useSaveRetry({ enabled: true, onRetry: () => {}, onGiveUp, random: middle }),
+    );
+    act(() => result.current.reportRetryable());
+    act(() => vi.advanceTimersByTime(10 * 60 * 1000));
+    act(() => result.current.reportRetryable());
+    act(() => result.current.reportRetryable());
+    expect(onGiveUp).toHaveBeenCalledTimes(1);
+    expect(onGiveUp).toHaveBeenLastCalledWith('stopped', expect.any(Number));
+
+    act(() => result.current.reportUnsavable());
+    act(() => result.current.reportUnsavable());
+    expect(onGiveUp).toHaveBeenCalledTimes(2);
+    expect(onGiveUp).toHaveBeenLastCalledWith('unsavable', expect.any(Number));
+  });
+
+  it('마지막 예약도 10분 마감을 넘지 않는다', () => {
+    const { result, onRetry } = setup();
+    act(() => result.current.reportRetryable());
+    act(() => vi.advanceTimersByTime(9 * 60 * 1000 + 50 * 1000)); // 9분 50초
+    for (let i = 0; i < 6; i += 1) act(() => result.current.reportRetryable());
+    const at = result.current.nextAttemptAt;
+    expect(at).not.toBeNull();
+    expect(at! - Date.now()).toBeLessThanOrEqual(10_000);
+    const before = onRetry.mock.calls.length;
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(onRetry.mock.calls.length).toBe(before + 1);
+    act(() => result.current.reportRetryable()); // 마감에 보낸 시도도 실패
+    expect(result.current.stopped).toBe(true);
+  });
+
+  it('연결 복구와 화면 복귀가 잇달아 와도 결과를 기다리는 동안은 한 번만 보낸다', () => {
+    const { result, onRetry } = setup();
+    act(() => result.current.reportRetryable());
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    act(() => result.current.reportRetryable()); // 그 시도의 결과가 오면 다시 당길 수 있다
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(onRetry).toHaveBeenCalledTimes(2);
+  });
+
+  it('cancel 은 실패 기록과 예약을 버린다', () => {
+    const { result, onRetry } = setup();
+    act(() => result.current.reportRetryable());
+    act(() => result.current.cancel());
+    expect(result.current).toMatchObject({ failures: 0, nextAttemptAt: null });
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(onRetry).not.toHaveBeenCalled();
+  });
+
+  it('꺼진 채널에 늦게 온 실패 보고는 무시한다 — 관리자 수정·차단 뒤 요청을 되살리지 않는다', () => {
+    const { result, onRetry, rerender } = setup();
+    rerender({ enabled: false });
+    act(() => result.current.reportRetryable());
+    expect(result.current.failures).toBe(0);
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(onRetry).not.toHaveBeenCalled();
+  });
+
+  it('언마운트 뒤에 늦게 온 실패 보고도 타이머를 만들지 않는다', () => {
+    const { result, onRetry, unmount } = setup();
+    const report = result.current.reportRetryable;
+    unmount();
+    report();
+    vi.advanceTimersByTime(60_000);
+    expect(onRetry).not.toHaveBeenCalled();
+  });
+
+  it('언마운트하면 예약을 지운다', () => {
+    const { result, onRetry, unmount } = setup();
+    act(() => result.current.reportRetryable());
+    unmount();
+    vi.advanceTimersByTime(60_000);
+    expect(onRetry).not.toHaveBeenCalled();
+  });
+});
+
+describe('useSubmitRetryBoxState — 제출 자리 상자 상태', () => {
+  const base = { failures: 0, stopped: false, unsavable: false, nextAttemptAt: null };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T10:00:00Z'));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('실패가 없으면 숨김', () => {
+    const { result } = renderHook(() => useSubmitRetryBoxState(base, false, null));
+    expect(result.current).toEqual({ kind: 'hidden' });
+  });
+
+  it('예약이 있으면 남은 초를 세고 1초마다 줄인다', () => {
+    const at = Date.now() + 5_000;
+    const { result } = renderHook(() =>
+      useSubmitRetryBoxState({ ...base, failures: 1, nextAttemptAt: at }, false, null),
+    );
+    expect(result.current).toEqual({ kind: 'retrying', secondsLeft: 5, sending: false });
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(result.current).toEqual({ kind: 'retrying', secondsLeft: 4, sending: false });
+  });
+
+  it('보내는 중이면 남은 초 대신 null', () => {
+    const { result } = renderHook(() =>
+      useSubmitRetryBoxState({ ...base, failures: 2, nextAttemptAt: null }, true, null),
+    );
+    expect(result.current).toEqual({ kind: 'retrying', secondsLeft: null, sending: true });
+  });
+
+  it('멈춤·저장 불가', () => {
+    expect(
+      renderHook(() => useSubmitRetryBoxState({ ...base, failures: 9, stopped: true }, false, null))
+        .result.current,
+    ).toEqual({ kind: 'stopped', sending: false });
+    expect(
+      renderHook(() =>
+        useSubmitRetryBoxState({ ...base, unsavable: true }, false, 'help@example.com'),
+      ).result.current,
+    ).toEqual({ kind: 'unsavable', contactEmail: 'help@example.com' });
+  });
+});

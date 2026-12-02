@@ -3,6 +3,8 @@
 // https://docs.sentry.io/platforms/javascript/guides/nextjs/
 import * as Sentry from '@sentry/nextjs';
 
+import { scrubAccessTokensInEvent } from '@/lib/sentry-url-scrub';
+
 Sentry.init({
   ...(process.env['NEXT_PUBLIC_SENTRY_DSN'] !== undefined ? { dsn: process.env['NEXT_PUBLIC_SENTRY_DSN'] } : {}),
 
@@ -20,6 +22,10 @@ Sentry.init({
   // Session Replay 는 기본 마스킹(maskAllText/maskAllInputs)에 의존한다.
   // https://docs.sentry.io/platforms/javascript/guides/nextjs/configuration/options/#sendDefaultPii
   sendDefaultPii: false,
+
+  // 주소의 초대·테스트 토큰과 짧은 초대 링크 코드는 응답을 이어 쓸 권한이라 보내기 직전에 지운다(lib/sentry-url-scrub).
+  beforeSend: (event) => scrubAccessTokensInEvent(event),
+  beforeSendTransaction: (event) => scrubAccessTokensInEvent(event),
 
   // 브라우저·확장 프로그램이 페이지에 심는 자기 스크립트의 오류는 우리 코드가 아니다.
   // 스택에 우리 번들 프레임이 없고 응답 진행에도 영향이 없어 이슈만 어지럽힌다.
