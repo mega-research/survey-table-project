@@ -223,9 +223,7 @@
     리뷰). 서비스가 행을 `FOR UPDATE` 로 잠그고 나머지 셋을 잠근 행에서 읽는다. 옛 게스트
     계정의 탭 저장은 통째로 받는 모양 그대로다(입구가 닫힌 철거 대상이라 고치지 않았다).
   - **닫히는 조건이 다르다** — 아래 「닫힘 표」.
-  - **입구가 조사 이름을 받지 않는다.** 토큰만 가진 사람에게 무슨 조사인지 알려 줄 이유가 없다.
-    그리지 않는 것이 아니라 판정 코어가 돌려주는 모양(`ClientLinkEntry`)에 이름이 없다 — RSC
-    payload 에도 실리지 않는다. 그래서 콘솔이 라우트 그룹 `(console)` 아래에 선다.
+  - **입구에 조사 이름이 보인다**(외주와 같다, ADR-0029 덧붙임). 입구는 `noindex`, 콘솔은 `(console)` 아래.
   - **쿠키가 자기 콘솔에만 실린다** — `cl_<token>`, path `/client/<token>`
     (`accessLinkCookieName`·`accessLinkCookiePath`). 외주 쿠키가 `/` 인 근거(대리 응답이
     `/survey/…` 로 나간다)가 클라이언트에게는 없다. RPC 주소에 실리지 않으므로 **scoped 표면에
@@ -245,7 +243,7 @@
     판정만 뗀 `checkClientLinkAccess` 를 응답 내역 엑셀 Route Handler 가 같이 쓴다. 딸린 칩은 부모 AND
     (`isClientLinkTabOpen`·`CLIENT_LINK_TAB_PARENT`). **응답 id 는 밖에 내주지 않는다**(공개 답 저장의 쓰기 권한) — 조회는 링크에 묶인 암호 키.
   - 음성 검증: `client-link.realdb`(세션 — 종류 칸막이·중단 중 열림·종료 닫힘·세션 폐기·탭 반영·
-    조사 이름 미노출·scoped 전수 위조)와 `client-console.realdb`(관문 — 탭·거부의 두 갈래·
+    scoped 전수 위조)와 `client-console.realdb`(관문 — 탭·거부의 두 갈래·
     마스킹 투영), `capability-matrix-spec` 의 클라이언트 링크 열.
 - **닫힘 표 — 무엇이 어느 문을 닫는가**(ADR-0029·0030). 세션 판정(`server/access-link` 의
   `isClosed`)과 capability 판정(`resolveLinkCapabilities`)이 **같은 표를 따로 본다** — 한쪽만

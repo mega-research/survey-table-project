@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 
@@ -37,7 +38,11 @@ interface PageProps {
   params: Promise<{ token: string }>;
 }
 
-export const metadata = { title: '현황 열람' };
+/**
+ * 검색 색인에서 뺀다 — 루트 layout 의 robots: 'index, follow' 를 상속하면, 비밀번호 전에 그리는
+ * 설문지명(2026-12-02 부터)이 공유된 주소를 통해 검색 결과에 실릴 수 있다(/i/[code]·/preview 와 같은 이유).
+ */
+export const metadata: Metadata = { title: '현황 열람', robots: { index: false, follow: false } };
 
 export default async function ClientLinkEntryPage({ params }: PageProps) {
   const { token } = await params;

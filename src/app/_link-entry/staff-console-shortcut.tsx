@@ -16,10 +16,10 @@ import { buttonVariants } from '@/components/ui/button';
 export function StaffConsoleShortcut({ href, account }: { href: string; account: string }) {
   return (
     <div className="mt-[22px] flex flex-col gap-3">
-      <div className="flex items-center gap-2.5" aria-hidden="true">
-        <span className="h-px flex-1 bg-[#E5E7EB]" />
-        <span className="text-[12px] text-[#9CA3AF]">담당자 계정</span>
-        <span className="h-px flex-1 bg-[#E5E7EB]" />
+      <div className="flex items-center gap-2.5">
+        <span className="h-px flex-1 bg-[#E5E7EB]" aria-hidden="true" />
+        <span className="text-[12px] text-[#6B7280]">담당자 계정</span>
+        <span className="h-px flex-1 bg-[#E5E7EB]" aria-hidden="true" />
       </div>
       <Link
         href={href}
