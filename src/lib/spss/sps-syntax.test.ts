@@ -49,11 +49,11 @@ const memo = q({ id: 'q3', type: 'text', title: '의견', questionCode: 'Q3', or
 const syntaxOf = (questions: Question[]) =>
   generateSpssSyntax(generateSPSSColumns(questions), questions)!;
 
-/** 문항 하나의 블록 — 주석 줄부터 빈 줄 앞까지 */
+/** 문항 하나의 블록 — 주석 줄부터 문항 사이 빈 줄 둘 앞까지(문항 안 명령 사이는 빈 줄 하나) */
 function blockOf(syntax: string, code: string): string {
-  const start = syntax.split('\n').findIndex((l) => l.startsWith(`* ${code}`));
-  const lines = syntax.split('\n').slice(start);
-  return lines.slice(0, lines.indexOf('')).join('\n');
+  const start = syntax.indexOf(`* ${code}`);
+  const end = syntax.indexOf('\n\n\n', start);
+  return syntax.slice(start, end === -1 ? undefined : end).trimEnd();
 }
 
 describe('generateSpssSyntax — 변수 사전', () => {
@@ -64,12 +64,14 @@ describe('generateSpssSyntax — 변수 사전', () => {
         '* Q1. 전반적으로 만족하십니까?.',
         'VARIABLE LABELS',
         "  Q1 'Q1. 전반적으로 만족하십니까?'.",
+        '',
         'VALUE LABELS Q1',
         "  1 '1점 (매우 불만족)'",
         "  2 '2점'",
         "  3 '3점'",
         "  97 '해당없음'",
         "  98 '모름'.",
+        '',
         'MISSING VALUES Q1 (97, 98).',
         'VARIABLE LEVEL Q1 (ORDINAL).',
       ].join('\n'),
@@ -102,6 +104,23 @@ describe('generateSpssSyntax — 변수 사전', () => {
     expect(syntaxOf([wide])).toContain('MISSING VALUES Q5 (96 THRU 99).');
   });
 
+  it('여러 줄 명령은 빈 줄 하나로 띄우고 한 줄 명령은 붙여 두며, 문항 사이는 빈 줄 둘이다', () => {
+    const twoLabels = q({
+      id: 'q7',
+      type: 'radio',
+      title: '두 라벨',
+      questionCode: 'Q7',
+      options: [opt(1, '예'), opt(2, '아니오')],
+    });
+    const syntax = syntaxOf([scale, multi]);
+    // 값 라벨이 다른 변수끼리는 VALUE LABELS 가 둘 — 사이에 빈 줄
+    expect(blockOf(syntax, 'Q2')).toContain("'라디오'.\n\n");
+    expect(blockOf(syntax, 'Q1')).toContain("'모름'.\n\nMISSING VALUES Q1 (97, 98).\nVARIABLE LEVEL Q1 (ORDINAL).");
+    expect(syntax).toContain("VARIABLE LEVEL Q1 (ORDINAL).\n\n\n* Q2");
+    expect(syntax).not.toContain('\n\n\n\n');
+    expect(syntaxOf([twoLabels])).toMatch(/VARIABLE LABELS\n {2}Q7 '두 라벨'\.\n\nVALUE LABELS Q7\n/);
+  });
+
   it('복수 선택 보기 변수의 값 라벨은 「선택」이 아니라 보기 글자다', () => {
     const block = blockOf(syntaxOf([multi]), 'Q2');
     expect(block).toContain("VALUE LABELS Q2_1 Q2_2\n  1 'TV'\n  2 '라디오'.");
@@ -117,7 +136,7 @@ describe('generateSpssSyntax — 변수 사전', () => {
 
   it('명령은 문항마다 따로다 — 한 명령이 다른 문항의 변수를 가리키지 않는다', () => {
     const syntax = syntaxOf([scale, multi, memo]);
-    for (const block of syntax.split('\n\n').filter((b) => b.startsWith('* Q'))) {
+    for (const block of syntax.split('\n\n\n').filter((b) => b.startsWith('* Q'))) {
       const code = block.match(/^\* (Q\d)/)![1]!;
       const names = [...block.matchAll(/\b(Q\d)(?:_\w+)?\b/g)].map((m) => m[1]);
       expect(new Set(names)).toEqual(new Set([code]));

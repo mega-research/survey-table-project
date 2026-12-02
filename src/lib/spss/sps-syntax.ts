@@ -127,30 +127,31 @@ function questionBlock(
   question: Question | undefined,
   infos: VarInfo[],
 ): string[] {
-  const lines: string[] = [];
+  // 명령 묶음 — 여러 줄 명령(변수 라벨·값 라벨 하나하나)은 따로, 한 줄 명령(결측·측정수준·표시 형식)은 한 묶음.
+  // 묶음 사이에 빈 줄을 하나 둬 명령 경계가 마침표를 찾지 않아도 보이게 한다
+  const sections: string[][] = [];
   const code = question?.questionCode?.trim();
   const title = stripHtml(question?.title ?? '').slice(0, TITLE_COMMENT_CHARS);
   // 제목이 원문 번호로 시작하면(「A2-1. …」) 문항코드를 또 붙이지 않는다
   const titled = code && !title.replace(/-/g, '_').startsWith(code) ? `${code}. ${title}` : title || code || '';
   // 주석은 줄 끝 마침표로 끝난다 — 한 줄로 두고 끝에만 마침표
-  lines.push(`* ${titled.replace(/\.+$/, '')}.`);
-
-  lines.push(
+  sections.push([
+    `* ${titled.replace(/\.+$/, '')}.`,
     ...terminate([
       'VARIABLE LABELS',
       ...infos.map((v, i) =>
         quotedLine(`  ${i === 0 ? '' : '/'}${v.name} `, v.label, VARIABLE_LABEL_BYTES),
       ),
     ]),
-  );
+  ]);
 
   const labelled = groupBy(infos, (v) =>
     v.valueLabels && v.valueLabels.length > 0 ? JSON.stringify(v.valueLabels) : null,
   );
   for (const [, vars] of labelled) {
     const labels = vars[0]!.valueLabels!;
-    lines.push(
-      ...terminate([
+    sections.push(
+      terminate([
         ...wrapNames(
           'VALUE LABELS',
           vars.map((v) => v.name),
@@ -160,6 +161,7 @@ function questionBlock(
     );
   }
 
+  const lines: string[] = [];
   const missing = groupBy(infos, (v) => {
     if (!v.numeric || !v.missing) return null;
     if ('values' in v.missing) return `(${v.missing.values.join(', ')})`;
@@ -176,8 +178,9 @@ function questionBlock(
   const formats = groupBy(infos, (v) => v.format ?? null);
   for (const [format, vars] of formats)
     lines.push(...listCommand('FORMATS', vars.map((v) => v.name), `(${format})`));
+  if (lines.length > 0) sections.push(lines);
 
-  return lines;
+  return sections.flatMap((section, i) => (i === 0 ? section : ['', ...section]));
 }
 
 /**
@@ -274,9 +277,11 @@ export function generateSpssSyntax(
     '* .sav 를 내려받아 열었다면 라벨·결측은 이미 들어 있고 복수응답 세트만 새로 생긴다.',
     '* 명령은 문항마다 따로 있다 - 엑셀에서 지운 열이 있으면 그 문항의 명령만 오류가 난다.',
     '',
-    ...blocks.flatMap((block) => [...block, '']),
+    // 문항 안에도 명령 사이 빈 줄이 있으므로 문항 사이는 빈 줄 둘
+    ...blocks.flatMap((block, i) => (i === 0 ? block : ['', '', ...block])),
+    '',
     ...(sets.length > 0
-      ? ['* 복수응답 세트.', ...sets.flatMap((set) => [...set, ''])]
+      ? ['', '* 복수응답 세트.', ...sets.flatMap((set) => [...set, ''])]
       : []),
   ].join('\n');
 }
