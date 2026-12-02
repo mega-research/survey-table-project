@@ -1,3 +1,4 @@
+import { ORPCError } from '@orpc/client';
 import { createRef } from 'react';
 
 import { act, renderHook, waitFor } from '@testing-library/react';
@@ -210,7 +211,9 @@ describe('useResponseLifecycle - handleResponse INSERT 가드', () => {
   it('생성이 실패해도 가드가 풀려 다음 첫 답변이 다시 INSERT 를 시도한다', async () => {
     // 가드 해제는 .finally 한 곳뿐이다 — 거기서 빠지면 이후 모든 입력이 응답 행을
     // 만들지 못하고 영구 정지한다(ref 치환의 최대 위험).
-    createWithFirstAnswer.mockRejectedValueOnce(new Error('network down'));
+    // 재시도 대상 밖의 실패(400)를 쓴다 — 네트워크 실패면 응답 유실 방지 1단계의 예약 재시도가 같은 첫 답으로
+    // 다시 만들고 그 사이 새 입력은 생성을 쏘지 않는다(survey-response-flow-save-retry.test.tsx).
+    createWithFirstAnswer.mockRejectedValueOnce(new ORPCError('BAD_REQUEST', { status: 400 }));
     const args = baseArgs();
     const { result } = renderHook(() => useResponseLifecycle(args));
 

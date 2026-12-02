@@ -83,6 +83,8 @@ import { PageStepView } from '@/features/survey-response/step-views/page-step-vi
 import { markSeedWrite } from '@/features/survey-response/stores/live-response-sources';
 import { useSurveyResponseStore } from '@/features/survey-response/stores/survey-response-store';
 import { SurveyResponseLayout } from '@/features/survey-response/survey-response-layout';
+import { SaveStatusBand, SubmitRetryBox } from '@/features/survey-response/save-guard-notices';
+import { useSubmitRetryBoxState } from '@/features/survey-response/hooks/use-save-retry';
 import {
   DesktopOnlyScreen,
   EndRedirectNotice,
@@ -1506,6 +1508,9 @@ function SurveyResponseFlowActive({
     flushPendingAnswersInBackground,
     waitForResponseId,
     handleSubmit,
+    saveBand,
+    submitRetry,
+    retrySubmitNow,
   } = useResponseLifecycle({
     isAdminEdit,
     isPreview,
@@ -1559,6 +1564,12 @@ function SurveyResponseFlowActive({
     buildOptTextsPayload: buildSubmissionPayload,
     setNumericErrorStepIndex,
   });
+  // 제출 자리 상자(응답 유실 방지 1단계) — 휴대폰은 하단 바 위, PC 는 제출 줄 위에 같은 상태를 그린다.
+  const submitRetryBoxState = useSubmitRetryBoxState(
+    submitRetry,
+    isSubmitting,
+    loadedSurvey?.contactEmail ?? null,
+  );
 
   // 조회 전용(응답 조회 화면) — 화면에서 오는 값 쓰기를 여기 한 곳에서 받지 않는다. 아래의 쓰기 창구가
   // 전부 이 함수를 지나므로 보이는 답은 늘 저장된 답 그대로다. 입력칸 자체는 훅이 readOnly 로 잠근다.
@@ -2303,6 +2314,10 @@ function SurveyResponseFlowActive({
                   <>
                     {/* 봇 방어 허니팟 — 화면에 안 보이는 입력. 봇이 채우면 서버가 차단 */}
                     <HoneypotField ref={honeypotRef} />
+                    {/* 저장 실패 띠(응답 유실 방지 1단계) — 스크롤해도 보이게 위에 붙는다. 평소에는 빈 알림 칸뿐이다 */}
+                    <div className="sticky top-0 z-30">
+                      <SaveStatusBand state={saveBand} locale={inlineLocale} />
+                    </div>
                     {/*
                       대리 응답 배너가 **없다** (ADR-0026, 티켓 09). 외주가 보는 화면은 응답자가
                       보는 것과 글자 하나 다르지 않아야 한다 — 대행 표시는 응답자에게 읽어 주는
@@ -2343,6 +2358,16 @@ function SurveyResponseFlowActive({
                       submittingLabel={submittingLabel}
                       onPrevious={handlePrevious}
                       onNext={handleNext}
+                      notice={
+                        isLastVisibleStep ? (
+                          <SubmitRetryBox
+                            state={submitRetryBoxState}
+                            locale={inlineLocale}
+                            variant="mobile"
+                            onRetryNow={retrySubmitNow}
+                          />
+                        ) : undefined
+                      }
                     />
                   ) : undefined
                 }
@@ -2418,6 +2443,24 @@ function SurveyResponseFlowActive({
                     numericIssues={visibleNumericIssues}
                   />
                 )}
+
+                {/* 휴대폰 제출 자리 상자는 하단 고정 바 안이라 바가 높아진다 — 그만큼 본문 끝을 비워 마지막 입력칸이 가리지 않게 한다
+                    (상자 높이: 제목·설명 몇 줄 + 카운트다운 + 버튼 ≈ 200px, 바 자체 몫은 레이아웃의 pb-28 이 이미 진다) */}
+                {isMobile && isLastVisibleStep && submitRetryBoxState.kind !== 'hidden' ? (
+                  <div aria-hidden className="h-56" />
+                ) : null}
+
+                {/* 제출 자리 상자(PC) — 제출 줄 바로 위. 휴대폰은 하단 바가 그린다 */}
+                {isLastVisibleStep && !isMobile ? (
+                  <div className="mt-8 hidden md:block">
+                    <SubmitRetryBox
+                      state={submitRetryBoxState}
+                      locale={inlineLocale}
+                      variant="desktop"
+                      onRetryNow={retrySubmitNow}
+                    />
+                  </div>
+                ) : null}
 
                 {/* 데스크톱 네비게이션 — 언어 페이지는 「다음」이 없고, 돌아갈 곳이 있을 때만 「이전」 */}
                 <div
