@@ -2444,6 +2444,12 @@ function SurveyResponseFlowActive({
                   />
                 )}
 
+                {/* 휴대폰 제출 자리 상자는 하단 고정 바 안이라 바가 높아진다 — 그만큼 본문 끝을 비워 마지막 입력칸이 가리지 않게 한다
+                    (상자 높이: 제목·설명 몇 줄 + 카운트다운 + 버튼 ≈ 200px, 바 자체 몫은 레이아웃의 pb-28 이 이미 진다) */}
+                {isMobile && isLastVisibleStep && submitRetryBoxState.kind !== 'hidden' ? (
+                  <div aria-hidden className="h-56" />
+                ) : null}
+
                 {/* 제출 자리 상자(PC) — 제출 줄 바로 위. 휴대폰은 하단 바가 그린다 */}
                 {isLastVisibleStep && !isMobile ? (
                   <div className="mt-8 hidden md:block">

@@ -141,6 +141,67 @@ describe('useSaveRetry — 다시 보내기 채널 하나', () => {
     expect(onGiveUp).toHaveBeenLastCalledWith('unsavable', expect.any(Number));
   });
 
+  it('마지막 예약도 10분 마감을 넘지 않는다', () => {
+    const { result, onRetry } = setup();
+    act(() => result.current.reportRetryable());
+    act(() => vi.advanceTimersByTime(9 * 60 * 1000 + 50 * 1000)); // 9분 50초
+    for (let i = 0; i < 6; i += 1) act(() => result.current.reportRetryable());
+    const at = result.current.nextAttemptAt;
+    expect(at).not.toBeNull();
+    expect(at! - Date.now()).toBeLessThanOrEqual(10_000);
+    const before = onRetry.mock.calls.length;
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(onRetry.mock.calls.length).toBe(before + 1);
+    act(() => result.current.reportRetryable()); // 마감에 보낸 시도도 실패
+    expect(result.current.stopped).toBe(true);
+  });
+
+  it('연결 복구와 화면 복귀가 잇달아 와도 결과를 기다리는 동안은 한 번만 보낸다', () => {
+    const { result, onRetry } = setup();
+    act(() => result.current.reportRetryable());
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    act(() => result.current.reportRetryable()); // 그 시도의 결과가 오면 다시 당길 수 있다
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(onRetry).toHaveBeenCalledTimes(2);
+  });
+
+  it('cancel 은 실패 기록과 예약을 버린다', () => {
+    const { result, onRetry } = setup();
+    act(() => result.current.reportRetryable());
+    act(() => result.current.cancel());
+    expect(result.current).toMatchObject({ failures: 0, nextAttemptAt: null });
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(onRetry).not.toHaveBeenCalled();
+  });
+
+  it('꺼진 채널에 늦게 온 실패 보고는 무시한다 — 관리자 수정·차단 뒤 요청을 되살리지 않는다', () => {
+    const { result, onRetry, rerender } = setup();
+    rerender({ enabled: false });
+    act(() => result.current.reportRetryable());
+    expect(result.current.failures).toBe(0);
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(onRetry).not.toHaveBeenCalled();
+  });
+
+  it('언마운트 뒤에 늦게 온 실패 보고도 타이머를 만들지 않는다', () => {
+    const { result, onRetry, unmount } = setup();
+    const report = result.current.reportRetryable;
+    unmount();
+    report();
+    vi.advanceTimersByTime(60_000);
+    expect(onRetry).not.toHaveBeenCalled();
+  });
+
   it('언마운트하면 예약을 지운다', () => {
     const { result, onRetry, unmount } = setup();
     act(() => result.current.reportRetryable());

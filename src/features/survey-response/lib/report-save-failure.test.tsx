@@ -13,7 +13,7 @@ describe('reportSaveFailure', () => {
     );
     expect(capture).toHaveBeenCalledTimes(1);
     const [message, context] = capture.mock.calls[0]!;
-    expect(message).toBe('응답 저장 실패 — submit_stopped');
+    expect(message).toBe('response save guard: submit_stopped');
     expect(context).toEqual({
       level: 'error',
       fingerprint: ['response-save-guard', 'submit_stopped'],
@@ -29,6 +29,19 @@ describe('reportSaveFailure', () => {
     expect(reportSaveFailure({ ...base, kind: 'draft_stopped', attempts: 9 }, capture)).toBe(false);
     expect(reportSaveFailure({ ...base, kind: 'draft_unsavable' }, capture)).toBe(true);
     expect(capture).toHaveBeenCalledTimes(2);
+  });
+
+  it('브라우저가 끊겼다고 알리는 동안은 보내지 않고, 연결이 돌아오면 한 번 보낸다', () => {
+    const capture = vi.fn();
+    const onLine = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+    reportSaveFailure({ kind: 'draft_stopped', surveyId: 's', responseId: 'r', attempts: 9 }, capture);
+    reportSaveFailure({ kind: 'draft_stopped', surveyId: 's', responseId: 'r', attempts: 10 }, capture);
+    expect(capture).not.toHaveBeenCalled();
+    onLine.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    window.dispatchEvent(new Event('online'));
+    expect(capture).toHaveBeenCalledTimes(1);
+    onLine.mockRestore();
   });
 
   it('응답 행이 아직 없어도(응답 시작 실패) 보낸다', () => {

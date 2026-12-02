@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   RETRY_WINDOW_MS,
   classifySaveFailure,
+  isRejectedBeforeHandling,
   isRetryWindowOver,
   nextRetryDelayMs,
 } from './save-retry-schedule';
@@ -73,6 +74,21 @@ describe('classifySaveFailure', () => {
     ['UNAUTHORIZED', 401],
   ])('%s(%i)는 이 장치 밖이다 — 지금 화면 그대로', (code, status) => {
     expect(classifySaveFailure(new ORPCError(code, { status }))).toBe('other');
+  });
+
+  it('테스트 세션의 CONFLICT(테스트 링크 무효 등)는 이 장치 밖이다 — NOT_FOUND 는 그대로 저장 불가', () => {
+    const conflict = new ORPCError('CONFLICT', { status: 409 });
+    expect(classifySaveFailure(conflict, { testSession: true })).toBe('other');
+    expect(classifySaveFailure(conflict, { testSession: false })).toBe('unsavable');
+    expect(classifySaveFailure(new ORPCError('NOT_FOUND', { status: 404 }), { testSession: true })).toBe(
+      'unsavable',
+    );
+  });
+
+  it('429 만 서버가 처리하기 전에 거절한 실패다', () => {
+    expect(isRejectedBeforeHandling(new ORPCError('TOO_MANY_REQUESTS', { status: 429 }))).toBe(true);
+    expect(isRejectedBeforeHandling(new ORPCError('INTERNAL_SERVER_ERROR', { status: 500 }))).toBe(false);
+    expect(isRejectedBeforeHandling(new TypeError('Failed to fetch'))).toBe(false);
   });
 
   it('번들이 갈려 instanceof 가 안 맞아도 code·status 모양으로 가른다', () => {

@@ -29,7 +29,11 @@ import {
 } from '@/utils/branch-logic';
 
 import { reportSaveFailure } from '../lib/report-save-failure';
-import { BAND_FAILURE_THRESHOLD, classifySaveFailure } from '../lib/save-retry-schedule';
+import {
+  BAND_FAILURE_THRESHOLD,
+  classifySaveFailure,
+  isRejectedBeforeHandling,
+} from '../lib/save-retry-schedule';
 import type { SaveBandState } from '../save-guard-notices';
 import { sendDraftBeacon, sessionStorageKey } from './session-helpers';
 import { type SaveRetryChannel, useOnlineStatus, useSaveRetry } from './use-save-retry';
@@ -361,6 +365,11 @@ export function useResponseLifecycle({
         attempts: failures,
       }),
   });
+  // 쪽을 옮기면(이전·분기로 새 쪽) 예약한 제출을 버린다 — 응답자가 다시 「제출」을 눌러 확인한 내용으로 보낸다.
+  const cancelSubmitRetry = submitRetry.cancel;
+  useEffect(() => {
+    cancelSubmitRetry();
+  }, [currentStepIndex, cancelSubmitRetry]);
   // 이 화면에서 보낸 완료 제출이 재시도 대상 실패로 끝난 적이 있는가. 있으면 그 뒤 받은 「이미 완료」는 서버에서는
   // 성공했는데 응답만 못 받은 **내** 제출이라 감사 화면이 맞다(PRD 「내 재시도가 받은 이미 완료」).
   const submitFailedRetryableRef = useRef(false);
@@ -458,6 +467,9 @@ export function useResponseLifecycle({
         // "이미 완료된 설문입니다" 안내로 접는다 (동시 세션 정책 G1). pending 은 어떤
         // 재시도로도 적용될 수 없으므로 비워 이탈 beacon 재발사도 멈춘다.
         pendingAnswerSavesRef.current.clear();
+        // 이 화면의 완료 제출이 응답을 못 받은 채 다시 보내기를 기다리는 중이면, 종결은 그 제출이 들어간 것일 수 있다 —
+        // 안내로 접지 않고 제출 재시도가 받을 「이미 완료」에 맡긴다(감사 화면).
+        if (submitFailedRetryableRef.current) return false;
         setDuplicateStatus({ kind: 'blocked', reason: 'response_concluded' });
         return false;
       }
@@ -520,9 +532,10 @@ export function useResponseLifecycle({
       console.error('응답 임시 저장 오류:', err);
       // 서버가 일부러 막은 경우는 위 헬퍼들이 먼저 갈랐다 — 남은 실패만 다시 보내기 채널로 간다.
       // pending 은 그대로 남아 재시도·이탈 beacon·최종 complete 에 실린다(지금 동작).
-      const failure = classifySaveFailure(err);
+      const failure = classifySaveFailure(err, { testSession: isTestSession || testIdentity !== null });
       if (failure === 'retry') draftRetry.reportRetryable();
       else if (failure === 'unsavable') draftRetry.reportUnsavable();
+      else draftRetry.cancel();
       if (!background) {
         toast.error(systemText('toast.draftSaveFailed', toInlineLocale(localeRef?.current)));
       }
@@ -733,12 +746,14 @@ export function useResponseLifecycle({
         console.error('응답 시작 오류:', err);
         // 서버가 일부러 막은 경우는 위에서 갈랐다 — 남은 실패는 다시 보내기 채널로. 재시도는 같은 첫 답으로
         // 다시 만든다((surveyId, sessionId) 멱등이라 행이 둘 생기지 않는다).
-        const failure = classifySaveFailure(err);
+        const failure = classifySaveFailure(err, { testSession: isTestSession || testIdentity !== null });
         if (failure === 'retry') {
           failedCreationRef.current = { questionId, value };
           draftRetry.reportRetryable();
-        } else if (failure === 'unsavable') {
-          draftRetry.reportUnsavable();
+        } else {
+          failedCreationRef.current = null;
+          if (failure === 'unsavable') draftRetry.reportUnsavable();
+          else draftRetry.cancel();
         }
         return null;
       })
@@ -754,12 +769,15 @@ export function useResponseLifecycle({
 
   };
 
-  // 다시 보내기 채널이 부르는 재시도 — 응답 행이 아직 없고 생성이 재시도 대상 실패로 끝났으면 같은 첫 답으로
-  // 다시 만들고(진행 중인 생성이 있으면 그 결과가 채널에 알린다), 행이 있으면 미저장 답을 다시 보낸다.
+  // 다시 보내기 채널이 부르는 재시도 — 생성(응답 시작·대상자 테스트의 쓰기 권한 얻기)이 재시도 대상 실패로 끝났으면
+  // 같은 첫 답으로 다시 만들고(진행 중인 생성이 있으면 그 결과가 채널에 알린다), 아니면 미저장 답을 다시 보낸다.
+  // 완료 제출이 진행 중이거나 다시 보내기를 기다리면 보내지 않는다 — 제출이 답 전부를 싣고, 초안이 먼저 「종결」을 받아
+  // 제출의 복구를 가로채면 안 된다.
   useEffect(() => {
     retryDraftRef.current = () => {
+      if (submitInFlightRef.current || submitRetry.failures > 0) return;
       const failedCreation = failedCreationRef.current;
-      if (!activeResponseIdRef.current && failedCreation) {
+      if (failedCreation) {
         if (isCreatingResponseRef.current || responseCreationPromiseRef.current !== null) return;
         startResponseCreation(failedCreation.questionId, failedCreation.value, true);
         return;
@@ -787,6 +805,9 @@ export function useResponseLifecycle({
       pendingAnswerSavesRef.current.set(questionId, value);
       // 입력이 잦아들면 백그라운드로 체크포인트 저장 — "다음" 클릭 시 대기 왕복을 없앤다.
       scheduleDraftAutosave();
+      // 제출 다시 보내기를 기다리는 중에 답을 고치면 예약한 제출은 더는 응답자가 확인한 내용이 아니다 — 예약을 버리고
+      // 다시 「제출」을 누르게 한다(제출 확인·변동 확인을 다시 거친다). 화면이 스스로 쓰는 미리 채운 값은 편집이 아니다.
+      if (!isSeedWrite) submitRetry.cancel();
 
       // 운영 현황 콘솔(T5): 첫 답변 시점에 응답 행을 INSERT.
       // - currentResponseId가 null & 진행 중 INSERT가 없을 때만 트리거
@@ -812,6 +833,9 @@ export function useResponseLifecycle({
         (currentResponseId === null || (testIdentity !== null && !hasTestAttemptOwnership)) &&
         !isCreatingResponseRef.current &&
         responseCreationPromiseRef.current === null &&
+        // 응답 시작이 실패해 다시 만들기를 기다리는 동안은 새 입력이 간격을 건너뛰어 생성을 쏘지 않는다 — 입력은 pending 에
+        // 쌓이고, 같은 첫 답으로 다시 만든 뒤 이어 보낸다. 멈춘 뒤(예약 없음)에는 입력이 다시 생성을 시도한다.
+        !(failedCreationRef.current !== null && draftRetry.isScheduled()) &&
         !isRecovering && // I-1 fix: 회복 진행 중에는 INSERT 발사 안 함
         loadedSurvey &&
         currentStep
@@ -909,6 +933,10 @@ export function useResponseLifecycle({
     if (submitInFlightRef.current) return;
     submitInFlightRef.current = true;
     setIsSubmitting(true);
+    // 제출이 답 전부를 싣는다 — 기다리던 중간 저장 재시도는 버린다(제출과 엇갈려 「종결」을 받지 않게).
+    draftRetry.cancel();
+    // complete 를 실제로 보냈는가 — 보내기 전(빈 응답 생성 등)의 실패 뒤 「이미 완료」는 내 제출이 아니다.
+    let completeSent = false;
 
     try {
       // 분기 규칙(end/전진 goto)으로 건너뛴 스텝의 질문은 displayCondition 상 표시
@@ -1151,6 +1179,7 @@ export function useResponseLifecycle({
           buildOptTextsPayload(visibleQuestions, responses),
         );
 
+        completeSent = true;
         const completed = await client.surveyResponse.response.complete({
           responseId: effectiveResponseId,
           data: {
@@ -1234,15 +1263,24 @@ export function useResponseLifecycle({
       console.error('응답 제출 오류:', error);
       // 응답 유실 방지 1단계 — 서버가 일부러 막은 경우는 위에서 갈랐다. 다시 보내면 될 실패는 토스트 대신 제출 자리
       // 상자 + 자동 재시도, 다시 보내도 안 되는 실패는 저장 불가 상자. 그 밖은 지금처럼 토스트.
-      const failure = classifySaveFailure(error);
-      if (failure === 'retry') {
-        submitFailedRetryableRef.current = true;
-        submitRetry.reportRetryable();
-        return;
-      }
-      if (failure === 'unsavable') {
-        submitRetry.reportUnsavable();
-        return;
+      // 관리자 응답 수정은 이 장치 밖이다(채널이 꺼져 있다) — 지금처럼 토스트.
+      if (!isAdminEdit) {
+        const failure = classifySaveFailure(error, {
+          testSession: isTestSession || testIdentity !== null,
+        });
+        if (failure === 'retry') {
+          // 서버가 처리했을 수도 있는 실패만 「내 제출이 들어갔을 수 있다」로 기억한다(429·complete 전 실패는 아니다).
+          if (completeSent && !isRejectedBeforeHandling(error)) submitFailedRetryableRef.current = true;
+          submitRetry.reportRetryable();
+          return;
+        }
+        if (failure === 'unsavable') {
+          submitRetry.reportUnsavable();
+          return;
+        }
+        // 재시도 대상 밖의 결과 — 기다리던 다시 보내기를 끝낸다(상자가 「보내는 중」에 남지 않게).
+        submitRetry.cancel();
+        submitFailedRetryableRef.current = false;
       }
       toast.error(systemText('toast.submitFailed', toInlineLocale(localeRef?.current)));
     } finally {

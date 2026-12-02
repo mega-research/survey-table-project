@@ -279,6 +279,29 @@ describe('중간 저장·응답 시작 다시 보내기', () => {
     expect(saveDraft).toHaveBeenCalledTimes(1);
   });
 
+  it('응답 시작 재시도를 기다리는 동안 새 입력은 생성을 쏘지 않고, 다시 만든 뒤 최신 답을 이어 보낸다', async () => {
+    createWithFirstAnswer
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue({ kind: 'created', id: 'response-1' });
+    saveDraft.mockResolvedValue({ ok: true, applied: true });
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
+    await answerFirst('가');
+    await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByPlaceholderText('첫 답변'), { target: { value: '가나' } });
+    fireEvent.change(screen.getByPlaceholderText('첫 답변'), { target: { value: '가나다' } });
+    expect(createWithFirstAnswer).toHaveBeenCalledTimes(1);
+
+    await advance(2_100);
+    await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(2));
+    expect(createWithFirstAnswer.mock.calls[1]![0]).toMatchObject({ questionId: 'q1', value: '가' });
+    await waitFor(() =>
+      expect(saveDraft).toHaveBeenCalledWith(
+        expect.objectContaining({ answers: expect.objectContaining({ q1: '가나다' }) }),
+      ),
+    );
+  });
+
   it('입력 검증 실패(400)는 이 장치 밖이다 — 띠도 재시도도 없다', async () => {
     createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-1' });
     saveDraft.mockRejectedValue(new ORPCError('BAD_REQUEST', { status: 400 }));
@@ -417,6 +440,96 @@ describe('완료 제출 다시 보내기 — 제출 자리 상자', () => {
     await waitFor(() => expect(screen.queryByPlaceholderText('첫 답변')).toBeNull());
     expect(screen.queryByText('감사합니다.')).toBeNull();
     expect(screen.queryByText(RETRY_TITLE)).toBeNull();
+  });
+
+  it('다시 보내기를 기다리는 중에 답을 고치면 예약한 제출을 버린다 — 다시 「제출」을 눌러야 나간다', async () => {
+    complete.mockRejectedValue(new ORPCError('INTERNAL_SERVER_ERROR', { status: 500 }));
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
+    await answerAndSubmit();
+    await screen.findByText(RETRY_TITLE);
+
+    fireEvent.change(screen.getByPlaceholderText('첫 답변'), { target: { value: '고친 답' } });
+    await waitFor(() => expect(screen.queryByText(RETRY_TITLE)).toBeNull());
+    await advance(60_000);
+    expect(complete).toHaveBeenCalledTimes(1);
+  });
+
+  it('제출이 다시 보내기를 기다리는 동안 중간 저장 재시도는 보내지 않는다', async () => {
+    saveDraft.mockRejectedValue(new TypeError('Failed to fetch'));
+    complete.mockRejectedValue(new TypeError('Failed to fetch'));
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
+    await answerFirst('가');
+    await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
+    await advance(5_100); // 중간 저장 실패 → 재시도 예약
+    await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: /다음/ }));
+    await screen.findByText(RETRY_TITLE);
+    const drafts = saveDraft.mock.calls.length;
+    await advance(60_000);
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(saveDraft.mock.calls.length).toBe(drafts);
+    expect(complete.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it('제출을 누를 때 나가 있던 중간 저장이 나중에 실패해도, 제출을 기다리는 동안은 다시 보내지 않는다', async () => {
+    let failDraft!: (err: unknown) => void;
+    saveDraft.mockImplementationOnce(() => new Promise((_, reject) => (failDraft = reject)));
+    saveDraft.mockResolvedValue({ ok: true, applied: true });
+    complete.mockRejectedValue(new TypeError('Failed to fetch'));
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
+    await answerFirst('가');
+    await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
+    await advance(5_100); // 중간 저장이 나가 응답을 기다린다
+    await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: /다음/ }));
+    await act(async () => {
+      failDraft(new TypeError('Failed to fetch'));
+    });
+    await screen.findByText(RETRY_TITLE);
+    await advance(30_000);
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('레이트리밋(429) 뒤 다시 보낸 제출이 「이미 완료」를 받으면 내 제출이 아니다 — 이미 완료 안내', async () => {
+    complete
+      .mockRejectedValueOnce(new ORPCError('TOO_MANY_REQUESTS', { status: 429 }))
+      .mockResolvedValue({ id: 'response-1', status: 'completed', alreadyCompleted: true });
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
+    await answerAndSubmit();
+    await screen.findByText(RETRY_TITLE);
+    await advance(2_100);
+
+    await waitFor(() => expect(complete).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('이미 완료된 설문입니다')).toBeInTheDocument();
+    expect(screen.queryByText('감사합니다.')).toBeNull();
+  });
+
+  it('다시 보낸 제출이 재시도 대상 밖(400)이면 상자를 닫고 지금처럼 토스트', async () => {
+    complete
+      .mockRejectedValueOnce(new ORPCError('SERVICE_UNAVAILABLE', { status: 503 }))
+      .mockRejectedValue(new ORPCError('BAD_REQUEST', { status: 400 }));
+    const toastError = vi.spyOn(toast, 'error');
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
+    await answerAndSubmit();
+    await screen.findByText(RETRY_TITLE);
+    await advance(2_100);
+
+    await waitFor(() => expect(complete).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText(RETRY_TITLE)).toBeNull());
+    expect(toastError).toHaveBeenCalledTimes(1);
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(complete).toHaveBeenCalledTimes(2);
   });
 
   it('보내는 중에 다시 누르거나 연결 복구가 와도 제출은 한 번만 나간다', async () => {

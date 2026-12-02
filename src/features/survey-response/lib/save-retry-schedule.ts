@@ -43,12 +43,18 @@ export function isRetryWindowOver(firstFailedAt: number, now: number): boolean {
  *
  * 서버가 일부러 막은 경우(설문 중단·테스트 링크 무효·테스트 버전 재발행 등)는 부르는 쪽이 기존 헬퍼로 먼저
  * 거른 뒤에만 이 함수를 부른다 — 그 경우의 코드(예: CONFLICT 의 테스트 링크 무효)가 여기서 저장 불가로 잡히지 않게.
+ * 헬퍼가 대상자 테스트만 가르므로, **테스트 세션**(익명 테스트 링크·대상자 테스트)의 CONFLICT 는 여기서도 `other` 다 —
+ * 테스트 모드를 끄면 익명 테스트 응답의 저장이 「테스트 링크가 더 이상 유효하지 않습니다」 CONFLICT 로 거부된다.
  */
 export type SaveFailureKind = 'retry' | 'unsavable' | 'other';
 
-export function classifySaveFailure(err: unknown): SaveFailureKind {
+export function classifySaveFailure(
+  err: unknown,
+  { testSession = false }: { testSession?: boolean } = {},
+): SaveFailureKind {
   const rpc = asRpcError(err);
   if (!rpc) return 'retry';
+  if (rpc.code === 'CONFLICT' && testSession) return 'other';
   if (rpc.code === 'NOT_FOUND' || rpc.code === 'CONFLICT') return 'unsavable';
   if (rpc.status >= 500 || rpc.status === 408 || rpc.status === 429) return 'retry';
   return 'other';
@@ -62,4 +68,12 @@ function asRpcError(err: unknown): { code: string; status: number } | null {
   if (typeof err !== 'object' || err === null) return null;
   const { code, status } = err as { code?: unknown; status?: unknown };
   return typeof code === 'string' && typeof status === 'number' ? { code, status } : null;
+}
+
+/**
+ * 서버가 처리하기 전에 거절한 실패인가 — 레이트리밋(429)은 미들웨어가 핸들러 앞에서 막는다. 이런 실패 뒤의 「이미 완료」는
+ * 내 제출이 들어간 것이 아니다(다른 화면이 먼저 냈다).
+ */
+export function isRejectedBeforeHandling(err: unknown): boolean {
+  return asRpcError(err)?.status === 429;
 }

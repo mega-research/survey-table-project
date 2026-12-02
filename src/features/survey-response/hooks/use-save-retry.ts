@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
-import { isRetryWindowOver, nextRetryDelayMs } from '../lib/save-retry-schedule';
+import { RETRY_WINDOW_MS, nextRetryDelayMs } from '../lib/save-retry-schedule';
 import type { SubmitRetryState } from '../save-guard-notices';
 
 /**
@@ -11,11 +11,16 @@ import type { SubmitRetryState } from '../save-guard-notices';
  * 중간 저장·응답 시작이 한 채널, 완료 제출이 또 한 채널을 쓴다. 채널은 「무엇을 보낼지」 모르고 `onRetry` 를
  * 부를 때만 정한다 — 보내는 쪽(lifecycle 훅)이 결과를 `reportSuccess`·`reportRetryable`·`reportUnsavable` 로 알려 준다.
  *
- * - 재시도 대상 실패면 일정표(2·5·10·30·60초, ±30%)대로 한 번 예약한다. 처음 실패부터 10분이 지나면 예약하지 않는다(멈춤).
+ * - 재시도 대상 실패면 일정표(2·5·10·30·60초, ±30%)대로 한 번 예약한다. 예약은 처음 실패부터 10분 마감을 넘지 않고,
+ *   마감 뒤의 실패는 예약하지 않는다(멈춤).
  * - 실패가 남아 있는 동안 브라우저가 「연결됨」(online)을 알리거나 화면으로 돌아오면(visibilitychange → visible)
- *   예약을 당겨 한 번 보낸다 — 멈춘 뒤에도.
+ *   예약을 당겨 한 번 보낸다 — 멈춘 뒤에도. 이미 보낸 시도의 결과를 기다리는 중이면 당기지 않는다(online·visible 이
+ *   잇달아 와도 한 번).
  * - 저장 불가(행 없음·삭제)는 다시 보내지 않는다.
- * - `enabled` 가 꺼지면(완료·차단·미리보기·관리자 수정) 예약과 상태를 비운다.
+ * - `cancel` 은 실패 기록과 예약을 버린다(저장 불가는 남긴다) — 재시도 대상 밖의 결과가 왔거나, 응답자가 답·쪽을 바꿔 예약한 제출이 더는
+ *   응답자가 확인한 내용이 아닐 때.
+ * - `enabled` 가 꺼지면(완료·차단·미리보기·관리자 수정) 예약과 상태를 비우고, 그 뒤(또는 언마운트 뒤)에 늦게 온
+ *   결과 보고는 무시한다 — 떠난 화면의 요청을 되살리지 않는다.
  */
 export interface SaveRetryChannel {
   /** 이어진 재시도 대상 실패 횟수 — 성공하면 0. */
@@ -29,6 +34,10 @@ export interface SaveRetryChannel {
   reportSuccess: () => void;
   reportRetryable: () => void;
   reportUnsavable: () => void;
+  /** 실패 기록과 예약을 버린다. 저장 불가는 남긴다(다시 보내도 안 되는 것은 답을 바꿔도 그대로다). */
+  cancel: () => void;
+  /** 자동 재시도가 예약돼 있는가 — 렌더 밖(콜백)에서 읽는다. */
+  isScheduled: () => boolean;
 }
 
 interface Options {
@@ -62,6 +71,10 @@ export function useSaveRetry({
   const onRetryRef = useRef(onRetry);
   const randomRef = useRef(random);
   const onGiveUpRef = useRef(onGiveUp);
+  // 지금 이 채널이 살아 있는가 — 꺼진 뒤·언마운트 뒤의 늦은 보고를 거른다.
+  const activeRef = useRef(enabled);
+  // 보낸 시도의 결과를 기다리는 중 — 연결 복구·화면 복귀가 잇달아 와도 한 번만 보낸다.
+  const inFlightRef = useRef(false);
   useEffect(() => {
     onRetryRef.current = onRetry;
     randomRef.current = random;
@@ -82,36 +95,49 @@ export function useSaveRetry({
 
   const fire = useCallback(() => {
     timerRef.current = null;
+    if (!activeRef.current) return;
+    inFlightRef.current = true;
     if (stateRef.current.nextAttemptAt !== null) commit({ ...stateRef.current, nextAttemptAt: null });
     onRetryRef.current();
   }, [commit]);
 
-  const reportSuccess = useCallback(() => {
+  const reset = useCallback(() => {
     clearTimer();
+    inFlightRef.current = false;
     firstFailedAtRef.current = null;
     if (stateRef.current !== IDLE) commit(IDLE);
   }, [clearTimer, commit]);
 
+  const reportSuccess = useCallback(() => {
+    if (!activeRef.current) return;
+    reset();
+  }, [reset]);
+
   const reportRetryable = useCallback(() => {
-    if (stateRef.current.unsavable) return;
+    if (!activeRef.current || stateRef.current.unsavable) return;
     clearTimer();
+    inFlightRef.current = false;
     const now = Date.now();
     const firstFailedAt = firstFailedAtRef.current ?? now;
     firstFailedAtRef.current = firstFailedAt;
     const failures = stateRef.current.failures + 1;
-    if (isRetryWindowOver(firstFailedAt, now)) {
+    const untilDeadline = firstFailedAt + RETRY_WINDOW_MS - now;
+    if (untilDeadline <= 0) {
       const wasStopped = stateRef.current.stopped;
       commit({ failures, stopped: true, unsavable: false, nextAttemptAt: null });
       if (!wasStopped) onGiveUpRef.current?.('stopped', failures);
       return;
     }
-    const delay = nextRetryDelayMs(failures, randomRef.current);
+    // 마지막 예약도 마감을 넘지 않는다 — 9분 50초의 실패가 60초 뒤(10분 50초)에 나가지 않게.
+    const delay = Math.min(nextRetryDelayMs(failures, randomRef.current), untilDeadline);
     timerRef.current = setTimeout(fire, delay);
     commit({ failures, stopped: false, unsavable: false, nextAttemptAt: now + delay });
   }, [clearTimer, commit, fire]);
 
   const reportUnsavable = useCallback(() => {
+    if (!activeRef.current) return;
     clearTimer();
+    inFlightRef.current = false;
     const wasUnsavable = stateRef.current.unsavable;
     commit({ ...stateRef.current, unsavable: true, nextAttemptAt: null });
     if (!wasUnsavable) onGiveUpRef.current?.('unsavable', stateRef.current.failures);
@@ -122,7 +148,7 @@ export function useSaveRetry({
     if (!enabled) return;
     const pull = () => {
       const current = stateRef.current;
-      if (current.failures === 0 || current.unsavable) return;
+      if (current.failures === 0 || current.unsavable || inFlightRef.current) return;
       clearTimer();
       fire();
     };
@@ -139,15 +165,25 @@ export function useSaveRetry({
 
   // 꺼지면 비운다 — 완료·차단 화면 뒤의 유령 재시도를 막는다.
   useEffect(() => {
-    if (enabled) return;
-    clearTimer();
-    firstFailedAtRef.current = null;
-    if (stateRef.current !== IDLE) commit(IDLE);
-  }, [enabled, clearTimer, commit]);
+    activeRef.current = enabled;
+    if (!enabled) reset();
+  }, [enabled, reset]);
 
-  useEffect(() => clearTimer, [clearTimer]);
+  useEffect(
+    () => () => {
+      activeRef.current = false;
+      clearTimer();
+    },
+    [clearTimer],
+  );
 
-  return { ...state, reportSuccess, reportRetryable, reportUnsavable };
+  const cancel = useCallback(() => {
+    if (stateRef.current.unsavable) return;
+    reset();
+  }, [reset]);
+  const isScheduled = useCallback(() => timerRef.current !== null, []);
+
+  return { ...state, reportSuccess, reportRetryable, reportUnsavable, cancel, isScheduled };
 }
 
 function subscribeOnline(onChange: () => void): () => void {
