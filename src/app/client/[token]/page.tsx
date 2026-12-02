@@ -80,10 +80,6 @@ export default async function ClientLinkEntryPage({ params }: PageProps) {
             {/* 회원가입·이메일 칸이 없다 — 고객사에게 계정을 만들지 않는 것이 이 모델의 전부다. */}
             <ClientLinkPasswordForm token={token} />
             {shortcut && <StaffConsoleShortcut {...shortcut} />}
-            <p className="mt-5 flex items-start gap-2 rounded-lg bg-[#F4F5F8] p-3 text-[12px] leading-[1.6] text-[#6B7280]">
-              <Lock className="mt-[2px] h-3.5 w-3.5 shrink-0" />
-              <span>이 링크는 조사 한 건의 현황만 보여 줍니다. 열람 전용이며 응답이 남지 않습니다.</span>
-            </p>
           </>
         )}
       </div>

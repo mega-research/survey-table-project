@@ -75,12 +75,6 @@ export default async function FieldworkLinkEntryPage({ params }: PageProps) {
             {/* 회원가입·이메일 칸이 없다 — 단기 인력이 당일 투입되는 것이 이 모델의 전부다. */}
             <FieldworkLinkPasswordForm token={token} />
             {shortcut && <StaffConsoleShortcut {...shortcut} />}
-            <p className="mt-5 flex items-start gap-2 rounded-lg bg-[#F4F5F8] p-3 text-[12px] leading-[1.6] text-[#6B7280]">
-              <Lock className="mt-[2px] h-3.5 w-3.5 shrink-0" />
-              <span>
-                이 링크는 이 설문의 조사 대상에만 닿습니다. 설문이 중단되거나 종료되면 닫힙니다.
-              </span>
-            </p>
           </>
         )}
       </div>
