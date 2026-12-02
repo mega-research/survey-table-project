@@ -5,8 +5,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '@/db';
 import {
   billingTeamShares,
-  billingTeamSurveys,
-  billingTeams,
   mailBillingPeriods,
   mailBillingSettlementSurveys,
   mailBillingSettlementTeams,
@@ -21,6 +19,12 @@ import { cancelSettlement, confirmSettlement } from '@/server/mail/services/bill
 import type { CycleSummary } from '@/shared/contracts/mail-io';
 
 import { serializeBillingRealdbFiles } from '../helpers/billing-realdb-serial';
+import {
+  deleteBillingTestTeams,
+  insertBillingTestTeams,
+  setSurveyTeam,
+  surveyTeamColumns,
+} from '../helpers/billing-realdb-teams';
 
 const dbUrl = process.env['DATABASE_URL'] ?? '';
 const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
@@ -51,9 +55,13 @@ run('메일 비용 팀별 정산 — 확정과 취소 (mail team billing settlem
   let runNumber = 0;
 
   beforeAll(async () => {
+    await insertBillingTestTeams([
+      { id: teamOne, name: `확정시험1팀-${teamOne.slice(0, 6)}` },
+      { id: teamThree, name: `확정시험3팀-${teamThree.slice(0, 6)}` },
+    ]);
     await db.insert(surveys).values([
-      { id: surveyA, title: '확정 A 설문' },
-      { id: surveyB, title: '확정 B 설문' },
+      { id: surveyA, title: '확정 A 설문', ...surveyTeamColumns(teamOne) },
+      { id: surveyB, title: '확정 B 설문', ...surveyTeamColumns(teamThree) },
     ]);
     const periods = await db
       .insert(mailBillingPeriods)
@@ -64,14 +72,6 @@ run('메일 비용 팀별 정산 — 확정과 취소 (mail team billing settlem
       .returning({ id: mailBillingPeriods.id, startDate: mailBillingPeriods.startDate });
     p1 = periods.find((p) => p.startDate === '2034-03-05')!.id;
     p2 = periods.find((p) => p.startDate === '2034-08-05')!.id;
-    await db.insert(billingTeams).values([
-      { id: teamOne, name: `확정시험1팀-${teamOne.slice(0, 6)}`, sortOrder: 0 },
-      { id: teamThree, name: `확정시험3팀-${teamThree.slice(0, 6)}`, sortOrder: 1 },
-    ]);
-    await db.insert(billingTeamSurveys).values([
-      { surveyId: surveyA, teamId: teamOne },
-      { surveyId: surveyB, teamId: teamThree },
-    ]);
     await db.insert(billingTeamShares).values([
       { periodId: p1, teamId: teamOne, shareEmails: 2 },
       { periodId: p1, teamId: teamThree, shareEmails: 2 },
@@ -96,7 +96,7 @@ run('메일 비용 팀별 정산 — 확정과 취소 (mail team billing settlem
     await db.delete(mailBillingSettlements).where(inArray(mailBillingSettlements.cycleStart, cycleStarts));
     await db.delete(surveys).where(inArray(surveys.id, [surveyA, surveyB]));
     await db.delete(mailBillingPeriods).where(inArray(mailBillingPeriods.id, [p1, p2].filter(Boolean)));
-    await db.delete(billingTeams).where(inArray(billingTeams.id, [teamOne, teamThree]));
+    await deleteBillingTestTeams([teamOne, teamThree]);
   });
 
   async function seedCampaign(surveyId: string, startedAt: Date, kind: 'bulk' | 'single' = 'bulk'): Promise<string> {
@@ -208,7 +208,7 @@ run('메일 비용 팀별 정산 — 확정과 취소 (mail team billing settlem
     expect(before.settlement).not.toBeNull();
     expect(before.canConfirm).toBe(false);
 
-    await db.update(billingTeamSurveys).set({ teamId: teamOne }).where(eq(billingTeamSurveys.surveyId, surveyB));
+    await setSurveyTeam(surveyB, teamOne);
     const late = await seedCampaign(surveyA, new Date('2034-03-20T00:00:00Z'));
     await seedRecipients(late, 3, new Date('2034-03-20T00:00:00Z'));
     await db.delete(surveys).where(eq(surveys.id, surveyB));

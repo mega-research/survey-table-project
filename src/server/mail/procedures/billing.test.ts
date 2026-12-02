@@ -12,7 +12,7 @@ import * as svc from '../services/billing';
 import { billing } from './billing';
 
 function authedContext(): ORPCContext {
-  return { db: {} as never, user: { id: 'admin-1', email: 'a@b.com', name: '관리자', status: 'active', isSuperadmin: false , userType: 'internal'} };
+  return { db: {} as never, user: { id: 'admin-1', email: 'a@b.com', name: '관리자', status: 'active', isSuperadmin: true, userType: 'internal' } };
 }
 
 const validCreateInput = {
@@ -87,7 +87,21 @@ describe('billing procedures', () => {
     ).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
   });
 
-  it('게스트 계정은 billing.create 가 FORBIDDEN (authed 유지 확인)', async () => {
+  it('슈퍼어드민이 아닌 내부 계정은 요금제 등록·삭제가 FORBIDDEN — 서비스에 닿지 않는다', async () => {
+    const staff = authedContext();
+    const client = createRouterClient(
+      { mail: { billing } },
+      { context: { ...staff, user: { ...staff.user!, id: 'staff-1', isSuperadmin: false } } },
+    );
+    await expect(client.mail.billing.create(validCreateInput)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(
+      client.mail.billing.deleteLatest({ id: '7231b5bc-c40e-4605-92cc-b4ded7afeff8' }),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(svc.createBillingPeriod).not.toHaveBeenCalled();
+    expect(svc.deleteLatestBillingPeriod).not.toHaveBeenCalled();
+  });
+
+  it('게스트 계정은 billing.create 가 FORBIDDEN', async () => {
     const client = createRouterClient(
       { mail: { billing } },
       { context: { db: {} as never, user: { id: 'guest-1', email: 'g@b.com', name: '게스트', status: 'active', isSuperadmin: false, userType: 'guest' } } },

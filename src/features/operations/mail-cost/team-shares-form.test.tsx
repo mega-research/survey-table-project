@@ -3,12 +3,12 @@ import userEvent from '@testing-library/user-event';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CycleSummaryTable } from '@/features/operations/mail-cost/cycle-summary-table';
-import { TeamManageProvider } from '@/features/operations/mail-cost/team-manage-dialog';
-import { TeamManageSharesTab } from '@/features/operations/mail-cost/team-manage-shares-tab';
+import { TeamSharesProvider } from '@/features/operations/mail-cost/team-shares-dialog';
+import { TeamSharesForm } from '@/features/operations/mail-cost/team-shares-form';
 import type {
   BillingTeamRow,
   CycleSummary,
-  TeamManageOverview,
+  TeamShareOverview,
   TeamSharePeriodRow,
 } from '@/shared/contracts/mail-io';
 
@@ -26,17 +26,17 @@ vi.mock('@/shared/lib/rpc', () => ({
 }));
 
 beforeAll(() => {
-  // Radix Select 가 jsdom 에 없는 포인터 캡처·스크롤 API 를 부른다.
+  // Select 가 jsdom 에 없는 포인터 캡처·스크롤 API 를 부른다.
   Element.prototype.hasPointerCapture ??= () => false;
   Element.prototype.releasePointerCapture ??= () => {};
   Element.prototype.scrollIntoView ??= () => {};
 });
 
 const teams: BillingTeamRow[] = [
-  { id: 't1', name: '1팀', sortOrder: 0, archivedAt: null, surveyCount: 1 },
-  { id: 't3', name: '3팀', sortOrder: 1, archivedAt: null, surveyCount: 0 },
-  { id: 't5', name: '5팀', sortOrder: 2, archivedAt: null, surveyCount: 0 },
-  { id: 't9', name: '옛 9팀', sortOrder: 3, archivedAt: new Date('2026-10-01T00:00:00Z'), surveyCount: 1 },
+  { id: 't1', name: '1팀', sortOrder: 0, archivedAt: null },
+  { id: 't3', name: '3팀', sortOrder: 1, archivedAt: null },
+  { id: 't5', name: '5팀', sortOrder: 2, archivedAt: null },
+  { id: 't9', name: '옛 9팀', sortOrder: 3, archivedAt: new Date('2026-10-01T00:00:00Z') },
 ];
 
 const EQUAL = [
@@ -82,10 +82,10 @@ describe('팀 관리 창 — 몫 탭', () => {
   beforeEach(() => vi.clearAllMocks());
 
   it('몫을 저장하지 않은 기간은 균등 분할로 채워 두고, 몫 미정 안내를 보인다', () => {
-    render(<TeamManageSharesTab teams={teams} periods={[currentPeriod, oldPeriod]} />);
+    render(<TeamSharesForm teams={teams} periods={[currentPeriod, oldPeriod]} />);
     expect(shareInput('1팀')).toHaveValue('16,667');
     expect(shareInput('5팀')).toHaveValue('16,666');
-    // 몫이 없는 보관 팀은 줄이 없다
+    // 몫이 없는 해산 팀은 줄이 없다
     expect(screen.queryByRole('textbox', { name: '옛 9팀' })).toBeNull();
     expect(screen.getByText(/임시 계산 중입니다/)).toBeInTheDocument();
     expect(screen.getByText(/— 맞습니다/)).toBeInTheDocument();
@@ -93,7 +93,7 @@ describe('팀 관리 창 — 몫 탭', () => {
   });
 
   it('합이 포함 통수와 다르면 저장이 막히고 모자란 양을 보인다', async () => {
-    render(<TeamManageSharesTab teams={teams} periods={[currentPeriod]} />);
+    render(<TeamSharesForm teams={teams} periods={[currentPeriod]} />);
     const input = shareInput('1팀');
     await userEvent.clear(input);
     await userEvent.type(input, '16665');
@@ -108,7 +108,7 @@ describe('팀 관리 창 — 몫 탭', () => {
   });
 
   it('숫자가 아닌 글자는 몫 칸에 들어가지 않는다', async () => {
-    render(<TeamManageSharesTab teams={teams} periods={[currentPeriod]} />);
+    render(<TeamSharesForm teams={teams} periods={[currentPeriod]} />);
     const input = shareInput('3팀');
     await userEvent.clear(input);
     await userEvent.type(input, '-1.5a');
@@ -116,7 +116,7 @@ describe('팀 관리 창 — 몫 탭', () => {
   });
 
   it('「균등으로 채우기」는 고친 값을 균등 분할로 되돌려 저장을 연다', async () => {
-    render(<TeamManageSharesTab teams={teams} periods={[currentPeriod]} />);
+    render(<TeamSharesForm teams={teams} periods={[currentPeriod]} />);
     await userEvent.clear(shareInput('1팀'));
     expect(saveButton()).toBeDisabled();
 
@@ -127,7 +127,7 @@ describe('팀 관리 창 — 몫 탭', () => {
 
   it('저장하면 보이는 팀의 몫을 모두 보내고 화면을 새로 받는다', async () => {
     saveMock.mockResolvedValue({ ok: true });
-    render(<TeamManageSharesTab teams={teams} periods={[currentPeriod]} />);
+    render(<TeamSharesForm teams={teams} periods={[currentPeriod]} />);
     await userEvent.clear(shareInput('1팀'));
     await userEvent.type(shareInput('1팀'), '20000');
     await userEvent.clear(shareInput('5팀'));
@@ -148,7 +148,7 @@ describe('팀 관리 창 — 몫 탭', () => {
 
   it('저장에 실패해도 고친 입력이 남고 오류를 보인다', async () => {
     saveMock.mockRejectedValue(new Error('합이 포함 통수 50,000과 같아야 합니다(지금 49,999).'));
-    render(<TeamManageSharesTab teams={teams} periods={[currentPeriod]} />);
+    render(<TeamSharesForm teams={teams} periods={[currentPeriod]} />);
     await userEvent.clear(shareInput('1팀'));
     await userEvent.type(shareInput('1팀'), '20000');
     await userEvent.clear(shareInput('5팀'));
@@ -161,8 +161,8 @@ describe('팀 관리 창 — 몫 탭', () => {
     expect(refreshMock).not.toHaveBeenCalled();
   });
 
-  it('저장한 기간은 저장한 몫을 보이고, 몫이 남은 보관 팀도 줄로 보이며, 확정 주기 안내를 보인다', () => {
-    render(<TeamManageSharesTab teams={teams} periods={[currentPeriod, oldPeriod]} defaultPeriodId="p-old" />);
+  it('저장한 기간은 저장한 몫을 보이고, 몫이 남은 해산 팀도 줄로 보이며, 확정 주기 안내를 보인다', () => {
+    render(<TeamSharesForm teams={teams} periods={[currentPeriod, oldPeriod]} defaultPeriodId="p-old" />);
     expect(shareInput('1팀')).toHaveValue('20,000');
     expect(shareInput('옛 9팀')).toHaveValue('10,000');
     expect(screen.getByText(/확정된 주기 숫자는 바뀌지 않습니다/)).toBeInTheDocument();
@@ -170,7 +170,7 @@ describe('팀 관리 창 — 몫 탭', () => {
   });
 
   it('기간을 바꿨다 돌아와도 고친 값이 남는다', async () => {
-    render(<TeamManageSharesTab teams={teams} periods={[currentPeriod, oldPeriod]} />);
+    render(<TeamSharesForm teams={teams} periods={[currentPeriod, oldPeriod]} />);
     await userEvent.clear(shareInput('1팀'));
     await userEvent.type(shareInput('1팀'), '1');
 
@@ -184,7 +184,7 @@ describe('팀 관리 창 — 몫 탭', () => {
   });
 
   it('요금제 기간이 없으면 등록을 안내한다', () => {
-    render(<TeamManageSharesTab teams={teams} periods={[]} />);
+    render(<TeamSharesForm teams={teams} periods={[]} />);
     expect(screen.getByText(/요금제 기간이 없습니다/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '몫 저장' })).toBeNull();
   });
@@ -219,21 +219,20 @@ describe('몫 미정 경고 띠의 「몫 정하기」', () => {
     campaigns: [],
   };
 
-  const overview: TeamManageOverview = {
+  const overview: TeamShareOverview = {
     teams,
-    surveys: [],
     periods: [currentPeriod, { ...oldPeriod, savedShares: null, hasConfirmedCycle: false }],
   };
 
-  it('몫 탭을 그 주기가 든 요금제 기간으로 연다', async () => {
+  it('「팀 몫」 창을 그 주기가 든 요금제 기간으로 연다', async () => {
     render(
-      <TeamManageProvider overview={overview}>
-        <CycleSummaryTable cycle={cycle} />
-      </TeamManageProvider>,
+      <TeamSharesProvider overview={overview}>
+        <CycleSummaryTable cycle={cycle} canManage />
+      </TeamSharesProvider>,
     );
     await userEvent.click(screen.getByRole('button', { name: '몫 정하기' }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('tab', { name: '몫' })).toHaveAttribute('aria-selected', 'true');
+    expect(within(dialog).getByRole('heading', { name: '팀 몫' })).toBeInTheDocument();
     expect(within(dialog).getByRole('combobox', { name: '요금제 기간' })).toHaveTextContent('2026-01-15부터');
   });
 });

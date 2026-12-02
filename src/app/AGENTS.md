@@ -88,7 +88,7 @@ GET    /api/surveys/[surveyId]/export          # SPSS(.sav)/엑셀 export (인�
 GET    /api/surveys/[surveyId]/export/split-preview  # 분할 export 미리보기 (basis 없으면 `hasContacts` — 다이얼로그가 Raw Data 옵션 영역을 그릴지 판단. basis + `includeNonRespondents=1` 이면 `totalRows`·`nonRespondentRows` 를 더해 반환)
 GET    /api/surveys/[surveyId]/contacts/export # 조사 대상 목록 엑셀 다운로드
 GET    /api/surveys/[surveyId]/demand-summary  # 문항 수요 집계표 엑셀 (화면의 정렬·필터를 쿼리로 받음)
-GET    /api/billing/mail-cost/export           # 메일 비용 정산 엑셀 `?cycle=<cycleKey>` (내부 계정 전용 — 아니면 404, 확정 주기는 스냅샷, no-store)
+GET    /api/billing/mail-cost/export           # 메일 비용 정산 엑셀 `?cycle=<cycleKey>` (내부 계정 — 아니면 404, 확정 주기는 스냅샷, no-store)
 POST   /api/response/segment                   # 구간 응답 저장 (sendBeacon — REST 유지)
 POST   /api/response/draft                     # 이탈 시점 임시 저장 (sendBeacon — REST 유지)
 *      /api/inngest                            # Inngest 핸들러
@@ -139,7 +139,7 @@ GET    /api/legacy-guest-link/[surveyId]/[[...rest]]  # 옛 게스트 주소 다
 /reassignment               # 재배치 센터 (슈퍼어드민 전용 — 미배치 사용자 / 배치 대기 설문 두 탭 + 일괄 배치 바)
 /reassignment/surveys/[surveyId]  # 단건 설문 재배치 (새 소유자·목적지 팀·공개 범위 원자 확정)
 /profile                    # 내 프로필 — **세 계정 유형 공통**. 내부 콘솔 트리에 있지만 내부 전용이 아니다(ACCOUNT_PAGES)
-/billing/mail-cost          # 메일 비용 정산 — 주기마다 팀별 정산 표·정산 확정·엑셀, 「팀 몫」 창. 내부 계정 전용 (`src/server/mail/AGENTS.md` 「메일 비용 팀별 정산」)
+/billing/mail-cost          # 메일 비용 정산 — 주기마다 팀별 정산 표·정산 확정·엑셀, 「팀 몫」 창. 보기는 내부 계정, 쓰기는 슈퍼어드민 (`src/server/mail/AGENTS.md` 「메일 비용 팀별 정산」)
 /file-cleanup               # R2 유예 삭제 큐 (대기/이력/취소)
 
 /guest                            # 게스트 홈 — 부여 설문 카드 (티켓 22, .pen FLOW 5-2)

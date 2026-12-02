@@ -35,15 +35,16 @@ function parseShare(raw: string): number {
 }
 
 /**
- * 「팀 관리」 창의 몫 탭 — 요금제 기간을 골라 팀마다 몫(통)을 정한다 (PRD §6 — CONTEXT.md 「팀 몫」).
+ * 「팀 몫」 창의 본문 — 요금제 기간을 골라 팀마다 몫(통)을 정한다 (PRD §6 — CONTEXT.md 「팀 몫」).
  *
  * - 칸의 처음 값은 저장한 몫, 저장한 적 없으면 지금 정산이 쓰는 활성 팀 균등 분할이다.
  * - 합 = 포함 통수일 때만 저장 버튼이 열린다. 이 합은 버튼을 여는 데만 쓴다 — 저장 판정은 서버가 기간 행을
  *   잠근 채 다시 한다. 버튼이 왜 막혔는지는 버튼 옆 글자(모자람·넘음)가 늘 말한다.
  * - 고친 값은 기간마다 따로 붙잡아 둔다 — 기간을 바꿨다 돌아와도, 저장이 실패해도 입력이 남는다.
- * - 보관된 팀은 그 기간에 몫이 남아 있을 때만 줄로 보인다(0 으로 돌려 놓을 수 있게).
+ * - 해산한 팀은 그 기간에 몫이 남아 있을 때만 줄로 보인다(0 으로 돌려 놓을 수 있게).
+ * - 팀 자체(만들기·이름·순서·해산)는 역할 v2 의 팀 관리가 정한다 — 여기서는 몫만 쓴다.
  */
-export function TeamManageSharesTab({ teams, periods, defaultPeriodId }: Props) {
+export function TeamSharesForm({ teams, periods, defaultPeriodId }: Props) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -117,6 +118,11 @@ export function TeamManageSharesTab({ teams, periods, defaultPeriodId }: Props) 
         </span>
         <Select
           value={period.periodId}
+          // 닫힌 상자에 보일 글자 — Base UI Select 는 `items` 가 없으면 값(기간 id)을 그대로 그린다
+          items={periods.map((p) => ({
+            value: p.periodId,
+            label: `${p.startDate}부터 · ${p.planLabel} · 포함 ${formatInt(p.includedEmails)}통${p.isCurrent ? ' · 지금' : ''}`,
+          }))}
           onValueChange={(next) => {
             setError(null);
             if (next) setPeriodId(next);
@@ -262,7 +268,7 @@ function ShareRow({ team, value, onChange, disabled }: ShareRowProps) {
         <label htmlFor={inputId} className={isArchived ? 'text-gray-400' : 'text-gray-900'}>
           {team.name}
         </label>
-        {isArchived && <span className="ml-2 text-xs font-normal text-gray-400">보관됨</span>}
+        {isArchived && <span className="ml-2 text-xs font-normal text-gray-400">해산</span>}
       </th>
       <td className="px-3 py-1.5">
         <Input

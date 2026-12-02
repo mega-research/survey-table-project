@@ -62,7 +62,7 @@ const base: CycleSummary = {
 
 describe('CycleSummaryTable — 팀별 정산 표', () => {
   it('팀마다 몫·보낸 통수·몫 대비·부담 금액을 보이고 미배정은 청구 없이 통수만 보인다', () => {
-    render(<CycleSummaryTable cycle={base} />);
+    render(<CycleSummaryTable cycle={base} canManage />);
     const table = screen.getByRole('table', { name: '팀별 정산' });
 
     const one = within(table).getByRole('row', { name: /1팀/ });
@@ -90,15 +90,16 @@ describe('CycleSummaryTable — 팀별 정산 표', () => {
           ...base,
           unassigned: { ...base.unassigned, surveys: [{ surveyId: 's9', title: '팀 없는 조사', count: 2_985 }] },
         }}
+        canManage
       />,
     );
-    const alert = screen.getByText(/팀이 지정되지 않은 설문 1개가 보냈습니다/).closest('[role="note"]');
+    const alert = screen.getByText(/팀이 정해지지 않은 설문 1개가 보냈습니다/).closest('[role="note"]');
     expect(alert).toHaveTextContent('팀 없는 조사');
     expect(alert).toHaveTextContent('2,985통');
   });
 
   it('몫을 저장하지 않은 기간이면 균등으로 계산 중이라고 알린다', () => {
-    render(<CycleSummaryTable cycle={{ ...base, shareStatus: 'provisional-equal' }} />);
+    render(<CycleSummaryTable cycle={{ ...base, shareStatus: 'provisional-equal' }} canManage />);
     expect(screen.getByText(/몫을 아직 정하지 않아 팀마다 균등으로 계산하고 있습니다/)).toBeInTheDocument();
   });
 
@@ -110,6 +111,7 @@ describe('CycleSummaryTable — 팀별 정산 표', () => {
           teams: [team({ teamId: 't1', name: '1팀', sent: 12_000 })],
           commonOverageCostKrw: 2_600,
         }}
+        canManage
       />,
     );
     const unassigned = within(screen.getByRole('table', { name: '팀별 정산' })).getByRole('row', { name: /미배정/ });
@@ -118,14 +120,14 @@ describe('CycleSummaryTable — 팀별 정산 표', () => {
   });
 
   it('팀이 없으면 전부 미배정으로 센다고 알린다', () => {
-    render(<CycleSummaryTable cycle={{ ...base, teams: [], shareStatus: 'no-teams' }} />);
+    render(<CycleSummaryTable cycle={{ ...base, teams: [], shareStatus: 'no-teams' }} canManage />);
     expect(screen.getByText(/아직 팀이 없어 모든 발송을 미배정으로 셉니다/)).toBeInTheDocument();
   });
 });
 
 describe('CycleSummaryTable — 회차 표', () => {
   it('회차마다 팀과 이 주기 통수를 보이고 선착순 금액 열은 없다', () => {
-    render(<CycleSummaryTable cycle={base} />);
+    render(<CycleSummaryTable cycle={base} canManage />);
     const table = screen.getByRole('table', { name: '회차별 발송' });
     expect(within(table).getByRole('columnheader', { name: '팀' })).toBeInTheDocument();
     expect(within(table).getByRole('columnheader', { name: '이 주기 통수' })).toBeInTheDocument();
@@ -135,20 +137,20 @@ describe('CycleSummaryTable — 회차 표', () => {
   });
 
   it('보관된 테스트 회차는 테스트 배지를 달고 운영 상세 링크는 만들지 않는다', () => {
-    render(<CycleSummaryTable cycle={base} />);
+    render(<CycleSummaryTable cycle={base} canManage />);
     expect(screen.getByText('테스트')).toBeInTheDocument();
     expect(screen.getByText('정산 설문')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: '정산 설문' })).not.toBeInTheDocument();
   });
 
   it('kind=single 회차는 내부 회차번호 대신 단건으로 표시한다', () => {
-    render(<CycleSummaryTable cycle={{ ...base, campaigns: [{ ...campaign, kind: 'single', runNumber: 1000001 }] }} />);
+    render(<CycleSummaryTable cycle={{ ...base, campaigns: [{ ...campaign, kind: 'single', runNumber: 1000001 }] }} canManage />);
     expect(screen.getByText('단건')).toBeInTheDocument();
     expect(screen.queryByText('1000001')).not.toBeInTheDocument();
   });
 
   it('미배정 설문의 회차는 팀 칸에 미배정이라고 쓴다', () => {
-    render(<CycleSummaryTable cycle={{ ...base, campaigns: [{ ...campaign, teamName: null }] }} />);
+    render(<CycleSummaryTable cycle={{ ...base, campaigns: [{ ...campaign, teamName: null }] }} canManage />);
     const row = within(screen.getByRole('table', { name: '회차별 발송' })).getByRole('row', { name: /삭제된 테스트 발송/ });
     expect(row).toHaveTextContent('미배정');
   });

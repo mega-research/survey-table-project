@@ -41,14 +41,14 @@ const cycle: CycleSummary = {
 
 describe('CycleSummaryTable — 정산 엑셀', () => {
   it('주기 머리에 그 주기의 엑셀 내려받기 링크가 있다 — 진행 중 주기에도', () => {
-    render(<CycleSummaryTable cycle={cycle} />);
+    render(<CycleSummaryTable cycle={cycle} canManage />);
     const link = screen.getByRole('link', { name: '엑셀' });
     expect(link).toHaveAttribute('href', `/api/billing/mail-cost/export?cycle=${encodeURIComponent(cycle.cycleKey)}`);
     expect(link).toHaveAttribute('download');
   });
 
   it('끝난 미확정 주기에서는 정산 확정 버튼과 나란히 있다', () => {
-    render(<CycleSummaryTable cycle={{ ...cycle, isCurrent: false, canConfirm: true }} />);
+    render(<CycleSummaryTable cycle={{ ...cycle, isCurrent: false, canConfirm: true }} canManage />);
     const link = screen.getByRole('link', { name: '엑셀' });
     const confirm = screen.getByRole('button', { name: '정산 확정' });
     expect(link.parentElement).toBe(confirm.closest('header')?.querySelector('[data-cycle-actions]'));

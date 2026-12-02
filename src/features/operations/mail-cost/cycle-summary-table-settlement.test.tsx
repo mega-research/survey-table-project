@@ -69,14 +69,14 @@ describe('CycleSummaryTable — 정산 확정', () => {
 
   it('진행 중 주기에는 확정 버튼이 없고 「진행 중」 배지만 있다', () => {
     vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
-    render(<CycleSummaryTable cycle={{ ...base, isCurrent: true, canConfirm: false }} />);
+    render(<CycleSummaryTable cycle={{ ...base, isCurrent: true, canConfirm: false }} canManage />);
     expect(screen.getByText('진행 중')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '정산 확정' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '확정 취소' })).not.toBeInTheDocument();
   });
 
   it('끝난 미확정 주기는 「끝남」 배지와 확정 버튼을 보이고, 하루가 지났으면 권고 문구가 없다', () => {
-    render(<CycleSummaryTable cycle={base} />);
+    render(<CycleSummaryTable cycle={base} canManage />);
     expect(screen.getByText('끝남')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '정산 확정' })).toBeInTheDocument();
     expect(screen.queryByText(/하루 뒤 확정을 권합니다/)).not.toBeInTheDocument();
@@ -84,13 +84,13 @@ describe('CycleSummaryTable — 정산 확정', () => {
 
   it('끝난 지 24시간이 안 됐으면 버튼 옆에 권고 문구를 보이되 버튼을 막지 않는다', () => {
     vi.setSystemTime(new Date('2026-12-21T10:00:00Z'));
-    render(<CycleSummaryTable cycle={base} />);
+    render(<CycleSummaryTable cycle={base} canManage />);
     expect(screen.getByText('발송 결과가 늦게 들어올 수 있어 하루 뒤 확정을 권합니다')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '정산 확정' })).toBeEnabled();
   });
 
   it('몫 미정처럼 서버가 확정 불가로 정한 끝난 주기에는 확정 버튼이 없다', () => {
-    render(<CycleSummaryTable cycle={{ ...base, shareStatus: 'provisional-equal', canConfirm: false }} />);
+    render(<CycleSummaryTable cycle={{ ...base, shareStatus: 'provisional-equal', canConfirm: false }} canManage />);
     expect(screen.queryByRole('button', { name: '정산 확정' })).not.toBeInTheDocument();
   });
 
@@ -102,6 +102,7 @@ describe('CycleSummaryTable — 정산 확정', () => {
           ...base,
           unassigned: { ...base.unassigned, surveys: [{ surveyId: 'u1', title: '팀 없는 설문', count: 2_985 }] },
         }}
+        canManage
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: '정산 확정' }));
@@ -121,7 +122,7 @@ describe('CycleSummaryTable — 정산 확정', () => {
   });
 
   it('공통비가 생긴 주기는 확정 창에 결정 A 경고를 보인다', async () => {
-    render(<CycleSummaryTable cycle={{ ...base, commonOverageCostKrw: 1_300 }} />);
+    render(<CycleSummaryTable cycle={{ ...base, commonOverageCostKrw: 1_300 }} canManage />);
     fireEvent.click(screen.getByRole('button', { name: '정산 확정' }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent('미배정 발송이 초과를 만들었습니다');
@@ -129,7 +130,7 @@ describe('CycleSummaryTable — 정산 확정', () => {
 
   it('확정이 거부되면 창을 닫지 않고 서버 문구를 보인다', async () => {
     rpc.confirm.mockRejectedValue(new Error('그사이 숫자가 바뀌었습니다 — 새로고침 후 다시 확정해 주세요.'));
-    render(<CycleSummaryTable cycle={base} />);
+    render(<CycleSummaryTable cycle={base} canManage />);
     fireEvent.click(screen.getByRole('button', { name: '정산 확정' }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: '확정' }));
@@ -138,7 +139,7 @@ describe('CycleSummaryTable — 정산 확정', () => {
   });
 
   it('확정 주기는 확정 배지(이메일 · 시각)를 달고 회차 표 대신 설문별 통수 표를 보인다', () => {
-    render(<CycleSummaryTable cycle={{ ...base, canConfirm: false, settlement: settled() }} />);
+    render(<CycleSummaryTable cycle={{ ...base, canConfirm: false, settlement: settled() }} canManage />);
     expect(screen.getByText(/staff@example\.com/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '정산 확정' })).not.toBeInTheDocument();
     expect(screen.queryByRole('table', { name: '회차별 발송' })).not.toBeInTheDocument();
@@ -152,17 +153,17 @@ describe('CycleSummaryTable — 정산 확정', () => {
 
   it('확정 취소는 가장 최근 확정에만 있다', () => {
     const { rerender } = render(
-      <CycleSummaryTable cycle={{ ...base, canConfirm: false, settlement: settled({ isLatestConfirmed: false }) }} />,
+      <CycleSummaryTable cycle={{ ...base, canConfirm: false, settlement: settled({ isLatestConfirmed: false }) }} canManage />,
     );
     expect(screen.queryByRole('button', { name: '확정 취소' })).not.toBeInTheDocument();
 
-    rerender(<CycleSummaryTable cycle={{ ...base, canConfirm: false, settlement: settled() }} />);
+    rerender(<CycleSummaryTable cycle={{ ...base, canConfirm: false, settlement: settled() }} canManage />);
     expect(screen.getByRole('button', { name: '확정 취소' })).toBeInTheDocument();
   });
 
   it('확정 취소 창은 닫기에 먼저 포커스를 두고, 취소하면 확정 id 를 보낸다', async () => {
     rpc.cancel.mockResolvedValue({ ok: true });
-    render(<CycleSummaryTable cycle={{ ...base, canConfirm: false, settlement: settled() }} />);
+    render(<CycleSummaryTable cycle={{ ...base, canConfirm: false, settlement: settled() }} canManage />);
     fireEvent.click(screen.getByRole('button', { name: '확정 취소' }));
     const dialog = await screen.findByRole('dialog');
     await waitFor(() => expect(within(dialog).getByRole('button', { name: '닫기' })).toHaveFocus());

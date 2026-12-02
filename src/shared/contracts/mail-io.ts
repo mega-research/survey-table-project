@@ -341,29 +341,17 @@ export interface BillingPeriodRow {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 메일 비용 화면 「팀 관리」 창 (CONTEXT.md 「팀 몫」·「팀별 정산」)
+// 메일 비용 화면 「팀 몫」 창 (CONTEXT.md 「팀 몫」·「팀별 정산」)
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** 정산 팀 한 줄 — 보관된 팀도 싣는다(되살리기·지난 정산 표시용). */
+/** 팀 한 줄 — 역할 v2 팀(`teams`) 그대로, 해산한 팀도 싣는다(지난 몫 표시용). */
 export interface BillingTeamRow {
   id: string;
   name: string;
+  /** 팀 관리의 순서 → 이름으로 늘어놓은 자리(0부터) */
   sortOrder: number;
-  /** 보관한 시각. 활성 팀이면 null */
+  /** 해산한 시각. 활성 팀이면 null */
   archivedAt: Date | null;
-  /** 이 팀에 붙은 (삭제되지 않은) 설문 수 */
-  surveyCount: number;
-}
-
-/** 팀 지정 대상 설문 한 줄 — 삭제되지 않은 설문 전부. */
-export interface TeamManageSurveyRow {
-  surveyId: string;
-  title: string;
-  createdAt: Date;
-  /** 지정된 정산 팀. 미배정이면 null */
-  teamId: string | null;
-  /** 가장 최근 단체·단건·대체 회차를 시작한 시각. 보낸 적 없으면 null */
-  lastSentAt: Date | null;
 }
 
 /** 한 팀의 몫(통). */
@@ -389,10 +377,9 @@ export interface TeamSharePeriodRow {
   hasConfirmedCycle: boolean;
 }
 
-/** 「팀 관리」 창이 RSC 로 받는 데이터. */
-export interface TeamManageOverview {
+/** 「팀 몫」 창이 RSC 로 받는 데이터. */
+export interface TeamShareOverview {
   teams: BillingTeamRow[];
-  surveys: TeamManageSurveyRow[];
   /** 요금제 기간 — 최근 시작 순 */
   periods: TeamSharePeriodRow[];
 }

@@ -5,8 +5,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '@/db';
 import {
   billingTeamShares,
-  billingTeamSurveys,
-  billingTeams,
   mailBillingPeriods,
   mailCampaigns,
   mailRecipients,
@@ -24,6 +22,12 @@ import type { MailCampaignKind, MailRecipientStatus } from '@/shared/contracts/m
 import type { CycleSummary } from '@/shared/contracts/mail-io';
 
 import { serializeBillingRealdbFiles } from '../helpers/billing-realdb-serial';
+import {
+  deleteBillingTestTeams,
+  insertBillingTestTeams,
+  setSurveyTeam,
+  surveyTeamColumns,
+} from '../helpers/billing-realdb-teams';
 
 const dbUrl = process.env['DATABASE_URL'] ?? '';
 const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
@@ -55,9 +59,13 @@ run('메일 비용 팀별 정산 — 통수 세기 (mail team billing)', () => {
   let runNumber = 0;
 
   beforeAll(async () => {
+    await insertBillingTestTeams([
+      { id: teamOne, name: `정산시험1팀-${teamOne.slice(0, 6)}` },
+      { id: teamThree, name: `정산시험3팀-${teamThree.slice(0, 6)}` },
+    ]);
     await db.insert(surveys).values([
-      { id: surveyA, title: '정산 A 설문' },
-      { id: surveyB, title: '정산 B 설문' },
+      { id: surveyA, title: '정산 A 설문', ...surveyTeamColumns(teamOne) },
+      { id: surveyB, title: '정산 B 설문', ...surveyTeamColumns(teamThree) },
       { id: surveyUnassigned, title: '팀 없는 설문' },
     ]);
     const [period] = await db
@@ -72,21 +80,13 @@ run('메일 비용 팀별 정산 — 통수 세기 (mail team billing)', () => {
       })
       .returning({ id: mailBillingPeriods.id });
     periodId = period!.id;
-    await db.insert(billingTeams).values([
-      { id: teamOne, name: `정산시험1팀-${teamOne.slice(0, 6)}`, sortOrder: 0 },
-      { id: teamThree, name: `정산시험3팀-${teamThree.slice(0, 6)}`, sortOrder: 1 },
-    ]);
-    await db.insert(billingTeamSurveys).values([
-      { surveyId: surveyA, teamId: teamOne },
-      { surveyId: surveyB, teamId: teamThree },
-    ]);
   });
 
   afterAll(async () => {
     if (eventIds.length > 0) await db.delete(webhookEvents).where(inArray(webhookEvents.id, eventIds));
     await db.delete(surveys).where(inArray(surveys.id, [surveyA, surveyB, surveyUnassigned]));
     await db.delete(mailBillingPeriods).where(eq(mailBillingPeriods.id, periodId));
-    await db.delete(billingTeams).where(inArray(billingTeams.id, [teamOne, teamThree]));
+    await deleteBillingTestTeams([teamOne, teamThree]);
   });
 
   async function seedCampaign(
@@ -270,16 +270,21 @@ run('메일 비용 팀별 정산 — 통수 세기 (mail team billing)', () => {
       expect(campaignRow(second, unassignedCampaign)?.teamName).toBeNull();
     });
 
-    it('설문의 팀을 바꾸면 확정 전 주기는 지금 연결로 다시 센다', async () => {
-      await db.insert(billingTeamSurveys).values({ surveyId: surveyUnassigned, teamId: teamThree });
+    it('설문의 팀을 바꾸면 확정 전 주기는 지금 연결로 다시 세고, 미배정으로 되돌리면 다시 미배정으로 센다', async () => {
+      await setSurveyTeam(surveyUnassigned, teamThree);
       try {
         const second = await cycleAt(CYCLE2);
         expect(second.unassigned.surveys).toEqual([]);
         // 뒤 주기 3팀: B 설문 1 + 옮긴 설문 2
         expect(teamRow(second, teamThree)?.sent).toBe(3);
+        expect(campaignRow(second, unassignedCampaign)?.teamName).toBe(teamRow(second, teamThree)?.name);
       } finally {
-        await db.delete(billingTeamSurveys).where(eq(billingTeamSurveys.surveyId, surveyUnassigned));
+        await setSurveyTeam(surveyUnassigned, null);
       }
+      const back = await cycleAt(CYCLE2);
+      expect(teamRow(back, teamThree)?.sent).toBe(1);
+      expect(back.unassigned.surveys).toEqual([{ surveyId: surveyUnassigned, title: '팀 없는 설문', count: 2 }]);
+      expect(campaignRow(back, unassignedCampaign)?.teamName).toBeNull();
     });
   });
 

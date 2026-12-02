@@ -19,6 +19,7 @@ import {
   RECEIVED_LEDGER_TITLE,
   UNASSIGNED_TEAM_NAME,
   computeLiveCycle,
+  hasSettlementWeight,
   listBillingPeriods,
 } from './billing-cycle-summary';
 import {
@@ -121,7 +122,9 @@ export async function confirmSettlement(
       if (!row) throw new InternalFailure('mail_billing_settlements INSERT 가 행을 돌려주지 않음');
 
       await tx.insert(mailBillingSettlementTeams).values([
-        ...fixed.teams.map((t) => ({
+        // 몫·발송·부담이 모두 0 인 팀은 굳히지 않는다 — 금액에 아무 몫이 없고, 팀(`teams`)이 전역이라 줄마다
+        // 그 팀을 RESTRICT 로 붙잡는다. 지문(`withSettlementFingerprint`)도 같은 기준으로 그 팀을 뺀다.
+        ...fixed.teams.filter(hasSettlementWeight).map((t) => ({
           settlementId: row.id,
           teamId: t.teamId,
           teamName: t.name,

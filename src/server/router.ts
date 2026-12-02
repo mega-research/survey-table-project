@@ -29,7 +29,7 @@ import { save } from '@/server/survey-builder/procedures/save';
 import { surveys } from '@/server/survey-builder/procedures/surveys';
 import { testSample } from '@/server/survey-builder/procedures/test-sample';
 import { billing } from '@/server/mail/procedures/billing';
-import { billingShares, billingTeams } from '@/server/mail/procedures/billing-teams';
+import { billingShares } from '@/server/mail/procedures/billing-shares';
 import { billingSettlements } from '@/server/mail/procedures/billing-settlements';
 import { campaigns } from '@/server/mail/procedures/campaigns';
 import { preview } from '@/server/mail/procedures/preview';
@@ -115,7 +115,6 @@ export const router = {
     campaigns,
     billing: {
       ...billing,
-      teams: billingTeams,
       shares: billingShares,
       settlements: billingSettlements,
     },

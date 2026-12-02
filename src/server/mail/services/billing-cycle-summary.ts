@@ -5,8 +5,6 @@ import 'server-only';
 import { type DbOrTx, db } from '@/db';
 import {
   billingTeamShares,
-  billingTeamSurveys,
-  billingTeams,
   mailBillingPeriods,
   mailBillingSettlementSurveys,
   mailBillingSettlementTeams,
@@ -32,6 +30,7 @@ import {
   REPLY_RELAY_DELIVERY_ID_MARKER,
 } from '../domain/reply-forward';
 import { resolveCycleShares, settleCycle, type SettlementTeamInput } from '../domain/team-settlement';
+import { type BillingTeam, loadBillingTeams, loadSurveyTeamLinks } from './billing-team-source';
 import {
   cycleStartFor,
   findPeriodFor,
@@ -165,12 +164,7 @@ export interface LiveCycle {
   surveyCounts: LiveSurveyCount[];
 }
 
-interface TeamRow {
-  id: string;
-  name: string;
-  sortOrder: number;
-  archivedAt: Date | null;
-}
+type TeamRow = BillingTeam;
 
 interface LiveComputation {
   periodRows: BillingPeriodRow[];
@@ -298,16 +292,8 @@ async function computeLiveCycles(
         )
       GROUP BY 1
     `),
-    executor
-      .select({
-        id: billingTeams.id,
-        name: billingTeams.name,
-        sortOrder: billingTeams.sortOrder,
-        archivedAt: billingTeams.archivedAt,
-      })
-      .from(billingTeams)
-      .orderBy(asc(billingTeams.sortOrder), asc(billingTeams.name)),
-    executor.select({ surveyId: billingTeamSurveys.surveyId, teamId: billingTeamSurveys.teamId }).from(billingTeamSurveys),
+    loadBillingTeams(executor),
+    loadSurveyTeamLinks(executor),
     executor
       .select({
         periodId: billingTeamShares.periodId,
@@ -524,8 +510,15 @@ async function computeLiveCycles(
  * 정산 지문 — 확정 창이 본 숫자와 확정이 굳히는 숫자가 같은지 대조하는 재료(PRD 결정 C).
  * 주기 · 요금제 · 팀별 몫·통수·넘긴 양·부담액 · 미배정(통수·받은 메일·전달·설문 목록) · 합계를 정해진 순서로
  * 늘어놓아 해시한다. 총 통수만 보면 설문이 다른 팀으로 옮겨 부담액이 바뀌어도 굳는다(Codex 리뷰 2026-11-27).
- * 회차 표·표시용 글자는 넣지 않는다 — 금액과 무관한 변화로 확정이 막히지 않게.
+ * 회차 표·표시용 글자는 넣지 않는다 — 금액과 무관한 변화로 확정이 막히지 않게. 같은 이유로 몫·발송·부담이 모두 0 인
+ * 팀도 넣지 않는다 — 팀 관리에서 빈 팀이 생기거나 해산돼도 금액은 그대로다(몫을 저장한 주기만 확정되므로 팀 수가 균등
+ * 임시 몫을 바꾸는 일도 없다).
  */
+/** 정산에서 무게가 있는 팀 줄인가 — 몫·발송·부담 중 하나라도 0 이 아니다. 지문과 확정 스냅샷이 같은 기준을 쓴다. */
+export function hasSettlementWeight(t: Pick<TeamSettlementRow, 'share' | 'sent' | 'costKrw'>): boolean {
+  return t.share > 0 || t.sent > 0 || t.costKrw > 0;
+}
+
 function withSettlementFingerprint(summary: Omit<CycleSummary, 'settlementFingerprint'>): CycleSummary {
   const material = JSON.stringify([
     summary.cycleKey,
@@ -540,6 +533,7 @@ function withSettlementFingerprint(summary: Omit<CycleSummary, 'settlementFinger
     summary.overageCostKrw,
     summary.commonOverageCostKrw,
     [...summary.teams]
+      .filter(hasSettlementWeight)
       .sort((a, b) => a.teamId.localeCompare(b.teamId))
       .map((t) => [t.teamId, t.share, t.sent, t.overShare, t.costKrw]),
     summary.unassigned.sent,
@@ -700,14 +694,7 @@ export async function computeCycleSummary(
     const [periodRows, settlements, teamRows] = await Promise.all([
       listBillingPeriods(executor),
       loadActiveSettlements(executor),
-      executor
-        .select({
-          id: billingTeams.id,
-          name: billingTeams.name,
-          sortOrder: billingTeams.sortOrder,
-          archivedAt: billingTeams.archivedAt,
-        })
-        .from(billingTeams),
+      loadBillingTeams(executor),
     ]);
     const snap = settlements.find((x) => x.row.id === active.id);
     if (snap) {

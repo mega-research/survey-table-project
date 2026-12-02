@@ -127,7 +127,7 @@ describe('CampaignWizard 발송 확인 창 — 정산 예측', () => {
     // 창은 startTransition 안에서 열려, 막 뜬 순간에는 전환이 끝나지 않아 버튼이 「발송 중…」이다 — 돌아올 때까지 기다린다.
     await user.click(await within(dialog).findByRole('button', { name: '발송 시작' }));
     expect(h.create).toHaveBeenCalledTimes(1);
-    expect(h.push).toHaveBeenCalledWith('/admin/surveys/sv-1/operations/mail/campaigns/cp-1');
+    expect(h.push).toHaveBeenCalledWith('/surveys/sv-1/operations/mail/campaigns/cp-1');
   });
 
   it('예측이 null 이면(게스트·예측 실패) 블록 없이 지금 창 그대로이고 발송도 그대로', async () => {

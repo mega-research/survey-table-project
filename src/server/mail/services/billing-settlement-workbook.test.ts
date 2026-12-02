@@ -165,7 +165,7 @@ describe('정산 엑셀 — 팀별 정산 시트', () => {
     const [one, three, unassigned] = rows as [ExcelJS.Row, ExcelJS.Row, ExcelJS.Row];
     expect([num(one, share), num(one, sent), num(one, left), num(one, over), num(one, cost)]).toEqual([25_000, 40_000, 0, 15_000, 3_900]);
     expect([num(three, left), num(three, over), num(three, cost)]).toEqual([16_000, 0, 0]);
-    expect(three.getCell(note).value).toBe('보관됨');
+    expect(three.getCell(note).value).toBe('해산');
     expect(one.getCell(cost).numFmt).toContain('원');
     expect(one.getCell(sent).numFmt).toBe('#,##0');
 

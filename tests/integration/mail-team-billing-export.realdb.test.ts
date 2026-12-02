@@ -7,8 +7,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db } from '@/db';
 import {
   billingTeamShares,
-  billingTeamSurveys,
-  billingTeams,
   mailBillingPeriods,
   mailBillingSettlements,
   mailCampaigns,
@@ -18,21 +16,27 @@ import {
 } from '@/db/schema';
 import { computeCycleBreakdown } from '@/server/mail/services/billing-cycle-summary';
 import { confirmSettlement } from '@/server/mail/services/billing-settlements';
+import type { AuthUser } from '@/shared/contracts/auth';
 
 const dbUrl = process.env['DATABASE_URL'] ?? '';
 const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
 const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe.skip;
 
-const { authState } = vi.hoisted(() => ({ authState: { user: null as null | { id: string } } }));
-vi.mock('@/lib/supabase/server', () => ({
-  createClient: vi.fn(async () => ({
-    auth: { getUser: vi.fn(async () => ({ data: { user: authState.user }, error: null })) },
-  })),
+const { authState } = vi.hoisted(() => ({ authState: { user: null as AuthUser | null } }));
+// 세션 계층은 이 스위트의 대상이 아니다 — 라우트의 `requireAuth` 는 그대로 두고 세션 사용자만 바꿔 넣는다.
+vi.mock('@/lib/auth/request-session', () => ({
+  readRequestSessionUser: vi.fn(async () => authState.user),
 }));
 
 import { GET } from '@/app/api/billing/mail-cost/export/route';
 
 import { serializeBillingRealdbFiles } from '../helpers/billing-realdb-serial';
+import {
+  deleteBillingTestTeams,
+  insertBillingTestTeams,
+  setSurveyTeam,
+  surveyTeamColumns,
+} from '../helpers/billing-realdb-teams';
 
 /**
  * 정산 엑셀 라우트를 실DB 에 그대로 부른다 (PRD §8) — 확정 주기는 굳힌 숫자, 미확정은 지금 설정.
@@ -60,12 +64,22 @@ run('메일 비용 정산 엑셀 (mail team billing export)', () => {
   let runNumber = 0;
 
   beforeAll(async () => {
-    process.env['ADMIN_USER_IDS'] = ADMIN_ID;
-    authState.user = { id: ADMIN_ID };
+    authState.user = {
+      id: ADMIN_ID,
+      email: 'billing-admin@example.com',
+      name: '정산 관리자',
+      status: 'active',
+      isSuperadmin: false,
+      userType: 'internal',
+    };
 
+    await insertBillingTestTeams([
+      { id: teamOne, name: teamOneName },
+      { id: teamThree, name: teamThreeName },
+    ]);
     await db.insert(surveys).values([
-      { id: surveyA, title: '엑셀 A 설문' },
-      { id: surveyB, title: '엑셀 B 설문' },
+      { id: surveyA, title: '엑셀 A 설문', ...surveyTeamColumns(teamOne) },
+      { id: surveyB, title: '엑셀 B 설문', ...surveyTeamColumns(teamThree) },
       { id: surveyC, title: '엑셀 C 설문' },
     ]);
     const [period] = await db
@@ -73,14 +87,6 @@ run('메일 비용 정산 엑셀 (mail team billing export)', () => {
       .values({ startDate: '2036-03-05', billingDayOfMonth: 5, planLabel: '엑셀 시험', monthlyFeeKrw: 28_000, includedEmails: 4, overagePer1kKrw: 1_300 })
       .returning({ id: mailBillingPeriods.id });
     periodId = period!.id;
-    await db.insert(billingTeams).values([
-      { id: teamOne, name: teamOneName, sortOrder: 0 },
-      { id: teamThree, name: teamThreeName, sortOrder: 1 },
-    ]);
-    await db.insert(billingTeamSurveys).values([
-      { surveyId: surveyA, teamId: teamOne },
-      { surveyId: surveyB, teamId: teamThree },
-    ]);
     await db.insert(billingTeamShares).values([
       { periodId, teamId: teamOne, shareEmails: 2 },
       { periodId, teamId: teamThree, shareEmails: 2 },
@@ -101,13 +107,12 @@ run('메일 비용 정산 엑셀 (mail team billing export)', () => {
   });
 
   afterAll(async () => {
-    delete process.env['ADMIN_USER_IDS'];
     authState.user = null;
     await db.delete(mailBillingSettlements).where(eq(mailBillingSettlements.cycleStart, C1));
     await db.delete(webhookEvents).where(inArray(webhookEvents.id, eventIds));
     await db.delete(surveys).where(inArray(surveys.id, [surveyA, surveyB, surveyC]));
     if (periodId) await db.delete(mailBillingPeriods).where(eq(mailBillingPeriods.id, periodId));
-    await db.delete(billingTeams).where(inArray(billingTeams.id, [teamOne, teamThree]));
+    await deleteBillingTestTeams([teamOne, teamThree]);
   });
 
   async function seedCampaign(surveyId: string, startedAt: Date, kind: 'bulk' | 'single' = 'bulk'): Promise<string> {
@@ -192,7 +197,7 @@ run('메일 비용 정산 엑셀 (mail team billing export)', () => {
   });
 
   it('미확정 주기는 설문의 팀을 바꾸면 엑셀도 다시 계산된다', async () => {
-    await db.insert(billingTeamSurveys).values({ surveyId: surveyC, teamId: teamThree });
+    await setSurveyTeam(surveyC, teamThree);
     const wb = await download();
     expect(rowOf(sheetValues(wb, '팀별 정산'), teamThreeName)[2]).toBe(3);
     expect(surveyLines(wb)).toContainEqual([teamThreeName, '엑셀 C 설문', 2, 0, 0, 2]);
@@ -220,8 +225,8 @@ run('메일 비용 정산 엑셀 (mail team billing export)', () => {
     expect(String(rowOf(sheetValues(before, '팀별 정산'), '확정')[1])).toMatch(/^확정 — billing-admin@example\.com · /);
 
     // 확정 뒤: C 를 다시 미배정으로, B 를 1팀으로 옮기고 늦은 발송 1통
-    await db.delete(billingTeamSurveys).where(eq(billingTeamSurveys.surveyId, surveyC));
-    await db.update(billingTeamSurveys).set({ teamId: teamOne }).where(eq(billingTeamSurveys.surveyId, surveyB));
+    await setSurveyTeam(surveyC, null);
+    await setSurveyTeam(surveyB, teamOne);
     const late = await seedCampaign(surveyA, new Date('2036-03-20T00:00:00Z'));
     await seedRecipients(late, 1, new Date('2036-03-20T00:00:00Z'));
 

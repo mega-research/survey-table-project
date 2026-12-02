@@ -8,10 +8,10 @@ import {
 } from '@/features/operations/mail-cost/cost-disclaimer';
 import { CycleSelector } from '@/features/operations/mail-cost/cycle-selector';
 import { CycleSummaryTable } from '@/features/operations/mail-cost/cycle-summary-table';
-import { TeamManageButton, TeamManageProvider } from '@/features/operations/mail-cost/team-manage-dialog';
+import { TeamSharesButton, TeamSharesProvider } from '@/features/operations/mail-cost/team-shares-dialog';
 import { Card } from '@/components/ui/card';
 import { computeCycleBreakdown } from '@/server/mail/services/billing-cycle-summary';
-import { getTeamManageOverview } from '@/server/mail/services/billing-teams';
+import { getTeamShareOverview } from '@/server/mail/services/billing-shares';
 import { requireAdminPage } from '@/lib/auth/require-admin-page';
 
 interface Props {
@@ -21,11 +21,13 @@ interface Props {
 export default async function GlobalMailCostPage({ searchParams }: Props) {
   // 게스트 차단 화면 — admin 레이아웃의 경로 가드는 소프트 내비게이션에서 재실행되지 않으므로
   // 페이지가 스스로 막는다(페이지는 내비게이션마다 반드시 다시 렌더된다).
-  await requireAdminPage();
+  const viewer = await requireAdminPage();
+  // 정산 쓰기(요금제·팀 몫·확정/취소)는 슈퍼어드민만 — 나머지 내부 계정은 숫자와 엑셀만 본다(procedure 도 superadmin).
+  const canManage = viewer.isSuperadmin;
   const { cycle: cycleKey } = await searchParams;
   const [{ periods, usingFallbackPeriod, cycles }, teamOverview] = await Promise.all([
     computeCycleBreakdown(),
-    getTeamManageOverview(),
+    canManage ? getTeamShareOverview() : null,
   ]);
 
   const selected = cycles.find((c) => c.cycleKey === cycleKey) ?? cycles[0];
@@ -47,8 +49,8 @@ export default async function GlobalMailCostPage({ searchParams }: Props) {
         </div>
       </nav>
 
-      {/* 「팀 관리」 창은 하나 — 버튼 줄과 주기 카드의 미배정 경고 띠가 같은 창을 연다. */}
-      <TeamManageProvider overview={teamOverview}>
+      {/* 「팀 몫」 창은 하나 — 버튼 줄과 주기 카드의 몫 미정 경고 띠가 같은 창을 연다. 쓰기 권한이 없으면 창도 없다. */}
+      <TeamSharesProvider overview={teamOverview} enabled={canManage}>
       <main className="mx-auto max-w-7xl space-y-6 px-6 py-8">
         {usingFallbackPeriod ? (
           <EmptyPeriodsNotice />
@@ -77,8 +79,8 @@ export default async function GlobalMailCostPage({ searchParams }: Props) {
             <div />
           )}
           <div className="flex items-center gap-2">
-            <TeamManageButton />
-            <BillingPeriodsDialog periods={periods} />
+            <TeamSharesButton />
+            {canManage && <BillingPeriodsDialog periods={periods} />}
           </div>
         </div>
 
@@ -91,10 +93,10 @@ export default async function GlobalMailCostPage({ searchParams }: Props) {
             </div>
           </Card>
         ) : (
-          selected && <CycleSummaryTable cycle={selected} />
+          selected && <CycleSummaryTable cycle={selected} canManage={canManage} />
         )}
       </main>
-      </TeamManageProvider>
+      </TeamSharesProvider>
     </div>
   );
 }

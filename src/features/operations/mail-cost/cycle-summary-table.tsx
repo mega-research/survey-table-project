@@ -2,7 +2,7 @@ import { AlertTriangle, Download } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 
-import { Button } from '@/components/ui/button';
+import { buttonVariants } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { LocalDateTime } from '@/components/ui/local-date-time';
 import { cn } from '@/lib/utils';
@@ -11,11 +11,13 @@ import type { CycleSummary, TeamSettlementRow } from '@/shared/contracts/mail-io
 import { formatInt, formatKrw } from './_format';
 import { SettledSurveyTable } from './settled-survey-table';
 import { SettlementActions } from './settlement-actions';
-import { OpenTeamManageButton } from './team-manage-dialog';
+import { OpenTeamSharesButton } from './team-shares-dialog';
 import { internalOperationsPaths } from '@/utils/operations-paths';
 
 interface Props {
   cycle: CycleSummary;
+  /** 정산 쓰기(확정·취소·몫)를 할 수 있는가 — 슈퍼어드민. 아니면 숫자만 보인다(procedure 도 막는다) */
+  canManage: boolean;
 }
 
 const STATUS_LABEL: Record<string, { label: string; tone: string }> = {
@@ -31,7 +33,7 @@ const TH = 'px-3 py-2.5';
 const NUM = 'px-3 py-2.5 text-right tabular-nums';
 
 /** 주기 하나 — 팀별 정산 표(CONTEXT.md 「팀별 정산」)와 회차별 발송 표. */
-export function CycleSummaryTable({ cycle }: Props) {
+export function CycleSummaryTable({ cycle, canManage }: Props) {
   // 표 이름(caption)과 스크롤 영역을 잇는 id — 주기마다 하나라 주기 키로 만든다.
   const idBase = `cycle-${cycle.cycleKey.replace(/[^0-9]/g, '')}`;
   return (
@@ -58,21 +60,20 @@ export function CycleSummaryTable({ cycle }: Props) {
           </div>
         </div>
         <div data-cycle-actions className="mt-2 flex flex-wrap items-center justify-end gap-2">
-          {/* 파일은 Route Handler 가 내려 준다 — 숫자는 이 화면과 같은 주기 요약(확정 주기는 굳힌 숫자) */}
-          <Button
-            variant="outline"
-            size="sm"
-            nativeButton={false}
-            render={<a href={`/api/billing/mail-cost/export?cycle=${encodeURIComponent(cycle.cycleKey)}`} download />}
+          {/* 파일은 Route Handler 가 내려 준다 — 숫자는 이 화면과 같은 주기 요약(확정 주기는 굳힌 숫자). 내려받기라 링크로 둔다 */}
+          <a
+            href={`/api/billing/mail-cost/export?cycle=${encodeURIComponent(cycle.cycleKey)}`}
+            download
+            className={buttonVariants({ variant: 'outline', size: 'sm' })}
           >
             <Download aria-hidden className="mr-1 h-3 w-3" />
             엑셀
-          </Button>
-          <SettlementActions cycle={cycle} confirmEarly={isBeforeConfirmRecommended(cycle)} />
+          </a>
+          {canManage && <SettlementActions cycle={cycle} confirmEarly={isBeforeConfirmRecommended(cycle)} />}
         </div>
       </header>
 
-      <CycleNotices cycle={cycle} />
+      <CycleNotices cycle={cycle} canManage={canManage} />
 
       <TeamSettlementTable cycle={cycle} captionId={`${idBase}-teams`} />
 
@@ -93,7 +94,7 @@ function isBeforeConfirmRecommended(cycle: CycleSummary): boolean {
 }
 
 /** 주기 상태 — 진행 중 · 끝남 · 확정(확정한 사람 이메일 · 시각). */
-function CycleStatusBadge({ cycle }: Props) {
+function CycleStatusBadge({ cycle }: { cycle: CycleSummary }) {
   if (cycle.settlement) {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">
@@ -126,7 +127,7 @@ function Notice({ children }: { children: ReactNode }) {
 }
 
 /** 정산 숫자를 읽기 전에 알아야 할 것 — 미배정 설문 발송 · 몫 미정 · 공통비 · 팀 없음. */
-function CycleNotices({ cycle }: Props) {
+function CycleNotices({ cycle, canManage }: Props) {
   const { surveys } = cycle.unassigned;
   const notices: ReactNode[] = [];
 
@@ -134,16 +135,13 @@ function CycleNotices({ cycle }: Props) {
     notices.push(
       <Notice key="no-teams">
         <p className="font-medium">아직 팀이 없어 모든 발송을 미배정으로 셉니다.</p>
-        <p className="text-amber-800">「팀 관리」에서 팀을 만들고 설문을 붙이면 팀별로 나눠 보입니다.</p>
-        <div className="pt-1">
-          <OpenTeamManageButton label="팀 관리 열기" tab="teams" />
-        </div>
+        <p className="text-amber-800">팀 관리에서 팀을 만들고 재배치 센터에서 설문의 팀을 정하면 팀별로 나눠 보입니다.</p>
       </Notice>,
     );
   } else if (surveys.length > 0) {
     notices.push(
       <Notice key="unassigned">
-        <p className="font-medium">팀이 지정되지 않은 설문 {formatInt(surveys.length)}개가 보냈습니다.</p>
+        <p className="font-medium">팀이 정해지지 않은 설문 {formatInt(surveys.length)}개가 보냈습니다.</p>
         <p className="text-amber-800">
           미배정 발송은 통수에 들지만 어느 팀에도 청구되지 않습니다 —{' '}
           {surveys.map((s, i) => (
@@ -153,9 +151,7 @@ function CycleNotices({ cycle }: Props) {
             </span>
           ))}
         </p>
-        <div className="pt-1">
-          <OpenTeamManageButton label="팀 관리에서 지정" tab="surveys" unassignedOnly />
-        </div>
+        <p className="text-amber-800">설문의 팀은 재배치 센터에서 정합니다 — 정하면 확정하지 않은 주기에 바로 반영됩니다.</p>
       </Notice>,
     );
   }
@@ -164,10 +160,14 @@ function CycleNotices({ cycle }: Props) {
     notices.push(
       <Notice key="provisional">
         <p className="font-medium">이 요금제 기간의 몫을 아직 정하지 않아 팀마다 균등으로 계산하고 있습니다.</p>
-        <p className="text-amber-800">몫을 저장해야 이 주기를 정산 확정할 수 있습니다.</p>
-        <div className="pt-1">
-          <OpenTeamManageButton label="몫 정하기" tab="shares" cycleStartedAt={cycle.startedAt} />
-        </div>
+        <p className="text-amber-800">
+          몫을 저장해야 이 주기를 정산 확정할 수 있습니다{canManage ? '.' : ' — 몫은 슈퍼어드민이 정합니다.'}
+        </p>
+        {canManage && (
+          <div className="pt-1">
+            <OpenTeamSharesButton label="몫 정하기" cycleStartedAt={cycle.startedAt} />
+          </div>
+        )}
       </Notice>,
     );
   }
@@ -199,7 +199,7 @@ function shareBalance(t: TeamSettlementRow): ReactNode {
   return <span className="text-gray-500">{formatInt(t.share - t.sent)}통 남음</span>;
 }
 
-function TeamSettlementTable({ cycle, captionId }: Props & { captionId: string }) {
+function TeamSettlementTable({ cycle, captionId }: { cycle: CycleSummary; captionId: string }) {
   const { unassigned } = cycle;
   return (
     <section className="border-b border-gray-100">
@@ -222,7 +222,7 @@ function TeamSettlementTable({ cycle, captionId }: Props & { captionId: string }
               <tr key={t.teamId} className="border-b border-gray-50">
                 <th scope="row" className={cn(TH, 'pl-5 text-left font-medium text-gray-900')}>
                   {t.name}
-                  {t.archived && <span className="ml-2 text-xs font-normal text-gray-400">보관됨</span>}
+                  {t.archived && <span className="ml-2 text-xs font-normal text-gray-400">해산</span>}
                 </th>
                 <td className={cn(NUM, 'text-gray-600')}>{formatInt(t.share)}</td>
                 <td className={cn(NUM, 'text-gray-900')}>{formatInt(t.sent)}</td>
@@ -285,7 +285,7 @@ function TeamSettlementTable({ cycle, captionId }: Props & { captionId: string }
   );
 }
 
-function CampaignTable({ cycle, captionId }: Props & { captionId: string }) {
+function CampaignTable({ cycle, captionId }: { cycle: CycleSummary; captionId: string }) {
   return (
     <div tabIndex={0} role="region" aria-labelledby={captionId} className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-blue-500">
       <table className="w-full min-w-[900px] text-sm">

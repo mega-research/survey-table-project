@@ -69,15 +69,35 @@
 - **로그·오류 문구·Sentry 에 주소·이름·제목·본문·파일 이름을 싣지 않는다.** 발송 서비스가 돌려준 오류 문구도 주소를 담을 수 있어 분류값(`error.name`·상태 코드)만 옮긴다. 웹훅 라우트가 서비스에 넘기는 받는 주소·보낸 사람도 로그에는 싣지 않는다(식별자만). 원본 내려받기 주소는 서명된 URL 이라 그 요청만 `Sentry.suppressTracing` 안에서 보낸다 — Sentry 는 나가는 요청의 쿼리를 breadcrumb·span 에 싣고 기본 가림 목록에 서명 칸(`X-Amz-Signature`)이 없다.
 - **배포**: 마이그레이션·Inngest Resync 없음. 앱 배포 뒤 Resend 웹훅 구독에 `email.received` 를 더하고, `email.failed`·`email.suppressed`·`email.complained` 가 구독에 들어 있는지 본다(전달 메일이 닿지 못했다는 경고의 재료). **`email.received` 는 운영 웹훅 엔드포인트 하나에만 구독한다** — staging 엔드포인트가 함께 구독하면 같은 받은 메일을 두 환경이 처리하고, 중계 주소의 서명이 환경마다(서명 키가 달라) 갈려 담당자의 답장이 조용히 걸러진다.
 
+## 회신 주소
+
+회신 주소만 캠페인 스냅샷 밖이다(티켓 20, `mail_campaigns.reply_to_snapshot` 이 NULL 일 때). 규칙은 `server/mail/services/reply-to.ts` 의
+`resolveSendReplyTo` 하나 — **명시 → 소유자(`read-models/survey-owner-email`) → 발신 주소**.
+캠페인 발송(`campaign-dispatch`)과 템플릿 테스트 발송(`preview`)이 같은 함수를 쓴다: 나누면
+「테스트 메일에 답장했더니 아무도 못 받는」 어긋남이 생긴다. **스냅샷에 주소가 박혀 있으면
+소유자 조회 자체를 하지 않는다** — `??` 의 단락 평가가 계약이라, 고정 회신 캠페인은 소유자
+조회 왕복이 0 이고 그 조회가 실패해도 영향을 받지 않는다. 이미 claim 된 수신자는
+`send_payload_snapshot` 의 값을 쓰므로 **재시도가 회신 주소를 바꾸지 않는다**(이전 직전에
+claim 된 메일은 이전 소유자에게 답장이 간다 — 의도된 동작). 그래서 **전원이 이미 claim 된
+재시도 청크는 조회 자체를 건너뛴다** — 쓰지도 않을 값을 읽다 실패하면 값이 이미 정해진
+재시도가 통째로 막힌다. 해석 단위는 **청크**다: from·제목·본문·첨부와 같은 자리에서 한 번
+정하므로, 청크 처리 도중의 이전은 그 청크가 끝난 뒤부터 반영된다(계약의 단위가 캠페인
+발송이지 개별 수신자가 아니다). 소유자 조회는 **계정 상태를 묻지
+않는다**: 승계 대기 설문의 `owner_user_id` 는 떠난 사람 그대로이고 그 주소가 계약이다. 상태로
+걸러 null 을 주면 회신이 조용히 발신 주소로 떨어져 답장이 아무도 안 읽는 사서함에 쌓인다 —
+그 상황을 알리는 것은 재배치 인박스의 승계 대기 경고다. 템플릿의 「답장 받을 메일」이 **선택
+입력**인 것이 이 연동의 입구이며(`optionalReplyToSchema`), 빈 문자열·공백은 **null 로
+정규화**한다: 빈 문자열이 컬럼에 들어가면 폴백이 서지 않아 회신 헤더가 빈 채로 나간다.
+
 ## 메일 비용 팀별 정산
 
-결제 주기의 초과 비용을 **몫을 넘긴 팀끼리 넘긴 양의 비율로** 나눈다(용어 CONTEXT.md 「결제 주기」·「팀 몫」·「팀별 정산」, 결정 ADR 0045, 스펙 `.scratch/mail-team-billing/PRD.md`). 화면은 `/admin/billing/mail-cost` 하나이고 관리자 전용이다(procedure 전부 `authed`, 엑셀 라우트는 스스로 관리자를 본다).
+결제 주기의 초과 비용을 **몫을 넘긴 팀끼리 넘긴 양의 비율로** 나눈다(용어 CONTEXT.md 「팀 몫」(결제 주기 포함)·「팀별 정산」, 결정 ADR 0045, 스펙 `.scratch/mail-team-billing/PRD.md`). 화면은 `/billing/mail-cost` 하나다. **보기는 내부 계정 누구나**(화면·엑셀 — 엑셀 라우트는 스스로 `requireAuth`, 발송 확인 창 예측), **쓰기는 슈퍼어드민만**(요금제 등록·삭제·팀 몫·정산 확정/취소 — procedure 가 `superadmin`, 화면은 그 버튼을 그리지 않는다. 2026-12-02 사용자 결정 — 부장급 이상은 대부분 이미 슈퍼어드민이고, 직책 글자는 팀장이 고칠 수 있어 판정에 쓰지 않는다).
 
 - **금액 규칙은 순수 함수 한 곳**: `domain/team-settlement` 의 `settleCycle`(1,000통 묶음 올림 · 몫을 넘긴 팀끼리 최대 나머지 비율 · 넘긴 팀이 없는데 미배정이 넘기면 공통비) · `resolveCycleShares`(저장한 몫 → 활성 팀 균등 임시 → 팀 없음) · `equalShares`. 정산 표·주기 선택·엑셀·단체 메일 발송 확인 창(`domain/send-forecast`)이 전부 이것을 부른다 — 화면이나 다른 서비스에서 금액·몫을 다시 계산하지 말 것.
 - **통수 세기는 `services/billing-cycle-summary` 의 `computeCycleBreakdown` 하나다.** 메일 한 통은 수신자의 실제 발송 시각(`sent_at` → `send_attempted_at` → 가장 이른 상태 알림 시각 → 회차 시작)으로 주기에 든다 — 발송 결과 저장보다 상태 알림이 먼저 오면 `sending → delivered` 전이가 시도 시각을 지우고 `sent_at` 은 비어 있다 — 회차 시작 시각으로 넣으면 결제일 경계를 넘긴 대량 발송이 통째로 앞 주기에 든다. 청구 대상은 `sent` 이상 상태(`BILLABLE_STATUSES`), 단건·대체·테스트·보관 회차도 센다. 받은 메일(회신 전달 결과 줄 셋 + 옛 `email.received`)과 나간 전달 메일(넘김 결과 줄 + 답장 중계 발송 기록 줄 + 발송 기록 줄이 없는 중계 결과 줄 — 대상이 하나면 기록 줄을 쓰지 않는다, `REPLY_RELAY_DELIVERY_ID_MARKER` 로 알림 id 를 되읽는다)은 미배정이다 — 자리 줄은 세지 않는다. 장부 종류 문자열은 회신 전달 도메인 상수에서 가져온다. 주기 경계가 UTC 자정이라 SQL 은 UTC 날짜로 묶어 세고 날짜 → 주기는 `billing-cycles` 의 `cycleStartFor` 가 한다. 등록한 요금제의 첫 시작일부터 지금 주기까지는 발송이 없어도 주기를 만든다(기본료만 있는 달도 목록·확정·엑셀에 있다).
-- **팀은 지금의 연결로 붙는다**(확정 전 주기는 늘 다시 계산). 정산 팀·설문 연결·몫은 0175 의 정산 전용 표다(운영에 팀 개념이 없다 — staging 승격 때 `surveys.team_id` 로 갈아탄다). 팀은 지우지 않고 보관하고, 설문 지정은 「팀 관리」 창에서만 한다(설문 편집기에 팀 칸 없음).
+- **팀은 역할 v2 팀이고 지금의 소속으로 붙는다**(확정 전 주기는 늘 다시 계산). 팀은 `teams`, 설문의 팀은 `surveys.team_id` 이고 읽는 자리는 `services/billing-team-source` 하나다 — 정산 전용 팀 표는 없다(2026-12-02 승격 뒤 갈아탐, ADR 0045 덧붙임). 팀 만들기·이름·순서·해산은 팀 관리, 설문의 팀은 재배치 센터가 정하고 메일 비용 화면은 몫만 쓴다(「팀 몫」 창). 몫·발송·부담이 모두 0 인 팀은 정산 지문과 확정 스냅샷에 넣지 않는다(`hasSettlementWeight`) — 빈 팀이 생기거나 해산돼도 확정이 막히지 않고, 스냅샷 줄이 전역 팀을 붙잡지 않는다. 해산한 팀은 줄에 「해산」으로 남고, 해산이 설문의 팀을 비우므로 확정 전 주기에서는 그 설문의 발송이 미배정으로 옮겨 간다 — 숫자를 남기려면 해산 전에 확정한다.
 - **정산 확정은 숫자를 굳힌다**(`services/billing-settlements`). 확정된 주기는 집계가 스냅샷을 읽어 돌려주고(`settlement` 채움 · 회차 표 대신 설문별 통수), 설문의 팀을 바꾸거나 설문을 지우거나 늦은 웹훅이 와도 바뀌지 않는다. 확정은 끝난 주기 · 몫 저장됨 · 화면이 보던 **정산 지문**(`settlementFingerprint` — 팀별 몫·통수·부담액·미배정·합계)과 다시 계산한 값이 같을 때만 되고(총 통수만 보면 설문이 다른 팀으로 옮겨도 굳는다), 살아 있는 확정은 주기당 하나(부분 유일 인덱스)다. 취소는 지우지 않고 기록을 남기며 주기 순서로 가장 늦은 확정만 된다. 확정 있는 요금제 행은 지울 수 없고, 요금제 등록·삭제가 확정 주기의 시작·끝을 바꾸면 거부한다(`assertSettledCyclesUnchanged` — 바뀐 시계열로 다시 계산해 대조).
-- **잠금 순서**: 요금제 시계열 잠금(`lockBillingTimeline`, 트랜잭션 advisory) → 요금제 행. 확정 = 시계열 → 요금제 행 `FOR SHARE` → 확정 줄 · 요금제 등록 = 시계열 · 요금제 삭제 = 시계열 → 기간 행 `FOR UPDATE` → 확정 확인 · 몫 저장 = 요금제 행 `FOR UPDATE` · 취소 = 살아 있는 확정 줄을 `cycle_start` 순으로 `FOR UPDATE` · 설문 일괄 지정 = 연결 행을 설문 id 순으로 `FOR UPDATE`(+ `retryOnTxConflict`). 새 쓰기를 더할 때 이 순서를 따를 것.
+- **잠금 순서**: 요금제 시계열 잠금(`lockBillingTimeline`, 트랜잭션 advisory) → 요금제 행. 확정 = 시계열 → 요금제 행 `FOR SHARE` → 확정 줄 · 요금제 등록 = 시계열 · 요금제 삭제 = 시계열 → 기간 행 `FOR UPDATE` → 확정 확인 · 몫 저장 = 요금제 행 `FOR UPDATE` · 취소 = 살아 있는 확정 줄을 `cycle_start` 순으로 `FOR UPDATE`. 새 쓰기를 더할 때 이 순서를 따를 것.
 - **주기 하나만 구하기**: 엑셀·발송 확인 창·정산 확정은 `computeCycleSummary`(확정 주기는 굳힌 숫자만 읽는다) / `computeLiveCycle` 로 그 주기 하나만 센다 — 그 주기에 돌던 회차(앞뒤 하루 여유)의 수신자 중 발송 시각이 그 주기 안인 것과 그 기간의 장부 줄만 읽는다. 목록 화면만 `computeCycleBreakdown` 으로 모든 주기를 센다. 두 결과가 같은지는 `mail-team-billing.realdb.test.ts` 「주기 하나만 센 요약은…」이 대조한다 — 세기 규칙을 바꾸면 두 모드를 같이 고칠 것.
-- **발송 확인 창 예측은 관리자에게만**: `previewPreflight` 는 `scoped` 라 게스트도 부른다 — 예측 값(`billingForecast`)은 procedure 가 관리자일 때만 켠다. 예측이 실패해도 preflight 는 성공한다.
-- **실DB 테스트**: 정산 팀이 전역이라 `tests/integration/mail-team-billing*.realdb.test.ts` 는 `tests/helpers/billing-realdb-serial` 로 차례대로 돈다. 새 정산 실DB 파일도 그 헬퍼를 맨 앞에 부르고, 아무도 쓰지 않는 먼 해의 요금제 행으로 주기를 따로 잡을 것.
+- **발송 확인 창 예측은 내부 계정에게만**: `previewPreflight` 는 `scoped` 라 외주 링크·게스트도 부른다 — 예측 값(`billingForecast`)은 procedure 가 `isExternalActor` 가 아닐 때만 켠다. 예측이 실패해도 preflight 는 성공한다.
+- **실DB 테스트**: 팀이 전역이라 `tests/integration/mail-team-billing*.realdb.test.ts` 는 `tests/helpers/billing-realdb-serial` 로 차례대로 돈다. 새 정산 실DB 파일도 그 헬퍼를 맨 앞에 부르고, 아무도 쓰지 않는 먼 해의 요금제 행으로 주기를 따로 잡을 것.

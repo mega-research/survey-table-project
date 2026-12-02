@@ -16,8 +16,13 @@ const confirmInput = { cycleKey: '2026-11-21T00:00:00.000Z', expectedFingerprint
 
 type UserType = 'internal' | 'guest' | 'fieldwork';
 
-function userOf(id: string, email: string | null, userType: UserType = 'internal'): NonNullable<ORPCContext['user']> {
-  return { id, email, name: id, status: 'active', isSuperadmin: false, userType };
+function userOf(
+  id: string,
+  email: string | null,
+  userType: UserType = 'internal',
+  isSuperadmin = userType === 'internal',
+): NonNullable<ORPCContext['user']> {
+  return { id, email, name: id, status: 'active', isSuperadmin, userType };
 }
 
 function contextFor(user: ORPCContext['user']): ORPCContext {
@@ -54,6 +59,16 @@ describe('billing.settlements procedures', () => {
     await expect(
       clientFor(null).mail.billing.settlements.cancel({ settlementId: SETTLEMENT_ID }),
     ).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+  });
+
+  it('슈퍼어드민이 아닌 내부 계정은 FORBIDDEN — 정산 쓰기는 슈퍼어드민만 한다', async () => {
+    const client = clientFor(userOf('staff-1', 's@b.com', 'internal', false));
+    await expect(client.mail.billing.settlements.confirm(confirmInput)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(client.mail.billing.settlements.cancel({ settlementId: SETTLEMENT_ID })).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+    expect(svc.confirmSettlement).not.toHaveBeenCalled();
+    expect(svc.cancelSettlement).not.toHaveBeenCalled();
   });
 
   it('내부 계정이 아니면(게스트·실사) FORBIDDEN — 서비스를 부르지 않는다', async () => {

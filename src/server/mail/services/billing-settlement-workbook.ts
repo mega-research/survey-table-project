@@ -101,7 +101,7 @@ function addTeamSheet(workbook: ExcelJS.Workbook, cycle: CycleSummary, generated
     setCount(row.getCell(4), t.overShare > 0 ? 0 : t.share - t.sent);
     setCount(row.getCell(5), t.overShare);
     setKrw(row.getCell(COST_COL), t.costKrw);
-    if (t.archived) row.getCell(7).value = '보관됨';
+    if (t.archived) row.getCell(7).value = '해산';
   }
 
   const { unassigned } = cycle;

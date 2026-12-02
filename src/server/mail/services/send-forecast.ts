@@ -1,12 +1,11 @@
-import { eq } from 'drizzle-orm';
 import 'server-only';
 
 import { db } from '@/db';
-import { billingTeamSurveys, billingTeams } from '@/db/schema';
 import { InternalFailure } from '@/server/internal-failure';
 
 import type { SendForecastBasis } from '../domain/send-forecast';
 import { computeCycleSummary, listBillingPeriods } from './billing-cycle-summary';
+import { loadSurveyTeam } from './billing-team-source';
 import { cycleStartFor, toPeriodSpecs } from './billing-cycles';
 
 /**
@@ -19,14 +18,9 @@ export async function loadSendForecastBasis(args: { surveyId: string; now?: Date
   const now = args.now ?? new Date();
   const periods = toPeriodSpecs(await listBillingPeriods());
   const currentKey = cycleStartFor(now, periods).toISOString();
-  const [current, surveyTeamRows] = await Promise.all([
+  const [current, surveyTeam] = await Promise.all([
     computeCycleSummary(currentKey, { now }),
-    db
-      .select({ teamId: billingTeams.id, name: billingTeams.name })
-      .from(billingTeamSurveys)
-      .innerJoin(billingTeams, eq(billingTeamSurveys.teamId, billingTeams.id))
-      .where(eq(billingTeamSurveys.surveyId, args.surveyId))
-      .limit(1),
+    loadSurveyTeam(db, args.surveyId),
   ]);
   if (!current) throw new InternalFailure(`지금 주기(${currentKey})를 구하지 못했다`);
 
@@ -45,7 +39,7 @@ export async function loadSendForecastBasis(args: { surveyId: string; now?: Date
       sent: t.sent,
     })),
     unassignedSent: current.unassigned.sent,
-    surveyTeam: surveyTeamRows[0] ?? null,
+    surveyTeam,
     shareStatus: current.shareStatus,
   };
 }

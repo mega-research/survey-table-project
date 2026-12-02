@@ -5,8 +5,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '@/db';
 import {
   billingTeamShares,
-  billingTeamSurveys,
-  billingTeams,
   mailBillingPeriods,
   mailBillingSettlements,
   mailCampaigns,
@@ -19,6 +17,12 @@ import { confirmSettlement } from '@/server/mail/services/billing-settlements';
 import type { CycleSummary } from '@/shared/contracts/mail-io';
 
 import { serializeBillingRealdbFiles } from '../helpers/billing-realdb-serial';
+import {
+  deleteBillingTestTeams,
+  insertBillingTestTeams,
+  setSurveyTeam,
+  surveyTeamColumns,
+} from '../helpers/billing-realdb-teams';
 
 const dbUrl = process.env['DATABASE_URL'] ?? '';
 const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
@@ -48,9 +52,13 @@ run('메일 비용 팀별 정산 — 확정을 지키는 장치 (mail team billi
   let runNumber = 0;
 
   beforeAll(async () => {
+    await insertBillingTestTeams([
+      { id: teamOne, name: `지킴1팀-${teamOne.slice(0, 6)}` },
+      { id: teamThree, name: `지킴3팀-${teamThree.slice(0, 6)}` },
+    ]);
     await db.insert(surveys).values([
-      { id: surveyA, title: '지킴 A 설문' },
-      { id: surveyB, title: '지킴 B 설문' },
+      { id: surveyA, title: '지킴 A 설문', ...surveyTeamColumns(teamOne) },
+      { id: surveyB, title: '지킴 B 설문', ...surveyTeamColumns(teamThree) },
     ]);
     const periods = await db
       .insert(mailBillingPeriods)
@@ -62,14 +70,6 @@ run('메일 비용 팀별 정산 — 확정을 지키는 장치 (mail team billi
     p1 = periods.find((p) => p.startDate === '2037-03-05')!.id;
     p2 = periods.find((p) => p.startDate === '2037-04-15')!.id;
     periodIds.push(p1, p2);
-    await db.insert(billingTeams).values([
-      { id: teamOne, name: `지킴1팀-${teamOne.slice(0, 6)}`, sortOrder: 0 },
-      { id: teamThree, name: `지킴3팀-${teamThree.slice(0, 6)}`, sortOrder: 1 },
-    ]);
-    await db.insert(billingTeamSurveys).values([
-      { surveyId: surveyA, teamId: teamOne },
-      { surveyId: surveyB, teamId: teamThree },
-    ]);
     await db.insert(billingTeamShares).values([
       { periodId: p1, teamId: teamOne, shareEmails: 2 },
       { periodId: p1, teamId: teamThree, shareEmails: 2 },
@@ -84,7 +84,7 @@ run('메일 비용 팀별 정산 — 확정을 지키는 장치 (mail team billi
     await db.delete(mailBillingSettlements).where(inArray(mailBillingSettlements.cycleStart, [C1, C2]));
     await db.delete(surveys).where(inArray(surveys.id, [surveyA, surveyB]));
     await db.delete(mailBillingPeriods).where(inArray(mailBillingPeriods.id, periodIds));
-    await db.delete(billingTeams).where(inArray(billingTeams.id, [teamOne, teamThree]));
+    await deleteBillingTestTeams([teamOne, teamThree]);
   });
 
   async function seedSends(surveyId: string, count: number, at: Date): Promise<void> {
@@ -122,7 +122,7 @@ run('메일 비용 팀별 정산 — 확정을 지키는 장치 (mail team billi
     expect(seen.totalBillable).toBe(6);
 
     // 다른 관리자가 그사이 A 설문을 3팀으로 옮겼다 — 총 통수는 그대로, 몫을 넘긴 팀이 바뀐다.
-    await db.update(billingTeamSurveys).set({ teamId: teamThree }).where(eq(billingTeamSurveys.surveyId, surveyA));
+    await setSurveyTeam(surveyA, teamThree);
     try {
       const now = await cycleAt(C1);
       expect(now.totalBillable).toBe(seen.totalBillable);
@@ -131,7 +131,7 @@ run('메일 비용 팀별 정산 — 확정을 지키는 장치 (mail team billi
       const rows = await db.select().from(mailBillingSettlements).where(eq(mailBillingSettlements.cycleStart, C1));
       expect(rows).toHaveLength(0);
     } finally {
-      await db.update(billingTeamSurveys).set({ teamId: teamOne }).where(eq(billingTeamSurveys.surveyId, surveyA));
+      await setSurveyTeam(surveyA, teamOne);
     }
 
     // 지문이 같으면 확정된다.
@@ -141,11 +141,11 @@ run('메일 비용 팀별 정산 — 확정을 지키는 장치 (mail team billi
     const settled = await computeCycleSummary(C1.toISOString(), { now: AFTER });
     expect(settled?.settlement).not.toBeNull();
     expect(settled).toEqual(await cycleAt(C1));
-    await db.update(billingTeamSurveys).set({ teamId: teamThree }).where(eq(billingTeamSurveys.surveyId, surveyA));
+    await setSurveyTeam(surveyA, teamThree);
     try {
       expect((await computeCycleSummary(C1.toISOString(), { now: AFTER }))?.teams).toEqual(settled?.teams);
     } finally {
-      await db.update(billingTeamSurveys).set({ teamId: teamOne }).where(eq(billingTeamSurveys.surveyId, surveyA));
+      await setSurveyTeam(surveyA, teamOne);
     }
   });
 

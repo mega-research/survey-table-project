@@ -142,7 +142,7 @@ export function resolveCycleShares(args: {
 
 /**
  * 포함 통수를 팀 수로 균등 분할한다 — 나머지는 `sortOrder` 앞 팀부터 1통씩.
- * 몫을 저장하지 않은 요금제 기간의 임시 계산과 팀 관리 창의 「균등으로 채우기」가 함께 쓴다.
+ * 몫을 저장하지 않은 요금제 기간의 임시 계산과 「팀 몫」 창의 「균등으로 채우기」가 함께 쓴다.
  */
 export function equalShares(
   includedEmails: number,

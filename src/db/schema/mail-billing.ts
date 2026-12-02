@@ -8,12 +8,12 @@ import {
   primaryKey,
   text,
   timestamp,
-  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 
 import { surveys } from './surveys';
+import { teams } from './workspace';
 
 /**
  * Resend 메일 발송 비용 정산 — 요금제+결제일 시계열.
@@ -48,44 +48,8 @@ export type NewMailBillingPeriod = typeof mailBillingPeriods.$inferInsert;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 팀별 정산 (0175 — ADR 0045, CONTEXT.md 「팀 몫」·「팀별 정산」).
-// 운영(main)에 팀 개념이 없어 정산 전용 팀·연결표를 둔다. staging 승격 때 surveys.team_id 로 갈아탄다.
+// 팀은 역할 v2 팀(`teams`), 설문의 팀은 `surveys.team_id` 다 — 정산 전용 팀 표를 두지 않는다.
 // ─────────────────────────────────────────────────────────────────────────────
-
-/** 정산 전용 팀 — 지우지 않고 보관한다. 이름은 보관된 팀과도 겹치지 않는다. */
-export const billingTeams = pgTable(
-  'billing_teams',
-  {
-    id: uuid('id').primaryKey().defaultRandom(),
-    name: text('name').notNull(),
-    sortOrder: integer('sort_order').notNull().default(0),
-    archivedAt: timestamp('archived_at', { withTimezone: true }),
-    createdBy: uuid('created_by'),
-    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-  },
-  (table) => ({
-    nameUnique: unique('billing_teams_name_unique').on(table.name),
-    nameNotBlank: check('billing_teams_name_not_blank', sql`length(btrim(${table.name})) > 0`),
-  }),
-);
-
-/** 설문 → 팀. 줄이 없는 설문은 미배정이다. */
-export const billingTeamSurveys = pgTable(
-  'billing_team_surveys',
-  {
-    surveyId: uuid('survey_id')
-      .primaryKey()
-      .references(() => surveys.id, { onDelete: 'cascade' }),
-    teamId: uuid('team_id')
-      .notNull()
-      .references(() => billingTeams.id, { onDelete: 'restrict' }),
-    assignedBy: uuid('assigned_by'),
-    assignedAt: timestamp('assigned_at', { withTimezone: true }).defaultNow().notNull(),
-  },
-  (table) => ({
-    teamIdx: index('billing_team_surveys_team_idx').on(table.teamId),
-  }),
-);
 
 /**
  * 요금제 기간마다 팀 몫. 합 = 그 기간의 includedEmails 는 DB 가 막지 않는다 —
@@ -99,7 +63,7 @@ export const billingTeamShares = pgTable(
       .references(() => mailBillingPeriods.id, { onDelete: 'cascade' }),
     teamId: uuid('team_id')
       .notNull()
-      .references(() => billingTeams.id, { onDelete: 'restrict' }),
+      .references(() => teams.id, { onDelete: 'restrict' }),
     shareEmails: integer('share_emails').notNull(),
     updatedBy: uuid('updated_by'),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
@@ -153,7 +117,7 @@ export const mailBillingSettlementTeams = pgTable(
     settlementId: uuid('settlement_id')
       .notNull()
       .references(() => mailBillingSettlements.id, { onDelete: 'cascade' }),
-    teamId: uuid('team_id').references(() => billingTeams.id, { onDelete: 'restrict' }),
+    teamId: uuid('team_id').references(() => teams.id, { onDelete: 'restrict' }),
     teamName: text('team_name').notNull(),
     shareEmails: integer('share_emails').notNull(),
     sentCount: integer('sent_count').notNull(),
@@ -175,7 +139,7 @@ export const mailBillingSettlementSurveys = pgTable(
       .references(() => mailBillingSettlements.id, { onDelete: 'cascade' }),
     surveyId: uuid('survey_id').references(() => surveys.id, { onDelete: 'set null' }),
     surveyTitle: text('survey_title').notNull(),
-    teamId: uuid('team_id').references(() => billingTeams.id, { onDelete: 'restrict' }),
+    teamId: uuid('team_id').references(() => teams.id, { onDelete: 'restrict' }),
     teamName: text('team_name'),
     bulkCount: integer('bulk_count').notNull(),
     singleCount: integer('single_count').notNull(),
@@ -186,5 +150,4 @@ export const mailBillingSettlementSurveys = pgTable(
   }),
 );
 
-export type BillingTeam = typeof billingTeams.$inferSelect;
 export type MailBillingSettlement = typeof mailBillingSettlements.$inferSelect;

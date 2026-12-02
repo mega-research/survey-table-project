@@ -5,8 +5,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '@/db';
 import {
   billingTeamShares,
-  billingTeamSurveys,
-  billingTeams,
   mailBillingPeriods,
   mailBillingSettlements,
   mailCampaigns,
@@ -14,29 +12,24 @@ import {
   surveys,
 } from '@/db/schema';
 import { computeCycleBreakdown } from '@/server/mail/services/billing-cycle-summary';
-import {
-  assignSurveysToTeam,
-  createBillingTeam,
-  getTeamManageOverview,
-  saveTeamShares,
-  setBillingTeamArchived,
-} from '@/server/mail/services/billing-teams';
+import { getTeamShareOverview, saveTeamShares } from '@/server/mail/services/billing-shares';
 import type { CycleSummary, TeamSharePeriodRow } from '@/shared/contracts/mail-io';
 
 import { serializeBillingRealdbFiles } from '../helpers/billing-realdb-serial';
+import { deleteBillingTestTeams, insertBillingTestTeams, surveyTeamColumns } from '../helpers/billing-realdb-teams';
 
 const dbUrl = process.env['DATABASE_URL'] ?? '';
 const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
 const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe.skip;
 
 /**
- * 「팀 관리」 창의 몫 저장 (PRD §5 `billing.shares.save`) — 합 검사 · 통째 교체 · 멱등 · 빠진 팀 0 · 동시 저장.
+ * 「팀 몫」 창의 몫 저장 (PRD §5 `billing.shares.save`) — 합 검사 · 통째 교체 · 멱등 · 빠진 팀 0 · 동시 저장.
  *
  * 정산은 전역 집계라 아무도 쓰지 않는 먼 주기(2033년, 결제일 3일)에 요금제 행을 넣고 그 주기만 본다.
- * 팀은 전역이라 다른 실DB 파일이 만든 활성 팀도 보인다 — 저장은 입력한 팀의 줄만 쓰므로 그 팀들에 닿지 않고,
- * 단언은 내 팀의 줄만 본다.
+ * 팀은 역할 v2 팀(`teams`)이라 다른 실DB 파일이 만든 활성 팀도 보인다 — 저장은 입력한 팀의 줄만 쓰므로 그 팀들에
+ * 닿지 않고, 단언은 내 팀의 줄만 본다.
  */
-run('메일 비용 팀 관리 — 팀 몫 (mail team billing shares)', () => {
+run('메일 비용 팀 몫 (mail team billing shares)', () => {
   serializeBillingRealdbFiles();
 
   const tag = randomUUID().slice(0, 8);
@@ -50,15 +43,19 @@ run('메일 비용 팀 관리 — 팀 몫 (mail team billing shares)', () => {
   const surveyA = randomUUID();
   const surveyB = randomUUID();
   let periodId = '';
-  let teamA = '';
-  let teamB = '';
-  const teamIds: string[] = [];
+  const teamA = randomUUID();
+  const teamB = randomUUID();
+  const teamIds: string[] = [teamA, teamB];
   const settlementIds: string[] = [];
 
   beforeAll(async () => {
+    await insertBillingTestTeams([
+      { id: teamA, name: `몫A-${tag}` },
+      { id: teamB, name: `몫B-${tag}` },
+    ]);
     await db.insert(surveys).values([
-      { id: surveyA, title: `몫 시험 A 설문 ${tag}` },
-      { id: surveyB, title: `몫 시험 B 설문 ${tag}` },
+      { id: surveyA, title: `몫 시험 A 설문 ${tag}`, ...surveyTeamColumns(teamA) },
+      { id: surveyB, title: `몫 시험 B 설문 ${tag}`, ...surveyTeamColumns(teamB) },
     ]);
     const [period] = await db
       .insert(mailBillingPeriods)
@@ -97,11 +94,6 @@ run('메일 비용 팀 관리 — 팀 몫 (mail team billing shares)', () => {
         .insert(mailRecipients)
         .values(Array.from({ length: count }, () => ({ campaignId, status: 'delivered' as const, sentAt: SENT_AT })));
     }
-
-    teamA = await newTeam('몫A');
-    teamB = await newTeam('몫B');
-    await assignSurveysToTeam({ surveyIds: [surveyA], teamId: teamA }, ADMIN);
-    await assignSurveysToTeam({ surveyIds: [surveyB], teamId: teamB }, ADMIN);
   });
 
   afterAll(async () => {
@@ -110,19 +102,9 @@ run('메일 비용 팀 관리 — 팀 몫 (mail team billing shares)', () => {
     }
     await db.delete(surveys).where(inArray(surveys.id, [surveyA, surveyB]));
     await db.delete(mailBillingPeriods).where(eq(mailBillingPeriods.id, periodId));
-    if (teamIds.length > 0) {
-      // 팀을 지우기 전에 내 팀을 가리키는 몫 줄을 걷는다(FK RESTRICT).
-      await db.delete(billingTeamShares).where(inArray(billingTeamShares.teamId, teamIds));
-      await db.delete(billingTeamSurveys).where(inArray(billingTeamSurveys.teamId, teamIds));
-      await db.delete(billingTeams).where(inArray(billingTeams.id, teamIds));
-    }
+    // 몫 줄은 팀을 RESTRICT 로 잡는다 — 헬퍼가 몫 줄부터 걷는다.
+    await deleteBillingTestTeams(teamIds);
   });
-
-  async function newTeam(label: string): Promise<string> {
-    const { id } = await createBillingTeam({ name: `${label}-${tag}` }, ADMIN);
-    teamIds.push(id);
-    return id;
-  }
 
   /** 이 기간에 저장된 내 팀의 몫 — teamId → 통. */
   async function myShares(): Promise<Map<string, number>> {
@@ -141,7 +123,7 @@ run('메일 비용 팀 관리 — 팀 몫 (mail team billing shares)', () => {
   }
 
   async function overviewPeriod(): Promise<TeamSharePeriodRow> {
-    const overview = await getTeamManageOverview({ now: NOW });
+    const overview = await getTeamShareOverview({ now: NOW });
     const found = overview.periods.find((p) => p.periodId === periodId);
     if (!found) throw new Error('2033 요금제 기간이 창 데이터에 없다');
     return found;
@@ -283,9 +265,10 @@ run('메일 비용 팀 관리 — 팀 몫 (mail team billing shares)', () => {
     expect(Object.fromEntries(await myShares())).toEqual({ [teamA]: INCLUDED });
   });
 
-  it('보관된 팀도 입력에 넣으면 몫을 가질 수 있고, 빼면 줄이 사라진다', async () => {
-    const archived = await newTeam('몫보관');
-    await setBillingTeamArchived({ id: archived, archived: true });
+  it('해산한 팀도 입력에 넣으면 몫을 가질 수 있고 정산 표에 「해산」으로 붙으며, 빼면 줄이 사라진다', async () => {
+    const archived = randomUUID();
+    teamIds.push(archived);
+    await insertBillingTestTeams([{ id: archived, name: `몫해산-${tag}`, archived: true }]);
 
     await saveTeamShares(
       {
@@ -298,9 +281,22 @@ run('메일 비용 팀 관리 — 팀 몫 (mail team billing shares)', () => {
       ADMIN,
     );
     expect(Object.fromEntries(await myShares())).toEqual({ [teamA]: 3, [archived]: 1 });
+    // 해산한 팀은 몫이 있으면 정산 표에 남는다 — 보낸 메일은 없으니 몫 안이다.
+    expect((await cycle()).teams.find((t) => t.teamId === archived)).toMatchObject({
+      name: `몫해산-${tag}`,
+      archived: true,
+      share: 1,
+      sent: 0,
+      costKrw: 0,
+    });
+    expect((await getTeamShareOverview({ now: NOW })).teams.find((t) => t.id === archived)?.archivedAt).toBeInstanceOf(
+      Date,
+    );
 
     await saveTeamShares({ periodId, shares: [{ teamId: teamA, shareEmails: INCLUDED }] }, ADMIN);
     expect(Object.fromEntries(await myShares())).toEqual({ [teamA]: INCLUDED });
+    // 몫도 발송도 없는 해산 팀은 정산 표에서 빠진다.
+    expect((await cycle()).teams.some((t) => t.teamId === archived)).toBe(false);
   });
 
   it('창 데이터는 기간마다 포함 통수·균등 분할·지금 기간 여부를 싣는다', async () => {
@@ -309,6 +305,8 @@ run('메일 비용 팀 관리 — 팀 몫 (mail team billing shares)', () => {
     // 균등 분할은 지금의 활성 팀 전부(다른 파일의 팀 포함)에 나눈다 — 합만 본다.
     expect(period.equalShares.reduce((sum, s) => sum + s.shareEmails, 0)).toBe(INCLUDED);
     expect(period.equalShares.map((s) => s.teamId)).toEqual(expect.arrayContaining([teamA, teamB]));
+    // 해산한 팀은 균등 분할에 들지 않는다.
+    expect(period.equalShares.map((s) => s.teamId)).not.toContain(teamIds[2]);
   });
 
   it('살아 있는 정산 확정이 그 기간 안에 있으면 hasConfirmedCycle 이고, 취소하면 아니다', async () => {

@@ -442,41 +442,13 @@ mail_billing_periods       # 메일 비용 정산 (요금제+결제일 시계열
 ├── note, createdBy
 └── createdAt, updatedAt
 
-# 팀별 정산 (0175 — ADR 0045, CONTEXT.md 「팀 몫」·「팀별 정산」). 운영(main)에 팀이 없어 정산 전용으로 둔다 — staging 승격 때 surveys.team_id 로 갈아탄다
-billing_teams              # 정산 팀 — 지우지 않고 archivedAt 으로 보관. name UNIQUE(보관 팀 포함)
-├── id, name, sortOrder, archivedAt, createdBy, createdAt, updatedAt
-
-billing_team_surveys       # 설문 → 팀 (surveyId PK, cascade · teamId RESTRICT). 줄이 없으면 미배정
-├── surveyId, teamId, assignedBy, assignedAt
-
-billing_team_shares        # 요금제 기간마다 팀 몫 (PK periodId+teamId, 기간 cascade). 합 = includedEmails 는 앱(몫 저장)이 기간 행을 잠그고 검사
-├── periodId, teamId, shareEmails (≥0 CHECK), updatedBy, updatedAt
-
-mail_billing_settlements   # 정산 확정 한 번 = 한 줄. 취소는 지우지 않고 cancelled* 를 채운다. 살아 있는 확정은 주기당 하나(부분 UNIQUE cycleStart WHERE cancelledAt IS NULL)
-├── id, cycleStart, cycleEnd, 그때 요금제 값(planLabel·monthlyFeeKrw·includedEmails·overagePer1kKrw)
-├── totalBillable, overageCount, overageBundles, overageCostKrw, commonOverageCostKrw
-├── confirmedBy, confirmedByEmail, confirmedAt, cancelledBy, cancelledByEmail, cancelledAt
-├── mail_billing_settlement_teams    # 확정 때 팀별 숫자 — teamId NULL = 미배정 줄, teamName 사본
-└── mail_billing_settlement_surveys  # 확정 때 설문별 통수(단체·단건·대체) — surveyId NULL = 받은 메일 줄 또는 지운 설문(SET NULL), surveyTitle 사본
+# 팀별 정산 (0175 — ADR 0045). 팀은 teams, 설문의 팀은 surveys.team_id 다(정산 전용 팀 표 없음). 규칙은 `src/server/mail/AGENTS.md`
+billing_team_shares        # 요금제 기간마다 팀 몫 (PK periodId+teamId, 기간 cascade · 팀 restrict). 합 = includedEmails 는 몫 저장이 기간 행을 잠그고 검사
+mail_billing_settlements   # 정산 확정 한 번 = 한 줄(취소는 지우지 않고 cancelled*), 살아 있는 확정은 주기당 하나(부분 UNIQUE cycleStart)
+└── _teams · _surveys      # 확정 때 팀별·설문별 숫자 — 이름 사본(teamName·surveyTitle), teamId·surveyId NULL = 미배정·받은 메일·지운 설문
 ```
 
-> **회신 주소만 스냅샷 밖이다**(티켓 20). 규칙은 `server/mail/services/reply-to.ts` 의
-> `resolveSendReplyTo` 하나 — **명시 → 소유자(`read-models/survey-owner-email`) → 발신 주소**.
-> 캠페인 발송(`campaign-dispatch`)과 템플릿 테스트 발송(`preview`)이 같은 함수를 쓴다: 나누면
-> 「테스트 메일에 답장했더니 아무도 못 받는」 어긋남이 생긴다. **스냅샷에 주소가 박혀 있으면
-> 소유자 조회 자체를 하지 않는다** — `??` 의 단락 평가가 계약이라, 고정 회신 캠페인은 소유자
-> 조회 왕복이 0 이고 그 조회가 실패해도 영향을 받지 않는다. 이미 claim 된 수신자는
-> `send_payload_snapshot` 의 값을 쓰므로 **재시도가 회신 주소를 바꾸지 않는다**(이전 직전에
-> claim 된 메일은 이전 소유자에게 답장이 간다 — 의도된 동작). 그래서 **전원이 이미 claim 된
-> 재시도 청크는 조회 자체를 건너뛴다** — 쓰지도 않을 값을 읽다 실패하면 값이 이미 정해진
-> 재시도가 통째로 막힌다. 해석 단위는 **청크**다: from·제목·본문·첨부와 같은 자리에서 한 번
-> 정하므로, 청크 처리 도중의 이전은 그 청크가 끝난 뒤부터 반영된다(계약의 단위가 캠페인
-> 발송이지 개별 수신자가 아니다). 소유자 조회는 **계정 상태를 묻지
-> 않는다**: 승계 대기 설문의 `owner_user_id` 는 떠난 사람 그대로이고 그 주소가 계약이다. 상태로
-> 걸러 null 을 주면 회신이 조용히 발신 주소로 떨어져 답장이 아무도 안 읽는 사서함에 쌓인다 —
-> 그 상황을 알리는 것은 재배치 인박스의 승계 대기 경고다. 템플릿의 「답장 받을 메일」이 **선택
-> 입력**인 것이 이 연동의 입구이며(`optionalReplyToSchema`), 빈 문자열·공백은 **null 로
-> 정규화**한다: 빈 문자열이 컬럼에 들어가면 폴백이 서지 않아 회신 헤더가 빈 채로 나간다.
+> **회신 주소만 스냅샷 밖이다**(티켓 20) — 해석 규칙은 `src/server/mail/AGENTS.md` 「회신 주소」.
 
 ### R2 파일 수명주기 (r2-lifecycle.ts)
 
@@ -516,7 +488,7 @@ contact_targets ─┬─ (N) contact_pii (암호화 PII)
                  └─ (1) contact_assignments [optional — 지금 맡은 컨택원, 같은 isTest]
 
 saved_questions / saved_lookups / saved_cells / question_categories (standalone)
-mail_billing_periods ── (N) billing_team_shares · billing_teams ── (N) billing_team_surveys ── surveys
+mail_billing_periods ── (N) billing_team_shares ── teams
 mail_billing_settlements ── (N) mail_billing_settlement_teams · mail_billing_settlement_surveys
 webhook_events (standalone)
 r2_deletion_candidates / r2_sent_keys / r2_key_refs (standalone — 키 문자열로만 연결)

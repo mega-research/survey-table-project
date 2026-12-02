@@ -1,12 +1,10 @@
-import { eq, inArray } from 'drizzle-orm';
+import { inArray } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { db } from '@/db';
 import {
   billingTeamShares,
-  billingTeamSurveys,
-  billingTeams,
   mailBillingPeriods,
   mailCampaigns,
   mailRecipients,
@@ -16,6 +14,12 @@ import { forecastSend } from '@/server/mail/domain/send-forecast';
 import { loadSendForecastBasis } from '@/server/mail/services/send-forecast';
 
 import { serializeBillingRealdbFiles } from '../helpers/billing-realdb-serial';
+import {
+  deleteBillingTestTeams,
+  insertBillingTestTeams,
+  setSurveyTeam,
+  surveyTeamColumns,
+} from '../helpers/billing-realdb-teams';
 
 const dbUrl = process.env['DATABASE_URL'] ?? '';
 const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
@@ -37,8 +41,12 @@ run('메일 비용 팀별 정산 — 발송 확인 창 예측 재료 (mail team 
   const periodIds: string[] = [];
 
   beforeAll(async () => {
+    await insertBillingTestTeams([
+      { id: teamOne, name: `예측1팀-${teamOne.slice(0, 6)}` },
+      { id: teamTwo, name: `예측2팀-${teamTwo.slice(0, 6)}` },
+    ]);
     await db.insert(surveys).values([
-      { id: surveyTeamOne, title: '예측 1팀 설문' },
+      { id: surveyTeamOne, title: '예측 1팀 설문', ...surveyTeamColumns(teamOne) },
       { id: surveyUnassigned, title: '예측 팀 없는 설문' },
     ]);
     const periods = await db
@@ -65,11 +73,6 @@ run('메일 비용 팀별 정산 — 발송 확인 창 예측 재료 (mail team 
     const periodA = periods.find((p) => p.startDate === '2035-03-05')!.id;
     periodIds.push(...periods.map((p) => p.id));
 
-    await db.insert(billingTeams).values([
-      { id: teamOne, name: `예측1팀-${teamOne.slice(0, 6)}`, sortOrder: 0 },
-      { id: teamTwo, name: `예측2팀-${teamTwo.slice(0, 6)}`, sortOrder: 1 },
-    ]);
-    await db.insert(billingTeamSurveys).values({ surveyId: surveyTeamOne, teamId: teamOne });
     await db.insert(billingTeamShares).values([
       { periodId: periodA, teamId: teamOne, shareEmails: 6 },
       { periodId: periodA, teamId: teamTwo, shareEmails: 4 },
@@ -106,7 +109,7 @@ run('메일 비용 팀별 정산 — 발송 확인 창 예측 재료 (mail team 
   afterAll(async () => {
     await db.delete(surveys).where(inArray(surveys.id, [surveyTeamOne, surveyUnassigned]));
     await db.delete(mailBillingPeriods).where(inArray(mailBillingPeriods.id, periodIds));
-    await db.delete(billingTeams).where(inArray(billingTeams.id, [teamOne, teamTwo]));
+    await deleteBillingTestTeams([teamOne, teamTwo]);
   });
 
   it('보낸 메일이 있는 지금 주기 — 팀 줄·미배정·이 설문의 팀을 집계에서 가져온다', async () => {
@@ -156,14 +159,14 @@ run('메일 비용 팀별 정산 — 발송 확인 창 예측 재료 (mail team 
     expect(basis.teams.every((t) => t.sent === 0)).toBe(true);
   });
 
-  it('연결표에서 팀을 떼면 다음 예측부터 미배정이다(지금 설정으로 다시 계산)', async () => {
-    await db.delete(billingTeamSurveys).where(eq(billingTeamSurveys.surveyId, surveyTeamOne));
+  it('설문의 팀을 떼면(배치 대기) 다음 예측부터 미배정이다(지금 설정으로 다시 계산)', async () => {
+    await setSurveyTeam(surveyTeamOne, null);
     try {
       const basis = await loadSendForecastBasis({ surveyId: surveyTeamOne, now: new Date('2035-04-20T00:00:00Z') });
       expect(basis.surveyTeam).toBeNull();
       expect(basis.unassignedSent).toBe(5);
     } finally {
-      await db.insert(billingTeamSurveys).values({ surveyId: surveyTeamOne, teamId: teamOne });
+      await setSurveyTeam(surveyTeamOne, teamOne);
     }
   });
 });
