@@ -85,35 +85,45 @@ VARIABLE LABELS
   /Q1_rad1_3_text 'Q1 - 기타 상세 기재'
   /Q1_rad2 'Q1 - 구매의향'
   /Q1_r2_c4 'Q1 - 구매 시기 상세 기재'.
+
 VALUE LABELS Q1_rad1
   1 'UHD'
   2 'FHD'
   3 '기타'.
+
 VALUE LABELS Q1_rad2
   1 '있음'
   2 '없음'.
+
 VARIABLE LEVEL Q1_rad1 Q1_rad2 (NOMINAL).
+
 
 * Q2. 구매처.
 VARIABLE LABELS
   Q2_cb1_1 'Q2 - 온라인'
   /Q2_cb1_2 'Q2 - 대리점'
   /Q2_cb1_3 'Q2 - 양판점'.
+
 VALUE LABELS Q2_cb1_1 Q2_cb1_2 Q2_cb1_3
   1 '온라인'
   2 '대리점'
   3 '양판점'.
+
 VARIABLE LEVEL Q2_cb1_1 Q2_cb1_2 Q2_cb1_3 (NOMINAL).
+
 
 * Q3. 주 사용 제품.
 VARIABLE LABELS
   Q3 '주 사용 제품'
   /Q3_r1_c3 'Q3 - 수량 상세 기재'.
+
 VALUE LABELS Q3
   1 'DDI'
   2 'AP'.
+
 VARIABLE LEVEL Q3 (NOMINAL).
 VARIABLE LEVEL Q3_r1_c3 (SCALE).
+
 
 * Q4. 생산 실적.
 VARIABLE LABELS
@@ -122,19 +132,24 @@ VARIABLE LABELS
   /Q4_r1_c4 'Q4 - Q4_합계_실적'
   /Q4_r2_c2 'Q4 - Q4_상반기_수출'
   /Q4_r2_c3 'Q4 - Q4_하반기_수출'.
+
 VALUE LABELS Q4_r2_c2
   1 '함'
   2 '안 함'.
+
 VARIABLE LEVEL Q4_r1_c4 (SCALE).
 VARIABLE LEVEL Q4_r2_c2 (NOMINAL).
+
 
 * Q5 조건부.
 VARIABLE LABELS
   Q5 'Q5 조건부'.
 
+
 * Q6 조건부.
 VARIABLE LABELS
   Q6 'Q6 조건부'.
+
 
 * 복수응답 세트.
 MRSETS

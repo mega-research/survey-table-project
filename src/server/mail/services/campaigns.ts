@@ -11,9 +11,10 @@ import {
   mailTemplates,
 } from '@/db/schema/mail';
 import { resolveMailEmailOrder } from '@/lib/contacts/mail-email-order';
-import { inngest } from '@/lib/inngest/client';
+import { campaignQueuedEvent, inngest } from '@/lib/inngest/client';
 import { logger } from '@/lib/logger';
 import { resolveSendAddress } from '@/lib/mail/send-address';
+import { dispatchLaneFor } from './campaign-dispatch-pace';
 import { withTestPrefix } from './test-campaign';
 import { loadOperationsDataScope, lockWriteScope } from '@/server/data-scope';
 import type { ActorAttribution } from '@/server/survey-access';
@@ -293,10 +294,13 @@ export async function createCampaign(
 
   // 트랜잭션 commit 후 Inngest event emit. 실패 시 status='draft' 보상 롤백.
   try {
-    await inngest.send({
-      name: 'mail/campaign.queued',
-      data: { campaignId: result.campaignId, surveyId: input.surveyId },
-    });
+    await inngest.send(
+      campaignQueuedEvent({
+        campaignId: result.campaignId,
+        surveyId: input.surveyId,
+        lane: dispatchLaneFor(result.queuedCount),
+      }),
+    );
   } catch (err) {
     await db
       .update(mailCampaigns)
@@ -441,7 +445,7 @@ function safeForecast(
 /**
  * 마법사 ⑤ preflight — campaigns-read 의 preflightRecipients 를 한 번 더 노출.
  *
- * `billingForecast` 를 켜면(관리자만 — procedure 가 정한다) 지금 주기 정산 재료를 수신자 판정과 함께 읽어
+ * `billingForecast` 를 켜면(내부 계정만 — procedure 가 정한다) 지금 주기 정산 재료를 수신자 판정과 함께 읽어
  * 이번 발송 `validCount` 를 더한 예측을 싣는다. 예측이 실패해도 preflight 는 성공한다(블록만 빠진다).
  */
 export async function previewPreflight(

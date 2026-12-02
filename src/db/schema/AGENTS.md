@@ -407,14 +407,14 @@ mail_campaigns             # 발송 회차
 ├── kind                   # bulk(단체) | single(단건, 1000001~) | fallback(대체 발송, 2000001~ — 0135 CHECK)
 ├── parentCampaignId       # 대체 발송의 원래 회차 (부모마다 대체 회차 하나 — 부분 유일 인덱스)
 ├── isTest                 # 테스트 파티션 여부
-├── *Snapshot (subject/bodyHtml/from/replyTo/attachments/filter)  # 캠페인 생성 시점 스냅샷
-│                          # replyToSnapshot 만 NULL 을 허용하고, NULL 이면 발송 시점 소유자로 해석
+├── *Snapshot (subject/bodyHtml/from/replyTo/attachments/filter)  # 생성 시점 스냅샷 (replyTo 만 NULL — 아래 참조)
 ├── status                 # draft|queued|sending|completed|partial|cancelled
 ├── recipientCount, queuedCount, sentCount, deliveredCount,
 │   openedCount, bouncedCount, complainedCount, failedCount,
 │   skippedUnsubscribedCount  # webhook이 atomic delta로 갱신
 ├── createdBy, scheduledAt, startedAt, completedAt, archivedAt
 ├── fieldworkLinkId        # 단건 메일을 보낸 외주 실사 링크 (0133, FK restrict) — createdBy 와 배타 CHECK
+├── dispatchHeartbeatAt    # 0177 — mail/AGENTS.md 「발송 줄과 속도」
 └── createdAt, updatedAt  (UNIQUE surveyId+isTest+runNumber)
 
 mail_recipients            # 수신자별 status + Resend message id

@@ -114,6 +114,11 @@ export const mailCampaigns = pgTable(
     startedAt: timestamp('started_at', { withTimezone: true }),
     completedAt: timestamp('completed_at', { withTimezone: true }),
     archivedAt: timestamp('archived_at', { withTimezone: true }),
+    /**
+     * 큰 회차 발송 작업이 묶음을 보내는 동안 2초마다 찍는 표시(0177) — 최근 60초 안인 회차 수로
+     * 초당 발송 예산을 나눈다. 끝나면 NULL. 힌트일 뿐 발송 정합성은 수신자 lease 가 쥔다.
+     */
+    dispatchHeartbeatAt: timestamp('dispatch_heartbeat_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },

@@ -42,7 +42,10 @@ vi.mock('@sentry/nextjs', () => ({
   captureException: vi.fn(),
   suppressTracing: <T,>(callback: () => T): T => callback(),
 }));
-vi.mock('@/lib/inngest/client', () => ({ inngest: { send: vi.fn(async () => undefined) } }));
+vi.mock('@/lib/inngest/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/inngest/client')>()),
+  inngest: { send: vi.fn(async () => undefined) },
+}));
 
 const dbUrl = process.env['DATABASE_URL'] ?? '';
 const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');

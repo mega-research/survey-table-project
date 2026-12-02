@@ -13,7 +13,8 @@ import { getContactSampleById } from '@/server/read-models/contact-sample';
 import { loadBouncedAddresses } from '@/server/read-models/send-address';
 import type { ContactColumnScheme } from '@/shared/contracts/contacts';
 
-vi.mock('@/lib/inngest/client', () => ({
+vi.mock('@/lib/inngest/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/inngest/client')>()),
   inngest: { send: vi.fn(async () => undefined) },
 }));
 

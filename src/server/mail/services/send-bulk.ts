@@ -87,6 +87,17 @@ export type CampaignRecipientSendResult =
 
 export class RetryableCampaignSendError extends Error {
   override readonly name = 'RetryableCampaignSendError';
+
+  /**
+   * `rate_limited` = Resend 속도 초과(429). 발송 묶음이 단계째 실패하지 않고 그 자리에서 기다렸다 다시 보낸다
+   * (`campaign-dispatch` 의 `deliverOne`). 나머지 재시도 오류는 지금처럼 묶음 단계 재시도로 간다.
+   */
+  constructor(
+    message: string,
+    readonly reason: 'rate_limited' | 'other' = 'other',
+  ) {
+    super(message);
+  }
 }
 
 const RETRYABLE_RESEND_ERROR_NAMES = new Set([
@@ -103,6 +114,15 @@ function isPermanentResendError(error: {
   if (error.statusCode === 429) return false;
   if (RETRYABLE_RESEND_ERROR_NAMES.has(error.name)) return false;
   return error.statusCode !== null && error.statusCode >= 400 && error.statusCode < 500;
+}
+
+/**
+ * 초당 요청 한도 초과인가 — 잠깐 기다리면 풀린다. 같은 429 라도 일·월 사용량 초과(`daily_quota_exceeded`·
+ * `monthly_quota_exceeded`)는 기다려도 풀리지 않으므로 빼고, 지금처럼 묶음 단계 재시도로 보낸다.
+ */
+function isProviderRateLimit(error: { name: string; statusCode: number | null }): boolean {
+  if (error.name === 'rate_limit_exceeded') return true;
+  return error.statusCode === 429 && !error.name.includes('quota');
 }
 
 /** recipient별 고정 payload와 idempotency key로 Resend 단건 발송을 수행한다. */
@@ -133,7 +153,7 @@ export async function sendCampaignRecipient(
     if (isPermanentResendError(error)) {
       return { kind: 'permanent_failure', errorReason: error.message };
     }
-    throw new RetryableCampaignSendError(error.message);
+    throw new RetryableCampaignSendError(error.message, isProviderRateLimit(error) ? 'rate_limited' : 'other');
   }
   if (!data?.id) throw new RetryableCampaignSendError('Resend 응답 id 누락');
   return { kind: 'accepted', resendMessageId: data.id };

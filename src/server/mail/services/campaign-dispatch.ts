@@ -16,7 +16,12 @@ import { buildInviteUrl } from '@/lib/survey-url';
 import { extractMailContentKeys } from '@/server/storage-lifecycle/key-extract';
 import { recordSentKeys } from '@/server/storage-lifecycle/sent-ledger';
 import { requestRecipientFallbacks } from './campaign-fallback';
-import { createCampaignProviderRateLimiter } from './campaign-send-rate-limit';
+import { clearDispatchHeartbeat, createSharedBulkPace } from './campaign-dispatch-pace';
+import {
+  createCampaignProviderRateLimiter,
+  FAST_LANE_SEND_INTERVAL_MS,
+  fixedCampaignSendPace,
+} from './campaign-send-rate-limit';
 import { finalizeCampaignIfDone } from './recipient-status-transition';
 import { resolveSendReplyTo } from './reply-to';
 import { renderForCampaignSend } from './render-for-send';
@@ -799,16 +804,51 @@ const SLOW_CHUNK_MS = 15_000;
  *   5. 인수된 recipient만 안정 idempotency key로 단건 발송
  *   6. 결과별 mail_recipients UPDATE + mail_campaigns 카운터 atomic delta
  */
+/**
+ * 발송 줄 — 큰 회차(`bulk`)는 동시에 도는 큰 회차끼리 초당 8건을 나눠 쓰고, 작은 회차(`fast`)는 고정 초당 1건이다
+ * (PRD .scratch/mail-dispatch-fair-share). 줄은 Inngest 함수가 정한다 — `campaign-dispatcher` · `campaign-dispatcher-fast`.
+ */
+export type DispatchLane = 'bulk' | 'fast';
+
+export interface DispatchChunkOptions {
+  lane?: DispatchLane;
+  /** 이 회차의 마지막 묶음인가 — 끝나면 발송 중 표시를 지워 남은 회차가 곧바로 제 속도로 돌아가게 한다. */
+  finalChunk?: boolean;
+}
+
+/** Resend 속도 초과(429)를 묶음 안에서 기다렸다 다시 보내는 간격. 다 쓰면 지금처럼 던져 묶음 단계 재시도로 간다. */
+export const RATE_LIMIT_RESEND_DELAYS_MS = [1_000, 2_000, 4_000] as const;
+
+function isProviderRateLimited(error: unknown): boolean {
+  return error instanceof RetryableCampaignSendError && error.reason === 'rate_limited';
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 export async function dispatchCampaignChunk(
   campaignId: string,
   recipientIds: string[],
+  options: DispatchChunkOptions = {},
 ): Promise<DispatchChunkResult> {
+  const lane = options.lane ?? 'bulk';
   const chunkStartedAt = Date.now();
+  /**
+   * 큰 회차의 실행이 이 묶음으로 끝나면(마지막 묶음·취소) 발송 중 표시를 지운다 — 일찍 돌아가는 자리도 모두 지난다.
+   * 지우지 못해도 HEARTBEAT_TTL_SECONDS 뒤 저절로 빠지므로 발송 결과를 깨지 않는다.
+   */
+  const endHeartbeatIfLast = async (cancelled: boolean) => {
+    if (lane !== 'bulk' || (options.finalChunk !== true && !cancelled)) return;
+    await clearDispatchHeartbeat(campaignId).catch((err: unknown) => {
+      logger.warn({ err, campaignId }, '[mail-dispatch] 발송 중 표시 지우기 실패');
+    });
+  };
   const [campaign] = await db.select().from(mailCampaigns).where(eq(mailCampaigns.id, campaignId));
   if (!campaign || !canDispatchCampaign(campaign)) {
+    await endHeartbeatIfLast(true);
     return { sent: 0, failed: 0, cancelled: true };
   }
   if (await isSurveyDeleted(db, campaign.surveyId)) {
+    await endHeartbeatIfLast(true);
     return { sent: 0, failed: 0, cancelled: true };
   }
 
@@ -858,6 +898,7 @@ export async function dispatchCampaignChunk(
 
   if (rows.length === 0) {
     await db.transaction((tx) => finalizeCampaignIfDone(tx, campaignId));
+    await endHeartbeatIfLast(false);
     return { sent: 0, failed: 0 };
   }
 
@@ -959,10 +1000,16 @@ export async function dispatchCampaignChunk(
     }),
   );
 
-  const providerRateLimiter = createCampaignProviderRateLimiter();
+  // 큰 회차는 묶음 시작 때 발송 중 표시를 찍고 지금 도는 큰 회차 수를 센 뒤 그 수로 간격을 정한다.
+  // 작은 회차 줄은 나눠 쓰기 대상이 아니다 — 고정 초당 1건(큰 회차 8 + 1 이 Resend 한도 10 안).
+  const pace = lane === 'fast'
+    ? fixedCampaignSendPace(FAST_LANE_SEND_INTERVAL_MS)
+    : createSharedBulkPace(campaignId);
+  await pace.refresh();
+  const providerRateLimiter = createCampaignProviderRateLimiter(undefined, pace);
 
   // recipient마다 lease를 인수한 직후 고정 idempotency key로 단건 발송한다.
-  const deliverOne = async (
+  const deliverOnce = async (
     proposed: (typeof proposedSends)[number],
     stop: () => void,
   ): Promise<'sent' | 'failed' | 'none' | 'cancelled'> => {
@@ -1010,7 +1057,8 @@ export async function dispatchCampaignChunk(
         ...(attachments !== undefined ? { attachments } : {}),
       });
     } catch (error) {
-      stop();
+      // 429 는 이 수신자만 다시 시도한다(아래 deliverOne) — 묶음의 다른 수신자 인수를 멈추지 않는다.
+      if (!isProviderRateLimited(error)) stop();
       try {
         await releaseRecipientLease(proposed.recipientId, claim.leaseToken);
       } catch (releaseError) {
@@ -1037,6 +1085,34 @@ export async function dispatchCampaignChunk(
     return 'failed';
   };
 
+  /**
+   * Resend 429 는 lease 를 풀고 기다렸다가 **claim 부터 다시** 한다 — 같은 멱등 키·같은 payload 스냅샷으로 다시 보내되,
+   * 그 사이 수신거부·설문 삭제·회차 취소가 커밋됐으면 claim 이 막는다(묶음 단계 재시도와 같은 판정, Codex 리뷰).
+   * lease 를 쥔 채 기다리면 30초 lease 가 끝난 뒤에도 소유권 없이 보낼 수 있다.
+   * 기다림을 다 쓰면 종전대로 던져 묶음 단계 재시도로 간다.
+   */
+  const deliverOne = async (
+    proposed: (typeof proposedSends)[number],
+    stop: () => void,
+  ): Promise<'sent' | 'failed' | 'none' | 'cancelled'> => {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await deliverOnce(proposed, stop);
+      } catch (error) {
+        const delayMs = RATE_LIMIT_RESEND_DELAYS_MS[attempt];
+        if (!isProviderRateLimited(error) || delayMs === undefined) {
+          stop();
+          throw error;
+        }
+        logger.warn(
+          { campaignId, recipientId: proposed.recipientId, attempt: attempt + 1, delayMs, lane },
+          '[mail-dispatch] Resend 속도 초과 — 기다렸다 다시 인수해 보냄',
+        );
+        await sleep(delayMs);
+      }
+    }
+  };
+
   let outcome: 'done' | 'cancelled' | 'error' = 'error';
   let counts = { sent: 0, failed: 0, cancelled: false };
   try {
@@ -1053,6 +1129,7 @@ export async function dispatchCampaignChunk(
     }
   }
   const { sent, failed } = counts;
+  await endHeartbeatIfLast(counts.cancelled);
   if (counts.cancelled) return { sent, failed, cancelled: true };
 
   // 전건 failed(message_id 없음)로 끝나면 webhook이 도착하지 않아 finalize가 영영

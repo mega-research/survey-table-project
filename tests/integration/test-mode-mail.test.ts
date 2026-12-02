@@ -159,7 +159,8 @@ vi.mock('@/lib/crypto/aes', () => ({
   decryptPii: vi.fn((cipher: string) => `${cipher.slice('cipher:'.length)}@example.com`),
 }));
 
-vi.mock('@/lib/inngest/client', () => ({
+vi.mock('@/lib/inngest/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/inngest/client')>()),
   inngest: { send: vi.fn(async () => undefined) },
 }));
 

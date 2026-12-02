@@ -97,4 +97,23 @@ describe('sendCampaignRecipient', () => {
       RetryableCampaignSendError,
     );
   });
+
+  it.each([
+    { name: 'rate_limit_exceeded', statusCode: 429, reason: 'rate_limited' },
+    { name: 'too_many_requests', statusCode: 429, reason: 'rate_limited' },
+    { name: 'monthly_quota_exceeded', statusCode: 429, reason: 'other' },
+    { name: 'daily_quota_exceeded', statusCode: 429, reason: 'other' },
+    { name: 'internal_server_error', statusCode: 500, reason: 'other' },
+  ])('$name($statusCode) 는 재시도 사유 $reason 로 던진다 — 초당 한도만 묶음 안에서 기다린다', async ({
+    name,
+    statusCode,
+    reason,
+  }) => {
+    sendMock.mockResolvedValue({
+      data: null,
+      error: { name, message: 'retry later', statusCode },
+    });
+
+    await expect(sendCampaignRecipient(input)).rejects.toMatchObject({ reason });
+  });
 });

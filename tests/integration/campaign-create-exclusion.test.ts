@@ -262,7 +262,8 @@ vi.mock('@/lib/crypto/aes', () => ({
   ),
 }));
 
-vi.mock('@/lib/inngest/client', () => ({
+vi.mock('@/lib/inngest/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/inngest/client')>()),
   inngest: { send: vi.fn(async () => undefined) },
 }));
 
@@ -286,6 +287,7 @@ vi.mock('@/server/read-models/result-code-statuses', async () => {
 });
 
 import { blindIndex } from '@/lib/crypto/blind';
+import { inngest } from '@/lib/inngest/client';
 import { createCampaign } from '@/server/mail/services/campaigns';
 import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 
@@ -362,6 +364,44 @@ describe('createCampaign — 부정 결과코드 컨택 제외 (preflight 동기
     expect(state.insertedRecipientContactIds).toEqual([idValid]);
     expect(result.queuedCount).toBe(1);
     expect(result.skippedCount).toBe(0);
+  });
+
+  // 발송 줄(PRD .scratch/mail-dispatch-fair-share) — 큐에 올린 수신자 수로 정한다. 단건·소규모 발송이 큰 회차를 기다리지 않게.
+  it('큐에 올린 수신자가 50명 이하면 작은 회차 줄, 51명부터 큰 회차 줄로 이벤트를 낸다', async () => {
+    const send = vi.mocked(inngest.send);
+    const small = await createCampaign(
+      {
+        surveyId: SURVEY_ID,
+        mailTemplateId: '00000000-0000-4000-8000-000000000001',
+        title: '작은 회차',
+        contactTargetIds: Array.from({ length: 50 }, () => seedContact()),
+      },
+      { accountUserId: USER_ID, fieldworkLinkId: null },
+      false,
+      { share: FIELDWORK_SHARE_ALL },
+    );
+    expect(small.queuedCount).toBe(50);
+    expect(send).toHaveBeenLastCalledWith({
+      name: 'mail/campaign.queued',
+      data: { campaignId: small.campaignId, surveyId: SURVEY_ID, lane: 'fast' },
+    });
+
+    const large = await createCampaign(
+      {
+        surveyId: SURVEY_ID,
+        mailTemplateId: '00000000-0000-4000-8000-000000000001',
+        title: '큰 회차',
+        contactTargetIds: Array.from({ length: 51 }, () => seedContact()),
+      },
+      { accountUserId: USER_ID, fieldworkLinkId: null },
+      false,
+      { share: FIELDWORK_SHARE_ALL },
+    );
+    expect(large.queuedCount).toBe(51);
+    expect(send).toHaveBeenLastCalledWith({
+      name: 'mail/campaign.queued',
+      data: { campaignId: large.campaignId, surveyId: SURVEY_ID, lane: 'bulk' },
+    });
   });
 
   // 반송된 주소의 열은 건너뛰고 다음 순위 열로 넘어간다 — 보낼 열이 하나도 남지 않을 때만 빠진다

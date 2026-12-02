@@ -4,7 +4,7 @@ import 'server-only';
 import { type DbTransaction, db } from '@/db';
 import { contactTargets } from '@/db/schema/contacts';
 import { mailCampaigns, mailRecipients } from '@/db/schema/mail';
-import { inngest } from '@/lib/inngest/client';
+import { campaignQueuedEvent, inngest } from '@/lib/inngest/client';
 import { logger } from '@/lib/logger';
 import { fallbackCampaignTitle, pickFallbackAddress } from '@/lib/mail/fallback-address';
 import { latestResultUnsubscribedSql } from '@/lib/operations/contacts-filter-sql.server';
@@ -306,7 +306,8 @@ export async function requestRecipientFallbacks(recipientIds: readonly string[])
   }
   for (const { campaignId, surveyId } of queued.values()) {
     try {
-      await inngest.send({ name: 'mail/campaign.queued', data: { campaignId, surveyId } });
+      // 대체 회차는 언제나 큰 회차 줄이다 — 부모 회차의 반송이 몇 건 쌓일지 발행 시점에 모른다.
+      await inngest.send(campaignQueuedEvent({ campaignId, surveyId, lane: 'bulk' }));
     } catch (err) {
       // 수신자는 queued 로 남는다 — 같은 대체 회차에 다음 수신자가 들어올 때 다시 깨운다.
       logger.error({ err, campaignId }, '[mail-fallback] 대체 발송 큐 등록 실패');

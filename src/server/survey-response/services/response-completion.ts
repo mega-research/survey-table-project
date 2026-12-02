@@ -45,6 +45,7 @@
  *   더하지 않으려는 선택이다.
  */
 
+import { ORPCError } from '@orpc/server';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import 'server-only';
 
@@ -525,8 +526,16 @@ export async function completeResponse(
               ),
             );
         }
+      } else if (!existing) {
+        // 행이 없다 — 원래 없었거나 관리자 「응답 초기화」(hardReset 은 행을 지운다)로 사라졌다. 서버는
+        // 둘을 가르지 못한다. 중간 저장과 같은 NOT_FOUND 로 돌려줘야 응답 화면이 「다시 보내도 안 되는
+        // 실패」로 보고 재시도를 멈춘다 — 500 이면 일시 장애로 보고 계속 다시 보낸다(응답 유실 방지 1단계).
+        throw new ORPCError('NOT_FOUND', { message: '응답을 찾을 수 없습니다.' });
+      } else if (existing.deletedAt != null) {
+        // 삭제(휴지통)된 행 — 되살리지 않는다. 중간 저장의 0행 판정(judgeDraftZeroRow)과 같은 CONFLICT.
+        throw new ORPCError('CONFLICT', { message: '응답을 수정할 수 없습니다.' });
       } else {
-        // 행이 없거나(삭제/존재 안 함) 종결 상태(screened_out 등)면 완료 처리를 거부한다.
+        // 열린 상태인데 UPDATE 가 0행 — 가드 조건상 일어나면 안 된다(불변식 위반).
         throw new InternalFailure(
           `completeResponse: 완료 처리 불가 행 (responseId=${responseId}, status=${existing?.status ?? 'not_found'}, deleted=${existing?.deletedAt != null})`,
         );
