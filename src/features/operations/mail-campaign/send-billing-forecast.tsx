@@ -36,7 +36,7 @@ export function SendBillingForecast({ forecast }: { forecast: BillingForecast })
       </dl>
       {team === null ? (
         <p className="mt-1 text-slate-500">
-          이 설문은 팀이 지정되지 않아 미배정으로 셉니다 — 메일 비용 화면에서 지정
+          이 설문은 팀이 정해지지 않아 미배정으로 셉니다 — 설문의 팀은 재배치 센터에서 정합니다
         </p>
       ) : null}
       {forecast.shareStatus === 'provisional-equal' ? (

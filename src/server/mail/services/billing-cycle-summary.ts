@@ -30,7 +30,7 @@ import {
   REPLY_RELAY_DELIVERY_ID_MARKER,
 } from '../domain/reply-forward';
 import { resolveCycleShares, settleCycle, type SettlementTeamInput } from '../domain/team-settlement';
-import { type BillingTeam, loadBillingTeams, loadSurveyTeamLinks } from './billing-team-source';
+import { type BillingTeam, loadBillingTeams, loadSurveyTeamLinks, withLinkedTeams } from './billing-team-source';
 import {
   cycleStartFor,
   findPeriodFor,
@@ -228,7 +228,7 @@ async function computeLiveCycles(
       )
     : undefined;
 
-  const [campaignRows, sentRows, eventRows, singleRelayRows, teamRows, mappingRows, shareRows] = await Promise.all([
+  const [campaignRows, sentRows, eventRows, singleRelayRows, listedTeams, mappingRows, shareRows] = await Promise.all([
     executor
       .select({
         id: mailCampaigns.id,
@@ -356,6 +356,7 @@ async function computeLiveCycles(
   }
 
   const campaignById = new Map(campaignRows.map((c) => [c.id, c]));
+  const teamRows = withLinkedTeams(listedTeams, mappingRows);
   const teamById = new Map(teamRows.map((t) => [t.id, t]));
   const teamIdBySurvey = new Map(mappingRows.map((m) => [m.surveyId, m.teamId]));
   const sharesByPeriod = new Map<string, Map<string, number>>();
@@ -462,14 +463,15 @@ async function computeLiveCycles(
     }));
 
     const ended = now.getTime() >= acc.end.getTime();
+    const sortedSurveyCounts = [...surveyCounts.values()].sort(
+      (a, b) =>
+        b.bulkCount + b.singleCount + b.fallbackCount - (a.bulkCount + a.singleCount + a.fallbackCount) ||
+        a.surveyId.localeCompare(b.surveyId),
+    );
     out.push({
       periodId,
-      surveyCounts: [...surveyCounts.values()].sort(
-        (a, b) =>
-          b.bulkCount + b.singleCount + b.fallbackCount - (a.bulkCount + a.singleCount + a.fallbackCount) ||
-          a.surveyId.localeCompare(b.surveyId),
-      ),
-      summary: withSettlementFingerprint({
+      surveyCounts: sortedSurveyCounts,
+      summary: withSettlementFingerprint(sortedSurveyCounts, {
         cycleKey,
         startedAt: acc.start,
         endsAt: acc.end,
@@ -510,6 +512,8 @@ async function computeLiveCycles(
  * 정산 지문 — 확정 창이 본 숫자와 확정이 굳히는 숫자가 같은지 대조하는 재료(PRD 결정 C).
  * 주기 · 요금제 · 팀별 몫·통수·넘긴 양·부담액 · 미배정(통수·받은 메일·전달·설문 목록) · 합계를 정해진 순서로
  * 늘어놓아 해시한다. 총 통수만 보면 설문이 다른 팀으로 옮겨 부담액이 바뀌어도 굳는다(Codex 리뷰 2026-11-27).
+ * 설문별 귀속(설문 · 팀 · 단체·단건·대체 통수)도 넣는다 — 확정이 설문별 통수를 굳히므로, 통수가 같은 두 설문의 팀이
+ * 맞바뀌면 팀별 숫자는 그대로여도 다른 명세가 굳는다(Codex 리뷰 2026-12-02).
  * 회차 표·표시용 글자는 넣지 않는다 — 금액과 무관한 변화로 확정이 막히지 않게. 같은 이유로 몫·발송·부담이 모두 0 인
  * 팀도 넣지 않는다 — 팀 관리에서 빈 팀이 생기거나 해산돼도 금액은 그대로다(몫을 저장한 주기만 확정되므로 팀 수가 균등
  * 임시 몫을 바꾸는 일도 없다).
@@ -519,7 +523,16 @@ export function hasSettlementWeight(t: Pick<TeamSettlementRow, 'share' | 'sent' 
   return t.share > 0 || t.sent > 0 || t.costKrw > 0;
 }
 
-function withSettlementFingerprint(summary: Omit<CycleSummary, 'settlementFingerprint'>): CycleSummary {
+function withSettlementFingerprint(
+  surveyAttribution: ReadonlyArray<{
+    surveyId: string;
+    teamId: string | null;
+    bulkCount: number;
+    singleCount: number;
+    fallbackCount: number;
+  }>,
+  summary: Omit<CycleSummary, 'settlementFingerprint'>,
+): CycleSummary {
   const material = JSON.stringify([
     summary.cycleKey,
     summary.endsAt.toISOString(),
@@ -542,6 +555,9 @@ function withSettlementFingerprint(summary: Omit<CycleSummary, 'settlementFinger
     [...summary.unassigned.surveys]
       .sort((a, b) => a.surveyId.localeCompare(b.surveyId))
       .map((u) => [u.surveyId, u.count]),
+    [...surveyAttribution]
+      .sort((a, b) => a.surveyId.localeCompare(b.surveyId))
+      .map((a) => [a.surveyId, a.teamId, a.bulkCount, a.singleCount, a.fallbackCount]),
   ]);
   return { ...summary, settlementFingerprint: createHash('sha256').update(material).digest('hex') };
 }
@@ -635,7 +651,15 @@ function snapshotSummary(
   };
 
   const end = row.cycleEnd;
-  return withSettlementFingerprint({
+  return withSettlementFingerprint(
+    surveyRows.map((r) => ({
+      surveyId: r.surveyId ?? `title:${r.surveyTitle}`,
+      teamId: r.teamId,
+      bulkCount: r.bulkCount,
+      singleCount: r.singleCount,
+      fallbackCount: r.fallbackCount,
+    })),
+    {
     cycleKey: row.cycleStart.toISOString(),
     startedAt: row.cycleStart,
     endsAt: end,

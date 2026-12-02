@@ -185,7 +185,7 @@ export function TeamSharesForm({ teams, periods, defaultPeriodId }: Props) {
             {rows.length === 0 ? (
               <tr>
                 <td colSpan={2} className="px-3 py-8 text-center text-sm text-gray-500">
-                  활성 팀이 없습니다. 팀 탭에서 팀을 만들면 몫을 정할 수 있습니다.
+                  활성 팀이 없습니다. 팀 관리에서 팀을 만들면 몫을 정할 수 있습니다.
                 </td>
               </tr>
             ) : (

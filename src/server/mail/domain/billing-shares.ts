@@ -17,7 +17,8 @@ export const SaveTeamSharesInput = z.object({
         shareEmails: z.number().int('몫은 정수여야 합니다.').min(0, '몫은 0 이상이어야 합니다.').max(100_000_000),
       }),
     )
-    .max(200)
+    // v2 팀 수에 상한이 없어 넉넉히 둔다 — 창은 보이는 팀을 전부(0 포함) 보낸다.
+    .max(1000)
     .refine((shares) => new Set(shares.map((s) => s.teamId)).size === shares.length, '같은 팀이 두 번 들어 있습니다.'),
 });
 export type SaveTeamSharesInput = z.infer<typeof SaveTeamSharesInput>;

@@ -41,16 +41,55 @@ export async function loadBillingTeams(executor: DbOrTx): Promise<BillingTeam[]>
   }));
 }
 
+export interface SurveyTeamLink {
+  surveyId: string;
+  teamId: string;
+  /** 그 팀 — 소속과 **같은 문장**에서 읽은 값이라 팀 목록 조회 뒤 생긴 팀이어도 이름을 안다 */
+  team: Omit<BillingTeam, 'sortOrder'>;
+}
+
 /**
  * 팀이 있는 설문 → 팀. 지운(soft delete) 설문도 싣는다 — 지운 설문이 보낸 메일도 그 팀의 발송이다.
- * 팀이 없는 설문(재배치 대기)은 줄이 없고 미배정이다.
+ * 팀이 없는 설문(재배치 대기)은 줄이 없고 미배정이다. 팀 정보를 함께 읽는 것은 `withLinkedTeams` 의 재료다.
  */
-export async function loadSurveyTeamLinks(executor: DbOrTx): Promise<Array<{ surveyId: string; teamId: string }>> {
+export async function loadSurveyTeamLinks(executor: DbOrTx): Promise<SurveyTeamLink[]> {
   const rows = await executor
-    .select({ surveyId: surveys.id, teamId: surveys.teamId })
+    .select({
+      surveyId: surveys.id,
+      teamId: teams.id,
+      name: teams.name,
+      status: teams.status,
+      archivedAt: teams.archivedAt,
+      updatedAt: teams.updatedAt,
+    })
     .from(surveys)
+    .innerJoin(teams, eq(teams.id, surveys.teamId))
     .where(isNotNull(surveys.teamId));
-  return rows.flatMap((r) => (r.teamId === null ? [] : [{ surveyId: r.surveyId, teamId: r.teamId }]));
+  return rows.map((r) => ({
+    surveyId: r.surveyId,
+    teamId: r.teamId,
+    team: {
+      id: r.teamId,
+      name: r.name,
+      archivedAt: r.status === 'archived' ? (r.archivedAt ?? r.updatedAt) : null,
+    },
+  }));
+}
+
+/**
+ * 팀 목록에 설문 소속이 가리키는 팀을 빠짐없이 더한다. 팀 목록과 소속은 따로 읽는 두 조회라, 그 사이에 새 팀이
+ * 생기고 설문이 그리로 옮겨 가면 소속만 새 팀을 안다 — 그대로 두면 그 설문의 발송이 팀 합계에도 미배정에도 들지
+ * 않아 주기 총 통수가 줄어든다(Codex 리뷰 2026-12-02). 빠진 팀은 목록 맨 뒤에 붙는다.
+ */
+export function withLinkedTeams(teamRows: readonly BillingTeam[], links: readonly SurveyTeamLink[]): BillingTeam[] {
+  const out = [...teamRows];
+  const known = new Set(teamRows.map((t) => t.id));
+  for (const link of links) {
+    if (known.has(link.teamId)) continue;
+    known.add(link.teamId);
+    out.push({ ...link.team, sortOrder: out.length });
+  }
+  return out;
 }
 
 /** 설문 하나의 팀(활성·해산 무관). 팀이 없으면 null. */

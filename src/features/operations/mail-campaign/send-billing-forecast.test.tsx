@@ -47,7 +47,7 @@ describe('SendBillingForecast — 발송 확인 창의 정산 예측 블록', ()
   it('팀이 없는 설문이면 미배정 안내', () => {
     render(<SendBillingForecast forecast={forecast({ team: null })} />);
     expect(
-      screen.getByText('이 설문은 팀이 지정되지 않아 미배정으로 셉니다 — 메일 비용 화면에서 지정'),
+      screen.getByText('이 설문은 팀이 정해지지 않아 미배정으로 셉니다 — 설문의 팀은 재배치 센터에서 정합니다'),
     ).toBeInTheDocument();
     expect(screen.queryByText(/남은 몫/)).not.toBeInTheDocument();
   });

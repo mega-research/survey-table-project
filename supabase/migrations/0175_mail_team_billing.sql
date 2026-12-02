@@ -16,6 +16,16 @@
 
 BEGIN;
 
+-- 옛 0175(정산 전용 팀 표, 2026-11-27 판)를 이미 재생한 DB 면 멈춘다 — 아래 CREATE TABLE IF NOT EXISTS 가 조용히
+-- 건너뛰어 몫·확정 표의 FK 가 billing_teams 를 가리킨 채 남는다(Codex 리뷰 2026-12-02). 옛 판은 운영·스테이징에
+-- 적용된 적이 없다. 검증용 DB 는 새로 재생하고(pnpm db:isolated <이름> --drop), 보존할 데이터가 있으면 손으로 옮긴다.
+DO $$
+BEGIN
+  IF to_regclass('public.billing_teams') IS NOT NULL OR to_regclass('public.billing_team_surveys') IS NOT NULL THEN
+    RAISE EXCEPTION '0175: 옛 0175(billing_teams·billing_team_surveys)가 적용된 DB 입니다 — 새로 재생하거나 손으로 옮긴 뒤 적용하세요';
+  END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS public.billing_team_shares (
   period_id uuid NOT NULL REFERENCES public.mail_billing_periods(id) ON DELETE CASCADE,
   team_id uuid NOT NULL REFERENCES public.teams(id) ON DELETE RESTRICT,
