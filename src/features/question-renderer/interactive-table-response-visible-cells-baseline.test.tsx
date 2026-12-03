@@ -128,7 +128,7 @@ function draw({ question, values, allResponses }: Scenario, mode: MobileTableDis
       questionId={question.id}
       columns={question.tableColumns}
       rows={question.tableRowsData}
-      tableHeaderGrid={question.tableHeaderGrid}
+      tableHeaderGrid={question.tableHeaderGrid ?? undefined}
       value={values}
       onChange={() => {}}
       allResponses={{ ...allResponses, [question.id]: values }}
