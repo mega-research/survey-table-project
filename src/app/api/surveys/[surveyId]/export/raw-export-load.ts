@@ -32,8 +32,6 @@ import {
 } from '@/server/data-scope';
 import type { SurveyVersionSnapshot } from '@/shared/contracts/survey';
 import type { Question, QuestionGroup } from '@/types/survey';
-import type { SurveyLocale } from '@/types/survey-locale';
-import { resolveLanguageSetLocales } from '@/utils/survey-language';
 
 import { type AnswerableScopeMaterial, scopeMaterialFromSnapshot } from '@/lib/survey/answerable-scope';
 import { buildQuestionMetaMap, buildStepLabelMap } from '@/lib/analytics/raw-export-helpers';
@@ -633,15 +631,4 @@ export async function loadExportVariableFacts(
     loadChangeConfirmQuestionIds(surveyId, { isTest: testFlagForScope(scope) }),
   ]);
   return { groups: groups.map(mapGroupRow), changeConfirmQuestionIds };
-}
-
-/**
- * 문항 id → 언어 묶음의 언어 — 분할 미리보기가 아직 직접 부른다(티켓 03 에서 계획으로 옮긴다).
- */
-export async function loadLanguageSetLocales(
-  surveyId: string,
-  questions: readonly Question[],
-): Promise<Map<string, SurveyLocale>> {
-  const groups = await getQuestionGroupsBySurvey(surveyId);
-  return resolveLanguageSetLocales(questions, groups.map(mapGroupRow));
 }

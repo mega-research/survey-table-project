@@ -79,7 +79,6 @@ vi.mock('./raw-export-load', () => ({
   countRawExportPopulation: countRawExportPopulationMock,
   rawResponseWhere: vi.fn(() => undefined),
   // 모듈에 있는 export 를 빠뜨리면 그 경로를 건드리는 순간 "mock 에 없는 export" 로 엉뚱하게 깨진다.
-  loadLanguageSetLocales: vi.fn(async () => new Map()),
   loadExportVariableFacts: vi.fn(async () => ({ groups: [], changeConfirmQuestionIds: new Set<string>() })),
   loadFieldCompletedCodes: loadFieldCompletedCodesMock,
   buildRawExportContext: vi.fn(async () => ({
@@ -121,6 +120,7 @@ import { buildRawExportContext } from './raw-export-load';
 import { normalizeContactColumnScheme } from '@/lib/operations/contacts-format';
 import { checkScopedSurveyCapabilityRest } from '@/server/rest-survey-access';
 import { expandRepeatRows } from '@/lib/question/row-repeat';
+import { planExportVariables } from '@/lib/analytics/export-variable-plan';
 import type { RowRepeatConfig, TableRow } from '@/types/survey';
 
 const surveyId = 'survey-params';
@@ -161,6 +161,7 @@ beforeEach(() => {
     responseCount: 0,
     nonRespondentCount: 0,
   });
+  loadFieldCompletedCodesMock.mockClear();
   countRawExportPopulationMock.mockReset();
   countRawExportPopulationMock.mockResolvedValue({ responseCount: 3, nonRespondentCount: 2 });
   getContactColumnSchemeMock.mockReset();
@@ -585,5 +586,94 @@ describe('분할 한계 판정 — 실제 워크북과 같은 집합 (Q12)', () 
     });
     const res = await exportGet(exportRequest('type=raw-split&basis=basis'), params);
     expect(res.status).toBe(413);
+  });
+  /** 실제 Raw 워크북이 내는 문항 열 수 — 같은 행으로 세운 Raw 계획 */
+  function rawColumnCount(rowsRead: ReadonlyArray<{ questionResponses: Record<string, unknown> }>) {
+    return planExportVariables({
+      use: 'raw',
+      surveyId,
+      questions: WIDE_SURVEY.questions,
+      groups: [],
+      facts: {
+        changeConfirmQuestionIds: new Set<string>(),
+        columnUsage: { kind: 'rows', rows: rowsRead },
+      },
+    }).columns.length;
+  }
+  const firstBundleOnly = [{ id: 'r1', questionResponses: { basis: 'option-1', wide: { [firstBundleCell]: '값' } } }];
+
+  it('미리보기 총 변수 수 = 실제 Raw 워크북 문항 열 수 — 아무도 안 쓴 뒤쪽 벌은 세지 않는다', async () => {
+    surveyFindFirstMock.mockResolvedValue(WIDE_SURVEY);
+    loadRawExportRowsMock.mockResolvedValue({
+      kind: 'ok',
+      rows: firstBundleOnly,
+      responseCount: 1,
+      nonRespondentCount: 0,
+    });
+    const res = await splitPreviewGet(previewRequest(''), params);
+    const body = (await res.json()) as { totalVars: number };
+    expect(body.totalVars).toBe(rawColumnCount(firstBundleOnly));
+    expect(body.totalVars).toBeLessThan(rawColumnCount([]) + COLUMN_COUNT * 29);
+  });
+
+  it('기준별 미리보기도 줄인 집합으로 판정한다 — 한계 안인 분할을 「분할 불가」로 보이지 않는다', async () => {
+    surveyFindFirstMock.mockResolvedValue(WIDE_SURVEY);
+    loadRawExportRowsMock.mockResolvedValue({
+      kind: 'ok',
+      rows: firstBundleOnly,
+      responseCount: 1,
+      nonRespondentCount: 0,
+    });
+    const res = await splitPreviewGet(previewRequest('basis=basis'), params);
+    const body = (await res.json()) as { plan: { exceedsExcelLimit: boolean } };
+    expect(body.plan.exceedsExcelLimit).toBe(false);
+  });
+
+  it('응답이 한도를 넘어 행을 못 읽으면 판정을 포기하고 전 열로 센다 — 실제 워크북도 그때는 413 이다', async () => {
+    surveyFindFirstMock.mockResolvedValue(WIDE_SURVEY);
+    loadRawExportRowsMock.mockResolvedValue({ kind: 'too_many', responseCount: 10001, nonRespondentCount: 0 });
+    const res = await splitPreviewGet(previewRequest(''), params);
+    const body = (await res.json()) as { totalVars: number };
+    expect(body.totalVars).toBe(
+      planExportVariables({
+        use: 'splitPreview',
+        surveyId,
+        questions: WIDE_SURVEY.questions,
+        groups: [],
+        facts: { changeConfirmQuestionIds: new Set<string>(), columnUsage: { kind: 'gaveUp' } },
+      }).columns.length,
+    );
+  });
+
+  it.each([
+    ['미응답자 · 이월 응답 포함', 'includeNonRespondents=1&includePriorAnswers=1', []],
+    ['이월 응답만 — 실사완료 코드 대상도 행이 된다', 'includePriorAnswers=1', ['01']],
+    ['옵션 없음', '', ['01']],
+  ])('미리보기는 분할 내려받기와 같은 옵션으로 행을 읽는다 — %s', async (_name, query, codes) => {
+    surveyFindFirstMock.mockResolvedValue(WIDE_SURVEY);
+    loadFieldCompletedCodesMock.mockResolvedValue(codes);
+    const rowShaping = (o: Record<string, unknown> | undefined) => ({
+      includeNonRespondents: o?.['includeNonRespondents'],
+      includePriorAnswers: !!o?.['includePriorAnswers'],
+      fieldCompletedCodes: o?.['fieldCompletedCodes'],
+      questionIds: (o?.['questions'] as Array<{ id: string }> | undefined)?.map((q) => q.id),
+    });
+    await exportGet(exportRequest(`type=raw-split&basis=basis${query ? `&${query}` : ''}`), params);
+    const exportOptions = rowShaping(loadRawExportRowsMock.mock.lastCall?.[2]);
+    loadRawExportRowsMock.mockClear();
+    await splitPreviewGet(previewRequest(query), params);
+    expect(loadRawExportRowsMock).toHaveBeenCalledTimes(1);
+    expect(rowShaping(loadRawExportRowsMock.mock.lastCall?.[2])).toEqual(exportOptions);
+    loadRawExportRowsMock.mockClear();
+    await splitPreviewGet(previewRequest(`basis=basis${query ? `&${query}` : ''}`), params);
+    expect(rowShaping(loadRawExportRowsMock.mock.lastCall?.[2])).toEqual(exportOptions);
+    loadFieldCompletedCodesMock.mockResolvedValue([]);
+  });
+
+  it('줄일 열이 없는 설문의 미리보기는 행을 더 읽지 않는다', async () => {
+    await splitPreviewGet(previewRequest(''), params);
+    await splitPreviewGet(previewRequest('basis=basis&includePriorAnswers=1'), params);
+    expect(loadRawExportRowsMock).not.toHaveBeenCalled();
+    expect(loadFieldCompletedCodesMock).not.toHaveBeenCalled();
   });
 });

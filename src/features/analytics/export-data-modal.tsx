@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -106,20 +106,33 @@ function buildExportQuery(type: string, opts: ExportQueryOptions): string {
   return qs.toString();
 }
 
-async function fetchSplitSummary(surveyId: string): Promise<PreviewSummary> {
-  const res = await fetch(`/api/surveys/${surveyId}/export/split-preview`);
+/**
+ * 분할 미리보기 쿼리 — 옵션 둘(미응답자 · 이월 응답)은 워크북에 싣는 행을 바꿔 안 쓴 벌 · 열 판정과 변수 수가
+ * 달라지므로(Q12) 내려받기와 같은 이름으로 싣는다. 조회 키에도 같은 둘을 넣는다.
+ */
+function buildPreviewQuery(opts: ExportQueryOptions): string {
+  const qs = new URLSearchParams();
+  if (opts.basis) qs.set('basis', opts.basis);
+  if (opts.includeNonRespondents) qs.set('includeNonRespondents', '1');
+  if (opts.includePriorAnswers) qs.set('includePriorAnswers', '1');
+  const query = qs.toString();
+  return query ? `?${query}` : '';
+}
+
+async function fetchSplitSummary(
+  surveyId: string,
+  opts: ExportQueryOptions,
+): Promise<PreviewSummary> {
+  const res = await fetch(`/api/surveys/${surveyId}/export/split-preview${buildPreviewQuery(opts)}`);
   if (!res.ok) throw new Error('미리보기 정보를 불러오지 못했습니다.');
   return res.json();
 }
 
 async function fetchSplitPlan(
   surveyId: string,
-  basis: string,
-  includeNonRespondents: boolean,
+  opts: ExportQueryOptions & { basis: string },
 ): Promise<SplitPlanResponse> {
-  const qs = new URLSearchParams({ basis });
-  if (includeNonRespondents) qs.set('includeNonRespondents', '1');
-  const res = await fetch(`/api/surveys/${surveyId}/export/split-preview?${qs.toString()}`);
+  const res = await fetch(`/api/surveys/${surveyId}/export/split-preview${buildPreviewQuery(opts)}`);
   if (!res.ok) throw new Error('시트 미리보기를 불러오지 못했습니다.');
   return res.json();
 }
@@ -220,19 +233,22 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
   const [basis, setBasis] = useState<string | null>(null);
   // 「조사 대상 중 미응답자 포함」 — 다이얼로그를 닫으면 초기화. 설문 설정으로 저장되지 않는다.
   const [includeNonRespondents, setIncludeNonRespondents] = useState(false);
-  // 「이월 응답 포함」 — 같은 수명. 행 수에는 영향이 없어 분할 미리보기 키에는 넣지 않는다.
+  // 「이월 응답 포함」 — 같은 수명. 행 수는 그대로지만 이월 값이 안 쓴 열을 살려 변수 수가 달라질 수 있다.
   const [includePriorAnswers, setIncludePriorAnswers] = useState(false);
 
+  // 옵션을 바꾸면 다시 센다 — 그동안 앞 숫자를 두어 옵션 영역(hasContacts 로 그린다)이 깜빡이지 않게 한다.
   const summary = useQuery({
-    queryKey: ['split-summary', surveyId],
-    queryFn: () => fetchSplitSummary(surveyId),
+    queryKey: ['split-summary', surveyId, includeNonRespondents, includePriorAnswers],
+    queryFn: () => fetchSplitSummary(surveyId, { includeNonRespondents, includePriorAnswers }),
     enabled: isOpen,
+    placeholderData: keepPreviousData,
   });
   const overLimit = !!summary.data && summary.data.totalVars > summary.data.softLimit;
 
   const planQuery = useQuery({
-    queryKey: ['split-plan', surveyId, basis, includeNonRespondents],
-    queryFn: () => fetchSplitPlan(surveyId, basis!, includeNonRespondents),
+    queryKey: ['split-plan', surveyId, basis, includeNonRespondents, includePriorAnswers],
+    queryFn: () =>
+      fetchSplitPlan(surveyId, { basis: basis!, includeNonRespondents, includePriorAnswers }),
     enabled: isOpen && !!basis && (step === 'preview' || step === 'downloading' || step === 'done'),
   });
 
