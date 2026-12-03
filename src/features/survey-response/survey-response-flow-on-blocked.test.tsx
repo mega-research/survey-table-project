@@ -97,7 +97,7 @@ describe('차단 보고 (운영 도구 전용 콜백)', () => {
 
     expect(screen.queryByText('다음 쪽 질문')).not.toBeInTheDocument();
     expect(reports).toEqual([
-      { kind: 'required', fromStepIndex: 0, stepIndex: 0, questionIds: ['q1'], cellIds: ['c-sido'] },
+      { kind: 'required', fromStepIndex: 0, stepIndex: 0, pageNumber: 1, questionIds: ['q1'], cellIds: ['c-sido'] },
     ]);
 
     // 실제 표 입력에서 「다음」까지 — 대상 칸을 채우면 넘어간다(옛 quota-text-target-gate-flow 의 화면 경로)
@@ -150,7 +150,21 @@ describe('차단 보고 (운영 도구 전용 콜백)', () => {
         { id: 'o-no', value: 'no', label: '아니오' },
       ],
     } as Question;
-    const reports = renderWithReports(createSurvey([table, last]));
+    // 맨 앞 쪽은 표시 조건으로 숨는다 — 보고의 쪽 번호는 구조 순번(1)이 아니라 응답자 화면의 쪽(1쪽)이어야 한다
+    const hiddenFirst = {
+      id: 'q-hidden',
+      type: 'text',
+      title: '숨은 첫 쪽 질문',
+      required: false,
+      order: -1,
+      displayCondition: {
+        logicType: 'AND',
+        conditions: [
+          { id: 'h', sourceQuestionId: 'q-last', conditionType: 'value-match', requiredValues: ['never'], logicType: 'AND' },
+        ],
+      },
+    } as unknown as Question;
+    const reports = renderWithReports(createSurvey([hiddenFirst, { ...table, pageBreakBefore: true } as Question, last]));
     const user = userEvent.setup();
 
     await user.type(await screen.findByPlaceholderText('값 입력'), '5');
@@ -161,7 +175,7 @@ describe('차단 보고 (운영 도구 전용 콜백)', () => {
 
     await waitFor(() =>
       expect(reports).toEqual([
-        { kind: 'numeric', fromStepIndex: 1, stepIndex: 0, questionIds: ['t1'], cellIds: ['c-num'] },
+        { kind: 'numeric', fromStepIndex: 2, stepIndex: 1, pageNumber: 1, questionIds: ['t1'], cellIds: ['c-num'] },
       ]),
     );
     expect(await screen.findByPlaceholderText('값 입력')).toBeInTheDocument();

@@ -10,6 +10,7 @@
  * 쿼터 확인(네트워크) · 마지막 쪽 되묻기 · 관리자 「경고 1회」 상태는 판정 밖이다(PRD `.scratch/blocking-verdict`).
  */
 import {
+  collectUnfilledChoiceGroupIssues,
   hasExplicitRequiredChoiceGroup,
   isQuestionAnswered as isQuestionAnsweredPure,
 } from '@/features/survey-response/lib/answer-validation';
@@ -214,6 +215,36 @@ function decideStepBlock(
   const firstViolated = numericIssuesByQuestion.keys().next().value;
   if (firstViolated) return { kind: 'numeric', questionId: firstViolated };
   return null;
+}
+
+/**
+ * 막은 칸 — 운영 도구(`survey:render --next`) 보고용. 차단형 검증 이슈 칸, 필수 사유면 화면 안내와 같은 가시성으로 센
+ * 미충족 보기 그룹 칸과 **비어 있는** 텍스트형 쿼터 대상 칸. `issuesByQuestion` 은 막힌 쪽의 판정(`judgeStep`) 결과다.
+ */
+export function collectBlockedCellIds(
+  block: StepBlock,
+  issuesByQuestion: ReadonlyMap<string, NumericIssue[]>,
+  m: VerdictMaterials,
+): string[] {
+  const questionIds = block.kind === 'required' ? block.questionIds : [block.questionId];
+  const out = new Set<string>();
+  for (const id of questionIds) {
+    for (const issue of issuesByQuestion.get(id) ?? []) {
+      for (const cellId of issue.cellIds ?? []) out.add(cellId);
+    }
+    if (block.kind !== 'required') continue;
+    const question = m.questions.find((q) => q.id === id);
+    if (!question) continue;
+    const response = m.responses[id];
+    const visibleCellIds = resolveChoiceTableVisibleCellIds(question, response, buildValidationCtx(m, id));
+    for (const group of collectUnfilledChoiceGroupIssues(question, response, { visibleCellIds })) {
+      for (const cellId of group.cellIds) out.add(cellId);
+    }
+    if (!isQuotaTargetFilled(m.quotaGate, id, response)) {
+      for (const cellId of m.quotaGate?.cellIdsByQuestion?.[id] ?? []) out.add(cellId);
+    }
+  }
+  return [...out];
 }
 
 /** 경로 범위에서 막힌 자리 — 그 쪽으로 옮기면 그 쪽에서 「다음」을 눌렀을 때와 같은 화면이 된다. */

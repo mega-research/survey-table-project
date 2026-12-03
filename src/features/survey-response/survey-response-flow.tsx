@@ -63,6 +63,7 @@ import {
 } from '@/features/survey-response/lib/admin-edit-required-relax';
 import {
   type VerdictMaterials,
+  collectBlockedCellIds,
   isQuestionAnswered as isQuestionAnsweredOf,
   judgePath,
   judgeStep,
@@ -235,10 +236,12 @@ export interface BlockReport {
   kind: StepBlock['kind'];
   /** 「다음」 · 제출을 누른 쪽 — `stepIndex` 와 다르면 막힌 쪽으로 옮겨졌다 */
   fromStepIndex: number;
-  /** 막힌 쪽 */
+  /** 막힌 쪽(구조 순번 — 숨은 쪽도 센다) */
   stepIndex: number;
+  /** 막힌 쪽이 응답자 화면에서 몇 쪽째인가(1부터, 숨은 쪽 빼고 — 진행 표시와 같은 셈) */
+  pageNumber: number;
   questionIds: string[];
-  /** 막은 칸 — 막힌 쪽의 차단형 검증 이슈 칸, 필수 사유면 텍스트형 쿼터 대상 칸도 */
+  /** 막은 칸 — `collectBlockedCellIds`(차단형 검증 이슈 칸 · 미충족 보기 그룹 칸 · 비어 있는 쿼터 대상 칸) */
   cellIds: string[];
 }
 
@@ -1726,11 +1729,9 @@ function SurveyResponseFlowActive({
         kind: block.kind,
         fromStepIndex: currentStepIndex,
         stepIndex,
+        pageNumber: blockedStep ? visibleSteps.indexOf(blockedStep) + 1 : stepIndex + 1,
         questionIds,
-        cellIds: questionIds.flatMap((id) => [
-          ...(issuesByQuestion.get(id) ?? []).flatMap((issue) => issue.cellIds ?? []),
-          ...(block.kind === 'required' ? (loadedSurvey?.quotaGate?.cellIdsByQuestion?.[id] ?? []) : []),
-        ]),
+        cellIds: collectBlockedCellIds(block, issuesByQuestion, verdictMaterials),
       });
     }
     if (stepIndex !== currentStepIndex) setCurrentStepIndex(stepIndex);

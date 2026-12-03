@@ -144,7 +144,7 @@ function describeBlocks(reports: readonly BlockReport[], survey: Survey): string
       });
       const cells = report.cellIds.map((id) => `${names.get(id) ?? '(이름 없음)'} ${id}`);
       return [
-        `# 막은 사유: ${BLOCK_KIND_LABELS[report.kind]} — ${report.stepIndex + 1}쪽`,
+        `# 막은 사유: ${BLOCK_KIND_LABELS[report.kind]} — ${report.pageNumber}쪽`,
         ...questions.map((label) => `#   문항 ${label}`),
         ...cells.map((label) => `#   칸 ${label}`),
       ].join('\n');
@@ -246,7 +246,7 @@ it('render', async () => {
     if (report) {
       // 제출(마지막 쪽)이 앞쪽에서 막혀 그 쪽으로 옮겨졌다.
       sections.push(
-        `## 「다음」 ${i}번째 — 막힘, ${report.stepIndex + 1}쪽으로 옮겨짐\n${describeBlocks(blockReports, dump.survey)}\n${text}`,
+        `## 「다음」 ${i}번째 — 막힘, ${report.pageNumber}쪽으로 옮겨짐\n${describeBlocks(blockReports, dump.survey)}\n${text}`,
       );
       break;
     }

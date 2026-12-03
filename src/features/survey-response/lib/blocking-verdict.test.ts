@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type VerdictMaterials,
   buildValidationCtx,
+  collectBlockedCellIds,
   isQuestionAnswered,
   isQuestionRequired,
   judgePath,
@@ -590,5 +591,61 @@ describe('그 밖의 사유 — 옛 화면 테스트에서', () => {
         materials([t], { quotaGate: gate, responses: { t: { 'c-name': '메가리서치', 'c-sido': '경기도' } } }),
       ).block,
     ).toBeNull();
+  });
+});
+
+describe('collectBlockedCellIds — 운영 도구가 싣는 막은 칸', () => {
+  /** 텍스트형 쿼터 대상 칸(c-sido)과 필수 보기 그룹(g1)이 한 표에 있다 */
+  function mixedTable(): Question {
+    return {
+      id: 't',
+      type: 'radio',
+      title: '혼합 표',
+      required: true,
+      order: 0,
+      choiceGroups: [{ id: 'g1', type: 'radio', groupKey: 'rad1', label: '만족도' }],
+      tableColumns: [
+        { id: 'c0', label: '항목' },
+        { id: 'c1', label: '1' },
+        { id: 'c2', label: '2' },
+      ],
+      tableRowsData: [
+        {
+          id: 'r1',
+          cells: [
+            { id: 'r1c0', type: 'text', content: '만족' },
+            { id: 'g1-a', type: 'choice_opt', content: '1', choiceGroupId: 'g1' },
+            { id: 'g1-b', type: 'choice_opt', content: '2', choiceGroupId: 'g1' },
+          ],
+        },
+        { id: 'r2', cells: [{ id: 'c-sido', type: 'input', content: '' }] },
+      ],
+    } as unknown as Question;
+  }
+  const gate = { questionIds: ['t'], cellIdsByQuestion: { t: ['c-sido'] } };
+
+  it('쿼터 대상 칸을 채우고 보기 그룹을 비웠으면 그룹 칸만 낸다', () => {
+    const t = mixedTable();
+    const m = materials([t], { quotaGate: gate, responses: { t: { 'c-sido': '경기도' } } });
+    const block = judgeStep([t], m).block;
+    expect(block?.kind).toBe('required');
+    expect(collectBlockedCellIds(block!, new Map(), m)).toEqual(['g1-a', 'g1-b']);
+  });
+
+  it('보기 그룹을 고르고 쿼터 대상 칸을 비웠으면 대상 칸만 낸다', () => {
+    const t = mixedTable();
+    const m = materials([t], { quotaGate: gate, responses: { t: { rad1: 'g1-a' } } });
+    const block = judgeStep([t], m).block;
+    expect(block?.kind).toBe('required');
+    expect(collectBlockedCellIds(block!, new Map(), m)).toEqual(['c-sido']);
+  });
+
+  it('차단형 검증 사유는 그 문항의 이슈 칸을 낸다', () => {
+    const qs = [rangedNumber('a')];
+    const m = materials(qs, { responses: { a: '5' } });
+    const verdict = judgeStep(qs, m);
+    expect(collectBlockedCellIds(verdict.block!, verdict.numericIssuesByQuestion, m)).toEqual(
+      (verdict.numericIssuesByQuestion.get('a') ?? []).flatMap((issue) => issue.cellIds ?? []),
+    );
   });
 });

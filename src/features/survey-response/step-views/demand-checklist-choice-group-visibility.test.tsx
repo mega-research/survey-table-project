@@ -1,12 +1,20 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DemandChecklist } from '@/features/survey-response/step-views/demand-checklist';
-import type { Question } from '@/types/survey';
+import { useSurveyResponseStore } from '@/features/survey-response/stores/survey-response-store';
+import { SurveyResponseFlow } from '@/features/survey-response/survey-response-flow';
+import type { Question, Survey } from '@/types/survey';
 import type { StepItem } from '@/utils/group-ordering';
 
 // 보기 그룹 표는 useMobileView(matchMedia)를 쓴다 — jsdom 에 없으니 데스크톱으로 고정
 vi.mock('@/hooks/use-media-query', () => ({ useMobileView: () => false, useMediaQuery: () => false }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+// 조사표 판(PDF.js)은 jsdom 에서 열 수 없다 — 오른쪽 체크리스트만 본다
+vi.mock('@/features/survey-response/response-document-pane', () => ({
+  ResponseDocumentPane: () => <div data-testid="document-pane" />,
+}));
 
 /**
  * 조사표 분할 화면의 판단 항목이 아닌 문항도 보기 표의 숨은 그룹을 필수 안내에서 뺀다 — 일반 쪽(PageStepView)과
@@ -93,6 +101,70 @@ describe('DemandChecklist — 판단 항목이 아닌 문항의 보기 표 필�
       />,
     );
     const banner = screen.getByRole('alert');
+    expect(banner).toHaveTextContent('기대 수준을 골라 주세요');
+    expect(banner).not.toHaveTextContent('서울 만족도를 골라 주세요');
+  });
+});
+
+describe('분할 화면 흐름 — 「다음」이 막힌 뒤의 보기 표 필수 안내', () => {
+  beforeEach(() => {
+    Object.defineProperty(window, 'scrollTo', { configurable: true, value: vi.fn() });
+    Element.prototype.scrollIntoView = vi.fn();
+    useSurveyResponseStore.getState().resetResponseState();
+  });
+
+  it('흐름이 평가 재료를 넘겨 명단 값으로 숨은 그룹을 안내하지 않는다', async () => {
+    const question = { ...regionGatedGroups(), groupId: 'g-block' } as Question;
+    const after = {
+      id: 'q-after',
+      type: 'text',
+      title: '조사표 다음 질문',
+      required: false,
+      order: 2,
+      pageBreakBefore: true,
+    } as Question;
+    const survey = {
+      id: 'survey-demand-visibility',
+      title: '분할 화면 설문',
+      status: 'published',
+      currentVersionId: 'version-1',
+      groups: [{ id: 'g-block', surveyId: 'survey-demand-visibility', name: '블록 A', order: 0 }],
+      questions: [question, after],
+      settings: {
+        isPublic: true,
+        allowMultipleResponses: true,
+        showProgressBar: true,
+        shuffleQuestions: false,
+        requireLogin: false,
+        thankYouMessage: '감사합니다.',
+        requireInviteToken: false,
+      },
+      lookups: [],
+      createdAt: new Date('2026-12-03T00:00:00.000Z'),
+      updatedAt: new Date('2026-12-03T00:00:00.000Z'),
+    } as unknown as Survey;
+    render(
+      <SurveyResponseFlow
+        mode="preview"
+        surveyIdentifier="preview-demand-visibility"
+        previewContext={{
+          survey,
+          versionId: 'version-1',
+          contactAttrs: { 지역: '부산' },
+          documentView: {
+            url: 'https://example.test/doc.pdf',
+            pageCount: 1,
+            anchors: [{ ownerKind: 'question', ownerId: 'q9', page: 1, x: 0, y: 0, w: 1, h: 1 }],
+          },
+        }}
+      />,
+    );
+    await screen.findByText('기대 정도 및 만족도');
+    expect(screen.getByTestId('document-pane')).toBeInTheDocument();
+
+    await userEvent.setup().click(screen.getByRole('button', { name: '다음' }));
+
+    const banner = await screen.findByRole('alert');
     expect(banner).toHaveTextContent('기대 수준을 골라 주세요');
     expect(banner).not.toHaveTextContent('서울 만족도를 골라 주세요');
   });
