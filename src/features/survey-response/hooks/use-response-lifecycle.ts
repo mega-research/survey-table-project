@@ -628,11 +628,7 @@ export function useResponseLifecycle({
         persistLocalDraft();
         // 서버가 stale seq 로 판정해 답변을 쓰지 않았다. pending 을 비우면 서버에 반영되지
         // 않은 값을 "저장됨" 으로 착각해 유실하므로, 삭제 루프와 지문 초기화를 모두 건너뛴다.
-        // 다른 기기·탭이 더 큰 순번으로 먼저 썼다 — 서버가 이기므로(로컬 초안 규칙과 같다) 다시 보내기 대상이
-        // 아니다. 채널을 거둔다: 알리지 않으면 예약 재시도가 이 갈래로 온 뒤 「보내는 중」 표식과 끊김 띠가 남아
-        // 멈춘다(아키텍처 리뷰 D4). 서버 순번을 따라잡아 덮지 않는다 — 익명 테스트를 다시 시작한 행에서 이전 탭이
-        // 새 시도의 답을 덮는다. 미저장 답은 남아 다음 중간 저장 · 이탈 저장 · 완료 제출에 실린다.
-        draftRetry.cancel();
+        // 다음 재시도는 더 큰 seq 로 나가 통과한다.
         console.error('응답 임시 저장 오류: 서버가 stale seq 로 판정해 적용하지 않음');
         if (!background) {
           toast.error(systemText('toast.draftSaveFailed', toInlineLocale(localeRef?.current)));
