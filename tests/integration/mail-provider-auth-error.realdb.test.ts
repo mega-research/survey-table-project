@@ -158,7 +158,7 @@ run('메일 서비스 인증 오류 (mail provider auth error)', () => {
     return row;
   }
 
-  it('인증 오류는 실패로 확정하지 않고 재시도를 기다린다 — 대체 발송 표식도, 오류 원문도 남기지 않는다', async () => {
+  it('인증 오류는 실패로 확정하지 않고 대기로 되돌려 재시도를 기다린다 — 대체 발송 표식도, 오류 원문도 남기지 않는다', async () => {
     const campaignId = await seedFallbackCampaign(2);
     const a = await seedQueuedRecipient(campaignId, await seedContact(), new Date());
     const b = await seedQueuedRecipient(campaignId, await seedContact(), new Date());
@@ -171,10 +171,14 @@ run('메일 서비스 인증 오류 (mail provider auth error)', () => {
     expect(error).toMatchObject({ reason: 'provider_auth' });
     expect((error as Error).message).not.toContain('example.com');
 
+    // 접수되지 않은 것이 확실한 거절이라 「보냈는지 모르는」 발송 중으로 두지 않는다 — 다음 인수가 처음 인수와 같은
+    // 확인(응답 완료·수신거부·모집단 제외)을 다시 하고, 주소·본문 스냅샷도 남지 않는다.
     for (const id of [a, b]) {
-      const row = await recipientOf(id);
-      expect(row?.status).toMatch(/^(queued|sending)$/);
-      expect(row?.fallbackPendingAt).toBeNull();
+      expect(await recipientOf(id)).toMatchObject({
+        status: 'queued',
+        fallbackPendingAt: null,
+        sendPayloadSnapshot: null,
+      });
     }
     expect(await campaignOf(campaignId)).toMatchObject({ queuedCount: 2, failedCount: 0 });
 
@@ -189,15 +193,22 @@ run('메일 서비스 인증 오류 (mail provider auth error)', () => {
     expect(JSON.stringify(sentryMessageMock.mock.calls[0])).not.toContain('example.com');
   });
 
-  it('같은 실행의 재시도 단계는 다시 알리지 않는다', async () => {
-    const campaignId = await seedFallbackCampaign(1);
+  it('같은 묶음에서 다른 오류(500)가 먼저 끝나도 인증 오류를 알린다', async () => {
+    const campaignId = await seedFallbackCampaign(2);
     const a = await seedQueuedRecipient(campaignId, await seedContact(), new Date());
-    sendMock.mockResolvedValue(AUTH_ERROR);
+    const b = await seedQueuedRecipient(campaignId, await seedContact(), new Date());
+    sendMock
+      .mockResolvedValueOnce({
+        data: null,
+        error: { name: 'internal_server_error', message: 'boom', statusCode: 500 },
+      })
+      .mockResolvedValue(AUTH_ERROR);
 
-    await expect(
-      dispatchCampaignChunk(campaignId, [a], { reportProviderAuthError: false }),
-    ).rejects.toMatchObject({ reason: 'provider_auth' });
-    expect(sentryMessageMock).not.toHaveBeenCalled();
+    await expect(dispatchCampaignChunk(campaignId, [a, b])).rejects.toMatchObject({
+      reason: 'other',
+    });
+    expect(sendMock).toHaveBeenCalledTimes(2);
+    expect(sentryMessageMock).toHaveBeenCalledTimes(1);
   });
 
   it('옛 실행의 23시간 정리는 그 실행 뒤에 붙은 대체 수신자를 건드리지 않고, 새 실행이 그 수신자를 보낸다', async () => {
@@ -209,18 +220,20 @@ run('메일 서비스 인증 오류 (mail provider auth error)', () => {
       new Date(oldRunStartedAt.getTime() - 1_000),
     );
 
-    // 옛 실행 — 인증 오류로 재시도를 다 쓴다.
-    sendMock.mockResolvedValue(AUTH_ERROR);
-    await expect(dispatchCampaignChunk(campaignId, [a])).rejects.toMatchObject({
-      reason: 'provider_auth',
-    });
-
-    // 그 뒤 같은 대체 회차에 새 반송의 대체 수신자가 붙는다(대체 발송 등록은 회차를 queued 로 다시 열고 수를 더한다).
+    // 이벤트 뒤 · 옛 실행의 준비 전에 같은 대체 회차에 새 반송의 대체 수신자가 붙는다 — 준비는 시각 제한 없이
+    // 회차의 대기 수신자를 모두 가져가므로 옛 실행이 그 수신자까지 맡는다(그 수신자의 이벤트 발행이 실패했다고 치자).
     const b = await seedQueuedRecipient(campaignId, await seedContact(), new Date());
     await db
       .update(mailCampaigns)
       .set({ recipientCount: 2, queuedCount: 2 })
       .where(eq(mailCampaigns.id, campaignId));
+
+    // 옛 실행 — 인증 오류로 재시도를 다 쓴다. 둘 다 대기로 돌아가 b 는 옛 정리 범위 밖의 대기로 남는다
+    // (정기 점검이 대기 수신자가 오래 남은 대체 회차를 다시 큐에 올린다).
+    sendMock.mockResolvedValue(AUTH_ERROR);
+    await expect(dispatchCampaignChunk(campaignId, [a, b])).rejects.toMatchObject({
+      reason: 'provider_auth',
+    });
 
     // 옛 실행의 정리 — 23시간 뒤. 그 실행이 맡은 수신자만 실패로 바꾼다.
     await expect(
@@ -250,7 +263,42 @@ run('메일 서비스 인증 오류 (mail provider auth error)', () => {
     expect(await recipientOf(b)).toMatchObject({ status: 'sent', resendMessageId: `msg-${b}` });
   });
 
-  it('인증 오류로 발송 중에 남은 대체 수신자가 그 사이 응답을 마치면, 복구 재시도가 보내지 않고 사유를 남긴다', async () => {
+  it('옛 정리는 다른 실행이 방금 처음 보내고 lease 를 푼 발송 중 행을 복구 창이 끝날 때까지 종결하지 않는다', async () => {
+    const campaignId = await seedFallbackCampaign(1);
+    const cutoff = new Date(Date.now() - 23 * 60 * 60 * 1_000);
+    const id = randomUUID();
+    const attemptedAt = new Date(Date.now() - 60_000);
+    await db.insert(mailRecipients).values({
+      id,
+      campaignId,
+      contactTargetId: await seedContact(),
+      emailSnapshot: `r-${id}@example.com`,
+      status: 'sending',
+      createdAt: new Date(cutoff.getTime() - 1_000),
+      sendAttemptedAt: attemptedAt,
+      sendLeaseExpiresAt: new Date(Date.now() - 1_000),
+      sendPayloadSnapshot: {
+        from: 'Survey <survey@mail.example.com>',
+        replyTo: 'reply@example.com',
+        to: `r-${id}@example.com`,
+        subject: '제목',
+        html: '<p>본문</p>',
+        attachments: [],
+      },
+    });
+
+    const result = await terminalizeUnresolvedCampaignDispatch(campaignId, new Date(), {
+      createdBefore: cutoff,
+    });
+
+    expect(result).toEqual({
+      terminalized: 0,
+      busyUntil: new Date(attemptedAt.getTime() + 23 * 60 * 60 * 1_000).toISOString(),
+    });
+    expect(await recipientOf(id)).toMatchObject({ status: 'sending' });
+  });
+
+  it('인증 오류로 대기에 돌아간 대체 수신자가 그 사이 응답을 마치면, 재시도가 보내지 않고 사유를 남긴다', async () => {
     const campaignId = await seedFallbackCampaign(1);
     const contactId = await seedContact();
     const a = await seedQueuedRecipient(campaignId, contactId, new Date());
@@ -259,10 +307,7 @@ run('메일 서비스 인증 오류 (mail provider auth error)', () => {
     await expect(dispatchCampaignChunk(campaignId, [a])).rejects.toMatchObject({
       reason: 'provider_auth',
     });
-    expect(await recipientOf(a)).toMatchObject({
-      status: 'sending',
-      sendPayloadSnapshot: expect.any(Object),
-    });
+    expect(await recipientOf(a)).toMatchObject({ status: 'queued' });
 
     // 응답 완료 → 키 복구 → 재시도.
     await db

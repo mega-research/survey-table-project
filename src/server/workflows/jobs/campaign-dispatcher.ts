@@ -234,12 +234,7 @@ function createCampaignDispatcher(lane: DispatchLane) {
         CHUNK_SIZE,
         (slice, chunkIndex, finalChunk) => step.run(
           `send-chunk-${chunkIndex}`,
-          // 메일 서비스 인증 오류는 실행의 첫 시도에서만 알린다 — 재시도 단계마다 알리면 같은 장애가 실행당 세 번 온다.
-          () => dispatchCampaignChunk(campaignId, slice, {
-            lane,
-            finalChunk,
-            reportProviderAuthError: fnCtx.attempt === 0,
-          }),
+          () => dispatchCampaignChunk(campaignId, slice, { lane, finalChunk }),
         ),
       );
 

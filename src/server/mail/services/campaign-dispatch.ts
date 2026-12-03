@@ -326,13 +326,6 @@ async function claimRecipientDelivery(
       if (recoveryExpired) {
         return finishWithoutSend('failed', '발송 복구 가능 시간이 만료되었습니다.');
       }
-      // 대체 발송의 응답 완료 확인은 다시 인수할 때도 한다 — 메일 서비스 인증 오류(401·403)처럼 보내지 못한 채
-      // 재시도를 기다리던 수신자가 그 사이 응답을 마쳤으면, 키를 고친 뒤 재시도가 응답자에게 대체 메일을 보낸다
-      // (2026-12-03 아키텍처 리뷰 D5 Codex). 앞선 시도가 사실은 접수됐을 수도 있지만(시간 초과 등) 그 늦은 알림은
-      // 이 행이 발송 중이 아니라 버려진다 — 응답자에게 한 통 더 가는 것보다 집계 한 칸이 어긋나는 편을 고른다.
-      if (campaign.kind === 'fallback' && currentContact !== null && currentContact.respondedAt !== null) {
-        return finishWithoutSend('skipped_unsubscribed', '응답 완료로 대체 발송 생략');
-      }
       if (sendPayloadSnapshot === null) {
         return { kind: 'payload_missing' };
       }
@@ -430,6 +423,41 @@ async function releaseRecipientLease(
     );
 }
 
+/**
+ * 메일 서비스가 인증 오류(401·403)로 거절한 수신자를 `queued` 로 되돌린다 — 요청이 접수되지 않은 것이 확실한
+ * 거절이라 「보냈는지 모르는」 발송 중 상태로 둘 이유가 없다(2026-12-03 아키텍처 리뷰 D5 Codex 2차).
+ * 발송 중으로 두면 키를 고친 뒤의 재시도가 발송 중 재인수 경로를 타 응답 완료·모집단 제외 확인을 건너뛰고, 23시간
+ * 정리 범위 밖의 새 수신자가 발송 중에 갇힌다. `queued` 로 돌리면 다음 인수가 처음 인수와 같은 확인을 모두 다시 하고,
+ * 발송 시도 시각·payload 스냅샷(주소·개인화 본문)도 남지 않는다. 회차 수는 그대로다(발송 중도 대기 수에 든다).
+ */
+async function returnRejectedRecipientToQueue(
+  recipientId: string,
+  leaseToken: string,
+): Promise<void> {
+  await db
+    .update(mailRecipients)
+    .set({
+      status: 'queued',
+      sendAttemptedAt: null,
+      sendLeaseToken: null,
+      sendLeaseExpiresAt: null,
+      sendPayloadSnapshot: null,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(mailRecipients.id, recipientId),
+        eq(mailRecipients.status, 'sending'),
+        eq(mailRecipients.sendLeaseToken, leaseToken),
+        isNull(mailRecipients.resendMessageId),
+      ),
+    );
+}
+
+function isProviderAuthRejection(error: unknown): error is RetryableCampaignSendError {
+  return error instanceof RetryableCampaignSendError && error.reason === 'provider_auth';
+}
+
 async function settleClaimedRecipient(
   campaignId: string,
   recipientId: string,
@@ -504,8 +532,10 @@ async function settleClaimedRecipient(
 }
 
 /**
- * 정리가 맡는 수신자의 범위. `createdBefore` 는 그 실행을 일으킨 이벤트의 시각이다 — 그 뒤에 같은 회차에 붙은
- * 수신자(대체 회차는 반송마다 같은 회차 id 로 다시 열린다)는 자기 이벤트로 새 실행이 맡는다. 범위가 없으면 회차 전부다.
+ * 정리가 맡는 **대기(queued)** 수신자의 범위. `createdBefore` 는 그 실행을 일으킨 이벤트의 시각이다 — 그 뒤에 같은
+ * 회차에 붙은 수신자(대체 회차는 반송마다 같은 회차 id 로 다시 열린다)는 자기 이벤트로 새 실행이 맡는다(이벤트 발행이
+ * 실패해도 대기로 남아 정기 점검이 다시 큐에 올린다). 범위가 없으면 회차 전부다.
+ * 발송 중(sending) 수신자는 이 범위와 무관하게 **자기 발송 시도 시각**으로 판정한다(아래 함수 주석).
  */
 export interface DispatchCleanupScope {
   createdBefore?: Date;
@@ -515,9 +545,12 @@ export interface DispatchCleanupScope {
  * Inngest의 최종 retry까지 소진된 뒤 남은 미확정 recipient를 종결한다.
  * 외부 호출 중인 lease는 잠금이 끝날 때까지 건드리지 않고 재호출 시각을 반환한다.
  *
- * 23시간 뒤에 돌기 때문에 그 사이 같은 대체 회차에 새 수신자가 붙을 수 있다 — 회차 id 만으로 고르면 새 실행이
- * 보내기도 전에 그 수신자까지 실패로 끝낸다(메일 서비스 인증 오류처럼 재시도를 다 쓰는 일이 잦아지면 더 그렇다,
- * 2026-12-03 아키텍처 리뷰 D5 Codex). 그래서 `scope.createdBefore` 로 그 실행의 수신자만 고른다.
+ * 23시간 뒤에 돌기 때문에 그 사이 같은 회차를 다른 실행이 돌 수 있다(2026-12-03 아키텍처 리뷰 D5 Codex).
+ * - 대기 수신자는 `scope.createdBefore` 로 그 실행의 것만 고른다 — 뒤에 붙은 대체 수신자를 새 실행이 보내기도 전에
+ *   실패로 끝내지 않게.
+ * - 발송 중 수신자는 **그 행의 발송 시도 시각에서 복구 창(23시간)이 지난 것만** 종결한다. 다른 실행이 방금 처음
+ *   보내고 응답 시간 초과로 lease 를 푼 행을 옛 정리가 곧바로 실패로 바꾸면, 그 실행의 재시도와 늦은 접수 알림이
+ *   모두 막힌다. 창이 남았으면 lease 와 같이 재호출 시각(`busyUntil`)으로 미룬다.
  */
 export async function terminalizeUnresolvedCampaignDispatch(
   campaignId: string,
@@ -542,6 +575,7 @@ export async function terminalizeUnresolvedCampaignDispatch(
         archivedAt: mailRecipients.archivedAt,
         resendMessageId: mailRecipients.resendMessageId,
         sendLeaseExpiresAt: mailRecipients.sendLeaseExpiresAt,
+        sendAttemptedAt: mailRecipients.sendAttemptedAt,
       })
       .from(mailRecipients)
       .where(
@@ -554,18 +588,33 @@ export async function terminalizeUnresolvedCampaignDispatch(
               )
             : eq(mailRecipients.status, 'sending'),
           scope.createdBefore !== undefined
-            ? lte(mailRecipients.createdAt, scope.createdBefore)
+            ? or(
+                eq(mailRecipients.status, 'sending'),
+                lte(mailRecipients.createdAt, scope.createdBefore),
+              )
             : undefined,
         ),
       )
       .for('update');
 
-    const busyRows = unresolved.filter(
-      (row) => row.status === 'sending'
-        && row.sendLeaseExpiresAt !== null
-        && row.sendLeaseExpiresAt > now,
-    );
-    const busyIds = new Set(busyRows.map((row) => row.id));
+    /** 이 행을 아직 종결하면 안 되는 시각 — 쥔 lease 의 만료, 메시지 id 가 없으면 발송 시도의 복구 창 끝. */
+    const holdUntil = (row: (typeof unresolved)[number]): Date | null => {
+      if (row.status !== 'sending') return null;
+      const leaseUntil = row.sendLeaseExpiresAt !== null && row.sendLeaseExpiresAt > now
+        ? row.sendLeaseExpiresAt
+        : null;
+      const recoveryUntil = row.resendMessageId === null && row.sendAttemptedAt !== null
+        ? new Date(row.sendAttemptedAt.getTime() + IDEMPOTENCY_RECOVERY_WINDOW_MS)
+        : null;
+      const until = recoveryUntil !== null && recoveryUntil > now ? recoveryUntil : null;
+      if (leaseUntil === null) return until;
+      if (until === null) return leaseUntil;
+      return leaseUntil > until ? leaseUntil : until;
+    };
+    const busyRows = unresolved
+      .map((row) => ({ row, until: holdUntil(row) }))
+      .filter((entry): entry is { row: (typeof unresolved)[number]; until: Date } => entry.until !== null);
+    const busyIds = new Set(busyRows.map((entry) => entry.row.id));
     const terminalizableRows = unresolved.filter((row) => !busyIds.has(row.id));
     const acceptedIds = terminalizableRows
       .filter((row) => row.status === 'sending' && row.resendMessageId !== null)
@@ -654,12 +703,10 @@ export async function terminalizeUnresolvedCampaignDispatch(
       await finalizeCampaignIfDone(tx, campaignId);
     }
 
-    const busyUntilDate = busyRows.reduce<Date | null>((latest, row) => {
-      if (!row.sendLeaseExpiresAt) return latest;
-      return latest === null || row.sendLeaseExpiresAt > latest
-        ? row.sendLeaseExpiresAt
-        : latest;
-    }, null);
+    const busyUntilDate = busyRows.reduce<Date | null>(
+      (latest, { until }) => (latest === null || until > latest ? until : latest),
+      null,
+    );
     return {
       terminalized: failedRows.length + acceptedRows.length,
       busyUntil: busyUntilDate?.toISOString() ?? null,
@@ -838,17 +885,13 @@ export interface DispatchChunkOptions {
   lane?: DispatchLane;
   /** 이 회차의 마지막 묶음인가 — 끝나면 발송 중 표시를 지워 남은 회차가 곧바로 제 속도로 돌아가게 한다. */
   finalChunk?: boolean;
-  /**
-   * 메일 서비스 인증 오류(401·403)를 Sentry 로 알릴까 — 기본 true. 같은 실행의 재시도 단계는 false 로 불러
-   * 실행마다 한 번만 알린다(dispatcher 가 Inngest `attempt` 로 정한다).
-   */
-  reportProviderAuthError?: boolean;
 }
 
 /**
  * 메일 서비스 인증 오류를 운영자에게 알린다 — 키·발송 도메인을 고칠 때까지 모든 발송이 같은 오류를 내고, 그동안 회차는
- * 「발송 중」으로만 보인다. 묶음 하나에 한 번(동시에 돌던 수신자가 같은 오류를 받아도), Sentry 이슈는 회차마다 하나로
- * 묶는다(fingerprint). 발송 서비스의 오류 문구는 주소·도메인을 담을 수 있어 싣지 않는다 — 예외 문구가 이미 상태 코드와
+ * 「발송 중」으로만 보인다. 묶음 시도 하나에 한 번(동시에 돌던 수신자가 같은 오류를 받아도 — 실행당 재시도를 합쳐
+ * 최대 세 번), Sentry 이슈는 회차마다 하나로 묶는다(fingerprint). 재시도 단계를 시도 번호로 거르지 않는다 — 첫 시도의
+ * 첫 오류가 다른 오류(500)였으면 인증 장애가 한 번도 안 알려진다(Codex 2차). 발송 서비스의 오류 문구는 주소·도메인을 담을 수 있어 싣지 않는다 — 예외 문구가 이미 상태 코드와
  * 오류 이름뿐이다(`sendCampaignRecipient`).
  */
 function reportProviderAuthError(campaignId: string, error: RetryableCampaignSendError): void {
@@ -1052,6 +1095,8 @@ export async function dispatchCampaignChunk(
   await pace.refresh();
   const providerRateLimiter = createCampaignProviderRateLimiter(undefined, pace);
 
+  let providerAuthError: RetryableCampaignSendError | undefined;
+
   // recipient마다 lease를 인수한 직후 고정 idempotency key로 단건 발송한다.
   const deliverOnce = async (
     proposed: (typeof proposedSends)[number],
@@ -1103,8 +1148,12 @@ export async function dispatchCampaignChunk(
     } catch (error) {
       // 429 는 이 수신자만 다시 시도한다(아래 deliverOne) — 묶음의 다른 수신자 인수를 멈추지 않는다.
       if (!isProviderRateLimited(error)) stop();
+      // 묶음이 던지는 것은 첫 오류 하나뿐이라, 인증 오류는 여기서 따로 기억해 둔다(경보용).
+      if (isProviderAuthRejection(error)) providerAuthError ??= error;
       try {
-        await releaseRecipientLease(proposed.recipientId, claim.leaseToken);
+        await (isProviderAuthRejection(error)
+          ? returnRejectedRecipientToQueue(proposed.recipientId, claim.leaseToken)
+          : releaseRecipientLease(proposed.recipientId, claim.leaseToken));
       } catch (releaseError) {
         // 해제 실패는 lease 만료(DELIVERY_LEASE_MS) 뒤 재시도가 다시 인수한다 — 원래 발송 오류를 덮지 않는다.
         logger.warn(
@@ -1163,14 +1212,7 @@ export async function dispatchCampaignChunk(
     counts = await runWithDispatchConcurrency(proposedSends, deliverOne);
     outcome = counts.cancelled ? 'cancelled' : 'done';
   } catch (error) {
-    // runWithDispatchConcurrency 는 첫 오류 하나만 던진다 — 그래서 묶음 하나에 한 번이다.
-    if (
-      error instanceof RetryableCampaignSendError
-      && error.reason === 'provider_auth'
-      && options.reportProviderAuthError !== false
-    ) {
-      reportProviderAuthError(campaignId, error);
-    }
+    if (providerAuthError !== undefined) reportProviderAuthError(campaignId, providerAuthError);
     throw error;
   } finally {
     const durationMs = Date.now() - chunkStartedAt;
