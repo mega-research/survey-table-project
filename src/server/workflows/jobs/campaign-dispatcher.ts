@@ -3,6 +3,7 @@ import {
   prepareCampaignDispatch,
   terminalizeUnresolvedCampaignDispatch,
   type DispatchCleanupResult,
+  type DispatchCleanupScope,
   type DispatchChunkResult,
   type DispatchLane,
 } from '@/server/mail/services/campaign-dispatch';
@@ -55,14 +56,30 @@ interface DispatchCleanupStep {
   run: <T>(id: string, callback: () => Promise<T>) => Promise<T>;
 }
 
+type Terminalize = (
+  campaignId: string,
+  scope: DispatchCleanupScope,
+) => Promise<DispatchCleanupResult>;
+
+const terminalizeNow: Terminalize = (campaignId, scope) =>
+  terminalizeUnresolvedCampaignDispatch(campaignId, new Date(), scope);
+
+/**
+ * 정리 범위 — 그 실행을 일으킨 이벤트의 시각까지 회차에 들어온 수신자. 그 뒤에 붙은 대체 수신자는 자기 이벤트의
+ * 실행이 맡는다(`DispatchCleanupScope`). 수신자는 커밋된 뒤에 이벤트가 나가므로 이벤트 시각이 그 수신자보다 늦다.
+ * 이벤트 시각이 없으면 종전처럼 회차 전부다.
+ */
+export function cleanupScopeOf(eventTs: number | undefined): DispatchCleanupScope {
+  return typeof eventTs === 'number' ? { createdBefore: new Date(eventTs) } : {};
+}
+
 /** 최종 retry 소진 뒤 webhook 복구 여유를 주고 남은 미확정 row를 종결한다. */
 export async function cleanupAfterDispatchRetryExhaustion(
   campaignId: string,
   surveyId: string,
   step: DispatchCleanupStep,
-  terminalize: (
-    campaignId: string,
-  ) => Promise<DispatchCleanupResult> = terminalizeUnresolvedCampaignDispatch,
+  terminalize: Terminalize = terminalizeNow,
+  scope: DispatchCleanupScope = {},
 ): Promise<DispatchCleanupResult> {
   await step.sendEvent('emit-dispatched-after-failure', {
     name: 'mail/campaign.dispatched',
@@ -71,7 +88,7 @@ export async function cleanupAfterDispatchRetryExhaustion(
   await step.sleep('wait-resend-idempotency-window', '23h');
   let result = await step.run(
     'terminalize-unresolved-dispatch',
-    () => terminalize(campaignId),
+    () => terminalize(campaignId, scope),
   );
 
   let leaseWait = 0;
@@ -81,7 +98,7 @@ export async function cleanupAfterDispatchRetryExhaustion(
     await step.sleepUntil(`wait-active-delivery-lease-${leaseWait}`, retryAt);
     result = await step.run(
       `terminalize-after-active-lease-${leaseWait}`,
-      () => terminalize(campaignId),
+      () => terminalize(campaignId, scope),
     );
   }
   return result;
@@ -120,9 +137,8 @@ export async function finishCampaignDispatch(
   surveyId: string,
   cancelled: boolean,
   step: DispatchCleanupStep,
-  terminalize: (
-    campaignId: string,
-  ) => Promise<DispatchCleanupResult> = terminalizeUnresolvedCampaignDispatch,
+  terminalize: Terminalize = terminalizeNow,
+  scope: DispatchCleanupScope = {},
 ): Promise<DispatchCleanupResult | null> {
   if (cancelled) {
     return cleanupAfterDispatchRetryExhaustion(
@@ -130,6 +146,7 @@ export async function finishCampaignDispatch(
       surveyId,
       step,
       terminalize,
+      scope,
     );
   }
 
@@ -169,6 +186,8 @@ function createCampaignDispatcher(lane: DispatchLane) {
           data.campaignId,
           data.surveyId,
           step as DispatchCleanupStep,
+          undefined,
+          cleanupScopeOf(event.data.event.ts),
         );
       },
     },
@@ -180,6 +199,7 @@ function createCampaignDispatcher(lane: DispatchLane) {
       const logger = ctxLogger(fnCtx);
       const data = event.data as MailCampaignQueuedData;
       const { campaignId, surveyId } = data;
+      const scope = cleanupScopeOf(event.ts);
 
       const ctx = await step.run('prepare', () => prepareCampaignDispatch(campaignId));
       if (!ctx) {
@@ -195,6 +215,8 @@ function createCampaignDispatcher(lane: DispatchLane) {
           surveyId,
           true,
           step as DispatchCleanupStep,
+          undefined,
+          scope,
         );
         logger.info(
           { functionId: FUNCTION_ID, campaignId, cleanup },
@@ -212,7 +234,12 @@ function createCampaignDispatcher(lane: DispatchLane) {
         CHUNK_SIZE,
         (slice, chunkIndex, finalChunk) => step.run(
           `send-chunk-${chunkIndex}`,
-          () => dispatchCampaignChunk(campaignId, slice, { lane, finalChunk }),
+          // 메일 서비스 인증 오류는 실행의 첫 시도에서만 알린다 — 재시도 단계마다 알리면 같은 장애가 실행당 세 번 온다.
+          () => dispatchCampaignChunk(campaignId, slice, {
+            lane,
+            finalChunk,
+            reportProviderAuthError: fnCtx.attempt === 0,
+          }),
         ),
       );
 
@@ -221,6 +248,8 @@ function createCampaignDispatcher(lane: DispatchLane) {
         surveyId,
         totals.cancelled,
         step as DispatchCleanupStep,
+        undefined,
+        scope,
       );
 
       logger.info(

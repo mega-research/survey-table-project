@@ -4,7 +4,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createElement } from 'react';
 
 import { render } from '@react-email/render';
-import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import * as Sentry from '@sentry/nextjs';
+import { and, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 
 import { db, type DbOrTx } from '@/db';
 import { contactAttempts, contactTargets } from '@/db/schema/contacts';
@@ -325,6 +326,13 @@ async function claimRecipientDelivery(
       if (recoveryExpired) {
         return finishWithoutSend('failed', '발송 복구 가능 시간이 만료되었습니다.');
       }
+      // 대체 발송의 응답 완료 확인은 다시 인수할 때도 한다 — 메일 서비스 인증 오류(401·403)처럼 보내지 못한 채
+      // 재시도를 기다리던 수신자가 그 사이 응답을 마쳤으면, 키를 고친 뒤 재시도가 응답자에게 대체 메일을 보낸다
+      // (2026-12-03 아키텍처 리뷰 D5 Codex). 앞선 시도가 사실은 접수됐을 수도 있지만(시간 초과 등) 그 늦은 알림은
+      // 이 행이 발송 중이 아니라 버려진다 — 응답자에게 한 통 더 가는 것보다 집계 한 칸이 어긋나는 편을 고른다.
+      if (campaign.kind === 'fallback' && currentContact !== null && currentContact.respondedAt !== null) {
+        return finishWithoutSend('skipped_unsubscribed', '응답 완료로 대체 발송 생략');
+      }
       if (sendPayloadSnapshot === null) {
         return { kind: 'payload_missing' };
       }
@@ -496,12 +504,25 @@ async function settleClaimedRecipient(
 }
 
 /**
+ * 정리가 맡는 수신자의 범위. `createdBefore` 는 그 실행을 일으킨 이벤트의 시각이다 — 그 뒤에 같은 회차에 붙은
+ * 수신자(대체 회차는 반송마다 같은 회차 id 로 다시 열린다)는 자기 이벤트로 새 실행이 맡는다. 범위가 없으면 회차 전부다.
+ */
+export interface DispatchCleanupScope {
+  createdBefore?: Date;
+}
+
+/**
  * Inngest의 최종 retry까지 소진된 뒤 남은 미확정 recipient를 종결한다.
  * 외부 호출 중인 lease는 잠금이 끝날 때까지 건드리지 않고 재호출 시각을 반환한다.
+ *
+ * 23시간 뒤에 돌기 때문에 그 사이 같은 대체 회차에 새 수신자가 붙을 수 있다 — 회차 id 만으로 고르면 새 실행이
+ * 보내기도 전에 그 수신자까지 실패로 끝낸다(메일 서비스 인증 오류처럼 재시도를 다 쓰는 일이 잦아지면 더 그렇다,
+ * 2026-12-03 아키텍처 리뷰 D5 Codex). 그래서 `scope.createdBefore` 로 그 실행의 수신자만 고른다.
  */
 export async function terminalizeUnresolvedCampaignDispatch(
   campaignId: string,
   now = new Date(),
+  scope: DispatchCleanupScope = {},
 ): Promise<DispatchCleanupResult> {
   return db.transaction(async (tx) => {
     const [campaign] = await tx
@@ -532,6 +553,9 @@ export async function terminalizeUnresolvedCampaignDispatch(
                 eq(mailRecipients.status, 'sending'),
               )
             : eq(mailRecipients.status, 'sending'),
+          scope.createdBefore !== undefined
+            ? lte(mailRecipients.createdAt, scope.createdBefore)
+            : undefined,
         ),
       )
       .for('update');
@@ -814,6 +838,26 @@ export interface DispatchChunkOptions {
   lane?: DispatchLane;
   /** 이 회차의 마지막 묶음인가 — 끝나면 발송 중 표시를 지워 남은 회차가 곧바로 제 속도로 돌아가게 한다. */
   finalChunk?: boolean;
+  /**
+   * 메일 서비스 인증 오류(401·403)를 Sentry 로 알릴까 — 기본 true. 같은 실행의 재시도 단계는 false 로 불러
+   * 실행마다 한 번만 알린다(dispatcher 가 Inngest `attempt` 로 정한다).
+   */
+  reportProviderAuthError?: boolean;
+}
+
+/**
+ * 메일 서비스 인증 오류를 운영자에게 알린다 — 키·발송 도메인을 고칠 때까지 모든 발송이 같은 오류를 내고, 그동안 회차는
+ * 「발송 중」으로만 보인다. 묶음 하나에 한 번(동시에 돌던 수신자가 같은 오류를 받아도), Sentry 이슈는 회차마다 하나로
+ * 묶는다(fingerprint). 발송 서비스의 오류 문구는 주소·도메인을 담을 수 있어 싣지 않는다 — 예외 문구가 이미 상태 코드와
+ * 오류 이름뿐이다(`sendCampaignRecipient`).
+ */
+function reportProviderAuthError(campaignId: string, error: RetryableCampaignSendError): void {
+  Sentry.captureMessage('메일 서비스 인증·권한 오류 — 발송을 다시 시도합니다', {
+    level: 'error',
+    fingerprint: ['campaign_send_auth_error', campaignId],
+    tags: { operation: 'campaign_send_auth_error' },
+    extra: { campaignId, error: error.message },
+  });
 }
 
 /** Resend 속도 초과(429)를 묶음 안에서 기다렸다 다시 보내는 간격. 다 쓰면 지금처럼 던져 묶음 단계 재시도로 간다. */
@@ -1118,6 +1162,16 @@ export async function dispatchCampaignChunk(
   try {
     counts = await runWithDispatchConcurrency(proposedSends, deliverOne);
     outcome = counts.cancelled ? 'cancelled' : 'done';
+  } catch (error) {
+    // runWithDispatchConcurrency 는 첫 오류 하나만 던진다 — 그래서 묶음 하나에 한 번이다.
+    if (
+      error instanceof RetryableCampaignSendError
+      && error.reason === 'provider_auth'
+      && options.reportProviderAuthError !== false
+    ) {
+      reportProviderAuthError(campaignId, error);
+    }
+    throw error;
   } finally {
     const durationMs = Date.now() - chunkStartedAt;
     if (durationMs >= SLOW_CHUNK_MS) {

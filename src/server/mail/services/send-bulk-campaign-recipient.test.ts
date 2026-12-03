@@ -116,4 +116,55 @@ describe('sendCampaignRecipient', () => {
 
     await expect(sendCampaignRecipient(input)).rejects.toMatchObject({ reason });
   });
+
+  // 401·403 은 받는 주소가 아니라 발송 계정·도메인의 문제다(2026-12-03 아키텍처 리뷰 D5) — 영구 실패로 확정하면
+  // 수신자마다 다음 순위 주소로 대체 발송이 줄줄이 나간다. 묶음 단계 재시도로 보내고 사유를 provider_auth 로 단다
+  // (묶음이 회차당 한 번 Sentry 로 알린다). 발송 도메인 인증 문제는 이름이 validation_error 인 403 으로 온다 —
+  // 이름이 아니라 상태로 가른다.
+  it.each([
+    { name: 'missing_api_key', statusCode: 401 },
+    { name: 'restricted_api_key', statusCode: 401 },
+    { name: 'invalid_api_key', statusCode: 403 },
+    { name: 'validation_error', statusCode: 403 },
+  ])('$name($statusCode) 는 주소 거부가 아니다 — 재시도 사유 provider_auth 로 던진다', async ({ name, statusCode }) => {
+    sendMock.mockResolvedValue({
+      data: null,
+      error: { name, message: 'The mail.example.com domain is not verified', statusCode },
+    });
+
+    await expect(sendCampaignRecipient(input)).rejects.toMatchObject({ reason: 'provider_auth' });
+  });
+
+  it('주소 거부(422)는 지금처럼 영구 실패다', async () => {
+    sendMock.mockResolvedValue({
+      data: null,
+      error: { name: 'validation_error', message: 'invalid email', statusCode: 422 },
+    });
+
+    await expect(sendCampaignRecipient(input)).resolves.toMatchObject({ kind: 'permanent_failure' });
+  });
+
+  // 재시도 예외의 문구는 Inngest 실패 이력·로그에 그대로 남는다 — 발송 서비스의 오류 문구는 받는 주소·도메인을
+  // 담을 수 있어 상태 코드와 오류 이름만 싣는다.
+  it.each([
+    { name: 'invalid_api_key', statusCode: 403 },
+    { name: 'internal_server_error', statusCode: 500 },
+    { name: 'rate_limit_exceeded', statusCode: 429 },
+  ])('재시도 예외 문구에 발송 서비스의 오류 원문을 싣지 않는다 — $name', async ({ name, statusCode }) => {
+    sendMock.mockResolvedValue({
+      data: null,
+      error: { name, message: 'cannot send to target@example.com via mail.example.com', statusCode },
+    });
+
+    const error = await sendCampaignRecipient(input).then(
+      () => null,
+      (err: unknown) => err,
+    );
+    expect(error).toBeInstanceOf(RetryableCampaignSendError);
+    const message = (error as Error).message;
+    expect(message).not.toContain('target@example.com');
+    expect(message).not.toContain('mail.example.com');
+    expect(message).toContain(String(statusCode));
+    expect(message).toContain(name);
+  });
 });

@@ -1,0 +1,287 @@
+import { eq } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { db } from '@/db';
+import { contactTargets, mailCampaigns, mailRecipients, surveys } from '@/db/schema';
+import {
+  dispatchCampaignChunk,
+  terminalizeUnresolvedCampaignDispatch,
+} from '@/server/mail/services/campaign-dispatch';
+
+const { sendMock, sentryMessageMock } = vi.hoisted(() => ({
+  sendMock: vi.fn(),
+  sentryMessageMock: vi.fn(),
+}));
+
+vi.mock('@/server/mail/services/resend-client', () => ({
+  getResend: () => ({ emails: { send: sendMock } }),
+}));
+
+vi.mock('@sentry/nextjs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@sentry/nextjs')>()),
+  captureMessage: sentryMessageMock,
+}));
+
+const dbUrl = process.env['DATABASE_URL'] ?? '';
+const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
+const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe.skip;
+
+process.env['NEXT_PUBLIC_APP_URL'] = 'https://example.com';
+process.env['RESEND_FROM_DOMAIN'] = 'mail.example.com';
+
+const AUTH_ERROR = {
+  data: null,
+  error: {
+    name: 'validation_error',
+    message: 'The mail.example.com domain is not verified for target@example.com',
+    statusCode: 403,
+  },
+};
+
+/**
+ * 메일 서비스 인증 오류(401·403) — 2026-12-03 아키텍처 리뷰 D5.
+ *
+ * 키·발송 도메인 문제는 받는 주소와 무관하다. 영구 실패로 확정하면 수신자마다 대체 발송이 줄줄이 나가므로
+ * 묶음 단계 재시도로 보낸다. 그 뒤 23시간 정리·재인수가 실제 행을 어떻게 다루는지를 실 Postgres 로 본다.
+ */
+run('메일 서비스 인증 오류 (mail provider auth error)', () => {
+  const surveyId = randomUUID();
+  let resid = 0;
+  let runNumber = 0;
+
+  beforeAll(async () => {
+    await db.insert(surveys).values({ id: surveyId, title: '메일 인증 오류 실DB 테스트' });
+  });
+
+  afterAll(async () => {
+    await db.delete(surveys).where(eq(surveys.id, surveyId));
+  });
+
+  beforeEach(() => {
+    sendMock.mockReset();
+    sentryMessageMock.mockReset();
+  });
+
+  async function seedContact(opts: { respondedAt?: Date } = {}): Promise<string> {
+    const id = randomUUID();
+    resid += 1;
+    await db.insert(contactTargets).values({
+      id,
+      surveyId,
+      resid,
+      inviteCode: `auth-${id}`,
+      unsubscribeToken: randomUUID(),
+      attrs: {},
+      ...(opts.respondedAt ? { respondedAt: opts.respondedAt } : {}),
+    });
+    return id;
+  }
+
+  /** 원래 회차 + 그 아래 대체 회차(queued). 대체 회차 id 를 돌려준다. */
+  async function seedFallbackCampaign(queuedCount: number): Promise<string> {
+    const parentId = randomUUID();
+    const fallbackId = randomUUID();
+    runNumber += 1;
+    await db.insert(mailCampaigns).values({
+      id: parentId,
+      surveyId,
+      runNumber,
+      title: `${runNumber}차 안내`,
+      subjectSnapshot: '제목',
+      bodyHtmlSnapshot: '<p>본문</p>',
+      fromLocalSnapshot: 'survey',
+      fromNameSnapshot: '조사',
+      status: 'completed',
+    });
+    await db.insert(mailCampaigns).values({
+      id: fallbackId,
+      surveyId,
+      runNumber: 2_000_000 + runNumber,
+      kind: 'fallback',
+      parentCampaignId: parentId,
+      title: `${runNumber}차 안내 · 대체 발송`,
+      subjectSnapshot: '제목',
+      bodyHtmlSnapshot: '<p>본문</p>',
+      fromLocalSnapshot: 'survey',
+      fromNameSnapshot: '조사',
+      replyToSnapshot: 'reply@example.com',
+      status: 'sending',
+      recipientCount: queuedCount,
+      queuedCount,
+    });
+    return fallbackId;
+  }
+
+  async function seedQueuedRecipient(
+    campaignId: string,
+    contactId: string,
+    createdAt: Date,
+  ): Promise<string> {
+    const id = randomUUID();
+    await db.insert(mailRecipients).values({
+      id,
+      campaignId,
+      contactTargetId: contactId,
+      emailSnapshot: `r-${id}@example.com`,
+      status: 'queued',
+      createdAt,
+    });
+    return id;
+  }
+
+  async function recipientOf(id: string) {
+    const [row] = await db
+      .select({
+        status: mailRecipients.status,
+        errorReason: mailRecipients.errorReason,
+        fallbackPendingAt: mailRecipients.fallbackPendingAt,
+        sendPayloadSnapshot: mailRecipients.sendPayloadSnapshot,
+        resendMessageId: mailRecipients.resendMessageId,
+      })
+      .from(mailRecipients)
+      .where(eq(mailRecipients.id, id));
+    return row;
+  }
+
+  async function campaignOf(id: string) {
+    const [row] = await db
+      .select({
+        status: mailCampaigns.status,
+        queuedCount: mailCampaigns.queuedCount,
+        sentCount: mailCampaigns.sentCount,
+        failedCount: mailCampaigns.failedCount,
+        skippedUnsubscribedCount: mailCampaigns.skippedUnsubscribedCount,
+      })
+      .from(mailCampaigns)
+      .where(eq(mailCampaigns.id, id));
+    return row;
+  }
+
+  it('인증 오류는 실패로 확정하지 않고 재시도를 기다린다 — 대체 발송 표식도, 오류 원문도 남기지 않는다', async () => {
+    const campaignId = await seedFallbackCampaign(2);
+    const a = await seedQueuedRecipient(campaignId, await seedContact(), new Date());
+    const b = await seedQueuedRecipient(campaignId, await seedContact(), new Date());
+    sendMock.mockResolvedValue(AUTH_ERROR);
+
+    const error = await dispatchCampaignChunk(campaignId, [a, b]).then(
+      () => null,
+      (err: unknown) => err,
+    );
+    expect(error).toMatchObject({ reason: 'provider_auth' });
+    expect((error as Error).message).not.toContain('example.com');
+
+    for (const id of [a, b]) {
+      const row = await recipientOf(id);
+      expect(row?.status).toMatch(/^(queued|sending)$/);
+      expect(row?.fallbackPendingAt).toBeNull();
+    }
+    expect(await campaignOf(campaignId)).toMatchObject({ queuedCount: 2, failedCount: 0 });
+
+    // 묶음 하나에 한 번만 알린다 — 동시에 돌던 수신자가 같은 오류를 받아도 늘지 않는다.
+    expect(sentryMessageMock).toHaveBeenCalledTimes(1);
+    const [, context] = sentryMessageMock.mock.calls[0]!;
+    expect(context).toMatchObject({
+      level: 'error',
+      tags: { operation: 'campaign_send_auth_error' },
+      fingerprint: ['campaign_send_auth_error', campaignId],
+    });
+    expect(JSON.stringify(sentryMessageMock.mock.calls[0])).not.toContain('example.com');
+  });
+
+  it('같은 실행의 재시도 단계는 다시 알리지 않는다', async () => {
+    const campaignId = await seedFallbackCampaign(1);
+    const a = await seedQueuedRecipient(campaignId, await seedContact(), new Date());
+    sendMock.mockResolvedValue(AUTH_ERROR);
+
+    await expect(
+      dispatchCampaignChunk(campaignId, [a], { reportProviderAuthError: false }),
+    ).rejects.toMatchObject({ reason: 'provider_auth' });
+    expect(sentryMessageMock).not.toHaveBeenCalled();
+  });
+
+  it('옛 실행의 23시간 정리는 그 실행 뒤에 붙은 대체 수신자를 건드리지 않고, 새 실행이 그 수신자를 보낸다', async () => {
+    const campaignId = await seedFallbackCampaign(1);
+    const oldRunStartedAt = new Date(Date.now() - 60_000);
+    const a = await seedQueuedRecipient(
+      campaignId,
+      await seedContact(),
+      new Date(oldRunStartedAt.getTime() - 1_000),
+    );
+
+    // 옛 실행 — 인증 오류로 재시도를 다 쓴다.
+    sendMock.mockResolvedValue(AUTH_ERROR);
+    await expect(dispatchCampaignChunk(campaignId, [a])).rejects.toMatchObject({
+      reason: 'provider_auth',
+    });
+
+    // 그 뒤 같은 대체 회차에 새 반송의 대체 수신자가 붙는다(대체 발송 등록은 회차를 queued 로 다시 열고 수를 더한다).
+    const b = await seedQueuedRecipient(campaignId, await seedContact(), new Date());
+    await db
+      .update(mailCampaigns)
+      .set({ recipientCount: 2, queuedCount: 2 })
+      .where(eq(mailCampaigns.id, campaignId));
+
+    // 옛 실행의 정리 — 23시간 뒤. 그 실행이 맡은 수신자만 실패로 바꾼다.
+    await expect(
+      terminalizeUnresolvedCampaignDispatch(
+        campaignId,
+        new Date(Date.now() + 23 * 60 * 60 * 1_000),
+        { createdBefore: oldRunStartedAt },
+      ),
+    ).resolves.toEqual({ terminalized: 1, busyUntil: null });
+
+    expect(await recipientOf(a)).toMatchObject({
+      status: 'failed',
+      errorReason: '발송 작업의 최종 재시도까지 실패했습니다.',
+      fallbackPendingAt: null,
+      sendPayloadSnapshot: null,
+    });
+    expect(await recipientOf(b)).toMatchObject({ status: 'queued' });
+    expect(await campaignOf(campaignId)).toMatchObject({
+      status: 'sending',
+      queuedCount: 1,
+      failedCount: 1,
+    });
+
+    // 키를 고친 뒤 새 실행이 새 수신자를 보낸다.
+    sendMock.mockResolvedValue({ data: { id: `msg-${b}` }, error: null });
+    await expect(dispatchCampaignChunk(campaignId, [b])).resolves.toEqual({ sent: 1, failed: 0 });
+    expect(await recipientOf(b)).toMatchObject({ status: 'sent', resendMessageId: `msg-${b}` });
+  });
+
+  it('인증 오류로 발송 중에 남은 대체 수신자가 그 사이 응답을 마치면, 복구 재시도가 보내지 않고 사유를 남긴다', async () => {
+    const campaignId = await seedFallbackCampaign(1);
+    const contactId = await seedContact();
+    const a = await seedQueuedRecipient(campaignId, contactId, new Date());
+
+    sendMock.mockResolvedValue(AUTH_ERROR);
+    await expect(dispatchCampaignChunk(campaignId, [a])).rejects.toMatchObject({
+      reason: 'provider_auth',
+    });
+    expect(await recipientOf(a)).toMatchObject({
+      status: 'sending',
+      sendPayloadSnapshot: expect.any(Object),
+    });
+
+    // 응답 완료 → 키 복구 → 재시도.
+    await db
+      .update(contactTargets)
+      .set({ respondedAt: new Date() })
+      .where(eq(contactTargets.id, contactId));
+    sendMock.mockReset();
+    sendMock.mockResolvedValue({ data: { id: `msg-${a}` }, error: null });
+
+    await expect(dispatchCampaignChunk(campaignId, [a])).resolves.toEqual({ sent: 0, failed: 0 });
+    expect(sendMock).not.toHaveBeenCalled();
+    expect(await recipientOf(a)).toMatchObject({
+      status: 'skipped_unsubscribed',
+      errorReason: '응답 완료로 대체 발송 생략',
+      sendPayloadSnapshot: null,
+    });
+    expect(await campaignOf(campaignId)).toMatchObject({
+      queuedCount: 0,
+      skippedUnsubscribedCount: 1,
+    });
+  });
+});
