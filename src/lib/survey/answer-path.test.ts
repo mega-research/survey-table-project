@@ -298,17 +298,19 @@ describe('응답 화면 경로 ↔ 서버 경로', () => {
     // 경로가 어긋나 멀쩡한 답을 지운다. 그때는 이 테스트가 먼저 깨진다 — answer-path 도 같이 바꿀 것.
     const root = join(__dirname, '../../features/survey-response');
     const flow = readFileSync(join(root, 'survey-response-flow.tsx'), 'utf8');
-    const lifecycle = readFileSync(join(root, 'hooks/use-response-lifecycle.ts'), 'utf8');
+    // 제출 검증은 차단 판정(경로 범위)이 한다 — collectTraversedSteps 는 collectTraversedQuestionIds 와 같은 순회다.
+    const verdict = readFileSync(join(root, 'lib/blocking-verdict.ts'), 'utf8');
 
     expect(flow).toMatch(/buildRenderSteps\(questions, groups\)/);
     expect(flow.match(/buildRenderSteps\(/g)).toHaveLength(1);
     expect(flow).toMatch(/resolveStepBranch\(steps, currentStepIndex, rules\)/);
-    expect(lifecycle).toMatch(/collectTraversedQuestionIds\(/);
+    expect(flow).toMatch(/collectTraversedQuestionIds\(/);
+    expect(verdict).toMatch(/collectTraversedSteps\(/);
   });
 
   /**
    * 응답 화면은 `buildRenderSteps(questions, groups)` 로 페이지를 만들고 제출 검증·응답 수를
-   * `collectTraversedQuestionIds` 로 센다(survey-response-flow · use-response-lifecycle). 서버가
+   * `collectTraversedQuestionIds`(같은 순회인 `collectTraversedSteps`)로 센다(survey-response-flow · blocking-verdict). 서버가
    * 남기는 문항은 그 경로와 같아야 한다 — 고정점 반복이 없는(첫 바퀴로 끝나는) 시나리오에서
    * 둘을 그대로 비교한다.
    */
