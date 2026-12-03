@@ -38,7 +38,21 @@ const contactTable = makeQuestion.table({
     },
   ],
 });
-const QUESTIONS: Question[] = [name, color, memo, contactTable];
+// 보기형 표 — 표를 그린 radio. 입력 칸 값은 문항 답이 아니라 __optTexts__ 에 칸 id 로 실린다.
+const choiceTable: Question = {
+  ...makeQuestion.radio({ id: 'q-choice' }),
+  tableRowsData: [
+    {
+      id: 'cr1',
+      label: '연락',
+      cells: [
+        { id: 'cc-phone', content: '', type: 'input', piiEncrypted: true },
+        { id: 'cc-note', content: '', type: 'input' },
+      ],
+    },
+  ],
+};
+const QUESTIONS: Question[] = [name, color, memo, contactTable, choiceTable];
 
 function input(overrides: Partial<WriteLocalDraftInput> = {}): WriteLocalDraftInput {
   return {
@@ -371,5 +385,26 @@ describe('overlayLocalDraftAnswers — 서버 답 위에 얹을 때 개인정보
     expect(overlayLocalDraftAnswers({ 'q-color': 'opt-2' }, { 'q-color': 'opt-1' }, QUESTIONS)).toEqual({
       'q-color': 'opt-1',
     });
+  });
+});
+
+describe('보기형 표(radio)의 개인정보 입력 칸 (Codex 재리뷰)', () => {
+  it('사이드카에서 빠지고 메모 칸은 남으며, 되살릴 때 서버의 전화번호를 지킨다', () => {
+    const key = localDraftKey(SURVEY);
+    writeLocalDraft(
+      key,
+      input({ pending: { __optTexts__: { 'q-choice': { 'cc-phone': '010-5555-6666', 'cc-note': '저녁에' } } } }),
+    );
+    expect(window.localStorage.getItem(key) ?? '').not.toContain('010-5555-6666');
+    const saved = readLocalDraft(key, NOW);
+    expect(saved?.answers).toEqual({ __optTexts__: { 'q-choice': { 'cc-note': '저녁에' } } });
+    expect(saved?.piiPending).toEqual(['q-choice']);
+    expect(
+      overlayLocalDraftAnswers(
+        { __optTexts__: { 'q-choice': { 'cc-phone': '010-1111-2222', 'cc-note': '아침' } } },
+        saved!.answers,
+        QUESTIONS,
+      ),
+    ).toEqual({ __optTexts__: { 'q-choice': { 'cc-note': '저녁에', 'cc-phone': '010-1111-2222' } } });
   });
 });

@@ -47,14 +47,16 @@ export function withoutEncryptedAnswers(
       out[key] = Object.fromEntries(
         Object.entries(value).map(([questionId, texts]) => [
           questionId,
-          isPlainObject(texts)
-            ? Object.fromEntries(
-                Object.entries(texts).map(([cellId, text]) => [
-                  cellId,
-                  isEncryptedAnswerValue(text) ? MIGRATION_HISTORY_PII_MARKER : text,
-                ]),
-              )
-            : texts,
+          isEncryptedAnswerValue(texts)
+            ? MIGRATION_HISTORY_PII_MARKER
+            : isPlainObject(texts)
+              ? Object.fromEntries(
+                  Object.entries(texts).map(([cellId, text]) => [
+                    cellId,
+                    isEncryptedAnswerValue(text) ? MIGRATION_HISTORY_PII_MARKER : text,
+                  ]),
+                )
+              : texts,
         ]),
       );
     } else if (isPlainObject(value)) {

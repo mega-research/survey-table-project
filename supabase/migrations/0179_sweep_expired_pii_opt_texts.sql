@@ -27,6 +27,9 @@ CREATE OR REPLACE FUNCTION sweep_expired_pii() RETURNS void AS $$
               jsonb_object_agg(
                 o.key,
                 CASE
+                  WHEN jsonb_typeof(o.value) = 'string'
+                   AND (o.value #>> '{}') ~ '^v[0-9]+:'
+                  THEN to_jsonb('[개인정보 파기됨]'::text)
                   WHEN jsonb_typeof(o.value) = 'object'
                   THEN (
                     SELECT COALESCE(
@@ -116,6 +119,9 @@ CREATE OR REPLACE FUNCTION sweep_expired_pii() RETURNS void AS $$
               jsonb_object_agg(
                 o.key,
                 CASE
+                  WHEN jsonb_typeof(o.value) = 'string'
+                   AND (o.value #>> '{}') ~ '^v[0-9]+:'
+                  THEN to_jsonb('[개인정보 파기됨]'::text)
                   WHEN jsonb_typeof(o.value) = 'object'
                   THEN (
                     SELECT COALESCE(

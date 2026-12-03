@@ -585,16 +585,16 @@ describe('재개 조회가 실패할 때', () => {
     saveDraft.mockResolvedValue({ ok: true, applied: true });
   });
 
-  it('잠깐 실패하면 2초 뒤 다시 묻고, 그동안 새 응답을 만들지 않으며, 성공하면 사본을 되살린다', async () => {
+  it('잠깐 실패하면 문항 대신 불러오는 중을 보이고 2초 뒤 다시 물어, 성공하면 사본을 되살린다', async () => {
     seedDraft();
     resume.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValue(openRow());
-    createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-new' });
 
     renderPublic();
     await waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
-    await type('첫 답변', '기다리는 중 입력');
+    // 실패를 받은 뒤 — 문항 대신 불러오는 중(로더의 첫 화면과 같은 글자)이 보인다.
+    await waitFor(() => expect(screen.getByText('설문을 불러오는 중...')).toBeInTheDocument());
+    expect(screen.queryByPlaceholderText('첫 답변')).toBeNull();
     expect(createWithFirstAnswer).not.toHaveBeenCalled();
-    expect(storedDraft()?.['answers']).toEqual({ q1: '기기' });
 
     await advance(2_100);
     await waitFor(() => expect(resume).toHaveBeenCalledTimes(2));
@@ -602,10 +602,10 @@ describe('재개 조회가 실패할 때', () => {
     expect(createWithFirstAnswer).not.toHaveBeenCalled();
   });
 
-  it('끝내 실패하면 사본을 지우지도 바꾸지도 않고 다음 방문에 맡긴다', async () => {
+  it('끝내 실패하면 지난 방문과 같은 세션으로 이어 가고 사본은 다음 방문에 맡긴다', async () => {
     seedDraft();
     resume.mockRejectedValue(new TypeError('Failed to fetch'));
-    createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-new' });
+    createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-1' });
 
     renderPublic();
     await waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
@@ -620,6 +620,24 @@ describe('재개 조회가 실패할 때', () => {
 
     await type('첫 답변', '포기 뒤 입력');
     await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
+    expect(createWithFirstAnswer.mock.calls[0]![0]).toMatchObject({ sessionId: 'sess-1' });
+    expect(window.localStorage.getItem(SESSION_KEY)).toBe('sess-1');
     expect(storedDraft()).toMatchObject({ sessionId: 'sess-1', answers: { q1: '기기' } });
+  });
+
+  it('사본이 없는데 끝내 실패하면 이번 입력을 평소처럼 사본에 적는다', async () => {
+    resume.mockRejectedValue(new TypeError('Failed to fetch'));
+    createWithFirstAnswer.mockRejectedValue(new TypeError('Failed to fetch'));
+
+    renderPublic();
+    await waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
+    await advance(2_100);
+    await advance(5_100);
+    await advance(10_100);
+    await waitFor(() => expect(resume).toHaveBeenCalledTimes(4));
+
+    await type('첫 답변', '새 입력');
+    await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
+    expect(storedDraft()).toMatchObject({ sessionId: 'sess-1', answers: { q1: '새 입력' } });
   });
 });

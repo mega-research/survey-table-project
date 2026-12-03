@@ -120,8 +120,9 @@ export function stripLocalDraftAnswers(
 
 const OPT_TEXTS_KEY = '__optTexts__';
 
+/** 서버 암호화와 같은 규칙 — 유형과 무관하게 표 입력 칸을 본다(보기형 표 radio·checkbox 도 입력 칸을 가진다). */
 function piiCellsOf(question: Question | undefined): Set<string> {
-  return new Set(question?.type === 'table' ? collectPiiCellIds(question.tableRowsData) : []);
+  return new Set(collectPiiCellIds(question?.tableRowsData));
 }
 
 function withoutKeys(

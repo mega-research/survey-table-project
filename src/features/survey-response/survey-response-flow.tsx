@@ -256,7 +256,22 @@ function getDisplayableItemsOfStep(
  *
  * admin-edit 경로와 public 제출 경로 양쪽에서 공유한다.
  */
-function buildOptTextsPayload(
+/** 보기형 표의 입력 칸(칸 id) 글자 — 빈 글자는 뺀다. */
+function choiceTableInputCellTexts(
+  question: Question,
+  texts: Record<string, string>,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const row of question.tableRowsData ?? []) {
+    for (const cell of row.cells ?? []) {
+      const text = texts[cell.id];
+      if (cell.type === 'input' && typeof text === 'string' && text.trim().length > 0) out[cell.id] = text;
+    }
+  }
+  return out;
+}
+
+export function buildOptTextsPayload(
   visibleQuestions: Question[],
   responses: ResponsesMap,
 ): Record<string, unknown> {
@@ -275,8 +290,13 @@ function buildOptTextsPayload(
           : collectTableQuestionOptions(q)
         : q.options;
     const filtered = filterOptionTextsForSubmission(qValue, qOptTexts, optionsForFilter);
-    if (filtered) {
-      filteredOptTexts[q.id] = filtered;
+    // 보기형 표(표를 그린 radio·checkbox)의 입력 칸 값도 이 사이드카에 칸 id 로 산다 — 「선택한 보기의 상세 기재」가 아니라
+    // 칸 답이라 선택과 무관하게 남긴다. 빠지면 다른 보기의 상세 기재가 하나라도 있을 때 사이드카가 걸러진 것으로 통째 바뀌어
+    // 입력 칸 답이 완료에서 사라진다(`choice-table-cell-control`).
+    const inputCellTexts = q.type === 'table' ? {} : choiceTableInputCellTexts(q, qOptTexts);
+    const kept = { ...inputCellTexts, ...(filtered ?? {}) };
+    if (Object.keys(kept).length > 0) {
+      filteredOptTexts[q.id] = kept;
     }
   }
   return {
@@ -1172,7 +1192,7 @@ function SurveyResponseFlowActive({
   // 회복 effect + dismiss effect 와 isRecovering/showResumeNotice state 를
   // useSessionRecovery 로 추출 (두 effect 등록 순서·deps 동일, 세터 전용이라 훅이 소유).
   // isRecovering 은 handleResponse 의 INSERT 가드(I-1)에서 참조한다.
-  const { isRecovering, showResumeNotice, dismissResume, reeditNotice } = useSessionRecovery({
+  const { isRecovering, showResumeNotice, dismissResume, reeditNotice, recoveryRetrying } = useSessionRecovery({
     // 이월 응답 프리필 판정이 끝나기 전에 회복이 응답값을 세팅하면, 뒤늦은 프리필이
     // 저장된 답을 지난 회차 값으로 되돌린다 — 프리필이 정착한 뒤에만 회복을 연다.
     enabled: !isCompleted && prefillSettled,
@@ -2132,6 +2152,15 @@ function SurveyResponseFlowActive({
     return (
       <div className="text-muted-foreground mx-auto flex min-h-screen items-center justify-center text-sm">
         <SystemText k="screen.checking" locale={systemLocale} />
+      </div>
+    );
+  }
+
+  // 이어 할 응답을 불러오다 실패해 다시 묻는 중 — 문항을 보이면 적은 답이 불러온 답에 덮이거나 맞추기 전 답으로 제출된다.
+  if (recoveryRetrying) {
+    return (
+      <div className="text-muted-foreground mx-auto flex min-h-screen items-center justify-center text-sm">
+        <SystemText k="screen.loading.title" locale={systemLocale} />
       </div>
     );
   }

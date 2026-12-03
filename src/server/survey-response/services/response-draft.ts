@@ -291,10 +291,13 @@ export async function saveDraftResponse(
     // 반영되어야 한다(기존 __optTexts__ 동작 유지).
     const sanitized = sanitizeRootSidecar(key, value);
     if (!sanitized) continue;
-    storedAnswers[key] =
+    const storedSidecar =
       key === OPT_TEXTS_KEY && optTextsTargets
         ? encryptOptTextsSidecar(sanitized, optTextsTargets.cellIds)
         : sanitized;
+    // 답과 같은 기준으로 저장값(암호화 뒤)을 잰다 — 중간 저장만 통과하고 완료에서 사이드카가 통째로 빠지지 않게.
+    assertAnswerValueSize(storedSidecar);
+    storedAnswers[key] = storedSidecar;
   }
   const questionIds = answerEntries.map(([questionId]) => questionId);
 

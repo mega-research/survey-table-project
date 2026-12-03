@@ -9,8 +9,9 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { db } from '@/db';
-import { questions, surveyResponses, surveys } from '@/db/schema';
-import { decryptQuestionResponses, isEncryptedAnswerValue } from '@/lib/crypto/response-pii';
+import { contactPriorAnswers, contactTargets, questions, surveyResponses, surveys } from '@/db/schema';
+import { decryptQuestionResponses, encryptAnswerValue, isEncryptedAnswerValue } from '@/lib/crypto/response-pii';
+import { readPriorAnswerRow } from '@/server/read-models/contact-prior-answers';
 import { saveDraftResponse } from '@/server/survey-response/services/response-draft';
 
 const run = process.env['RUN_REALDB'] === '1' ? describe : describe.skip;
@@ -21,6 +22,7 @@ run('보기형 표 개인정보 입력 칸 — 사이드카 암호화·파기', 
 
   afterAll(async () => {
     for (const id of surveyIds) {
+      await db.delete(contactTargets).where(eq(contactTargets.surveyId, id));
       await db.delete(surveyResponses).where(eq(surveyResponses.surveyId, id));
       await db.delete(questions).where(eq(questions.surveyId, id));
       await db.delete(surveys).where(eq(surveys.id, id));
@@ -95,5 +97,46 @@ run('보기형 표 개인정보 입력 칸 — 사이드카 암호화·파기', 
     expect((await read())['__optTexts__']).toEqual({
       [question.id]: { 'c-phone': MARKER, 'c-note': '메모' },
     });
+  });
+
+  it('이월 응답의 사이드카 칸·문항 자리 암호문도 파기되고, 이월 조회는 파기 표식을 넘기지 않는다', async () => {
+    const [survey] = await db
+      .insert(surveys)
+      .values({ title: '이월 사이드카 파기', isPublic: true, piiRetentionUntil: new Date(Date.now() - 86_400_000) })
+      .returning({ id: surveys.id });
+    if (!survey) throw new Error('survey 삽입 실패');
+    surveyIds.push(survey.id);
+    const [target] = await db
+      .insert(contactTargets)
+      .values({ surveyId: survey.id, resid: 1, isTest: false, inviteCode: crypto.randomUUID() })
+      .returning({ id: contactTargets.id });
+    if (!target) throw new Error('target 삽입 실패');
+    await db.insert(contactPriorAnswers).values({
+      contactTargetId: target.id,
+      answers: {
+        __optTexts__: {
+          'q-choice': { 'c-phone': encryptAnswerValue('010-1234-5678'), 'c-note': '메모' },
+          'q-odd': encryptAnswerValue('문항 자리 암호문'),
+        },
+      },
+    });
+
+    await db.execute(sql`SELECT sweep_expired_pii()`);
+    const [row] = await db
+      .select({ answers: contactPriorAnswers.answers, updatedAt: contactPriorAnswers.updatedAt })
+      .from(contactPriorAnswers)
+      .where(eq(contactPriorAnswers.contactTargetId, target.id));
+    expect(row?.answers).toEqual({
+      __optTexts__: { 'q-choice': { 'c-phone': MARKER, 'c-note': '메모' }, 'q-odd': MARKER },
+    });
+    // 두 번째 스윕은 행을 건드리지 않는다(표식은 암호문이 아니다).
+    await db.execute(sql`SELECT sweep_expired_pii()`);
+    const [again] = await db
+      .select({ updatedAt: contactPriorAnswers.updatedAt })
+      .from(contactPriorAnswers)
+      .where(eq(contactPriorAnswers.contactTargetId, target.id));
+    expect(again?.updatedAt.getTime()).toBe(row?.updatedAt.getTime());
+
+    expect(readPriorAnswerRow(row?.answers)).toEqual({ __optTexts__: { 'q-choice': { 'c-note': '메모' } } });
   });
 });

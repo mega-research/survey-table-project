@@ -201,3 +201,12 @@ describe('기타·상세 기재 사이드카의 개인정보 칸 (보기형 표 
     });
   });
 });
+
+describe('이관 이력 — 사이드카 문항 자리에 바로 암호문이 있는 모양', () => {
+  it('문항 자리의 암호문도 표식으로 바꾼다', () => {
+    const cipher = encryptAnswerValue('비밀');
+    expect(withoutEncryptedAnswers({ __optTexts__: { q: cipher, r: { a: '평문' } } })).toEqual({
+      __optTexts__: { q: MIGRATION_HISTORY_PII_MARKER, r: { a: '평문' } },
+    });
+  });
+});

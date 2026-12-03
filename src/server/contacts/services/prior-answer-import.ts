@@ -29,7 +29,8 @@ import {
   looksLikeRawFormat,
 } from '@/lib/contacts/raw-format-import';
 import { MAX_UPLOAD_ROWS, validateXlsxFile } from '@/lib/contacts/upload-limits';
-import { encryptAnswerForQuestion } from '@/lib/crypto/response-pii';
+import { encryptAnswerForQuestion, encryptOptTextsSidecar } from '@/lib/crypto/response-pii';
+import { OPT_TEXTS_KEY } from '@/lib/option-text-read';
 import { attrsKeyOf, normalizeContactColumnScheme } from '@/lib/operations/contacts-format';
 import { normalizeQuestions } from '@/lib/question';
 import { hydrateQuestionsForSpss } from '@/lib/spss/hydrate-questions';
@@ -533,6 +534,9 @@ export async function importPriorAnswers(
   // 조회 경계(lookupPriorAnswers)가 같은 규칙으로 복호화한다. 문항 단위 토글과 표 셀
   // 단위 토글을 모두 태운다.
   const piiFlagByQuestion = new Map(questions.map((q) => [q.id, piiFlagOf(q)]));
+  const piiCellsByQuestion = new Map(
+    [...piiFlagByQuestion].map(([id, flag]) => [id, new Set(flag.piiCellIds)] as const),
+  );
 
   const matchedRows: Array<{ contactTargetId: string; answers: Record<string, unknown> }> = [];
   const unmatchedMatchValues: string[] = [];
@@ -551,6 +555,11 @@ export async function importPriorAnswers(
     }
     const answers: Record<string, unknown> = {};
     for (const [questionId, value] of Object.entries(record.answers)) {
+      if (questionId === OPT_TEXTS_KEY) {
+        // 보기형 표의 입력 칸은 기타 기재 사이드카에 칸 id 로 실린다 — 그 칸의 개인정보도 암호화한다.
+        answers[questionId] = encryptOptTextsSidecar(value, piiCellsByQuestion);
+        continue;
+      }
       const flag = piiFlagByQuestion.get(questionId);
       answers[questionId] = flag ? encryptAnswerForQuestion(value, flag) : value;
     }

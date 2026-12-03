@@ -94,6 +94,11 @@ interface UseSessionRecoveryResult {
   dismissResume: () => void;
   /** 재응답 허용 세션 — 상단에 "끝까지 제출해야 완료 반영" 배너를 상시 표시. */
   reeditNotice: boolean;
+  /**
+   * 재개 조회가 실패해 다시 묻기를 기다리는 중 — 화면은 문항 대신 불러오는 중을 보인다. 그 사이 적은 답은 조회가 성공하면
+   * 서버 답으로 갈아끼워져 사라지고, 제출하면 서버 답·기기 사본을 맞추기 전의 답으로 완료된다(Codex 리뷰).
+   */
+  recoveryRetrying: boolean;
 }
 
 /**
@@ -143,6 +148,7 @@ export function useSessionRecovery({
   const attemptedRecoveryKeysRef = useRef(new Set<string>());
   // 재개 조회 실패 뒤 다시 묻기 — 묶음(requestKey)별 실패 횟수와 예약.
   const [recoveryRetry, setRecoveryRetry] = useState(0);
+  const [recoveryRetrying, setRecoveryRetrying] = useState(false);
   const recoveryFailuresRef = useRef(new Map<string, number>());
   const recoveryRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -229,6 +235,7 @@ export function useSessionRecovery({
     request
       .then((result) => {
         if (!isCurrentRequest()) return;
+        setRecoveryRetrying(false);
         // 로컬 초안(응답 유실 방지 3단계, PRD-stage3 「다시 들어왔을 때」) — 서버가 받지 못한 답의 기기 사본.
         // 회복이 미저장 답을 버리기 **전에** 읽는다. 테스트 세션은 사본을 쓰지 않는다(쓰기 쪽과 같은 범위).
         const draftKey = localDraftKey(loadedSurvey.id, inviteToken);
@@ -387,6 +394,7 @@ export function useSessionRecovery({
         const delay = RECOVERY_RETRY_DELAYS_MS[failures - 1];
         if (delay !== undefined) {
           retryScheduled = true;
+          setRecoveryRetrying(true);
           recoveryRetryTimerRef.current = setTimeout(() => {
             recoveryRetryTimerRef.current = null;
             attemptedRecoveryKeysRef.current.delete(requestKey);
@@ -394,7 +402,15 @@ export function useSessionRecovery({
           }, delay);
           return;
         }
-        onLocalDraftSettled?.('frozen');
+        // 끝내 실패 — 이 화면은 지난 방문과 **같은 세션**으로 이어 간다. 새 세션으로 행을 만들면 다음 방문에 세션 키가 바뀌어
+        // 사본을 찾지 못하고, 같은 사람의 행이 둘이 된다(같은 세션이면 응답 시작이 그 행을 돌려준다).
+        // 사본이 있으면 그것은 다음 방문에 맡기고(frozen), 없으면 지금 입력을 평소처럼 사본에 적는다.
+        setRecoveryRetrying(false);
+        if (!isTargetTestSession) setSessionId(recoverySessionId);
+        const draftEnabled = !isTestSession && testToken == null && !isTargetTestSession;
+        const hasDraft =
+          draftEnabled && readLocalDraft(localDraftKey(loadedSurvey.id, inviteToken), Date.now()) != null;
+        onLocalDraftSettled?.(hasDraft ? 'frozen' : 'synced');
       })
       .finally(() => {
         if (isCurrentRequest() && !retryScheduled) setIsRecovering(false);
@@ -435,5 +451,5 @@ export function useSessionRecovery({
   // 안정 참조라 ResumeToast 의 마운트 전용 effect deps 에서 안전하게 제외된다.
   const dismissResume = useCallback(() => setShowResumeNotice(false), []);
 
-  return { isRecovering, showResumeNotice, dismissResume, reeditNotice };
+  return { isRecovering, showResumeNotice, dismissResume, reeditNotice, recoveryRetrying };
 }

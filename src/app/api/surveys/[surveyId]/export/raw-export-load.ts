@@ -18,6 +18,7 @@ import {
   loadPriorAnswersByContactTargets,
 } from '@/server/contacts/services/contact-prior-answers';
 import { decryptQuestionResponses, isEncryptedAnswerValue } from '@/lib/crypto/response-pii';
+import { OPT_TEXTS_KEY } from '@/lib/option-text-read';
 import { getSurveyContactStats } from '@/server/operations/services/contact-stats';
 import { getContactResultCodes } from '@/server/read-models/contacts';
 import { latestResultCodeExpr } from '@/lib/operations/contacts-filter-sql.server';
@@ -306,11 +307,21 @@ function stripCandidates(rows: readonly StripCandidate[]): StripCandidate[] {
  * 멀쩡한 하류 답까지 지워진다. 복호화 장애 한 건이 다른 답의 손실로 번지지 않게 막는다.
  */
 function hasResidualCiphertext(answers: Record<string, unknown>): boolean {
-  for (const value of Object.values(answers)) {
+  for (const [key, value] of Object.entries(answers)) {
     if (isEncryptedAnswerValue(value)) return true;
     if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
       for (const cellValue of Object.values(value as Record<string, unknown>)) {
         if (isEncryptedAnswerValue(cellValue)) return true;
+        // 기타 기재 사이드카는 한 단계 더 — 보기형 표의 개인정보 입력 칸이 그 아래에 암호문으로 있다.
+        if (
+          key === OPT_TEXTS_KEY &&
+          cellValue !== null &&
+          typeof cellValue === 'object' &&
+          !Array.isArray(cellValue) &&
+          Object.values(cellValue as Record<string, unknown>).some(isEncryptedAnswerValue)
+        ) {
+          return true;
+        }
       }
     }
   }

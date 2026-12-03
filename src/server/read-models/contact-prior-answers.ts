@@ -5,6 +5,7 @@ import { and, eq } from 'drizzle-orm';
 import { db } from '@/db';
 import { contactPriorAnswers, contactTargets } from '@/db/schema/contacts';
 import { decryptQuestionResponses } from '@/lib/crypto/response-pii';
+import { OPT_TEXTS_KEY } from '@/lib/option-text-read';
 import { isPiiRedactedValue } from '@/lib/survey/pii-retention';
 import { normalizePriorAnswers } from '@/lib/survey/prior-answers';
 import { isValidUUID } from '@/lib/utils';
@@ -22,6 +23,27 @@ import type { PriorAnswersOutput } from '@/shared/contracts/contacts-io';
  * 조회 경로가 둘(초대 토큰 · 조사 대상 id)이라 후처리를 한 곳에 둔다. 갈라지면 관리자
  * 편집 화면에만 암호문이나 파기 표식이 그대로 채워진다.
  */
+/**
+ * 기타 기재 사이드카 안의 파기 표식을 뺀다 — 보기형 표의 개인정보 입력 칸은 사이드카 한 단계 아래에서 파기된다(0179).
+ * 표식을 그대로 넘기면 응답 화면이 그 칸에 표식을 채우고 이번 회차 답으로 다시 저장한다.
+ */
+function withoutRedactedOptTexts(value: unknown): unknown {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
+  const out: Record<string, unknown> = {};
+  for (const [questionId, texts] of Object.entries(value as Record<string, unknown>)) {
+    if (isPiiRedactedValue(texts)) continue;
+    if (texts === null || typeof texts !== 'object' || Array.isArray(texts)) {
+      out[questionId] = texts;
+      continue;
+    }
+    const keptTexts = Object.fromEntries(
+      Object.entries(texts as Record<string, unknown>).filter(([, text]) => !isPiiRedactedValue(text)),
+    );
+    if (Object.keys(keptTexts).length > 0) out[questionId] = keptTexts;
+  }
+  return out;
+}
+
 export function readPriorAnswerRow(raw: unknown): PriorAnswersOutput {
   const answers = normalizePriorAnswers(raw);
   if (Object.keys(answers).length === 0) return null;
@@ -36,7 +58,7 @@ export function readPriorAnswerRow(raw: unknown): PriorAnswersOutput {
   const kept: Record<string, unknown> = {};
   for (const [questionId, value] of Object.entries(decrypted)) {
     if (isPiiRedactedValue(value)) continue;
-    kept[questionId] = value;
+    kept[questionId] = questionId === OPT_TEXTS_KEY ? withoutRedactedOptTexts(value) : value;
   }
   return Object.keys(kept).length > 0 ? kept : null;
 }
