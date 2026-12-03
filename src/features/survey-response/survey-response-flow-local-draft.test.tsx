@@ -299,3 +299,146 @@ describe('로컬 초안 쓰기 — 답을 적으면 그 기기에도 적힌다 (
     expect(keys.filter((k) => k?.startsWith('survey-draft:') || k?.startsWith('survey-session:'))).toEqual([]);
   });
 });
+
+function seedDraft(overrides: Record<string, unknown> = {}, key = DRAFT_KEY) {
+  window.localStorage.setItem(
+    key,
+    JSON.stringify({
+      v: 1,
+      sessionId: 'sess-1',
+      versionId: 'version-1',
+      knownSeq: 3,
+      stepId: 'page:q1',
+      piiPending: [],
+      savedAt: Date.now(),
+      answers: { q1: '기기' },
+      ...overrides,
+    }),
+  );
+}
+
+function openRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'response-1',
+    status: 'in_progress',
+    resumed: false,
+    questionResponses: { q1: '서버' },
+    currentStepId: 'page:q1',
+    draftSeq: 3,
+    ...overrides,
+  };
+}
+
+describe('로컬 초안 복원 — 다시 들어왔을 때 (issue 23)', () => {
+  beforeEach(() => {
+    window.localStorage.setItem(SESSION_KEY, 'sess-1');
+    saveDraft.mockResolvedValue({ ok: true, applied: true });
+  });
+
+  it('사본이 없는 기존 응답자는 지금과 똑같이 서버 답으로 이어 가고, 아무것도 다시 보내지 않는다', async () => {
+    resume.mockResolvedValue(openRow());
+
+    renderPublic();
+    expect(await screen.findByDisplayValue('서버')).toBeInTheDocument();
+    await advance(6_000);
+    expect(saveDraft).not.toHaveBeenCalled();
+    expect(storedDraft()).toBeNull();
+    expect(window.localStorage.getItem(SESSION_KEY)).toBe('sess-1');
+  });
+
+  it('서버 순번이 이 기기가 아는 순번 이하면 사본 답이 보이고, 다음 중간 저장이 이어지는 순번으로 올린다', async () => {
+    seedDraft({ knownSeq: 3 });
+    resume.mockResolvedValue(openRow({ draftSeq: 3 }));
+
+    renderPublic();
+    expect(await screen.findByDisplayValue('기기')).toBeInTheDocument();
+    await advance(5_100);
+    await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(1));
+    expect(saveDraft.mock.calls[0]![0]).toMatchObject({
+      responseId: 'response-1',
+      answers: expect.objectContaining({ q1: '기기' }),
+      seq: 4,
+    });
+    await waitFor(() => expect(storedDraft()).toBeNull());
+  });
+
+  it('서버 순번이 더 크면(다른 기기가 더 저장) 서버 답만 보이고 사본은 지워진다', async () => {
+    seedDraft({ knownSeq: 3 });
+    resume.mockResolvedValue(openRow({ draftSeq: 4 }));
+
+    renderPublic();
+    expect(await screen.findByDisplayValue('서버')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('기기')).toBeNull();
+    expect(storedDraft()).toBeNull();
+    await advance(6_000);
+    expect(saveDraft).not.toHaveBeenCalled();
+  });
+
+  it('재개가 종결을 돌려주면 사본을 지우고 되살리지 않는다', async () => {
+    seedDraft();
+    resume.mockResolvedValue(openRow({ status: 'completed' }));
+
+    renderPublic();
+    await waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(storedDraft()).toBeNull());
+    expect(screen.queryByDisplayValue('기기')).toBeNull();
+  });
+
+  it('서버에 응답이 없으면 사본 답이 보이고, 다음 입력의 응답 시작이 사본의 세션 값을 쓴다', async () => {
+    seedDraft({ knownSeq: 0 });
+    resume.mockResolvedValue(null);
+    createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-9' });
+
+    renderPublic();
+    expect(await screen.findByDisplayValue('기기')).toBeInTheDocument();
+    expect(window.localStorage.getItem(SESSION_KEY)).toBe('sess-1');
+
+    await type('첫 답변', '기기2');
+    await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
+    expect(createWithFirstAnswer.mock.calls[0]![0]).toMatchObject({ sessionId: 'sess-1' });
+  });
+
+  it('사본이 없고 서버에도 응답이 없으면 지금처럼 세션 값을 정리한다', async () => {
+    resume.mockResolvedValue(null);
+
+    renderPublic();
+    await waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(window.localStorage.getItem(SESSION_KEY)).toBeNull());
+  });
+
+  it('재배포로 없어진 문항의 사본 답은 다시 보내지 않는다', async () => {
+    seedDraft({ answers: { 'q-gone': '옛 답', q1: '기기' } });
+    resume.mockResolvedValue(openRow());
+
+    renderPublic();
+    expect(await screen.findByDisplayValue('기기')).toBeInTheDocument();
+    await advance(5_100);
+    await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(1));
+    expect(saveDraft.mock.calls[0]![0].answers).not.toHaveProperty('q-gone');
+  });
+
+  it('사본의 마지막 페이지에서 열고, 못 보낸 개인정보 칸이 있으면 그 칸의 페이지부터 연다', async () => {
+    seedDraft({ stepId: 'page:q2', answers: { q2: '둘째 기기' } });
+    resume.mockResolvedValue(openRow());
+    const first = renderPublic();
+    expect(await screen.findByDisplayValue('둘째 기기')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('첫 답변')).toBeNull();
+    first.unmount();
+
+    useSurveyResponseStore.getState().resetResponseState();
+    window.localStorage.setItem(SESSION_KEY, 'sess-1');
+    seedDraft({ stepId: 'page:q2', answers: { q2: '둘째 기기' }, piiPending: ['q-phone'] });
+    renderPublic();
+    expect(await screen.findByPlaceholderText('전화번호 입력')).toHaveValue('');
+    expect(screen.queryByPlaceholderText('둘째 답변')).toBeNull();
+  });
+
+  it('공개 링크에서 다른 세션의 사본은 쓰지 않는다', async () => {
+    seedDraft({ sessionId: 'sess-old' });
+    resume.mockResolvedValue(openRow());
+
+    renderPublic();
+    expect(await screen.findByDisplayValue('서버')).toBeInTheDocument();
+    expect(storedDraft()).toBeNull();
+  });
+});

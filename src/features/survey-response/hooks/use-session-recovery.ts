@@ -6,6 +6,12 @@ import { readOptTextsSidecar } from '@/lib/option-text-read';
 import { client } from '@/shared/lib/rpc';
 import type { Survey } from '@/types/survey';
 
+import {
+  clearLocalDraft,
+  decideLocalDraftRestore,
+  localDraftKey,
+  readLocalDraft,
+} from '../lib/local-draft';
 import { sendVisibilitySegment, sessionStorageKey } from './session-helpers';
 import { type DuplicateStatus, handlePausedMutationError } from './use-duplicate-guard';
 
@@ -50,6 +56,11 @@ interface UseSessionRecoveryArgs {
    * discardPendingAnswers). 안정 참조 필수(onRestoreStep 과 동일 패턴).
    */
   onAnswersRestored?: () => void;
+  /**
+   * 로컬 초안(응답 유실 방지 3단계)을 쓰기로 했을 때 — 되살린 답을 미저장 답 대기열에 넣으라는 신호
+   * (use-response-lifecycle 의 restoreLocalDraftAnswers). 화면 답은 이 훅이 맞춘다. 안정 참조 필수.
+   */
+  onLocalDraftRestored?: (answers: Record<string, unknown>) => void;
   /** 회복된 응답 row id 를 응답 스토어에 반영 (Zustand 액션). */
   setCurrentResponseId: (id: string) => void;
   /** resume 이 survey_paused 로 실패하면 중단 화면으로 전환 (공통 채널, use-duplicate-guard 소유). */
@@ -100,6 +111,7 @@ export function useSessionRecovery({
   onRestoreStep,
   onDraftSeqRecovered,
   onAnswersRestored,
+  onLocalDraftRestored,
   setCurrentResponseId,
   setDuplicateStatus,
   setPausedMessage,
@@ -181,7 +193,37 @@ export function useSessionRecovery({
     request
       .then((result) => {
         if (!isCurrentRequest()) return;
+        // 로컬 초안(응답 유실 방지 3단계, PRD-stage3 「다시 들어왔을 때」) — 서버가 받지 못한 답의 기기 사본.
+        // 회복이 미저장 답을 버리기 **전에** 읽는다. 테스트 세션은 사본을 쓰지 않는다(쓰기 쪽과 같은 범위).
+        const draftKey = localDraftKey(loadedSurvey.id, inviteToken);
+        const draft =
+          !isTestSession && testToken == null && !isTargetTestSession
+            ? readLocalDraft(draftKey, Date.now())
+            : null;
+        // 초대 링크는 대상으로 찾으므로 세션을 비교하지 않는다. 공개 링크는 이 세션의 사본만 쓴다.
+        const expectedSessionId = inviteToken != null ? null : recoverySessionId;
+        const questions = loadedSurvey.questions;
         if (!result) {
+          // 서버에 응답이 없다 — 응답 시작이 실패한 채 떠났을 수 있다. 사본이 있으면 그 세션 값으로 이어 간다
+          // (행은 다음 실제 입력이 같은 세션으로 만든다 — 2단계가 같은 세션으로 되살린 행이 있으면 그 행으로 이어진다).
+          const decision = decideLocalDraftRestore({
+            draft,
+            resume: { kind: 'none' },
+            expectedSessionId,
+            questions,
+          });
+          if (decision.action === 'continue_without_row' && !isTargetTestSession) {
+            setSessionId(decision.sessionId);
+            window.localStorage.setItem(key, decision.sessionId);
+            setResponses?.((prev) => ({ ...prev, ...decision.answers }));
+            onLocalDraftRestored?.(decision.answers);
+            useSurveyResponseStore.getState().seedOptionTexts(readOptTextsSidecar(decision.answers));
+            if (decision.stepId) {
+              onRestoreStep?.(decision.stepId, decision.answers, decision.piiPending);
+            }
+            return;
+          }
+          if (decision.action === 'discard') clearLocalDraft(draftKey);
           // localStorage 키는 있는데 DB에 row 없음 — orphan, 정리
           window.localStorage.removeItem(key);
           if (isTargetTestSession) setResponses?.({});
@@ -190,9 +232,19 @@ export function useSessionRecovery({
         // 종결 상태(completed/screened/quotaful/bad)면 회복 안 시키고 새 응답 흐름 둔다
         if (result.status !== 'in_progress') {
           window.localStorage.removeItem(key);
+          clearLocalDraft(draftKey);
           if (isTargetTestSession) setResponses?.({});
           return;
         }
+        const decision = decideLocalDraftRestore({
+          draft,
+          resume: { kind: 'open', draftSeq: result.draftSeq ?? 0 },
+          expectedSessionId,
+          questions,
+        });
+        if (decision.action === 'discard') clearLocalDraft(draftKey);
+        // 사본 승 — 서버 답 위에 서버가 받지 못한 답을 얹는다(서버 중간 저장도 키 단위 합치기라 같은 결과).
+        const overlay = decision.action === 'overlay' ? decision : null;
         // 응답 row 사용 — 일반 세션은 saved sessionId를 복구하고, 모든 세션은 저장 답을 복원한다.
         if (!isTargetTestSession) {
           setSessionId(recoverySessionId);
@@ -202,10 +254,12 @@ export function useSessionRecovery({
           window.localStorage.setItem(key, recoverySessionId);
         }
         // 이월 값은 responses 에 깔지 않는다(로더 주석 참조) — 저장된 답이 곧 전부다.
-        const restored = { ...(result.questionResponses ?? {}) };
+        const restored = { ...(result.questionResponses ?? {}), ...(overlay?.answers ?? {}) };
         setResponses?.(restored);
         // 회복 전에 쌓인 미저장 답(명단 값 칸이 빈 응답을 보고 스스로 쓴 값 등)은 저장본을 덮지 않게 버린다.
         onAnswersRestored?.();
+        // 되살린 답은 대기열에 다시 넣는다 — 다음 중간 저장이 서버로 올린다.
+        if (overlay) onLocalDraftRestored?.(overlay.answers);
         // 저장된 기타/상세 기재(__optTexts__)를 입력란 스토어로 되살린다 — 없으면
         // 재진입 화면에서 빈칸으로 보이고, 재제출 시 사이드카가 스토어 내용으로
         // 통째로 교체되며 다른 질문의 텍스트까지 소실된다.
@@ -219,11 +273,16 @@ export function useSessionRecovery({
         // 멈춘 페이지 복원 — 스텝 id 가 현재 구조에 없으면(재배포 등) 호출측에서 무시한다.
         // 응답 버전 이관(ADR-0014) 시 affectedQuestionIds 를 함께 전달해 답이 폐기·제거된
         // 가장 앞 페이지로 재개 위치를 되돌린다.
-        if (result.currentStepId) {
+        // 사본을 썼으면 사본의 마지막 페이지(끊긴 동안 넘긴 페이지는 서버가 모른다)에서, 못 보낸 개인정보 칸이 있으면
+        // 그 칸의 가장 앞 페이지로 되돌린다(비어 있는 칸을 지나치지 않게).
+        const restoreStepId = overlay?.stepId ?? result.currentStepId;
+        if (restoreStepId) {
           onRestoreStep?.(
-            result.currentStepId,
-            result.questionResponses ?? {},
-            result.affectedQuestionIds,
+            restoreStepId,
+            restored,
+            overlay
+              ? [...(result.affectedQuestionIds ?? []), ...overlay.piiPending]
+              : result.affectedQuestionIds,
           );
         }
         // draft seq seed — 2차 세션이 0 부터 다시 발급해 1차 세션의 draftSeq 보다 낮은 값을
@@ -300,6 +359,7 @@ export function useSessionRecovery({
     onRestoreStep,
     onDraftSeqRecovered,
     onAnswersRestored,
+    onLocalDraftRestored,
   ]);
 
   // 토스트 dismiss 는 <ResumeToast> 가 자체 마운트 시점부터 4초 타이머로 호출한다.

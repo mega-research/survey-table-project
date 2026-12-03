@@ -1148,6 +1148,12 @@ function SurveyResponseFlowActive({
   // 훅 호출 순서상 ref 를 경유한다(콜백은 안정 참조여야 회복 effect 가 다시 돌지 않는다).
   const discardPendingAnswersRef = useRef<(() => void) | null>(null);
   const handleAnswersRestored = useCallback(() => discardPendingAnswersRef.current?.(), []);
+  // 로컬 초안(3단계) — 회복이 기기 사본을 쓰기로 하면 그 답을 미저장 답 대기열에 넣는다(같은 ref 경유 이유).
+  const restoreLocalDraftRef = useRef<((answers: Record<string, unknown>) => void) | null>(null);
+  const handleLocalDraftRestored = useCallback(
+    (answers: Record<string, unknown>) => restoreLocalDraftRef.current?.(answers),
+    [],
+  );
 
   // 운영 현황 콘솔(T6): localStorage 기반 응답 회복 + 회복 토스트 자동 dismiss.
   // 회복 effect + dismiss effect 와 isRecovering/showResumeNotice state 를
@@ -1172,6 +1178,7 @@ function SurveyResponseFlowActive({
     onRestoreStep: restoreStepFromRecovery,
     onDraftSeqRecovered: setRecoveredDraftSeq,
     onAnswersRestored: handleAnswersRestored,
+    onLocalDraftRestored: handleLocalDraftRestored,
     setCurrentResponseId,
     setDuplicateStatus,
     setPausedMessage: setRefetchedPausedMessage,
@@ -1508,6 +1515,7 @@ function SurveyResponseFlowActive({
   const {
     handleResponse: writeResponse,
     discardPendingAnswers,
+    restoreLocalDraftAnswers,
     rebasePendingAnswers,
     flushPendingAnswersInBackground,
     waitForResponseId,
@@ -1641,6 +1649,7 @@ function SurveyResponseFlowActive({
       prefilledQuestionIdsRef.current.clear();
     };
     rebasePendingAnswersRef.current = rebasePendingAnswers;
+    restoreLocalDraftRef.current = restoreLocalDraftAnswers;
   });
   useEffect(() => {
     if (changeConfirmEnabled) return;

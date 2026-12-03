@@ -697,7 +697,9 @@ export function useResponseLifecycle({
     }
     lastBeaconSnapshotRef.current = null;
     persistLocalDraft();
-    if (pendingAnswerSavesRef.current.size > 0) void enqueueFlush(true);
+    // 바로 보내지 않고 자동 저장 예약에 맡긴다 — 회복이 응답 id·저장 순번을 아직 화면에 넘기는 중이다.
+    // 행이 없으면 예약 저장은 아무것도 못 보내고, 다음 실제 입력이 행을 만든 뒤 이어 보낸다.
+    if (pendingAnswerSavesRef.current.size > 0) scheduleDraftAutosave();
   };
 
   const flushPendingAnswers = (): Promise<boolean> => enqueueFlush(false);
