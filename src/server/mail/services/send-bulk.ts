@@ -90,18 +90,11 @@ export class RetryableCampaignSendError extends Error {
 
   /**
    * `rate_limited` = Resend 속도 초과(429). 발송 묶음이 단계째 실패하지 않고 그 자리에서 기다렸다 다시 보낸다
-   * (`campaign-dispatch` 의 `deliverOne`). `provider_auth` = 발송 계정·도메인 문제(401·403) — 묶음 단계 재시도로
-   * 가는 것은 `other` 와 같고, 묶음이 운영자에게 알린다(`dispatchCampaignChunk`). 나머지는 묶음 단계 재시도로 간다.
+   * (`campaign-dispatch` 의 `deliverOne`). 나머지 재시도 오류는 지금처럼 묶음 단계 재시도로 간다.
    */
   constructor(
     message: string,
-    readonly reason: 'rate_limited' | 'provider_auth' | 'other' = 'other',
-    /**
-     * 메일 서비스가 이 요청을 **받지 않은 것이 확실한** 거절인가 — 401·403(인증)·429(속도·사용량 초과). 처음 인수한
-     * 수신자라면 「보냈는지 모르는」 발송 중으로 두지 않고 대기로 되돌린다(`campaign-dispatch`). 5xx·409(같은 키의
-     * 요청이 처리 중)·네트워크 오류는 접수됐을 수 있어 false 다.
-     */
-    readonly providerRejected = false,
+    readonly reason: 'rate_limited' | 'other' = 'other',
   ) {
     super(message);
   }
@@ -114,22 +107,11 @@ const RETRYABLE_RESEND_ERROR_NAMES = new Set([
   'rate_limit_exceeded',
 ]);
 
-/**
- * 발송 계정·도메인의 문제인가 — 401(키 없음·제한된 키)·403(잘못된 키·인증 안 된 발송 도메인. 이름이
- * `validation_error` 로도 와서 이름이 아니라 상태로 가른다). 받는 주소와 무관하므로 영구 실패로 확정하면 안 된다 —
- * 그러면 수신자마다 다음 순위 주소로 대체 발송이 줄줄이 나간다(2026-12-03 아키텍처 리뷰 D5). 묶음 단계 재시도로
- * 보내고, 다 쓰면 23시간 뒤 정리가 그 실행의 수신자를 실패로만 바꾼다(대체 발송 표식 없음).
- */
-function isProviderAuthError(error: { statusCode: number | null }): boolean {
-  return error.statusCode === 401 || error.statusCode === 403;
-}
-
 function isPermanentResendError(error: {
   name: string;
   statusCode: number | null;
 }): boolean {
   if (error.statusCode === 429) return false;
-  if (isProviderAuthError(error)) return false;
   if (RETRYABLE_RESEND_ERROR_NAMES.has(error.name)) return false;
   return error.statusCode !== null && error.statusCode >= 400 && error.statusCode < 500;
 }
@@ -171,15 +153,7 @@ export async function sendCampaignRecipient(
     if (isPermanentResendError(error)) {
       return { kind: 'permanent_failure', errorReason: error.message };
     }
-    // 재시도 예외의 문구는 Inngest 실패 이력·로그에 남는다 — 발송 서비스의 오류 문구는 받는 주소·도메인을 담을 수
-    // 있어 상태 코드와 오류 이름만 싣는다(영구 실패의 errorReason 은 DB 의 수신자 행에만 남아 종전대로 원문이다).
-    throw new RetryableCampaignSendError(
-      `메일 서비스 오류 (${error.statusCode ?? 'status 없음'} ${error.name})`,
-      isProviderRateLimit(error)
-        ? 'rate_limited'
-        : isProviderAuthError(error) ? 'provider_auth' : 'other',
-      isProviderAuthError(error) || error.statusCode === 429,
-    );
+    throw new RetryableCampaignSendError(error.message, isProviderRateLimit(error) ? 'rate_limited' : 'other');
   }
   if (!data?.id) throw new RetryableCampaignSendError('Resend 응답 id 누락');
   return { kind: 'accepted', resendMessageId: data.id };

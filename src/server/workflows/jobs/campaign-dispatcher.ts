@@ -3,7 +3,6 @@ import {
   prepareCampaignDispatch,
   terminalizeUnresolvedCampaignDispatch,
   type DispatchCleanupResult,
-  type DispatchCleanupScope,
   type DispatchChunkResult,
   type DispatchLane,
 } from '@/server/mail/services/campaign-dispatch';
@@ -56,43 +55,23 @@ interface DispatchCleanupStep {
   run: <T>(id: string, callback: () => Promise<T>) => Promise<T>;
 }
 
-type Terminalize = (
-  campaignId: string,
-  scope: DispatchCleanupScope,
-) => Promise<DispatchCleanupResult>;
-
-const terminalizeNow: Terminalize = (campaignId, scope) =>
-  terminalizeUnresolvedCampaignDispatch(campaignId, new Date(), scope);
-
-/**
- * 정리 범위 — 그 실행을 일으킨 이벤트의 시각까지 회차에 들어온 수신자. 그 뒤에 붙은 대체 수신자는 자기 이벤트의
- * 실행이 맡는다(`DispatchCleanupScope`). 수신자는 커밋된 뒤에 이벤트가 나가므로 이벤트 시각이 그 수신자보다 늦다.
- * 이벤트 시각이 없으면 종전처럼 회차 전부다.
- */
-export function cleanupScopeOf(eventTs: number | undefined): DispatchCleanupScope {
-  return typeof eventTs === 'number' ? { createdBefore: new Date(eventTs) } : {};
-}
-
 /** 최종 retry 소진 뒤 webhook 복구 여유를 주고 남은 미확정 row를 종결한다. */
 export async function cleanupAfterDispatchRetryExhaustion(
   campaignId: string,
   surveyId: string,
   step: DispatchCleanupStep,
-  terminalize: Terminalize = terminalizeNow,
-  scope: DispatchCleanupScope = {},
+  terminalize: (
+    campaignId: string,
+  ) => Promise<DispatchCleanupResult> = terminalizeUnresolvedCampaignDispatch,
 ): Promise<DispatchCleanupResult> {
   await step.sendEvent('emit-dispatched-after-failure', {
     name: 'mail/campaign.dispatched',
     data: { campaignId, surveyId },
   });
   await step.sleep('wait-resend-idempotency-window', '23h');
-  // 정리가 처음 도는 시각을 고정한다 — 그 뒤에 시도된 발송 중 행은 다른 실행의 것이다(`DispatchCleanupScope`).
-  // 단계 결과로 남겨야 lease 대기 뒤의 재호출(함수 재실행)에서도 같은 값이다.
-  const startedAt = await step.run('cleanup-started-at', async () => new Date().toISOString());
-  const pinned: DispatchCleanupScope = { ...scope, attemptedBefore: new Date(startedAt) };
   let result = await step.run(
     'terminalize-unresolved-dispatch',
-    () => terminalize(campaignId, pinned),
+    () => terminalize(campaignId),
   );
 
   let leaseWait = 0;
@@ -102,7 +81,7 @@ export async function cleanupAfterDispatchRetryExhaustion(
     await step.sleepUntil(`wait-active-delivery-lease-${leaseWait}`, retryAt);
     result = await step.run(
       `terminalize-after-active-lease-${leaseWait}`,
-      () => terminalize(campaignId, pinned),
+      () => terminalize(campaignId),
     );
   }
   return result;
@@ -141,8 +120,9 @@ export async function finishCampaignDispatch(
   surveyId: string,
   cancelled: boolean,
   step: DispatchCleanupStep,
-  terminalize: Terminalize = terminalizeNow,
-  scope: DispatchCleanupScope = {},
+  terminalize: (
+    campaignId: string,
+  ) => Promise<DispatchCleanupResult> = terminalizeUnresolvedCampaignDispatch,
 ): Promise<DispatchCleanupResult | null> {
   if (cancelled) {
     return cleanupAfterDispatchRetryExhaustion(
@@ -150,7 +130,6 @@ export async function finishCampaignDispatch(
       surveyId,
       step,
       terminalize,
-      scope,
     );
   }
 
@@ -190,8 +169,6 @@ function createCampaignDispatcher(lane: DispatchLane) {
           data.campaignId,
           data.surveyId,
           step as DispatchCleanupStep,
-          undefined,
-          cleanupScopeOf(event.data.event.ts),
         );
       },
     },
@@ -203,7 +180,6 @@ function createCampaignDispatcher(lane: DispatchLane) {
       const logger = ctxLogger(fnCtx);
       const data = event.data as MailCampaignQueuedData;
       const { campaignId, surveyId } = data;
-      const scope = cleanupScopeOf(event.ts);
 
       const ctx = await step.run('prepare', () => prepareCampaignDispatch(campaignId));
       if (!ctx) {
@@ -219,8 +195,6 @@ function createCampaignDispatcher(lane: DispatchLane) {
           surveyId,
           true,
           step as DispatchCleanupStep,
-          undefined,
-          scope,
         );
         logger.info(
           { functionId: FUNCTION_ID, campaignId, cleanup },
@@ -247,8 +221,6 @@ function createCampaignDispatcher(lane: DispatchLane) {
         surveyId,
         totals.cancelled,
         step as DispatchCleanupStep,
-        undefined,
-        scope,
       );
 
       logger.info(
