@@ -318,7 +318,9 @@ export function resolveVisibleCells(input: VisibleCellsInput): VisibleCells | nu
 
   if (!structural && closed.rowIds.size === 0 && closed.columnIds.size === 0) {
     const hiddenReasons = new Map<string, HiddenCellReason>();
-    for (const cell of authored) if (cell.isHidden) hiddenReasons.set(cell.id, 'merge-covered');
+    if (!input.screenClosed) {
+      for (const cell of authored) if (cell.isHidden) hiddenReasons.set(cell.id, 'merge-covered');
+    }
     return {
       columns,
       rows,
@@ -356,7 +358,7 @@ export function resolveVisibleCells(input: VisibleCellsInput): VisibleCells | nu
   const closedColumnIndexes = new Set(
     columns.flatMap((column, index) => (closed.columnIds.has(column.id) ? [index] : [])),
   );
-  for (const row of rows) {
+  for (const row of screenClosed ? [] : rows) {
     row.cells.forEach((cell, index) => {
       if (closed.rowIds.has(row.id) || closedColumnIndexes.has(index)) closedCellIds.add(cell.id);
     });
