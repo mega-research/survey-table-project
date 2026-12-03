@@ -27,12 +27,12 @@ import {
   autoFitRawColumns,
   generateRawDataWorkbook,
   styleHeaderRows,
-  toSpssColumnOptions,
 } from '@/lib/analytics/raw-workbook';
 import { applyExportRowExclusions } from '@/lib/analytics/export-exclusions';
 import {
   MAX_EXPORT_RESPONSES,
   buildRawExportContext,
+  loadExportQuestionGroups,
   loadFieldCompletedCodes,
   loadLanguageSetLocales,
   loadRawExportRows,
@@ -44,6 +44,7 @@ import { selectRawExportContactColumns } from '@/lib/operations/profile-columns-
 import { getContactColumnScheme } from '@/server/read-models/contacts';
 import { buildSplitWorkbook } from '@/lib/analytics/split-workbook';
 import { planSplit } from '@/lib/analytics/split-export';
+import { planExportVariables } from '@/lib/analytics/export-variable-plan';
 import { loadChangeConfirmQuestionIds } from '@/server/contacts/services/contact-prior-answers';
 import { hydrateQuestionsForSpss } from '@/lib/spss/hydrate-questions';
 import { isSpssVarNameError } from '@/lib/spss/variable-name-guard';
@@ -377,9 +378,19 @@ async function handleExport(
         surveyData.questions,
         rawOptions,
       );
-      // 한계 판정은 실제 워크북과 같은 변수 집합으로 해야 한다 — 변동 확인 변수를 빼고
-      // 세면 통과했다가 워크북 생성에서 열 한계를 넘는다.
-      const plan = planSplit(hydratedQuestions, basis, {}, toSpssColumnOptions(exportCtx));
+      // 한계 판정은 실제 워크북과 같은 변수 집합으로 한다(내보내기 변수 계획) — 워크북이 쓰는 행으로
+      // 사용 벌 · 안 쓴 열을 판정하고 변동 확인 · 언어 묶음도 같게 센다.
+      const variablePlan = planExportVariables({
+        use: 'rawSplit',
+        surveyId,
+        questions: hydratedQuestions,
+        groups: await loadExportQuestionGroups(surveyId),
+        facts: {
+          changeConfirmQuestionIds: exportCtx.changeConfirmQuestionIds ?? new Set<string>(),
+          columnUsage: { kind: 'rows', rows },
+        },
+      });
+      const plan = planSplit(variablePlan.questions, basis, {}, variablePlan.options);
       if (plan.exceedsExcelLimit) {
         return NextResponse.json(
           { error: '선택한 기준으로는 일부 시트가 Excel 열 한계를 초과합니다. 다른 기준을 선택해 주세요.' },

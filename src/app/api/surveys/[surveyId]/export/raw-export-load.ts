@@ -31,7 +31,7 @@ import {
   type OperationsDataScope,
 } from '@/server/data-scope';
 import type { SurveyVersionSnapshot } from '@/shared/contracts/survey';
-import type { Question } from '@/types/survey';
+import type { Question, QuestionGroup } from '@/types/survey';
 import type { SurveyLocale } from '@/types/survey-locale';
 import { resolveLanguageSetLocales } from '@/utils/survey-language';
 
@@ -634,6 +634,14 @@ export async function buildRawExportContext(
  * 모든 내보내기 형식(Raw·분할·.sav·.sps·분할 미리보기)이 같은 맵을 넘겨야 변수 집합이 같다.
  * 다국어 설문이 아니면 빈 맵이라 열 구성이 그대로다.
  */
+/**
+ * 내보내기 변수 계획이 언어 묶음을 푸는 재료 — 설문의 문항 그룹(앱 모양).
+ * 계획은 DB 를 읽지 않으므로 라우트 층이 읽어 넘긴다.
+ */
+export async function loadExportQuestionGroups(surveyId: string): Promise<QuestionGroup[]> {
+  return (await getQuestionGroupsBySurvey(surveyId)).map(mapGroupRow);
+}
+
 export async function loadLanguageSetLocales(
   surveyId: string,
   questions: readonly Question[],

@@ -80,6 +80,7 @@ vi.mock('./raw-export-load', () => ({
   rawResponseWhere: vi.fn(() => undefined),
   // 모듈에 있는 export 를 빠뜨리면 그 경로를 건드리는 순간 "mock 에 없는 export" 로 엉뚱하게 깨진다.
   loadLanguageSetLocales: vi.fn(async () => new Map()),
+  loadExportQuestionGroups: vi.fn(async () => []),
   loadFieldCompletedCodes: loadFieldCompletedCodesMock,
   buildRawExportContext: vi.fn(async () => ({
     appUrl: '',
@@ -119,6 +120,8 @@ import { GET as splitPreviewGet } from '@/app/api/surveys/[surveyId]/export/spli
 import { buildRawExportContext } from './raw-export-load';
 import { normalizeContactColumnScheme } from '@/lib/operations/contacts-format';
 import { checkScopedSurveyCapabilityRest } from '@/server/rest-survey-access';
+import { expandRepeatRows } from '@/lib/question/row-repeat';
+import type { RowRepeatConfig, TableRow } from '@/types/survey';
 
 const surveyId = 'survey-params';
 const params = { params: Promise.resolve({ surveyId }) };
@@ -514,6 +517,73 @@ describe('GET /export — 응답 내역 목록', () => {
       requestOf(LIST_SURVEY_ID, 'type=response-list'),
       paramsOf(LIST_SURVEY_ID),
     );
+    expect(res.status).toBe(413);
+  });
+});
+
+// 분할 한계 판정(413)은 실제 분할 워크북과 같은 변수 집합으로 센다 (내보내기 변수 계획 Q12).
+// 워크북은 읽어 둔 행으로 행 반복의 안 쓴 뒤쪽 벌을 빼는데, 판정이 그것을 빼지 않고 세면
+// 실제로는 들어가는 분할이 413 으로 막힌다.
+describe('분할 한계 판정 — 실제 워크북과 같은 집합 (Q12)', () => {
+  const COLUMN_COUNT = 700;
+  const repeatConfig: RowRepeatConfig = { enabled: true, templateRowIds: ['tpl'], maxRepeats: 30 };
+  let n = 0;
+  const rows = expandRepeatRows(
+    [
+      {
+        id: 'tpl',
+        label: '벌',
+        rowCode: 'P',
+        cells: Array.from({ length: COLUMN_COUNT }, (_, i) => ({ id: `t${i}`, type: 'input', content: '' })),
+      },
+    ] as TableRow[],
+    repeatConfig,
+    () => `gen${++n}`,
+  );
+  const firstBundleCell = rows.find((r) => r.repeatIndex === 1)!.cells[0]!.id;
+  const WIDE_SURVEY = {
+    ...SURVEY_FIXTURE,
+    questions: [
+      ...SURVEY_FIXTURE.questions,
+      {
+        id: 'wide',
+        surveyId,
+        type: 'table',
+        title: '넓은 반복 표',
+        required: false,
+        order: 1,
+        questionCode: 'W1',
+        tableColumns: Array.from({ length: COLUMN_COUNT }, (_, i) => ({ id: `c${i}`, label: `열${i}`, columnCode: `c${i + 1}` })),
+        tableRowsData: rows,
+        rowRepeatConfig: repeatConfig,
+      },
+    ],
+  };
+
+  it('아무도 안 쓴 뒤쪽 벌을 빼면 한계 안인 분할은 413 이 아니다', async () => {
+    surveyFindFirstMock.mockResolvedValue(WIDE_SURVEY);
+    loadRawExportRowsMock.mockResolvedValue({
+      kind: 'ok',
+      rows: [{ id: 'r1', questionResponses: { basis: 'option-1', wide: { [firstBundleCell]: '값' } } }],
+      responseCount: 1,
+      nonRespondentCount: 0,
+    });
+    const res = await exportGet(exportRequest('type=raw-split&basis=basis'), params);
+    expect(res.status).toBe(200);
+  });
+
+  it('모든 벌을 썼으면 그대로 413 이다', async () => {
+    surveyFindFirstMock.mockResolvedValue(WIDE_SURVEY);
+    const answer = Object.fromEntries(
+      rows.filter((r) => r.repeatIndex !== undefined).map((r) => [r.cells[0]!.id, '값']),
+    );
+    loadRawExportRowsMock.mockResolvedValue({
+      kind: 'ok',
+      rows: [{ id: 'r1', questionResponses: { basis: 'option-1', wide: answer } }],
+      responseCount: 1,
+      nonRespondentCount: 0,
+    });
+    const res = await exportGet(exportRequest('type=raw-split&basis=basis'), params);
     expect(res.status).toBe(413);
   });
 });
