@@ -2,6 +2,8 @@ import 'server-only';
 
 import * as Sentry from '@sentry/nextjs';
 
+import { OPT_TEXTS_KEY } from '@/lib/option-text-read';
+
 import { decryptPii, encryptPii } from './aes';
 
 /**
@@ -40,6 +42,21 @@ export function withoutEncryptedAnswers(
   for (const [key, value] of Object.entries(responses)) {
     if (isEncryptedAnswerValue(value)) {
       out[key] = MIGRATION_HISTORY_PII_MARKER;
+    } else if (key === OPT_TEXTS_KEY && isPlainObject(value)) {
+      // 보기형 표의 개인정보 입력 칸은 사이드카 한 단계 아래에 암호문으로 있다.
+      out[key] = Object.fromEntries(
+        Object.entries(value).map(([questionId, texts]) => [
+          questionId,
+          isPlainObject(texts)
+            ? Object.fromEntries(
+                Object.entries(texts).map(([cellId, text]) => [
+                  cellId,
+                  isEncryptedAnswerValue(text) ? MIGRATION_HISTORY_PII_MARKER : text,
+                ]),
+              )
+            : texts,
+        ]),
+      );
     } else if (isPlainObject(value)) {
       out[key] = Object.fromEntries(
         Object.entries(value).map(([cellId, cellValue]) => [
@@ -157,6 +174,10 @@ export function encryptResponsesForStorage(
   if (!hasPiiTargets(resolved)) return { ...responses };
   const out: Record<string, unknown> = {};
   for (const [qid, value] of Object.entries(responses)) {
+    if (qid === OPT_TEXTS_KEY) {
+      out[qid] = encryptOptTextsSidecar(value, resolved.cellIds);
+      continue;
+    }
     if (resolved.questionIds.has(qid)) {
       out[qid] = encryptAnswerValue(value);
       continue;
@@ -167,6 +188,45 @@ export function encryptResponsesForStorage(
   return out;
 }
 
+/**
+ * 기타·상세 기재 사이드카(`__optTexts__` — 문항 id → 칸·보기 id → 글자)의 개인정보 칸 암호화.
+ *
+ * 보기형 표(radio·checkbox 를 표로 그린 문항)의 입력 칸 값은 문항 답이 아니라 이 사이드카에 칸 id 로 실린다
+ * (`choice-table-cell-control`). 그 칸에 개인정보 암호화를 켜면 표 칸과 같은 규칙으로 그 글자만 암호화한다 —
+ * 전에는 최상위 문항 키만 보아 평문으로 남았다(2026-12-03, 운영 실측 해당 문항 0건). 대상 칸은 `cellIds` 와 같다
+ * (스냅샷 ∪ 라이브의 표 입력 칸 플래그 — 문항 유형과 무관하게 모인다).
+ */
+export function encryptOptTextsSidecar(
+  value: unknown,
+  cellIds: ReadonlyMap<string, ReadonlySet<string>>,
+): unknown {
+  if (!isPlainObject(value) || cellIds.size === 0) return value;
+  const out: Record<string, unknown> = {};
+  for (const [questionId, texts] of Object.entries(value)) {
+    const cells = cellIds.get(questionId);
+    out[questionId] = cells && cells.size > 0 ? encryptTableCellValues(texts, cells) : texts;
+  }
+  return out;
+}
+
+/** 사이드카 안의 암호문 글자를 푼다(접두사 감지 — 질문 메타데이터 없이, ADR-0012). */
+export function decryptOptTextsSidecar(
+  value: unknown,
+  ctx?: { responseId?: string },
+): unknown {
+  if (!isPlainObject(value)) return value;
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  for (const [questionId, texts] of Object.entries(value)) {
+    const decryptCtx: { responseId?: string; questionId?: string } = { questionId };
+    if (ctx?.responseId) decryptCtx.responseId = ctx.responseId;
+    const plain = decryptAnswerValue(texts, decryptCtx);
+    if (plain !== texts) changed = true;
+    out[questionId] = plain;
+  }
+  return changed ? out : value;
+}
+
 /** 최상위 string 값의 암호문을 전부 복호화한 새 객체를 반환한다 (접두사 감지). */
 export function decryptQuestionResponses(
   responses: Record<string, unknown>,
@@ -174,6 +234,10 @@ export function decryptQuestionResponses(
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [qid, value] of Object.entries(responses)) {
+    if (qid === OPT_TEXTS_KEY) {
+      out[qid] = decryptOptTextsSidecar(value, ctx);
+      continue;
+    }
     const decryptCtx: { responseId?: string; questionId?: string } = { questionId: qid };
     if (ctx?.responseId) decryptCtx.responseId = ctx.responseId;
     out[qid] = decryptAnswerValue(value, decryptCtx);

@@ -4,8 +4,13 @@ import 'server-only';
 
 import { db } from '@/db';
 import { surveyResponses } from '@/db/schema';
-import { encryptAnswerForQuestion, type QuestionPiiFlag } from '@/lib/crypto/response-pii';
+import {
+  encryptAnswerForQuestion,
+  encryptOptTextsSidecar,
+  type QuestionPiiFlag,
+} from '@/lib/crypto/response-pii';
 import { logger } from '@/lib/logger';
+import { OPT_TEXTS_KEY } from '@/lib/option-text-read';
 import { sanitizeRootSidecar, splitRootSidecars } from '@/lib/survey/response-sidecars';
 import { isOpenResponseStatus, openResponseStatusValues } from '@/shared/contracts/survey-response';
 
@@ -21,7 +26,7 @@ import {
   syncTestVersionBeforeWrite,
   TestResponseVersionPrunedError,
 } from './response-version-snapshot';
-import { assertAnswerValueSize } from './submitted-answers';
+import { assertAnswerValueSize, loadPiiTargets } from './submitted-answers';
 import { lockAndAssertResponseMutation } from './test-target-attempt';
 
 /**
@@ -276,11 +281,20 @@ export async function saveDraftResponse(
     assertAnswerValueSize(storedValue);
     storedAnswers[questionId] = storedValue;
   }
+  // 기타·상세 기재 사이드카에 보기형 표의 개인정보 입력 칸이 실릴 수 있다 — 표 칸과 같은 대상으로 암호화한다.
+  // 사이드카가 실린 배치에서만 대상을 읽는다(대부분의 중간 저장은 사이드카가 없다).
+  const optTextsTargets = sidecarEntries.some(([key]) => key === OPT_TEXTS_KEY)
+    ? await loadPiiTargets(responseRow.versionId, responseRow.surveyId)
+    : null;
   for (const [key, value] of sidecarEntries) {
     // 빈 사이드카도 그대로 기록한다 — 응답자가 기재를 전부 지운 draft 가 서버에
     // 반영되어야 한다(기존 __optTexts__ 동작 유지).
     const sanitized = sanitizeRootSidecar(key, value);
-    if (sanitized) storedAnswers[key] = sanitized;
+    if (!sanitized) continue;
+    storedAnswers[key] =
+      key === OPT_TEXTS_KEY && optTextsTargets
+        ? encryptOptTextsSidecar(sanitized, optTextsTargets.cellIds)
+        : sanitized;
   }
   const questionIds = answerEntries.map(([questionId]) => questionId);
 

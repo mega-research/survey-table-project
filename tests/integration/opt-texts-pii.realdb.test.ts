@@ -1,0 +1,99 @@
+/**
+ * 보기형 표의 개인정보 입력 칸 — 기타·상세 기재 사이드카(`__optTexts__`)에 실리는 값도 암호화·파기된다 (2026-12-03).
+ *
+ * 보기형 표(radio·checkbox 를 표로 그린 문항)의 입력 칸 값은 문항 답이 아니라 사이드카에 칸 id 로 실린다. 전에는 저장 암호화가
+ * 최상위 문항 키만 봐서 평문으로 남았고, 파기 스윕(0143)도 그 깊이를 보지 않았다(0179 가 더한다).
+ * 실 DB 인 이유: 대상 칸 조회(loadPiiTargets)와 스윕 함수가 SQL 이다.
+ */
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, describe, expect, it } from 'vitest';
+
+import { db } from '@/db';
+import { questions, surveyResponses, surveys } from '@/db/schema';
+import { decryptQuestionResponses, isEncryptedAnswerValue } from '@/lib/crypto/response-pii';
+import { saveDraftResponse } from '@/server/survey-response/services/response-draft';
+
+const run = process.env['RUN_REALDB'] === '1' ? describe : describe.skip;
+const MARKER = '[개인정보 파기됨]';
+
+run('보기형 표 개인정보 입력 칸 — 사이드카 암호화·파기', () => {
+  const surveyIds: string[] = [];
+
+  afterAll(async () => {
+    for (const id of surveyIds) {
+      await db.delete(surveyResponses).where(eq(surveyResponses.surveyId, id));
+      await db.delete(questions).where(eq(questions.surveyId, id));
+      await db.delete(surveys).where(eq(surveys.id, id));
+    }
+  });
+
+  it('중간 저장은 개인정보 칸 글자만 암호문으로 남기고, 읽으면 풀리며, 보관기한이 지나면 파기된다', async () => {
+    const [survey] = await db
+      .insert(surveys)
+      .values({ title: '보기형 표 개인정보', isPublic: true })
+      .returning({ id: surveys.id });
+    if (!survey) throw new Error('survey 삽입 실패');
+    surveyIds.push(survey.id);
+    const [question] = await db
+      .insert(questions)
+      .values({
+        surveyId: survey.id,
+        type: 'radio',
+        title: '연락 방법',
+        required: false,
+        order: 0,
+        tableRowsData: [
+          {
+            id: 'r1',
+            label: '전화',
+            cells: [
+              { id: 'c-phone', content: '', type: 'input', piiEncrypted: true },
+              { id: 'c-note', content: '', type: 'input' },
+            ],
+          },
+        ],
+      })
+      .returning({ id: questions.id });
+    if (!question) throw new Error('question 삽입 실패');
+    const [response] = await db
+      .insert(surveyResponses)
+      .values({
+        surveyId: survey.id,
+        sessionId: `opt-pii-${Math.floor(Math.random() * 1e9)}`,
+        questionResponses: {},
+        isCompleted: false,
+        status: 'in_progress',
+      })
+      .returning({ id: surveyResponses.id });
+    if (!response) throw new Error('response 삽입 실패');
+
+    await saveDraftResponse({
+      responseId: response.id,
+      answers: { __optTexts__: { [question.id]: { 'c-phone': '010-1234-5678', 'c-note': '메모' } } },
+    });
+
+    const read = async () => {
+      const [row] = await db
+        .select({ questionResponses: surveyResponses.questionResponses })
+        .from(surveyResponses)
+        .where(eq(surveyResponses.id, response.id));
+      return row?.questionResponses as Record<string, unknown>;
+    };
+    const stored = await read();
+    const side = stored['__optTexts__'] as Record<string, Record<string, string>>;
+    expect(isEncryptedAnswerValue(side[question.id]!['c-phone'])).toBe(true);
+    expect(side[question.id]!['c-note']).toBe('메모');
+    expect(decryptQuestionResponses(stored)['__optTexts__']).toEqual({
+      [question.id]: { 'c-phone': '010-1234-5678', 'c-note': '메모' },
+    });
+
+    await db
+      .update(surveys)
+      .set({ piiRetentionUntil: new Date(Date.now() - 24 * 60 * 60 * 1000) })
+      .where(eq(surveys.id, survey.id));
+    await db.execute(sql`SELECT sweep_expired_pii()`);
+    expect((await read())['__optTexts__']).toEqual({
+      [question.id]: { 'c-phone': MARKER, 'c-note': '메모' },
+    });
+  });
+});

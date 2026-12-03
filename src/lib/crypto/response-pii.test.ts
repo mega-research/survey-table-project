@@ -11,6 +11,7 @@ process.env['CONTACT_PII_AES_KEY'] = Buffer.alloc(32, 7).toString('base64');
 
 import {
   decryptAnswerValue,
+  decryptOptTextsSidecar,
   decryptQuestionResponses,
   encryptAnswerForQuestion,
   encryptAnswerValue,
@@ -159,5 +160,44 @@ describe('withoutEncryptedAnswers — 이관 이력에 담을 답에서 암호�
     expect(isEncryptedAnswerValue(MIGRATION_HISTORY_PII_MARKER)).toBe(false);
     const once = withoutEncryptedAnswers({ q: encryptAnswerValue('x') });
     expect(withoutEncryptedAnswers(once)).toEqual(once);
+  });
+});
+
+describe('기타·상세 기재 사이드카의 개인정보 칸 (보기형 표 입력 칸)', () => {
+  const targets = { questionIds: new Set<string>(), cellIds: new Map([['q-choice', new Set(['c-phone'])]]) };
+
+  it('사이드카 안의 개인정보 칸만 암호화하고, 다른 칸·다른 문항의 글자는 그대로 둔다 — 왕복 복호화', () => {
+    const responses = {
+      'q-choice': { g1: 'c-phone' },
+      __optTexts__: {
+        'q-choice': { 'c-phone': '010-1234-5678', 'c-note': '메모' },
+        'q-other': { 'opt-9': '기타 의견' },
+      },
+    };
+    const stored = encryptResponsesForStorage(responses, targets);
+    const side = stored['__optTexts__'] as Record<string, Record<string, string>>;
+    expect(isEncryptedAnswerValue(side['q-choice']!['c-phone'])).toBe(true);
+    expect(side['q-choice']!['c-note']).toBe('메모');
+    expect(side['q-other']).toEqual({ 'opt-9': '기타 의견' });
+    // 보기형 표의 답(그룹키 → 칸 id)은 암호화 대상이 아니다.
+    expect(stored['q-choice']).toEqual({ g1: 'c-phone' });
+    expect(decryptQuestionResponses(stored)).toEqual(responses);
+  });
+
+  it('decryptOptTextsSidecar 는 암호문 칸만 풀고, 바뀐 것이 없으면 같은 객체를 돌려준다', () => {
+    const plain = { q: { a: '평문' } };
+    expect(decryptOptTextsSidecar(plain)).toBe(plain);
+    const enc = { q: { a: encryptAnswerValue('비밀'), b: '평문' } };
+    expect(decryptOptTextsSidecar(enc)).toEqual({ q: { a: '비밀', b: '평문' } });
+  });
+
+  it('이관 이력에서는 사이드카 안의 암호문도 표식으로 바뀐다', () => {
+    const stored = encryptResponsesForStorage(
+      { __optTexts__: { 'q-choice': { 'c-phone': '010', 'c-note': '메모' } } },
+      targets,
+    );
+    expect(withoutEncryptedAnswers(stored)).toEqual({
+      __optTexts__: { 'q-choice': { 'c-phone': MIGRATION_HISTORY_PII_MARKER, 'c-note': '메모' } },
+    });
   });
 });

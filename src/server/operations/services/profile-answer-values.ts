@@ -3,7 +3,11 @@ import 'server-only';
 
 import { db } from '@/db';
 import { surveyResponses } from '@/db/schema';
-import { decryptAnswerValue, isEncryptedAnswerValue } from '@/lib/crypto/response-pii';
+import {
+  decryptAnswerValue,
+  decryptOptTextsSidecar,
+  isEncryptedAnswerValue,
+} from '@/lib/crypto/response-pii';
 import { OPT_TEXTS_KEY, readOptTextsSidecar } from '@/lib/option-text-read';
 import { type AnswerChoiceMap, formatChoiceAnswer } from '@/lib/operations/profile-answer-choices';
 import { answerKeyOf } from '@/lib/operations/profile-columns-format';
@@ -65,7 +69,10 @@ export async function loadProfileAnswerValues(
   const out: Record<string, Record<string, string>> = {};
   for (const row of rows as Array<Record<string, unknown> & { id: string }>) {
     const values: Record<string, string> = {};
-    const optTexts = needsOptTexts ? readOptTextsSidecar({ [OPT_TEXTS_KEY]: row['opt'] }) : {};
+    // 보기형 표의 개인정보 입력 칸은 사이드카 안에 암호문으로 있다 — 푼 뒤 읽는다.
+    const optTexts = needsOptTexts
+      ? readOptTextsSidecar({ [OPT_TEXTS_KEY]: decryptOptTextsSidecar(row['opt'], { responseId: row.id }) })
+      : {};
     for (const col of columns) {
       const stored = row[`q${questionIds.indexOf(col.questionId)}`];
       if (onEncryptedValue) {
