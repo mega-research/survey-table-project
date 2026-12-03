@@ -153,9 +153,13 @@ export async function applyDraftAnswersUpdate(
 }
 
 /**
- * 답변 UPDATE 0행의 사유 판별 — seq 가드 때문인지(그 사이 더 새로운 쓰기가 선점 = stale),
- * 행이 종결(완료 등)돼서인지(concluded — 잔여 화면 안내로 접는다), 그 외(삭제/부재 =
- * 기존 throw 의미론 유지)인지 구분한다.
+ * 답변 UPDATE 0행의 사유 판별 — 행이 종결(완료 등)돼서인지(concluded — 잔여 화면 안내로 접는다),
+ * seq 가드 때문인지(그 사이 더 새로운 쓰기가 선점 = stale), 그 외(삭제/부재 = 기존 throw 의미론
+ * 유지)인지 구분한다.
+ *
+ * 종결을 순번보다 먼저 본다 — 다른 탭·기기가 더 큰 순번으로 쓰고 완료했으면 이 화면은 「순번 밀림」이 아니라
+ * 「이미 완료」를 받아야 안내로 접힌다. 순번을 먼저 보면 stale 로 와서 화면이 끝난 응답에 계속 입력을 받는다
+ * (아키텍처 리뷰 D4). 선점 단계(`claimDraftSeq`)도 같은 순서다.
  */
 async function judgeDraftZeroRow(
   responseId: string,
@@ -166,13 +170,13 @@ async function judgeDraftZeroRow(
     FROM survey_responses WHERE id = ${responseId}
   `);
   const row = rows[0];
-  if (seq !== undefined && row?.draft_seq != null && Number(row.draft_seq) > seq) return 'stale';
   // 종결(완료·스크린아웃 등) 행에 대한 잔여 화면의 쓰기 — 에러가 아니라 "이미 완료됨" 신호.
   if (row && !row.deleted && !isOpenResponseStatus(row.status)) return 'concluded';
+  if (seq !== undefined && row?.draft_seq != null && Number(row.draft_seq) > seq) return 'stale';
   throw new ORPCError('CONFLICT', { message: '응답을 수정할 수 없습니다.' });
 }
 
-type DraftSeqClaim = 'claimed' | 'stale' | 'not_found';
+type DraftSeqClaim = 'claimed' | 'stale' | 'concluded' | 'not_found';
 
 
 /**
@@ -180,7 +184,8 @@ type DraftSeqClaim = 'claimed' | 'stale' | 'not_found';
  *
  * 저장된 draftSeq 보다 큰 요청만 통과시키고 그 자리에서 값을 올린다. 단일 UPDATE 라
  * 동시 요청에도 하나만 통과한다. 0행이면 seq 가 밀렸거나 행이 없는 것이므로 구분해서
- * 돌려준다 — 행 부재는 기존 에러 경로를 그대로 타야 하기 때문이다.
+ * 돌려준다 — 행 부재는 기존 에러 경로를 그대로 타야 하기 때문이다. 밀린 행이 종결(완료 등)돼
+ * 있으면 순번보다 종결이 먼저다(`judgeDraftZeroRow` 와 같은 순서) — 삭제된 행은 종전대로 stale.
  */
 async function claimDraftSeq(responseId: string, seq: number): Promise<DraftSeqClaim> {
   const claimed = await db.execute<{ id: string }>(sql`
@@ -197,10 +202,13 @@ async function claimDraftSeq(responseId: string, seq: number): Promise<DraftSeqC
   `);
   if (claimed.length > 0) return 'claimed';
 
-  const existing = await db.execute<{ id: string }>(sql`
-    SELECT id FROM survey_responses WHERE id = ${responseId} LIMIT 1
+  const existing = await db.execute<{ status: string; deleted: boolean }>(sql`
+    SELECT status, (deleted_at IS NOT NULL) AS deleted FROM survey_responses WHERE id = ${responseId} LIMIT 1
   `);
-  return existing.length > 0 ? 'stale' : 'not_found';
+  const row = existing[0];
+  if (!row) return 'not_found';
+  if (!row.deleted && !isOpenResponseStatus(row.status)) return 'concluded';
+  return 'stale';
 }
 
 /**
@@ -226,6 +234,8 @@ export async function saveDraftResponse(
     const claim = await claimDraftSeq(input.responseId, input.seq);
     // 더 새로운 쓰기가 이미 반영됐다. 지연 도착한 이 요청을 적용하면 최신 답변을 덮는다.
     if (claim === 'stale') return { applied: false };
+    // 다른 화면이 더 큰 순번으로 쓰고 완료했다 — 순번 밀림이 아니라 종결 신호(화면이 「이미 완료」로 접는다).
+    if (claim === 'concluded') return { applied: false, concluded: true };
     // 'not_found' 는 그대로 진행시켜 아래 응답 행 조회의 기존 에러 경로를 타게 한다.
   }
 

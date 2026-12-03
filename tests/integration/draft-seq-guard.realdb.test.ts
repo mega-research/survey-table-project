@@ -114,6 +114,43 @@ describe.skipIf(!isLocalDb)('draft seq 동시성 가드 (real local DB)', () => 
     expect((row?.questionResponses as Record<string, unknown>)[questionId]).toBe('최신값');
   });
 
+  // 다른 탭·기기가 더 큰 순번으로 저장한 뒤 완료했다 — 이 화면의 작은 순번 저장은 「순번 밀림」이 아니라 「종결」이다.
+  // 순번을 먼저 보면 stale 로 와서 화면이 「이미 완료」로 접히지 못하고 계속 입력을 받는다(아키텍처 리뷰 D4 · Codex 2차).
+  it('완료 행 + 작은 순번 — 선점 단계에서 stale 이 아니라 concluded 로 돌려준다', async () => {
+    const { responseId, questionId } = await seedResponse();
+    await db.execute(sql`
+      UPDATE survey_responses
+      SET status = 'completed', is_completed = true, completed_at = now(),
+          metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), ARRAY['draftSeq'], '900', true)
+      WHERE id = ${responseId}
+    `);
+
+    await expect(
+      saveDraftResponse({ responseId, answers: { [questionId]: '늦은값' }, seq: 5 }),
+    ).resolves.toEqual({ applied: false, concluded: true });
+
+    const [row] = await db
+      .select({ questionResponses: surveyResponses.questionResponses, metadata: surveyResponses.metadata })
+      .from(surveyResponses)
+      .where(eq(surveyResponses.id, responseId));
+    expect((row?.questionResponses as Record<string, unknown>)[questionId]).toBe('최신값');
+    expect((row?.metadata as Record<string, unknown>)['draftSeq']).toBe(900);
+  });
+
+  it('완료 행 + 선점 뒤 추월 — 답변 UPDATE 0행 판정도 종결을 순번보다 먼저 본다', async () => {
+    const { responseId, questionId } = await seedResponse();
+    // 이 요청(seq=1)이 선점을 마친 사이 다른 탭이 더 큰 순번으로 쓰고 완료했다
+    await db.execute(sql`
+      UPDATE survey_responses
+      SET status = 'completed', is_completed = true, completed_at = now(),
+          metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), ARRAY['draftSeq'], '2', true)
+      WHERE id = ${responseId}
+    `);
+
+    const outcome = await applyDraftAnswersUpdate(db, responseId, [questionId], { [questionId]: '낡은값' }, 1);
+    expect(outcome).toBe('concluded');
+  });
+
   it('saveDraftResponse 왕복 — 사다리 정상 적용과 stale 거부가 그대로 동작한다', async () => {
     const { responseId, questionId } = await seedResponse();
 

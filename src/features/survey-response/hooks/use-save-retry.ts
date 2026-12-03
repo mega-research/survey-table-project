@@ -19,6 +19,8 @@ import type { SubmitRetryState } from '../save-guard-notices';
  * - 저장 불가(행 없음·삭제)는 다시 보내지 않는다.
  * - `cancel` 은 실패 기록과 예약을 버린다(저장 불가는 남긴다) — 재시도 대상 밖의 결과가 왔거나, 응답자가 답·쪽을 바꿔 예약한 제출이 더는
  *   응답자가 확인한 내용이 아닐 때.
+ * - `settleAttempt(n)` 은 채널이 보낸 n 번째 재시도가 아무 결과도 알리지 않고 끝났을 때(순번 밀림 — 서버가 이긴다) 그 재시도를 닫는다.
+ *   그 사이 다른 결과가 알려졌으면(다른 저장의 실패·성공, 응답 시작 재시도 예약) 아무것도 하지 않는다 — 채널의 다른 일을 지우지 않는다.
  * - `enabled` 가 꺼지면(완료·차단·미리보기·관리자 수정) 예약과 상태를 비우고, 그 뒤(또는 언마운트 뒤)에 늦게 온
  *   결과 보고는 무시한다 — 떠난 화면의 요청을 되살리지 않는다.
  */
@@ -40,11 +42,17 @@ export interface SaveRetryChannel {
   cancel: () => void;
   /** 자동 재시도가 예약돼 있는가 — 렌더 밖(콜백)에서 읽는다. */
   isScheduled: () => boolean;
+  /**
+   * `onRetry(attempt)` 로 보낸 재시도가 결과를 알리지 않고 끝났다 — 그 뒤 아무 보고도 없었으면 `cancel` 처럼 비운다.
+   * 다른 보고가 먼저 왔으면(그 재시도가 더는 채널의 마지막 일이 아니면) 아무것도 하지 않는다.
+   */
+  settleAttempt: (attempt: number) => void;
 }
 
 interface Options {
   enabled: boolean;
-  onRetry: () => void;
+  /** `attempt` 는 이 채널이 보낸 재시도의 번호 — 결과를 알리지 않고 끝나면 `settleAttempt` 에 돌려준다. */
+  onRetry: (attempt: number) => void;
   /** 처음으로 멈추거나(10분) 저장 불가가 됐을 때 한 번 — Sentry 보고 자리. `failures` 는 그때까지 이어진 실패 수. */
   onGiveUp?: (reason: 'stopped' | 'unsavable', failures: number) => void;
   /** 흔들기 난수 — 테스트가 고정한다. */
@@ -82,8 +90,10 @@ export function useSaveRetry({
   const onGiveUpRef = useRef(onGiveUp);
   // 지금 이 채널이 살아 있는가 — 꺼진 뒤·언마운트 뒤의 늦은 보고를 거른다.
   const activeRef = useRef(enabled);
-  // 보낸 시도의 결과를 기다리는 중 — 연결 복구·화면 복귀가 잇달아 와도 한 번만 보낸다.
+  // 보낸 시도의 결과를 기다리는 중 — 연결 복구·화면 복귀가 잇달아 와도 한 번만 보낸다. 어느 보고든 오면 내린다.
   const inFlightRef = useRef(false);
+  // 마지막으로 보낸 재시도의 번호 — settleAttempt 가 「그 재시도가 아직 채널의 마지막 일인가」를 가른다.
+  const attemptRef = useRef(0);
   useEffect(() => {
     onRetryRef.current = onRetry;
     randomRef.current = random;
@@ -106,8 +116,10 @@ export function useSaveRetry({
     timerRef.current = null;
     if (!activeRef.current) return;
     inFlightRef.current = true;
+    attemptRef.current += 1;
+    const attempt = attemptRef.current;
     if (stateRef.current.nextAttemptAt !== null) commit({ ...stateRef.current, nextAttemptAt: null });
-    onRetryRef.current();
+    onRetryRef.current(attempt);
   }, [commit]);
 
   const reset = useCallback(() => {
@@ -192,8 +204,25 @@ export function useSaveRetry({
     reset();
   }, [reset]);
   const isScheduled = useCallback(() => timerRef.current !== null, []);
+  const settleAttempt = useCallback(
+    (attempt: number) => {
+      // 보고가 오면 inFlight 가 내려가고, 보고 없이 새 재시도는 나가지 않는다(예약은 보고만 만든다) — 둘 다 그대로면
+      // 이 재시도가 채널의 마지막 일이다.
+      if (!activeRef.current || !inFlightRef.current || attemptRef.current !== attempt) return;
+      cancel();
+    },
+    [cancel],
+  );
 
-  return { ...state, reportSuccess, reportRetryable, reportUnsavable, cancel, isScheduled };
+  return {
+    ...state,
+    reportSuccess,
+    reportRetryable,
+    reportUnsavable,
+    cancel,
+    isScheduled,
+    settleAttempt,
+  };
 }
 
 function subscribeOnline(onChange: () => void): () => void {

@@ -285,8 +285,8 @@ describe('익명 테스트 세션 재진입 — 종결 행 제자리 리셋', ()
     const LATE_BEACON_SEQ = 7;
     mockExecute
       .mockResolvedValueOnce(floor < LATE_BEACON_SEQ ? [{ id: EXISTING_RESPONSE_ID }] : [])
-      // claim 0행이면 행 존재 확인 SELECT → stale 판정.
-      .mockResolvedValueOnce([{ id: EXISTING_RESPONSE_ID }]);
+      // claim 0행이면 행 존재 확인 SELECT → 리셋으로 진행 중인 열린 행이라 stale 판정(종결이면 concluded).
+      .mockResolvedValueOnce([{ status: 'in_progress', deleted: false }]);
 
     const { saveDraftResponse } = await import(
       '@/server/survey-response/services/response-draft'
