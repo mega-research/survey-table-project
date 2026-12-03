@@ -5,6 +5,8 @@ import type { BlockReason, ClientSignals } from '@/lib/duplicate-detection/types
 import { MAX_ENTRY_PARAM_VALUE_LENGTH, MAX_PASS_PARAMS } from '@/lib/survey/end-redirect';
 import type { TestAttemptIdentity } from '@/shared/types/test-attempt';
 
+import { OptionalRescueContextField } from './response-rescue';
+
 export type { SurveyResponse, BlockReason, ClientSignals };
 export type { TestAttemptIdentity } from '@/shared/types/test-attempt';
 
@@ -101,6 +103,8 @@ export const SaveDraftResponseInput = z.object({
   /** 클라이언트 발급 단조 증가 순번. 지연 도착한 오래된 draft 쓰기를 서버가 무시하는 데 쓴다. */
   seq: z.number().int().positive().optional(),
   ...TestAttemptIdentityFields,
+  /** 복구 재료 — 저장에는 쓰지 않고, 실패하면 실패 보관함에만 남긴다(domain/response-rescue). */
+  rescueContext: OptionalRescueContextField,
 });
 export type SaveDraftResponseInput = z.infer<typeof SaveDraftResponseInput>;
 
@@ -227,5 +231,7 @@ export const CompleteResponseInput = z.object({
     })
     .optional(),
   ...TestAttemptIdentityFields,
+  /** 복구 재료 — 저장에는 쓰지 않고, 실패하면 실패 보관함에만 남긴다(domain/response-rescue). */
+  rescueContext: OptionalRescueContextField,
 });
 export type CompleteResponseInput = z.infer<typeof CompleteResponseInput>;

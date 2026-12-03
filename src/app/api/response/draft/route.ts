@@ -1,7 +1,9 @@
+import { ORPCError } from '@orpc/server';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { SaveDraftResponseInput } from '@/server/survey-response/domain/response';
 import { saveDraftResponseIfActive } from '@/server/survey-response/services/response-draft';
+import { rescueIfNeeded } from '@/server/survey-response/services/response-rescue';
 import { withRouteLogging, type RouteLogContext } from '@/lib/logger';
 import { loggableUuid } from '@/lib/logger/request-log-scope';
 import { getTrustedClientIpOrNull } from '@/lib/rate-limit/client-ip';
@@ -71,9 +73,36 @@ async function handleDraft(req: NextRequest, ctx: RouteLogContext) {
     return NextResponse.json({ error: 'too many answers' }, { status: 400 });
   }
 
-  // 예기치 못한 저장 실패는 로깅 래퍼가 err 기록 + 500 응답으로 처리한다.
-  const result = await saveDraftResponseIfActive(parsed.data);
+  // 복구 재료는 저장 서비스로 흘리지 않는다 — 실패했을 때 실패 보관함에만 쓴다(응답 유실 방지 2단계).
+  const { rescueContext, ...draftInput } = parsed.data;
+  const rescue = (error: unknown) =>
+    rescueIfNeeded(
+      {
+        kind: 'draft',
+        input: draftInput,
+        context: rescueContext ?? null,
+        surveyId: null,
+        responseId: draftInput.responseId,
+        sessionId: rescueContext?.sessionId ?? null,
+        seq: draftInput.seq ?? null,
+        error,
+      },
+      {
+        testSession:
+          draftInput.attemptId != null ||
+          (rescueContext?.testToken != null && rescueContext.testToken !== ''),
+      },
+    );
+
+  // 예기치 못한 저장 실패는 로깅 래퍼가 err 기록 + 500 응답으로 처리한다(그 전에 보관한다).
+  const result = await saveDraftResponseIfActive(draftInput).catch(async (error: unknown) => {
+    await rescue(error);
+    throw error;
+  });
   if (!result.saved) {
+    // 행 없음·삭제는 저장할 곳이 없는 답이다 — 보관한다. 종결(concluded)·stale·테스트 버전 정리는 정상 skip.
+    if (result.skipped === 'not_found') await rescue(new ORPCError('NOT_FOUND'));
+    else if (result.skipped === 'deleted') await rescue(new ORPCError('CONFLICT'));
     // 제출 직후 탭 닫기 등 정상 시나리오. 에러율을 오염시키지 않도록 info 로만 남긴다.
     ctx.log.info({ skipped: result.skipped }, '임시 저장 skip');
     return NextResponse.json({ ok: true, skipped: result.skipped });

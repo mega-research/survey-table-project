@@ -21,6 +21,7 @@ import * as core from '../services/response-answer-write';
 import * as completion from '../services/response-completion';
 import * as draft from '../services/response-draft';
 import * as entry from '../services/response-entry';
+import { rescueIfNeeded, type RescueRequest } from '../services/response-rescue';
 import { TestResponseVersionPrunedError } from '../services/response-version-snapshot';
 
 // 회당 소수 호출 쓰기(생성/완료/updateAnswer)는 response-mutation 그룹으로 IP 당 rate limit 한다.
@@ -50,6 +51,21 @@ function mapTestVersionPruned(err: unknown): never {
 function bindCreatedResponseId(result: FirstAnswerResult): FirstAnswerResult {
   if (result.kind === 'created') bindRequestLog({ responseId: result.id });
   return result;
+}
+
+/**
+ * 실패 보관함(응답 유실 방지 2단계) — 서버가 받고도 저장하지 못한 요청을 남긴 뒤 **원래 오류를 그대로** 던진다.
+ * 보관할지(서버 오류·행 없음·삭제만, 테스트 세션 제외)는 서비스가 가른다. 보관은 절대 던지지 않는다.
+ * `mapTestVersionPruned` 뒤에 건다 — 테스트 버전 정리는 코드 있는 거부로 바뀐 뒤 보관 대상에서 빠진다.
+ */
+function rescueThenRethrow(
+  req: Omit<RescueRequest, 'error'>,
+  testSession: boolean,
+): (err: unknown) => Promise<never> {
+  return async (err) => {
+    await rescueIfNeeded({ ...req, error: err }, { testSession });
+    throw err;
+  };
 }
 
 // 주의: response.start 는 제거됨(봇 방어). clientSignals/honeypot 을 받지 않는 무인증 빈 행
@@ -85,6 +101,27 @@ async function withProxyAttribution<T extends { kind: string; id?: string }>(
   return result;
 }
 
+/** 테스트 링크·테스트 대상자 시도는 보관하지 않는다 — 실응답만 살린다. */
+function isTestSession(attemptId: string | undefined, testToken: string | undefined): boolean {
+  return attemptId != null || (testToken != null && testToken !== '');
+}
+
+/** 응답 시작은 입력 자체가 복구 재료다(설문·세션·버전·초대 토큰·첫 답). */
+function createRescue(input: {
+  surveyId: string;
+  sessionId: string;
+}): Omit<RescueRequest, 'error'> {
+  return {
+    kind: 'create',
+    input,
+    context: null,
+    surveyId: input.surveyId,
+    responseId: null,
+    sessionId: input.sessionId,
+    seq: null,
+  };
+}
+
 /**
  * 질문 응답 업데이트(pub). jsonb_set 원자적 머지 + progress_pct 동기 갱신.
  */
@@ -100,7 +137,25 @@ const saveDraft = draftRateLimited
   .input(SaveDraftResponseInput)
   .output(SaveDraftResponseOutput)
   .handler(async ({ input }) => {
-    const result = await draft.saveDraftResponse(input).catch(mapTestVersionPruned);
+    // 복구 재료는 저장 서비스로 흘리지 않는다 — 실패했을 때 보관에만 쓴다.
+    const { rescueContext, ...draftInput } = input;
+    const result = await draft
+      .saveDraftResponse(draftInput)
+      .catch(mapTestVersionPruned)
+      .catch(
+        rescueThenRethrow(
+          {
+            kind: 'draft',
+            input: draftInput,
+            context: rescueContext ?? null,
+            surveyId: null,
+            responseId: input.responseId,
+            sessionId: rescueContext?.sessionId ?? null,
+            seq: input.seq ?? null,
+          },
+          isTestSession(input.attemptId, rescueContext?.testToken),
+        ),
+      );
     return {
       ok: true as const,
       applied: result.applied,
@@ -119,7 +174,8 @@ const createWithFirstAnswer = rateLimited
       entry
         .createResponseWithFirstAnswer(input)
         .then(bindCreatedResponseId)
-        .catch(mapTestVersionPruned),
+        .catch(mapTestVersionPruned)
+        .catch(rescueThenRethrow(createRescue(input), isTestSession(input.attemptId, input.testToken))),
     ),
   );
 
@@ -131,7 +187,11 @@ const createBlank = rateLimited
   .output(FirstAnswerResultSchema)
   .handler(({ context, input }) =>
     withProxyAttribution(context, input, () =>
-      entry.createBlankResponse(input).then(bindCreatedResponseId).catch(mapTestVersionPruned),
+      entry
+        .createBlankResponse(input)
+        .then(bindCreatedResponseId)
+        .catch(mapTestVersionPruned)
+        .catch(rescueThenRethrow(createRescue(input), isTestSession(input.attemptId, input.testToken))),
     ),
   );
 
@@ -141,7 +201,26 @@ const createBlank = rateLimited
 const complete = rateLimited
   .input(CompleteResponseInput)
   .output(CompleteResponseOutput)
-  .handler(({ input }) => completion.completeResponse(input).catch(mapTestVersionPruned));
+  .handler(({ input }) => {
+    const { rescueContext, ...completeInput } = input;
+    return completion
+      .completeResponse(completeInput)
+      .catch(mapTestVersionPruned)
+      .catch(
+        rescueThenRethrow(
+          {
+            kind: 'complete',
+            input: completeInput,
+            context: rescueContext ?? null,
+            surveyId: null,
+            responseId: input.responseId,
+            sessionId: rescueContext?.sessionId ?? null,
+            seq: null,
+          },
+          isTestSession(input.attemptId, rescueContext?.testToken),
+        ),
+      );
+  });
 
 export const response = {
   updateAnswer,
