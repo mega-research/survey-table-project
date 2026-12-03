@@ -180,7 +180,7 @@ src/
 - **베트남어 글꼴**: Wanted Sans 에는 베트남어 글자(ơ·ư·ế …)가 대부분 없어 한 낱말이 두 글꼴로 갈린다 — `globals.css` 의 `[lang|="vi"]` 가 기기 글꼴을 앞에 둔다. 언어 보기 라벨은 제 언어의 `lang` 을 달아 언어 페이지(미정)에서도 「Tiếng Việt」·「中文」이 그 글꼴로 나온다. 언어 문항 제목처럼 미정 화면에 섞어 쓴 베트남어는 그대로 갈린다. 안내문 그림에 베트남어를 그릴 때는 Pretendard(베트남어 전부 지원)를 쓴다.
 - **금액 읽기**: 숫자 칸 아래 읽기는 현재 언어를 따른다(`formatUnitReading`). `question-renderer/AGENTS.md`.
 - **Raw 양식 이월 임포트**: 서로 다른 문항이 같은 변수명(대소문자 무시)을 쓰면 되읽지 않고 `unsupportedVarNames`(규칙 종류면 `skippedByRuleVarNames`)로 보고한다(`lib/contacts/raw-format-import`) — 모호한 값은 붙이지 않는다는 기존 원칙.
-- **열린 위험(조립 담당)**: 휴대전화·전화 형식은 `+` 로 시작하는 해외 번호를 길이(8~15자리)만 보고 받는다(2026-11-05 — 전에는 중·영판 자국 번호를 막았다). `+` 없이 적은 자국 번호는 여전히 막힌다 · 응답 머리 문구 블록(「통계법 제33조」 제목·상자 본문·한 줄 문구)도 번역되지만 해외 응답자에게 맞는지는 담당자 판단 — 빌더가 기본 문구를 칸에 채워 저장하므로 칸 글자가 한국어 기본 문구와 같으면 현재 언어의 기본 문구로 바꾼다(`lib/survey/response-header-config` 의 `localizeDefaultNoticeTexts`, 고친 문구는 그대로). 로고·문구 블록은 첫 페이지에만 나오는데, 첫 페이지가 언어 페이지면 언어를 고른 다음 페이지에 나온다(2026-10-28). 이 설문 조립은 별도 스펙 `.scratch/akei-expo-2026/PRD.md`.
+- **열린 위험(조립 담당)**: 휴대전화·전화 형식은 `+` 로 시작하는 해외 번호를 길이(8~15자리)만 보고 받는다. `+` 없이 적은 자국 번호는 여전히 막힌다 · 응답 머리 문구 블록(「통계법 제33조」 제목·상자 본문·한 줄 문구)도 번역되지만 해외 응답자에게 맞는지는 담당자 판단 — 빌더가 기본 문구를 칸에 채워 저장하므로 칸 글자가 한국어 기본 문구와 같으면 현재 언어의 기본 문구로 바꾼다(`lib/survey/response-header-config` 의 `localizeDefaultNoticeTexts`, 고친 문구는 그대로). 로고·문구 블록은 첫 페이지에만 나오는데, 첫 페이지가 언어 페이지면 언어를 고른 다음 페이지에 나온다(2026-10-28). 이 설문 조립은 별도 스펙 `.scratch/akei-expo-2026/PRD.md`.
 
 ---
 
@@ -188,7 +188,7 @@ src/
 
 CONTEXT.md 에서 옮겨 온 호출부 규칙이다 — 용어의 뜻은 CONTEXT.md 에, 지키는 방법은 여기에 둔다.
 
-- **응답 저장 실패는 갈래부터 가른다** (CONTEXT.md 「저장 실패 안내」). 저장 RPC 의 catch 는 서버가 일부러 막은 경우의 헬퍼(중단·테스트 링크·재발행)를 먼저 지나고 남은 오류만 `classifySaveFailure` 로 가른다 — 거꾸로면 테스트 링크 무효(CONFLICT)가 저장 불가로 잡힌다. 새 저장 경로도 `useSaveRetry` 채널에 결과를 알린다.
+- **응답 저장 실패는 갈래부터 가른다** (CONTEXT.md 「저장 실패 안내」). 저장 RPC 의 catch 는 서버가 일부러 막은 경우의 헬퍼(중단·테스트 링크·재발행)를 먼저 지나고 남은 오류만 `classifySaveFailure` 로 가른다 — 거꾸로면 테스트 링크 무효(CONFLICT)가 저장 불가로 잡힌다. 새 저장 경로도 `useSaveRetry` 채널에 결과를 알리고 `rescueContext`(실패 보관함 복구 재료)를 싣는다.
 - **응답 쓰기는 질문 응답 쓰기 채널을 거친다** (CONTEXT.md 「질문 응답 쓰기 채널」). 새 응답 쓰기 지점은 모드 분기(isTestMode 스위치 등)를 만들지 말고 `features/question-renderer/hooks/use-question-response-writer.ts` 를 경유한다. 응답 원본이 주입돼 있는지·props 인지는 채널이 고르고, 호출자는 `mergePatch(patch)` 하나만 안다.
 - **셀 편집 폼에서 필드 여럿을 함께 바꾸는 입력은 폼 동작으로** (CONTEXT.md 「셀 편집 폼 동작」). 그 규칙은 `cell-editor/utils/cell-form-transitions.ts`(순수 함수)가 소유하고 폼 훅 `use-cell-form` 이 `actions` 로 내놓는다 — 하위 탭은 setter 여럿을 이어 부르지 말고 이것을 부른다. 굵게 3지선다(굵게 없음 · 셀 전체 · 첫 줄만)는 공용 `CellStyleFields`(`table-editor/cell-style-fields.tsx`)의 조작이라 이 모듈로 옮기지 않는다.
 - **잠금 면제는 `cellLockTemplate(cell)` 로 묻는다** (CONTEXT.md 「이월 값과 본문 프리필 토큰의 우선순위」). 표 input 셀의 「응답자가 고칠 수 있게」(`TableCell.prefillEditable`)를 켠 칸은 명단 값이 있어도 잠그지 않는다. 그래서 잠금 면제(형식 검사 · 응답 품질 검사 · 저장 경계의 형식 정돈)를 묻는 자리는 셀의 `defaultValueTemplate` 을 직접 읽지 말고 `features/question-renderer/utils/token-prefill.ts` 의 `cellLockTemplate(cell)` 을 거친다 — 직접 읽으면 고칠 수 있는 칸이 잠긴 칸처럼 검사를 면제받는다. 지금 이 판정을 지는 자리는 `numeric-validation`·`format-normalize`·`cell-text-quality` 다.

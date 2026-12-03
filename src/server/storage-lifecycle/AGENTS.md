@@ -31,3 +31,15 @@ R2 영구 객체 삭제의 유일한 경로는 유예 삭제 큐다 (`server/sto
 > 서버에서 `curl` 하면 200 이라 파일 문제로 오해하기 쉽다. 새 버킷·새 공개 도메인을 붙일 때는
 > `AllowedMethods: GET/HEAD`, `AllowedHeaders: range`, `ExposeHeaders: content-range·accept-ranges`
 > 를 함께 넣을 것 (pdf.js 는 부분 요청을 쓴다).
+
+## 실패 보관함 버킷 — 이 수명주기 밖
+
+응답 유실 방지 2단계(CONTEXT.md 「실패 보관함」, `.scratch/response-loss-guard/PRD-stage2.md`). 위 유예 삭제 큐·참조 인덱스와 **무관한 별도 버킷**이다.
+
+- 버킷 `survey-response-rescue`(운영)·`survey-response-rescue-staging`, 공개 주소 없음, 환경마다 전용 토큰(그 버킷 하나만 Object Read & Write).
+  변수 `CLOUDFLARE_R2_RESCUE_BUCKET`·`_ACCESS_KEY`·`_SECRET_KEY` — 없으면 보관을 건너뛴다(로컬·테스트. `tests/setup.ts` 가 지운다).
+  클라이언트는 `lib/r2-client.ts` 의 `getRescueBucket`(이미지 버킷 `r2Client` 와 키가 다르다).
+- 파기는 **버킷 수명주기 규칙 30일**(Cloudflare 화면에서 설정)이 한다. 파기 스윕(DB)·이 디렉터리의 집행자는 돌지 않는다. 설문의 개인정보 보유기한은 파일에 걸지 않고, 복구 스크립트가 기한 지난 설문의 파일을 버린다.
+- 쓰는 곳: `server/survey-response/services/response-rescue.ts` 하나 — 응답 시작·중간 저장(RPC·이탈 beacon)·완료 제출이 서버 오류·행 없음·삭제로 실패할 때(테스트 세션·코드 있는 거부는 안 씀). 파일 전체 `encryptPii`, 키 `<설문>/<응답 id | session-세션>/<종류>-<seq>-<시각>-<꼬리>.bin`. 보관마다 Sentry(응답마다 이슈 하나 → 잔디).
+- 되살리기: `pnpm rescue:check [--survey <id>] [--skip <응답 id,…>] [--env-file .env.production]` 미리보기 → `rescue:check:live` 적용.
+  판정은 `judgeRescue`(domain/response-rescue). 「행 없음」은 원래 안 생긴 것과 관리자 초기화를 가르지 못한다 — 미리보기를 보고 살리지 않을 응답은 `--skip`. 되살린 행은 `metadata.rescueRestoredAt` 이 붙는다. 운영 복구는 운영 보관함 토큰을 그 env 파일에 넣어야 한다.
