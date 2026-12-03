@@ -11,6 +11,7 @@ import {
 import type { NormalizedQuotaConfig } from '@/lib/quota/normalize';
 import { normalizeQuestions } from '@/lib/question';
 import { hydrateQuestionsForSpss } from '@/lib/spss/hydrate-questions';
+import { isValidUUID } from '@/lib/utils';
 import type { Question } from '@/types/survey';
 
 import { mapGroupRow } from './survey-structure';
@@ -30,7 +31,9 @@ export async function loadQuotaLanguageBridge(
   config: NormalizedQuotaConfig,
   executor: DbOrTx = db,
 ): Promise<QuotaLanguageBridge | null> {
-  const targetIds = quotaQuestionIds(config);
+  // 문항 id 칸은 uuid 라 모양이 아닌 id 를 넣으면 조회가 오류로 끝난다 — 이 판정은 제출 경로 안에서 돌므로, 쿼터 설정에
+  // 깨진 id 하나가 섞였다고 제출이 실패하면 안 된다. 그런 id 는 문항이 될 수 없으니 빼고 본다.
+  const targetIds = quotaQuestionIds(config).filter(isValidUUID);
   if (targetIds.length === 0) return null;
 
   const targets = await executor
