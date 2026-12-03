@@ -222,7 +222,20 @@ export interface SurveyResponseFlowProps {
     priorAnswers?: unknown;
     /** 처음부터 깔아 둘 응답 — 운영 도구(`pnpm survey:render --answers`) 전용, 화면은 넘기지 않는다. */
     initialResponses?: Record<string, unknown>;
+    /**
+     * 차단 판정이 막을 때마다 그 사유를 받는다 — 운영 도구(`pnpm survey:render --next`) 전용, 화면은 넘기지 않는다.
+     * 문항 · 칸 id 와 사유 종류만 싣는다(응답값 없음).
+     */
+    onBlocked?: (report: BlockReport) => void;
   };
+}
+
+/** 막은 사유 — 종류 · 막힌 쪽 · 문항 · 칸(차단형 검증 이슈가 가리키는 칸, 지금 쪽에서 막혔을 때만). */
+export interface BlockReport {
+  kind: StepBlock['kind'];
+  stepIndex: number;
+  questionIds: string[];
+  cellIds: string[];
 }
 
 // step 내에서 표시 가능한 질문만 추린다.
@@ -501,6 +514,7 @@ function SurveyResponseFlowActive({
     entryQuery = null,
     mode = 'public',
     adminContext,
+    previewContext,
   },
   loader: {
     loadedSurvey,
@@ -1689,6 +1703,20 @@ function SurveyResponseFlowActive({
    * 스스로 지워지므로). 상단 스크롤은 쪽 전환 effect 가 커밋 뒤에 하고, 검증 안내 착지는 그 뒤 두 프레임이다.
    */
   const showBlock = (block: StepBlock, stepIndex: number) => {
+    if (previewContext?.onBlocked) {
+      const questionIds = block.kind === 'required' ? block.questionIds : [block.questionId];
+      previewContext.onBlocked({
+        kind: block.kind,
+        stepIndex,
+        questionIds,
+        cellIds:
+          stepIndex === currentStepIndex
+            ? questionIds.flatMap((id) =>
+                (numericIssuesByQuestion.get(id) ?? []).flatMap((issue) => issue.cellIds ?? []),
+              )
+            : [],
+      });
+    }
     if (stepIndex !== currentStepIndex) setCurrentStepIndex(stepIndex);
     switch (block.kind) {
       case 'change-confirm':
