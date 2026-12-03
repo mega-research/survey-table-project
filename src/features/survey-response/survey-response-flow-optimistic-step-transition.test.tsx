@@ -284,7 +284,7 @@ describe('다음 클릭 낙관 전환', () => {
     expect(await screen.findByText('두 번째 질문')).toBeInTheDocument();
     expect(saveDraft).toHaveBeenCalledTimes(1);
     expect(saveDraft).toHaveBeenCalledWith(
-      expect.objectContaining({ responseId: 'response-1', answers: expect.objectContaining({ q1: 'v2' }) }),
+      expect.objectContaining({ responseId: 'response-1', answers: expect.objectContaining({ q1: 'v2' }) }), expect.anything(),
     );
 
     // 백그라운드 저장 완주 — 에러 없이 마무리

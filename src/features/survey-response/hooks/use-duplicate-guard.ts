@@ -7,7 +7,12 @@ import type { ClientSignals } from '@/lib/duplicate-detection/types';
 import { client } from '@/shared/lib/rpc';
 import type { Survey } from '@/types/survey';
 
+import { withRequestTimeout } from '../lib/request-timeout';
+import { isConnectionFailure } from '../lib/save-retry-schedule';
 import { sessionStorageKey } from './session-helpers';
+
+/** 저장 실패 뒤 설문 중단 여부 재조회의 시간 제한 — 이 조회가 실패 집계를 붙잡지 않게 짧게 둔다. */
+const PAUSE_RECHECK_TIMEOUT_MS = 5_000;
 
 /**
  * 응답 흐름의 중복 차단 상태. 컴포넌트가 소유(렌더 분기)하지만
@@ -259,12 +264,19 @@ export async function handlePausedMutationError(args: {
   }
 
   if (isTestSession || !surveyId) return false;
+  // 연결 실패(서버가 답하지 않음)면 중단 여부를 다시 묻지 않는다 — 중단은 서버가 답으로 알려 주는 것이고, 끊긴 휴대폰에서는
+  // 이 조회도 오래 붙잡혀 그동안 저장 실패가 집계되지 않았다(다시 보내기·끊김 띠가 멈춤 — 2026-12-03 안드로이드 크롬).
+  if (isConnectionFailure(err)) return false;
 
   try {
-    const res = await client.surveyBuilder.publicRead.forResponse({
-      surveyId,
-      ...(testToken != null ? { testToken } : {}),
-    });
+    const res = await withRequestTimeout(
+      (signal) =>
+        client.surveyBuilder.publicRead.forResponse(
+          { surveyId, ...(testToken != null ? { testToken } : {}) },
+          { signal },
+        ),
+      PAUSE_RECHECK_TIMEOUT_MS,
+    );
     if (res?.control.isPaused) {
       // 세션 도중 중단이면 운영자가 방금 입력한 문구가 로드 시점 control 보다 최신 —
       // 화면 폴백 체인(재조회 문구 → 로드 시점 문구 → DEFAULT)의 최우선 값으로 승격한다.

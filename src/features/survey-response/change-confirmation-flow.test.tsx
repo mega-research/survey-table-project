@@ -676,7 +676,7 @@ describe('변동 확인 스위치 꺼짐 — 이월 값 프리필', () => {
     await user.click(screen.getByRole('button', { name: '다음' }));
     await waitFor(() =>
       expect(saveDraft).toHaveBeenCalledWith(
-        expect.objectContaining({ answers: expect.objectContaining({ 'q-prior': '작년 답' }) }),
+        expect.objectContaining({ answers: expect.objectContaining({ 'q-prior': '작년 답' }) }), expect.anything(),
       ),
     );
   });

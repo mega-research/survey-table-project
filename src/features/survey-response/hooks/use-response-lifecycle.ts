@@ -39,9 +39,11 @@ import {
   writeLocalDraft,
 } from '../lib/local-draft';
 import { reportSaveFailure } from '../lib/report-save-failure';
+import { withRequestTimeout } from '../lib/request-timeout';
 import {
   BAND_FAILURE_THRESHOLD,
   classifySaveFailure,
+  isConnectionFailure,
   isRejectedBeforeHandling,
 } from '../lib/save-retry-schedule';
 import type { SaveBandState } from '../save-guard-notices';
@@ -402,7 +404,7 @@ export function useResponseLifecycle({
     ? 'hidden'
     : draftRetry.unsavable
       ? 'unsavable'
-      : !online || draftRetry.failures >= BAND_FAILURE_THRESHOLD
+      : !online || draftRetry.networkDown || draftRetry.failures >= BAND_FAILURE_THRESHOLD
         ? 'offline'
         : 'hidden';
 
@@ -590,13 +592,19 @@ export function useResponseLifecycle({
     const seq = issueDraftSeq();
     persistLocalDraft();
     try {
-      const result = await client.surveyResponse.response.saveDraft({
-        responseId,
-        answers: pendingSnapshot,
-        seq,
-        ...(testIdentity ?? {}),
-        ...(rescueContextRef.current ? { rescueContext: rescueContextRef.current } : {}),
-      });
+      // 연결이 끊긴 휴대폰은 요청을 오래 붙잡는다 — 시간 제한으로 끊어 다시 보내기·끊김 띠로 넘긴다(순번 가드라 다시 보내도 안전).
+      const result = await withRequestTimeout((signal) =>
+        client.surveyResponse.response.saveDraft(
+          {
+            responseId,
+            answers: pendingSnapshot,
+            seq,
+            ...(testIdentity ?? {}),
+            ...(rescueContextRef.current ? { rescueContext: rescueContextRef.current } : {}),
+          },
+          { signal },
+        ),
+      );
       if (result.concluded) {
         // 이 응답은 이미 (다른 화면에서) 완료됐다 — 조용한 실패로 끝까지 진행시키는 대신
         // "이미 완료된 설문입니다" 안내로 접는다 (동시 세션 정책 G1). pending 은 어떤
@@ -671,7 +679,7 @@ export function useResponseLifecycle({
       // 서버가 일부러 막은 경우는 위 헬퍼들이 먼저 갈랐다 — 남은 실패만 다시 보내기 채널로 간다.
       // pending 은 그대로 남아 재시도·이탈 beacon·최종 complete 에 실린다(지금 동작).
       const failure = classifySaveFailure(err, { testSession: isTestSession || testIdentity !== null });
-      if (failure === 'retry') draftRetry.reportRetryable();
+      if (failure === 'retry') draftRetry.reportRetryable({ network: isConnectionFailure(err) });
       else if (failure === 'unsavable') draftRetry.reportUnsavable();
       else draftRetry.cancel();
       if (!background) {
@@ -821,7 +829,8 @@ export function useResponseLifecycle({
     rememberSessionBeforeCreate();
     // signalsRef.current 가 null 이면 그대로 전달 — server action 이 신호 기반 검사 skip
     // (placeholder 신호로 hash 충돌 발생을 방지하기 위함)
-    const creationRequest = client.surveyResponse.response.createWithFirstAnswer({
+    // 시간 제한 — 응답 시작은 (설문, 세션) 멱등이라 끊고 다시 만들어도 행이 하나다.
+    const creationRequest = withRequestTimeout((signal) => client.surveyResponse.response.createWithFirstAnswer({
       surveyId: loadedSurvey.id,
       sessionId: testIdentity?.sessionId ?? sessionId,
       versionId: versionId ?? null,
@@ -836,7 +845,7 @@ export function useResponseLifecycle({
       ...(Object.keys(entryParams).length > 0 ? { entryParams } : {}),
       clientSignals: signalsRef.current,
       ...(honeypotRef.current?.value ? { honeypot: honeypotRef.current.value } : {}),
-    });
+    }, { signal }));
     const trackedCreation: Promise<string | null> = creationRequest
       .then((result) => {
         if (result.kind === 'blocked') {
@@ -916,7 +925,7 @@ export function useResponseLifecycle({
         const failure = classifySaveFailure(err, { testSession: isTestSession || testIdentity !== null });
         if (failure === 'retry') {
           failedCreationRef.current = { questionId, value };
-          draftRetry.reportRetryable();
+          draftRetry.reportRetryable({ network: isConnectionFailure(err) });
         } else {
           failedCreationRef.current = null;
           if (failure === 'unsavable') draftRetry.reportUnsavable();
@@ -1248,7 +1257,7 @@ export function useResponseLifecycle({
         try {
           rememberSessionBeforeCreate();
           // signalsRef.current 가 null 이면 그대로 전달 — server action 이 신호 기반 검사 skip
-          const created = await client.surveyResponse.response.createBlank({
+          const created = await withRequestTimeout((signal) => client.surveyResponse.response.createBlank({
             surveyId: loadedSurvey.id,
             sessionId: testIdentity?.sessionId ?? sessionId,
             versionId: versionId ?? null,
@@ -1261,7 +1270,7 @@ export function useResponseLifecycle({
             ...(Object.keys(entryParams).length > 0 ? { entryParams } : {}),
             clientSignals: signalsRef.current,
             ...(honeypotRef.current?.value ? { honeypot: honeypotRef.current.value } : {}),
-          });
+          }, { signal }));
           if (created.kind === 'blocked') {
             if (created.reason === 'invalid_test_token') clearInvalidTargetTestSession();
             forgetSessionAfterBlocked();

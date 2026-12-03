@@ -14,6 +14,7 @@ import {
   overlayLocalDraftAnswers,
   readLocalDraft,
 } from '../lib/local-draft';
+import { withRequestTimeout } from '../lib/request-timeout';
 import { sendVisibilitySegment, sessionStorageKey } from './session-helpers';
 import { type DuplicateStatus, handlePausedMutationError } from './use-duplicate-guard';
 
@@ -203,12 +204,18 @@ export function useSessionRecovery({
       // identity boundary remount는 새 ref를 만들므로 새 recovery를 시작할 수 있다.
       if (attemptedRecoveryKeysRef.current.has(requestKey)) return;
       attemptedRecoveryKeysRef.current.add(requestKey);
-      const rawRequest = client.surveyResponse.lifecycle.resume({
-        surveyId: loadedSurvey.id,
-        sessionId: recoverySessionId,
-        ...(inviteToken != null ? { inviteToken } : {}),
-        ...(isTestSession && testToken != null ? { testToken } : {}),
-      });
+      // 시간 제한 — 끊긴 휴대폰이 재개 조회를 붙잡으면 다시 묻기(불러오는 중)로 넘어가지 못한다. 읽기라 끊어도 안전하다.
+      const rawRequest = withRequestTimeout((signal) =>
+        client.surveyResponse.lifecycle.resume(
+          {
+            surveyId: loadedSurvey.id,
+            sessionId: recoverySessionId,
+            ...(inviteToken != null ? { inviteToken } : {}),
+            ...(isTestSession && testToken != null ? { testToken } : {}),
+          },
+          { signal },
+        ),
+      );
       const trackedRequest = rawRequest.then(
         (result) => {
           if (pendingResumeRequestsRef.current.get(requestKey) === trackedRequest) {

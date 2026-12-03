@@ -48,6 +48,15 @@ export function isRetryWindowOver(firstFailedAt: number, now: number): boolean {
  */
 export type SaveFailureKind = 'retry' | 'unsavable' | 'other';
 
+/**
+ * 연결 실패인가 — 서버가 답한 오류(RPC 오류 모양: code·status)가 아니면 요청이 서버에 닿지 못했거나 답을 못 받은 것이다
+ * (네트워크 오류·시간 제한). 이때는 첫 실패부터 「연결이 끊겼습니다」 띠를 띄우고, 설문 중단 여부를 서버에 다시 묻지 않는다
+ * (물어도 닿지 않는다 — 그 대기가 실패 집계를 늦췄다).
+ */
+export function isConnectionFailure(err: unknown): boolean {
+  return asRpcError(err) === null;
+}
+
 export function classifySaveFailure(
   err: unknown,
   { testSession = false }: { testSession?: boolean } = {},

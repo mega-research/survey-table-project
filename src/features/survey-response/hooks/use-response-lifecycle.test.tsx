@@ -173,7 +173,7 @@ describe('useResponseLifecycle - handleResponse INSERT 가드', () => {
         visibleStepIndex: 2,
         visibleStepTotal: 5,
         clientSignals: null,
-      }),
+      }), expect.anything(),
     );
 
     await waitFor(() => expect(args.setCurrentResponseId).toHaveBeenCalledWith('resp-1'));
@@ -193,7 +193,7 @@ describe('useResponseLifecycle - handleResponse INSERT 가드', () => {
 
     expect(createWithFirstAnswer).toHaveBeenCalledTimes(1);
     expect(createWithFirstAnswer).toHaveBeenCalledWith(
-      expect.objectContaining({ questionId: 'q1', value: 'v1' }),
+      expect.objectContaining({ questionId: 'q1', value: 'v1' }), expect.anything(),
     );
 
     // 발사되지 않은 두 번째 답도 유실되지 않는다 — pending 에 남아 생성 완료 후 flush 로 나간다.
@@ -206,7 +206,7 @@ describe('useResponseLifecycle - handleResponse INSERT 가드', () => {
       answers: { q1: 'v1', q2: 'v2' },
       seq: expect.any(Number),
       rescueContext: expect.any(Object),
-    });
+    }, expect.anything());
   });
 
   it('생성이 실패해도 가드가 풀려 다음 첫 답변이 다시 INSERT 를 시도한다', async () => {
@@ -261,7 +261,7 @@ describe('useResponseLifecycle - handleResponse INSERT 가드', () => {
 
     await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
     expect(createWithFirstAnswer).toHaveBeenCalledWith(
-      expect.objectContaining({ clientSignals: collected }),
+      expect.objectContaining({ clientSignals: collected }), expect.anything(),
     );
   });
 
@@ -332,7 +332,7 @@ describe('useResponseLifecycle - handleResponse INSERT 가드', () => {
       answers: { q2: '두 번째 답' },
       seq: expect.any(Number),
       rescueContext: expect.any(Object),
-    });
+    }, expect.anything());
   });
 
   it('회복이 저장된 답을 깔면 그 전에 쌓인 미저장 답은 저장하지 않는다 — 명단 값 칸의 통째 쓰기가 저장본을 덮지 않는다', async () => {
@@ -364,7 +364,7 @@ describe('useResponseLifecycle - handleResponse INSERT 가드', () => {
       answers: { sq1: { name: '(주)비락', haccp: '2011.02.02' } },
       seq: expect.any(Number),
       rescueContext: expect.any(Object),
-    });
+    }, expect.anything());
   });
 
   it('첫 응답 생성 중 다음을 눌러도 생성 완료 뒤 현재 페이지 답변을 저장한다', async () => {
@@ -405,7 +405,7 @@ describe('useResponseLifecycle - handleResponse INSERT 가드', () => {
       },
       seq: expect.any(Number),
       rescueContext: expect.any(Object),
-    });
+    }, expect.anything());
   });
 
   it('대상자 테스트 회복 응답은 첫 새 입력에서 attempt 소유권을 획득한다', async () => {
@@ -430,7 +430,7 @@ describe('useResponseLifecycle - handleResponse INSERT 가드', () => {
       result.current.handleResponse('q2', '새 입력');
     });
 
-    expect(createWithFirstAnswer).toHaveBeenCalledWith(expect.objectContaining(testIdentity));
+    expect(createWithFirstAnswer).toHaveBeenCalledWith(expect.objectContaining(testIdentity), expect.anything());
     await waitFor(() => expect(args.setHasTestAttemptOwnership).toHaveBeenCalledWith(true));
   });
 
@@ -617,7 +617,7 @@ describe('useResponseLifecycle - handleSubmit', () => {
       await result.current.handleSubmit();
     });
 
-    expect(createBlank).toHaveBeenCalledWith(expect.objectContaining({ clientSignals: collected }));
+    expect(createBlank).toHaveBeenCalledWith(expect.objectContaining({ clientSignals: collected }), expect.anything());
   });
 
   it('서버가 돌려준 상태가 screened_out 이면 종료 결과를 자격미달로 세운다 — 완료 화면 문구가 갈린다', async () => {
@@ -680,7 +680,7 @@ describe('useResponseLifecycle - handleSubmit', () => {
       await result.current.handleSubmit();
     });
 
-    expect(createBlank).toHaveBeenCalledWith(expect.objectContaining(testIdentity));
+    expect(createBlank).toHaveBeenCalledWith(expect.objectContaining(testIdentity), expect.anything());
     expect(complete).toHaveBeenCalledWith(
       expect.objectContaining({ responseId: 'resp-existing', ...testIdentity }),
     );
@@ -1122,7 +1122,7 @@ describe('이탈 시점 draft beacon', () => {
       answers: { q1: 'a' },
       seq: expect.any(Number),
       rescueContext: expect.any(Object),
-    });
+    }, expect.anything());
   });
 
   it('sendBeacon 이 false 를 반환하면 keepalive fetch 로 폴백한다', () => {
@@ -1577,7 +1577,7 @@ describe('디바운스 백그라운드 자동 저장', () => {
       answers: { q1: '답' },
       seq: expect.any(Number),
       rescueContext: expect.any(Object),
-    });
+    }, expect.anything());
   });
 
   it('연속 입력은 타이머를 리셋해 마지막 입력 후 5초에 최신 값으로 1회만 발사한다', async () => {

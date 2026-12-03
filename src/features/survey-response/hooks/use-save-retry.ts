@@ -25,6 +25,8 @@ import type { SubmitRetryState } from '../save-guard-notices';
 export interface SaveRetryChannel {
   /** 이어진 재시도 대상 실패 횟수 — 성공하면 0. */
   failures: number;
+  /** 마지막 실패가 연결 실패였다(서버에 닿지 못함) — 첫 실패부터 끊김 띠를 띄운다. */
+  networkDown: boolean;
   /** 10분이 지나 자동 재시도를 멈췄다. */
   stopped: boolean;
   /** 다시 보내도 안 되는 실패를 받았다. */
@@ -32,7 +34,7 @@ export interface SaveRetryChannel {
   /** 예약된 다음 시도 시각(ms). 예약이 없으면 null. */
   nextAttemptAt: number | null;
   reportSuccess: () => void;
-  reportRetryable: () => void;
+  reportRetryable: (opts?: { network?: boolean }) => void;
   reportUnsavable: () => void;
   /** 실패 기록과 예약을 버린다. 저장 불가는 남긴다(다시 보내도 안 되는 것은 답을 바꿔도 그대로다). */
   cancel: () => void;
@@ -51,12 +53,19 @@ interface Options {
 
 interface ChannelState {
   failures: number;
+  networkDown: boolean;
   stopped: boolean;
   unsavable: boolean;
   nextAttemptAt: number | null;
 }
 
-const IDLE: ChannelState = { failures: 0, stopped: false, unsavable: false, nextAttemptAt: null };
+const IDLE: ChannelState = {
+  failures: 0,
+  networkDown: false,
+  stopped: false,
+  unsavable: false,
+  nextAttemptAt: null,
+};
 
 export function useSaveRetry({
   enabled,
@@ -113,8 +122,9 @@ export function useSaveRetry({
     reset();
   }, [reset]);
 
-  const reportRetryable = useCallback(() => {
+  const reportRetryable = useCallback((opts?: { network?: boolean }) => {
     if (!activeRef.current || stateRef.current.unsavable) return;
+    const networkDown = opts?.network === true;
     clearTimer();
     inFlightRef.current = false;
     const now = Date.now();
@@ -124,14 +134,14 @@ export function useSaveRetry({
     const untilDeadline = firstFailedAt + RETRY_WINDOW_MS - now;
     if (untilDeadline <= 0) {
       const wasStopped = stateRef.current.stopped;
-      commit({ failures, stopped: true, unsavable: false, nextAttemptAt: null });
+      commit({ failures, networkDown, stopped: true, unsavable: false, nextAttemptAt: null });
       if (!wasStopped) onGiveUpRef.current?.('stopped', failures);
       return;
     }
     // 마지막 예약도 마감을 넘지 않는다 — 9분 50초의 실패가 60초 뒤(10분 50초)에 나가지 않게.
     const delay = Math.min(nextRetryDelayMs(failures, randomRef.current), untilDeadline);
     timerRef.current = setTimeout(fire, delay);
-    commit({ failures, stopped: false, unsavable: false, nextAttemptAt: now + delay });
+    commit({ failures, networkDown, stopped: false, unsavable: false, nextAttemptAt: now + delay });
   }, [clearTimer, commit, fire]);
 
   const reportUnsavable = useCallback(() => {

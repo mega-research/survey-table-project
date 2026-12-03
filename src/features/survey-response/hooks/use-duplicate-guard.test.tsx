@@ -387,8 +387,8 @@ describe('handlePausedMutationError', () => {
     over: Partial<Parameters<typeof handlePausedMutationError>[0]> = {},
   ) {
     return {
-      // oRPC RPCHandler 가 비-ORPCError 를 마스킹한 형태 (사유 소실).
-      err: new Error('Internal server error'),
+      // oRPC RPCHandler 가 비-ORPCError 를 마스킹한 형태 (사유 소실) — 클라이언트에는 code·status 가 있는 RPC 오류로 온다.
+      err: Object.assign(new Error('Internal server error'), { code: 'INTERNAL_SERVER_ERROR', status: 500 }),
       surveyId: 'survey-1' as string | undefined,
       testToken: null as string | null,
       isTestSession: false,
@@ -418,6 +418,12 @@ describe('handlePausedMutationError', () => {
     expect(forResponse).not.toHaveBeenCalled();
   });
 
+  it('연결 실패(서버가 답하지 않음)면 중단 여부를 다시 묻지 않는다 — 끊긴 휴대폰에서 그 조회가 실패 집계를 붙잡았다', async () => {
+    const args = pausedArgs({ err: new TypeError('Failed to fetch') });
+    await expect(handlePausedMutationError(args)).resolves.toBe(false);
+    expect(forResponse).not.toHaveBeenCalled();
+  });
+
   it('(b) 마스킹된 에러 + 재조회 isPaused=true 면 true + blocked 전환', async () => {
     forResponse.mockResolvedValue({
       control: { isPaused: true, pausedMessage: null, testSession: 'none' },
@@ -426,7 +432,7 @@ describe('handlePausedMutationError', () => {
 
     await expect(handlePausedMutationError(args)).resolves.toBe(true);
     expect(forResponse).toHaveBeenCalledTimes(1);
-    expect(forResponse).toHaveBeenCalledWith({ surveyId: 'survey-1' });
+    expect(forResponse).toHaveBeenCalledWith({ surveyId: 'survey-1' }, expect.anything());
     expect(args.setDuplicateStatus).toHaveBeenCalledWith({
       kind: 'blocked',
       reason: 'survey_paused',
@@ -499,7 +505,7 @@ describe('handlePausedMutationError', () => {
     const args = pausedArgs({ testToken: 'tok-1' });
 
     await expect(handlePausedMutationError(args)).resolves.toBe(true);
-    expect(forResponse).toHaveBeenCalledWith({ surveyId: 'survey-1', testToken: 'tok-1' });
+    expect(forResponse).toHaveBeenCalledWith({ surveyId: 'survey-1', testToken: 'tok-1' }, expect.anything());
   });
 });
 

@@ -133,7 +133,7 @@ describe('이어 넘길 값', () => {
     renderFlow('euid=12345&utm=x');
     await answer();
     expect(createWithFirstAnswer).toHaveBeenCalledWith(
-      expect.objectContaining({ entryParams: { euid: '12345' } }),
+      expect.objectContaining({ entryParams: { euid: '12345' } }), expect.anything(),
     );
   });
 

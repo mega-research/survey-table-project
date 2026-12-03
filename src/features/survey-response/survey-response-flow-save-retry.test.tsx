@@ -230,6 +230,56 @@ describe('중간 저장·응답 시작 다시 보내기', () => {
     expect(saveDraft.mock.calls[3]![0]).toMatchObject({ answers: expect.objectContaining({ q1: '가' }) });
   });
 
+  it('연결 실패(서버에 닿지 못함)는 첫 실패부터 띠를 띄운다 — 서버 오류처럼 3번을 기다리지 않는다', async () => {
+    createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-1' });
+    saveDraft.mockRejectedValue(new TypeError('Failed to fetch'));
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
+    await answerFirst('가');
+    await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
+    await advance(5_100);
+    await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(OFFLINE_TEXT)).toBeInTheDocument();
+  });
+
+  it('끊긴 휴대폰이 저장 요청을 붙잡아도 10초에 끊고 띠를 띄운 뒤 다시 보낸다(안드로이드 크롬 실측)', async () => {
+    createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-1' });
+    saveDraft.mockReturnValueOnce(new Promise(() => {})).mockResolvedValue({ ok: true, applied: true });
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
+    await answerFirst('가');
+    await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
+    await advance(5_100);
+    await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(OFFLINE_TEXT)).toBeNull();
+    await advance(10_100);
+    expect(await screen.findByText(OFFLINE_TEXT)).toBeInTheDocument();
+    // 끊은 요청에는 signal 이 실려 브라우저 요청도 멈춘다.
+    const signal = (saveDraft.mock.calls[0]![1] as { signal: AbortSignal }).signal;
+    expect(signal.aborted).toBe(true);
+    await advance(2_100);
+    await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText(OFFLINE_TEXT)).toBeNull());
+  });
+
+  it('응답 시작 요청이 붙잡혀도 10초에 끊고 같은 첫 답으로 다시 만든다', async () => {
+    createWithFirstAnswer
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValue({ kind: 'created', id: 'response-1' });
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
+    await answerFirst('가');
+    await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
+    await advance(10_100);
+    expect(await screen.findByText(OFFLINE_TEXT)).toBeInTheDocument();
+    await advance(2_100);
+    await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(2));
+    expect(createWithFirstAnswer.mock.calls[1]![0]).toMatchObject({
+      questionId: 'q1',
+      sessionId: createWithFirstAnswer.mock.calls[0]![0].sessionId,
+    });
+  });
+
   it('브라우저가 끊김을 알리면 실패를 기다리지 않고 띠를 띄우고, 돌아오면 내린다', async () => {
     createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-1' });
     render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
@@ -297,7 +347,7 @@ describe('중간 저장·응답 시작 다시 보내기', () => {
     expect(createWithFirstAnswer.mock.calls[1]![0]).toMatchObject({ questionId: 'q1', value: '가' });
     await waitFor(() =>
       expect(saveDraft).toHaveBeenCalledWith(
-        expect.objectContaining({ answers: expect.objectContaining({ q1: '가나다' }) }),
+        expect.objectContaining({ answers: expect.objectContaining({ q1: '가나다' }) }), expect.anything(),
       ),
     );
   });
