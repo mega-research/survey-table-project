@@ -10,6 +10,7 @@ import {
   useDynamicRowSession,
   useDynamicRows,
 } from '@/features/question-renderer/hooks/use-dynamic-rows';
+import { useStableVisibleCells } from '@/features/question-renderer/hooks/use-stable-visible-cells';
 import { useElementWidth } from '@/features/question-renderer/hooks/use-element-width';
 import { useFitTableToWidth } from '@/features/question-renderer/hooks/use-fit-table-to-width';
 import { useStagedColumns } from '@/features/question-renderer/hooks/use-staged-columns';
@@ -926,7 +927,7 @@ function InteractiveTableResponseBody({
   const screenRepeatHiddenRowIds = dynamicRowSession.rowRepeat.hiddenRowIds;
   const screenStagedHiddenRowIds = dynamicRowSession.stagedRows.hiddenRowIds;
   const screenHiddenColumnIds = stagedColumns.hiddenColumnIds;
-  const visibleCells = useMemo(() => {
+  const resolvedVisibleCells = useMemo(() => {
     const question = {
       id: questionId,
       type: 'table',
@@ -965,6 +966,15 @@ function InteractiveTableResponseBody({
     screenRepeatHiddenRowIds,
     screenStagedHiddenRowIds,
     screenHiddenColumnIds,
+  ]);
+  // 칸 하나 입력마다 판정이 다시 돈다 — 배치가 같으면 이전 참조를 그대로 써서 행 메모 · 조각 투영을 지킨다
+  const visibleCells = useStableVisibleCells(resolvedVisibleCells, [
+    columns,
+    authoredRowsProp,
+    tableHeaderGrid,
+    dynamicRowConfigs,
+    rowRepeatConfig,
+    stagedRowsConfig,
   ]);
   const {
     columns: visibleColumns,
@@ -1095,9 +1105,11 @@ function InteractiveTableResponseBody({
         : undefined,
     [stagedInItemCards, stagedRowsConfig, stagedRows],
   );
-  // 응답자가 볼 수 있는 행 — 판정의 격자(고른 동적 행 · 그 그룹에 딸린 행 포함, 그룹을 접어 두었어도 고른 행은
-  // 「보이는 행」이다). 데스크톱은 동적 행을 본문이 아니라 선택 줄 아래 펼친 자리에 그리므로 displayRows 에 없다.
-  const selectionVisibleRows = visibleCells.rows;
+  // 응답자가 볼 수 있는 행 — 동적 행이 있으면 판정의 격자(고른 동적 행 · 그 그룹에 딸린 행 포함, 그룹을 접어
+  // 두었어도 고른 행은 「보이는 행」이다 — 데스크톱은 동적 행을 선택 줄 아래 펼친 자리에 그려 displayRows 에 없다).
+  // 없으면 본문 격자의 행 그대로다 — 행 차례로 열기 버튼 줄에서 잘린 세로 병합(아래 조각은 빈 글자 칸)을 지켜야
+  // 행별 시트가 덮인 칸을 입력칸으로 되살려 같은 칸을 두 번 그리지 않는다(staged-merge-row-wise 테스트).
+  const selectionVisibleRows = hasDynamicRows ? visibleCells.rows : displayRows;
   // 행별 원본·행별 척도 시트는 고른 동적 행까지 한 목록으로 그린다. 나머지 표시 방식은 본문 격자의 행만.
   const rowWiseDisplayRows = usesRowWiseSheet ? selectionVisibleRows : displayRows;
 

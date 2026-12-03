@@ -129,6 +129,7 @@ export interface VisibleCellsInput {
    * 응답 화면만 — 화면이 지금 닫아 둔 값 파생 범위(행 · 열 차례로 열기 · 반복 벌, 세션으로 연 것은 빠진 것). 주면
    * 판정은 제 파생과의 교집합만 닫고, 닫힌 열 단계도 조건으로 숨은 열처럼 가로 병합을 다시 투영한다 — 화면이 연
    * 단계를 알기 때문이다(화면 결과 그대로 — 덮여 있던 칸이 시작 열이 닫힌 동안 승격돼 그려진다).
+   * 화면은 strip 갈래를 읽지 않아, 주면 `structuralHiddenCellIds` · `hiddenReasons` 는 비어 있다.
    */
   screenClosed?: { rowIds: ReadonlySet<string>; columnIds: ReadonlySet<string> } | undefined;
 }
@@ -347,9 +348,9 @@ export function resolveVisibleCells(input: VisibleCellsInput): VisibleCells | nu
   const visibleCellIds = collectProjectedCellIds(layout.rows);
 
   // strip 이 지우는 칸 — 닫힌 범위 없이 구조만 본 투영(지금 strip 결과 그대로 · 소계 행은 위 머리 주석의 갈림).
-  const structuralHiddenCellIds = structural
-    ? resolveStructuralHidden(input, rows).hiddenCellIds
-    : EMPTY_IDS;
+  // 화면은 이 갈래를 읽지 않는다 — 칸 하나 입력마다 도는 화면 호출에서는 두 번째 투영을 건너뛴다.
+  const structuralHiddenCellIds =
+    structural && !screenClosed ? resolveStructuralHidden(input, rows).hiddenCellIds : EMPTY_IDS;
 
   const closedCellIds = new Set<string>();
   const closedColumnIndexes = new Set(
@@ -361,7 +362,7 @@ export function resolveVisibleCells(input: VisibleCellsInput): VisibleCells | nu
     });
   }
   const hiddenReasons = new Map<string, HiddenCellReason>();
-  for (const cell of authored) {
+  for (const cell of screenClosed ? [] : authored) {
     if (visibleCellIds.has(cell.id)) continue;
     hiddenReasons.set(
       cell.id,
