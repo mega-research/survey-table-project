@@ -536,6 +536,25 @@ describe('useResponseLifecycle - handleSubmit', () => {
     expect(args.setIsCompleted).toHaveBeenCalledWith(true);
   });
 
+  it('다시 보내기는 흐름의 제출 관문(차단 판정)을 지난다 — 거짓이면 보내지 않는다', async () => {
+    const gate = vi.fn(() => false);
+    const args = baseArgs({ currentResponseId: 'r1', submitGate: gate });
+    const { result, rerender } = renderHook((props) => useResponseLifecycle(props), { initialProps: args });
+
+    await act(async () => {
+      result.current.retrySubmitNow();
+    });
+    expect(gate).toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
+
+    gate.mockReturnValue(true);
+    rerender({ ...args, submitGate: gate });
+    await act(async () => {
+      result.current.retrySubmitNow();
+    });
+    await waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
+  });
+
   it('currentResponseId 가 null 이면 blank fallback INSERT 후 complete 한다', async () => {
     createBlank.mockResolvedValue({ id: 'blank-1', contactTargetId: 'c1' });
     const args = baseArgs({ currentResponseId: null });

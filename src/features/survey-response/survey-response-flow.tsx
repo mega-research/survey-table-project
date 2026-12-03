@@ -1450,6 +1450,8 @@ function SurveyResponseFlowActive({
     })();
   }, [refetchSnapshot, setResponses]);
 
+  // 제출 다시 보내기의 관문 — 아래 passesSubmitVerdict(훅 호출 뒤에 정의된다)를 최신으로 따라간다.
+  const passesSubmitVerdictRef = useRef<() => boolean>(() => true);
   // 첫 답변 INSERT 가드는 훅 내부 동기 ref 전용이라 컴포넌트가 볼 값이 없다(반환하지 않는다).
   const {
     handleResponse: writeResponse,
@@ -1507,6 +1509,7 @@ function SurveyResponseFlowActive({
     setIsCompleted,
     setCompletionOutcome,
     buildOptTextsPayload: buildSubmissionPayload,
+    submitGate: () => passesSubmitVerdictRef.current(),
   });
   // 제출 자리 상자(응답 유실 방지 1단계) — 휴대폰은 하단 바 위, PC 는 제출 줄 위에 같은 상태를 그린다.
   const submitRetryBoxState = useSubmitRetryBoxState(
@@ -1744,6 +1747,29 @@ function SurveyResponseFlowActive({
   };
 
   /**
+   * 제출 직전의 경로 범위 판정 — 처음 막히는 쪽으로 옮겨 그 쪽에서 「다음」을 눌렀을 때와 같은 화면을 세우고
+   * 거짓을 낸다. 재접속으로 앞쪽의 변동 확인을 다시 지나지 않은 응답자도 그 문항을 밝힌 뒤에 제출된다.
+   * 「제출」 클릭과 제출 다시 보내기(예약 · 「지금 다시 보내기」 — 훅의 `submitGate`)가 같이 지난다.
+   * 옮길 때 방문 기록은 그 쪽까지의 경로로 다시 만든다 — 마지막 쪽이 남으면 「이전」이 방금 떠난 쪽으로 간다.
+   */
+  const passesSubmitVerdict = (): boolean => {
+    const pathBlock = judgePath(
+      { steps, groups, evalCtx, adminEdit: isAdminEdit },
+      verdictMaterials,
+    );
+    if (!pathBlock) return true;
+    if (pathBlock.stepIndex !== currentStepIndex) {
+      setStepHistory(
+        collectTraversedStepPath(steps, pathBlock.stepIndex, responses, questions, groups, evalCtx),
+      );
+    }
+    showBlock(pathBlock.block, pathBlock.stepIndex);
+    return false;
+  };
+
+  useSyncLatestRef(passesSubmitVerdictRef, passesSubmitVerdict);
+
+  /**
    * 「다음」. 언어 페이지의 자동 넘김(`useLanguagePage`)은 `languageAdvance` 를 함께 넘긴다 —
    * 방문 기록을 고쳐 쌓고, 쿼터 첫 판정을 기다리는 사이 응답자가 다시 골랐으면 낡은 답으로 넘기지
    * 않고 지금 답으로 다시 넘긴다.
@@ -1925,21 +1951,14 @@ function SurveyResponseFlowActive({
       }
     }
 
+    // 제출도 지나온 쪽 전체에 「다음」과 같은 순서 · 같은 안내로 막는다(경로 범위 판정, Q7) — 방문 기록을
+    // 쌓기 전에 본다(막히면 옮겨 갈 쪽의 기록을 새로 만든다).
+    if (nextIndex === -1 && !passesSubmitVerdict()) return;
+
     const rebaseHistory = languageAdvance?.rebaseHistory;
     setStepHistory((prev) => [...(rebaseHistory ? rebaseHistory(prev) : prev), currentStepIndex]);
 
     if (nextIndex === -1) {
-      // 제출도 지나온 쪽 전체에 「다음」과 같은 순서 · 같은 안내로 막는다(경로 범위 판정, Q7). 처음 막히는
-      // 쪽으로 옮겨 그 쪽에서 「다음」을 눌렀을 때와 같은 화면을 세운다 — 재접속으로 앞쪽의 변동 확인을
-      // 다시 지나지 않은 응답자도 그 문항을 밝힌 뒤에 제출된다.
-      const pathBlock = judgePath(
-        { steps, groups, evalCtx, adminEdit: isAdminEdit },
-        verdictMaterials,
-      );
-      if (pathBlock) {
-        showBlock(pathBlock.block, pathBlock.stepIndex);
-        return;
-      }
       quotaRecheckStaleRef.current = true;
       handleSubmit();
       return;

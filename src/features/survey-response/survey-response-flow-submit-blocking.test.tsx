@@ -230,5 +230,9 @@ describe('제출도 지나온 쪽 전체에 「다음」과 같은 순서 · 같
     expect(screen.getAllByText('* 필수 질문에 답변해주세요').length).toBeGreaterThan(0);
     await waitFor(() => expect(landedOnNotice('q-prior')).toBe(true));
     expect(complete).not.toHaveBeenCalled();
+    // 방문 기록은 옮겨 간 쪽까지의 경로로 다시 만든다 — 첫 쪽에는 돌아갈 곳이 없어 「이전」이 서지 않는다
+    for (const previous of screen.queryAllByRole('button', { name: /이전/ })) {
+      expect((previous as HTMLButtonElement).disabled).toBe(true);
+    }
   });
 });

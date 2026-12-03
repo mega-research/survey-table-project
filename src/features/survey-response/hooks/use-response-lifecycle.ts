@@ -188,6 +188,13 @@ interface UseResponseLifecycleArgs {
   /** 종료 결과(완료·자격미달) — 완료 화면의 제목·문구가 갈린다. 서버가 돌려준 상태로 세운다. */
   setCompletionOutcome?: Dispatch<SetStateAction<CompletionOutcome>>;
 
+  /**
+   * 제출 다시 보내기(예약 · 「지금 다시 보내기」) 직전의 관문 — 흐름의 차단 판정(경로 범위). 거짓이면 보내지 않는다
+   * (흐름이 막힌 쪽으로 옮기고 안내를 세운다). 첫 요청이 나가 있는 동안 답을 고쳤다가 그 요청이 실패하면 다시 보내기가
+   * 고친 답을 싣는다 — 이 관문 없이는 「제출」 클릭이 거친 판정을 건너뛴다. 없으면 늘 통과.
+   */
+  submitGate?: () => boolean;
+
   // 제출 직전 옵션 텍스트 사이드카 병합 (module-level helper 를 컴포넌트에서 주입)
   buildOptTextsPayload: (
     visibleQuestions: Question[],
@@ -298,6 +305,7 @@ export function useResponseLifecycle({
   setIsCompleted,
   setCompletionOutcome,
   buildOptTextsPayload,
+  submitGate,
 }: UseResponseLifecycleArgs): UseResponseLifecycleResult {
   // INSERT 진행 중인지 추적 (첫 답변 동시 발사 시 중복 INSERT 방어).
   // state 로는 가드가 되지 않는다 — 같은 커밋에서 발사된 두 호출은 같은 클로저를 쓰므로
@@ -1412,6 +1420,10 @@ export function useResponseLifecycle({
   // 예약 재시도·연결 복구·화면 복귀·「지금 다시 보내기」가 부르는 제출 — 최신 handleSubmit 을 부른다.
   useEffect(() => {
     retrySubmitRef.current = () => {
+      if (submitGate && !submitGate()) {
+        submitRetry.cancel();
+        return;
+      }
       void handleSubmit();
     };
   });
@@ -1429,6 +1441,10 @@ export function useResponseLifecycle({
     saveBand,
     submitRetry,
     retrySubmitNow: () => {
+      if (submitGate && !submitGate()) {
+        submitRetry.cancel();
+        return;
+      }
       void handleSubmit();
     },
   };
