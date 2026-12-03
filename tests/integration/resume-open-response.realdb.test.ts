@@ -89,6 +89,11 @@ interface SeedInput {
   paused?: boolean;
   /** 현재 버전 스냅샷의 문항을 배열이 아닌 값으로 둔다(훼손) */
   brokenCurrent?: boolean;
+  /**
+   * 배포본과 다른 테스트 버전을 함께 둔다 — 테스트 버전은 보기 「둘」을 남겨 두어, 테스트 응답은 q-radio 답을 지키고
+   * 실응답(배포본)은 잃는다. 어느 진입점이 어느 버전으로 옮기는지 갈라 보기 위해.
+   */
+  withTestVersion?: boolean;
 }
 
 async function seedCase(input: SeedInput) {
@@ -117,7 +122,19 @@ async function seedCase(input: SeedInput) {
     ])
     .returning({ id: surveyVersions.id });
   if (!v1 || !v2) throw new Error('버전 시드 실패');
-  await db.update(surveys).set({ currentVersionId: v2.id }).where(eq(surveys.id, survey.id));
+  let vTest: string | null = null;
+  if (input.withTestVersion) {
+    const [row] = await db
+      .insert(surveyVersions)
+      .values({ surveyId: survey.id, versionNumber: -1, status: 'test', snapshot: snapshot(['1', '2']) })
+      .returning({ id: surveyVersions.id });
+    if (!row) throw new Error('테스트 버전 시드 실패');
+    vTest = row.id;
+  }
+  await db
+    .update(surveys)
+    .set({ currentVersionId: v2.id, testVersionId: vTest })
+    .where(eq(surveys.id, survey.id));
 
   const inviteToken = randomUUID();
   let contactTargetId: string | null = null;
@@ -169,7 +186,7 @@ async function seedCase(input: SeedInput) {
     }
   };
 
-  return { surveyId: survey.id, responseId: response.id, v1: v1.id, v2: v2.id, call };
+  return { surveyId: survey.id, responseId: response.id, v1: v1.id, v2: v2.id, vTest, call };
 }
 
 type Seeded = Awaited<ReturnType<typeof seedCase>>;
@@ -306,38 +323,58 @@ run('열린 응답 이어가기 — 진입점 × 상황 (지금 동작)', () => 
   });
 
   describe.each([
-    ['버전 미연결(레거시) 행', { version: null }],
-    ['현재 버전 스냅샷 훼손', { version: 'v1', brokenCurrent: true }],
-  ] as const)('구버전 + 이관 불능 — %s', (_label, seed) => {
+    ['버전 미연결(레거시) 행', 'in_progress', { version: null }],
+    ['버전 미연결(레거시) 행', 'drop', { version: null }],
+    ['현재 버전 스냅샷 훼손', 'in_progress', { version: 'v1', brokenCurrent: true }],
+    ['현재 버전 스냅샷 훼손', 'drop', { version: 'v1', brokenCurrent: true }],
+  ] as const)('구버전 + 이관 불능 — %s · %s', (_label, status, seed) => {
     const rowVersion = (s: Seeded) => (seed.version === 'v1' ? s.v1 : null);
-
-    it('테스트 대상자 — 재개하지 않고 행을 쓰지 않는다(첫 입력이 제자리 초기화한다)', async () => {
-      const s = await seedCase({ entry: 'testTarget', status: 'in_progress', ...seed });
-      await expect(s.call()).resolves.toBeNull();
-      await expectUntouched(s, 'in_progress', rowVersion(s));
+    const resumed = status === 'drop';
+    /** 갱신 · 되살리되 버전 · 저장된 답은 그대로 */
+    const touchedRow = (s: Seeded) => ({
+      status: 'in_progress',
+      versionId: rowVersion(s),
+      questionResponses: ANSWERS,
+      migratedFrom: null,
+      activityRaised: true,
+      historyRows: 0,
     });
 
-    it('실제 초대 — 행은 활동 시각을 올리되 답 · 스텝을 싣지 않는다', async () => {
-      const s = await seedCase({ entry: 'invite', status: 'in_progress', ...seed });
-      await expect(s.call()).resolves.toEqual({
-        id: s.responseId,
-        status: 'in_progress',
-        resumed: false,
-      });
-      expect(await loadRow(s.responseId)).toMatchObject({
-        status: 'in_progress',
-        versionId: rowVersion(s),
-        questionResponses: ANSWERS,
-        migratedFrom: null,
-        activityRaised: true,
-        historyRows: 0,
-      });
+    it('테스트 대상자 — 재개하지 않고 행을 쓰지 않는다(첫 입력이 제자리 초기화한다)', async () => {
+      const s = await seedCase({ entry: 'testTarget', status, ...seed });
+      await expect(s.call()).resolves.toBeNull();
+      await expectUntouched(s, status, rowVersion(s));
+    });
+
+    it('실제 초대 — 행은 갱신 · 되살리되 답 · 스텝을 싣지 않는다(저장된 답은 남는다)', async () => {
+      const s = await seedCase({ entry: 'invite', status, ...seed });
+      await expect(s.call()).resolves.toEqual({ id: s.responseId, status: 'in_progress', resumed });
+      expect(await loadRow(s.responseId)).toEqual(touchedRow(s));
     });
 
     it.each(['sessionPublic', 'sessionTest'] as const)(
-      '%s — 행은 활동 시각을 올리고 옛 답을 그대로 싣는다',
+      '%s — 행은 갱신 · 되살리고 옛 답을 그대로 싣는다',
       async (entry) => {
-        const s = await seedCase({ entry, status: 'in_progress', ...seed });
+        const s = await seedCase({ entry, status, ...seed });
+        await expect(s.call()).resolves.toEqual({
+          id: s.responseId,
+          status: 'in_progress',
+          resumed,
+          questionResponses: ANSWERS,
+          currentStepId: STEP,
+        });
+        expect(await loadRow(s.responseId)).toEqual(touchedRow(s));
+      },
+    );
+  });
+
+  // 대상 버전 — 테스트 응답은 지금 테스트 버전, 실응답은 배포본(진입점 정책 「대상 버전」).
+  describe('배포본과 다른 테스트 버전이 있을 때 · 구버전 진행중', () => {
+    it.each(['testTarget', 'sessionTest'] as const)(
+      '%s — 테스트 버전으로 옮긴다(테스트 버전에 남은 보기의 답은 지킨다)',
+      async (entry) => {
+        const s = await seedCase({ entry, status: 'in_progress', version: 'v1', withTestVersion: true });
+        // 처음 버전(v1)에는 지문이 없어 바뀐 문항 목록이 비고, 구조 생존에서 잃은 답도 없다.
         await expect(s.call()).resolves.toEqual({
           id: s.responseId,
           status: 'in_progress',
@@ -345,12 +382,47 @@ run('열린 응답 이어가기 — 진입점 × 상황 (지금 동작)', () => 
           questionResponses: ANSWERS,
           currentStepId: STEP,
         });
-        expect(await loadRow(s.responseId)).toMatchObject({
-          versionId: rowVersion(s),
-          migratedFrom: null,
+        expect(await loadRow(s.responseId)).toEqual({
+          status: 'in_progress',
+          versionId: s.vTest,
+          questionResponses: ANSWERS,
+          migratedFrom: s.v1,
           activityRaised: true,
           historyRows: 0,
         });
+      },
+    );
+
+    it.each(['invite', 'sessionPublic'] as const)(
+      '%s — 배포본으로 옮긴다(배포본에서 지운 보기의 답은 잃는다)',
+      async (entry) => {
+        const s = await seedCase({ entry, status: 'in_progress', version: 'v1', withTestVersion: true });
+        await expect(s.call()).resolves.toEqual({
+          id: s.responseId,
+          status: 'in_progress',
+          resumed: false,
+          questionResponses: MIGRATED_ANSWERS,
+          currentStepId: STEP,
+          affectedQuestionIds: ['q-radio'],
+        });
+        expect(await loadRow(s.responseId)).toEqual({
+          status: 'in_progress',
+          versionId: s.v2,
+          questionResponses: MIGRATED_ANSWERS,
+          migratedFrom: s.v1,
+          activityRaised: true,
+          historyRows: 1,
+        });
+      },
+    );
+
+    it.each(['testTarget', 'sessionTest'] as const)(
+      '%s — 이미 테스트 버전이면 옮기지 않는다',
+      async (entry) => {
+        const s = await seedCase({ entry, status: 'in_progress', version: 'v1', withTestVersion: true });
+        await s.call();
+        await expect(s.call()).resolves.toMatchObject({ questionResponses: ANSWERS });
+        expect((await loadRow(s.responseId)).versionId).toBe(s.vTest);
       },
     );
   });
