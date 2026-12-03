@@ -51,8 +51,9 @@ export const SCOPED_SHARE_SURFACES: Record<LinkOpenScopedPath, ShareSurfaceStatu
 };
 
 /**
- * `/fw` 트리의 RSC — 키는 `src/app` 기준 경로(`page.tsx`·`layout.tsx`), 한 파일을 두 티켓이 나누면
- * `경로#조각`. 파일마다 한 줄 이상 있어야 하고, 없는 파일을 가리키는 줄은 유령이다.
+ * `/fw` 트리의 RSC 와 Route Handler — 키는 `src/app` 기준 경로(`page.tsx`·`layout.tsx`·`route.ts`), 한 파일을
+ * 두 티켓이 나누면 `경로#조각`. 파일마다 한 줄 이상 있어야 하고, 없는 파일을 가리키는 줄은 유령이다.
+ * Route Handler 도 같은 표에 둔다 — 다운로드처럼 화면 밖에서 대상을 내보내는 문이 등재 없이 생기지 않게.
  */
 export const FW_PAGE_SHARE_SURFACES: Record<string, ShareSurfaceStatus> = {
   // 해당 없음 — 조사 대상 데이터를 싣지 않는 화면
@@ -69,6 +70,8 @@ export const FW_PAGE_SHARE_SURFACES: Record<string, ShareSurfaceStatus> = {
   'fw/[token]/operations/contacts/[contactId]/page.tsx': FILTERED,
   'fw/[token]/operations/contacts/new/page.tsx': exempt('컬럼 설정·결과코드만 읽는다 — 기존 대상을 읽지 않는다'),
   'fw/[token]/operations/contacts/upload/new/page.tsx': exempt('컬럼 설정만 읽는다 — 기존 인원 같은 숫자도 읽지 않는다'),
+  // 조사 대상 목록 다운로드(2026-12-03) — 목록 화면과 같은 담당 범위로 거른다.
+  'fw/[token]/operations/contacts/export/route.ts': FILTERED,
 
   // 06 — 응답 내역·상세 수정
   'fw/[token]/operations/profiles/page.tsx': FILTERED,

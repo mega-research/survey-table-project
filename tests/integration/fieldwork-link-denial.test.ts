@@ -285,9 +285,12 @@ describe('scoped 표면 전수 — 열린 열과 막힌 나머지', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('담당 범위 표면 등재 — 링크가 지나는 표면은 전부 범위 판정을 적어 둔다', () => {
-  const fwFiles = [...loadAppFiles('page.tsx'), ...loadAppFiles('layout.tsx')].filter((f) =>
-    f.rel.startsWith('fw/'),
-  );
+  // Route Handler 도 훑는다 — 다운로드 같은 문은 화면이 아니라서 page·layout 만 보면 등재 없이 생긴다.
+  const fwFiles = [
+    ...loadAppFiles('page.tsx'),
+    ...loadAppFiles('layout.tsx'),
+    ...loadAppFiles('route.ts'),
+  ].filter((f) => f.rel.startsWith('fw/'));
   const registeredFiles = new Set(
     Object.keys(FW_PAGE_SHARE_SURFACES).map((key) => key.split('#')[0]!),
   );
@@ -296,7 +299,7 @@ describe('담당 범위 표면 등재 — 링크가 지나는 표면은 전부 �
     expect(Object.keys(SCOPED_SHARE_SURFACES).sort()).toEqual([...LINK_OPEN_SCOPED_PATHS].sort());
   });
 
-  it('/fw 트리의 page·layout 마다 한 줄 이상 있고, 없는 파일을 가리키는 줄이 없다', () => {
+  it('/fw 트리의 page·layout·route 마다 한 줄 이상 있고, 없는 파일을 가리키는 줄이 없다', () => {
     expect([...registeredFiles].sort()).toEqual(fwFiles.map((f) => f.rel).sort());
   });
 

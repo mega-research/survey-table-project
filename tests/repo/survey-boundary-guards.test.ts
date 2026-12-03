@@ -182,6 +182,46 @@ describe('설문 스코프 REST 라우트는 관문을 진다', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// REST — 링크 콘솔 Route Handler (외주 실사 링크 · 클라이언트 링크)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * 링크 관문의 REST 짝 — 토큰으로 세션을 세우고 capability 를 묻는다. 화면 관문과 판정이 같고, 접속 전은
+ * 입구로 보내고 권한 밖은 404 로 사유를 숨긴다. 링크 종류마다 관문이 다르다 — 어긋난 종류의 관문을 부르면
+ * 그 토큰은 없는 링크다(`server/access-link.ts`).
+ */
+const LINK_REST_GATES: ReadonlyArray<readonly [tree: string, gate: RegExp]> = [
+  ['fw/', /\bcheckFieldworkLinkAccess\s*\(/],
+  ['client/', /\bcheckClientLinkAccess\s*\(/],
+];
+
+describe('링크 콘솔 Route Handler 는 자기 링크 관문을 진다', () => {
+  // 링크 트리 전체를 훑는다 — 콘솔 루트 밖에 다운로드 문이 생겨도 잡히게.
+  const linkRoutes = loadAppFiles('route.ts').filter((route) =>
+    LINK_REST_GATES.some(([tree]) => route.rel.startsWith(tree)),
+  );
+
+  it('탐지기가 링크 라우트들을 찾아낸다 — 새 라우트는 관문·담당 범위를 확인한 뒤 여기 등재한다', () => {
+    // 손으로 적은 목록이다. 새 라우트가 생기면 빨개진다 — 외주 트리는 담당 범위 등재표
+    // (`tests/helpers/fieldwork-share-surfaces`)에도 한 줄이 있어야 한다.
+    expect(linkRoutes.map((route) => route.rel).sort()).toEqual([
+      'client/[token]/(console)/responses/export/route.ts',
+      'fw/[token]/operations/contacts/export/route.ts',
+    ]);
+  });
+
+  it('전부 자기 트리의 링크 관문을 부른다', () => {
+    const unguarded = linkRoutes
+      .filter((route) => {
+        const gate = LINK_REST_GATES.find(([tree]) => route.rel.startsWith(tree))![1];
+        return !gate.test(route.source);
+      })
+      .map((route) => route.rel);
+    expect(unguarded).toEqual([]);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // 정적 가드가 증명하지 못하는 것 — 행동 검증이 어디 있는지 못 박는다
 // ─────────────────────────────────────────────────────────────────────────────
 
