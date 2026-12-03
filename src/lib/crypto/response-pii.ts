@@ -31,7 +31,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 export const MIGRATION_HISTORY_PII_MARKER = '[개인정보 — 이력에 담지 않음]';
 
 /**
- * 이관 이력에 담을 답 — 암호문을 표식으로 바꾼 사본. 깊이는 파기 스윕과 같다(최상위 값 + 표 칸).
+ * 이관 이력에 담을 답 — 암호문을 표식으로 바꾼 사본. 깊이는 파기 스윕과 같다(최상위 값 + 표 칸 + 기타 기재 사이드카의 칸, 0179).
  * 이력은 사본이라 담아 두면 파기 경로가 하나 더 필요해지므로 처음부터 담지 않는다
  * (CONTEXT.md 「이관 이력」).
  */
