@@ -468,3 +468,127 @@ describe('judgePath — 훅의 제출 검증에서 옮겨 온 것', () => {
     expect(judgePath(scope([t], true), m)).toBeNull();
   });
 });
+
+/**
+ * 화면 테스트에서 옮겨 온 것 (Q4, 티켓 04) — 응답 화면 전체를 그려 「막는가 · 넘어가는가」만 보던 것들.
+ * 막혔을 때의 안내 · 강조 · 착지 · 버튼은 남은 화면 테스트가 본다(옮긴 목록은 `.scratch/blocking-verdict/issues/04`).
+ */
+describe('변동 확인 — 옛 change-confirmation-flow 에서', () => {
+  const prior = { p: '작년 답' };
+
+  it('「같음」으로 밝힌 문항은 막지 않는다 — 응답 필수 여부와 무관하다', () => {
+    const qs = [text('p'), text('n')];
+    const m = materials(qs, {
+      confirmPriorAnswers: prior,
+      responses: { p: '작년 답', [CHANGE_CONFIRM_KEY]: { p: 'same' } },
+    });
+    expect(judgeStep(qs, m).block).toBeNull();
+  });
+
+  it('잠긴 필수 문항은 필수가 아니라 변동 확인으로 막는다', () => {
+    const qs = [text('p', { required: true }), text('n')];
+    const verdict = judgeStep(qs, materials(qs, { confirmPriorAnswers: prior }));
+    expect(verdict.block).toEqual({ kind: 'change-confirm', questionId: 'p' });
+    expect(verdict.unansweredRequiredIds).toEqual([]);
+  });
+
+  it('밝히고 나면 복사된 이월 값이 필수를 충족한다', () => {
+    const qs = [text('p', { required: true })];
+    const m = materials(qs, {
+      confirmPriorAnswers: prior,
+      responses: { p: '작년 답', [CHANGE_CONFIRM_KEY]: { p: 'same' } },
+    });
+    expect(judgeStep(qs, m).block).toBeNull();
+  });
+
+  it('스위치가 꺼져 있으면(확인용 이월 없음) 프리필된 이월 값을 밝히지 않아도 막지 않는다', () => {
+    const qs = [text('p'), text('n')];
+    const verdict = judgeStep(
+      qs,
+      materials(qs, { priorAnswers: prior, confirmPriorAnswers: null, responses: { p: '작년 답' } }),
+    );
+    expect(verdict.unconfirmedIds).toEqual([]);
+    expect(verdict.block).toBeNull();
+  });
+});
+
+describe('필수 보기의 상세 기재 — 옛 survey-response-flow-required-option-text 에서', () => {
+  function detailRadio(required: boolean): Question {
+    return { ...radioWithDetail('a'), required };
+  }
+  function withDetail(q: Question, detail: string) {
+    return materials([q], { responses: { a: 'other' }, optionTextsByQuestion: { a: { 'a-other': detail } } });
+  }
+
+  it.each(['', '   '])('필수 보기의 상세 기재가 %j 이면 필수로 막는다', (detail) => {
+    const q = detailRadio(true);
+    expect(judgeStep([q], withDetail(q, detail)).block?.kind).toBe('required');
+  });
+
+  it('상세 기재가 유효하면 통과한다', () => {
+    const q = detailRadio(true);
+    expect(judgeStep([q], withDetail(q, '상세 내용')).block).toBeNull();
+  });
+
+  it('필수가 아닌 문항은 상세 기재가 공백이어도 통과한다', () => {
+    const q = detailRadio(false);
+    expect(judgeStep([q], withDetail(q, '   ')).block).toBeNull();
+  });
+
+  it('마지막 쪽(제출)도 공백 상세 기재를 필수로 막는다', () => {
+    const q = detailRadio(true);
+    expect(judgePath(scope([q]), withDetail(q, '   '))).toEqual({
+      stepIndex: 0,
+      block: { kind: 'required', questionIds: ['a'], withNumericNotice: true },
+    });
+  });
+});
+
+describe('그 밖의 사유 — 옛 화면 테스트에서', () => {
+  it('관리자 수정 — 형식이 맞으면 쪽에서도 저장에서도 막지 않는다 (input-format-admin-edit)', () => {
+    const qs = [text('mobile', { inputType: 'mobile' })];
+    const m = materials(qs, { responses: { mobile: '010-1234-5678' } });
+    expect(judgeStep(qs, m).block).toBeNull();
+    expect(judgePath(scope(qs, true), m)).toBeNull();
+  });
+
+  it('응답 품질 검사 — 비워 둔 선택 문항은 막지 않는다, 미입력은 필수 판정 소관이다 (text-quality-flow)', () => {
+    const q = {
+      ...text('opinion'),
+      type: 'textarea',
+      textValidation: { minLength: 10, rejectMeaningless: true },
+    } as Question;
+    expect(judgeStep([q], materials([q])).block).toBeNull();
+    expect(judgeStep([q], materials([q], { responses: { opinion: 'ㅋㅋㅋ' } })).block).toEqual({
+      kind: 'numeric',
+      questionId: 'opinion',
+    });
+  });
+
+  it('텍스트형 쿼터 대상 칸 — 다른 칸만 채우면 필수로 막고, 대상 칸을 채우면 통과한다 (quota-text-target-gate-flow)', () => {
+    // 셀 필수가 없는 표 — 객체에 키가 하나라도 있으면 답한 것으로 보던 회귀를 막는다.
+    const t = {
+      id: 't',
+      type: 'table',
+      title: '일반 현황',
+      required: false,
+      order: 0,
+      tableColumns: [{ id: 'col', label: '내용' }],
+      tableRowsData: [
+        { id: 'r-name', label: '기업명', cells: [{ id: 'c-name', type: 'input', content: '' }] },
+        { id: 'r-addr', label: '주소', cells: [{ id: 'c-sido', type: 'input', content: '' }] },
+      ],
+    } as Question;
+    const gate = { questionIds: ['t'], cellIdsByQuestion: { t: ['c-sido'] } };
+    expect(
+      judgeStep([t], materials([t], { quotaGate: gate, responses: { t: { 'c-name': '메가리서치' } } }))
+        .block,
+    ).toEqual({ kind: 'required', questionIds: ['t'], withNumericNotice: false });
+    expect(
+      judgeStep(
+        [t],
+        materials([t], { quotaGate: gate, responses: { t: { 'c-name': '메가리서치', 'c-sido': '경기도' } } }),
+      ).block,
+    ).toBeNull();
+  });
+});

@@ -110,18 +110,4 @@ describe('응답 품질 검사 — 「다음」 차단 흐름', () => {
     await user.click(screen.getByRole('button', { name: '다음' }));
     expect(await screen.findByText('마무리 질문')).toBeInTheDocument();
   });
-
-  it('비워 두면 막지 않는다 — 미입력은 필수 판정 소관이고 이 문항은 필수가 아니다', async () => {
-    const user = userEvent.setup();
-    render(
-      <SurveyResponseFlow
-        mode="preview"
-        surveyIdentifier="preview-text-quality-empty"
-        previewContext={{ survey: createSurvey(), versionId: 'version-1' }}
-      />,
-    );
-    await screen.findByPlaceholderText('답변을 입력하세요...');
-    await user.click(screen.getByRole('button', { name: '다음' }));
-    expect(await screen.findByText('마무리 질문')).toBeInTheDocument();
-  });
 });
