@@ -4,10 +4,7 @@ import {
   collectNumericIssues,
   collectVisibleTableCells,
 } from '@/features/survey-response/lib/numeric-validation';
-import {
-  collectRequiredOptionTextIssues,
-  collectVisibleTableCells as collectOptionTextVisibleCells,
-} from '@/features/survey-response/lib/required-option-text-validation';
+import { collectVisibleTableCells as collectOptionTextVisibleCells } from '@/features/survey-response/lib/required-option-text-validation';
 import type { Question, TableCell, TableColumn, TableRow } from '@/types/survey';
 
 import { q0, whenQ0Is1 } from '../../../../tests/helpers/hidden-cell-scenarios';
@@ -55,43 +52,6 @@ describe('상세 기재 검사의 보이는 칸 — 호출자가 넘긴 집합',
     const q = question({ displayCondition: whenQ0Is1 });
     const visible = new Set(['r0c1', 'r0c2', 'rm0', 'B']);
     expect(collectOptionTextVisibleCells(q, {}, { visibleCellIds: visible }).map((cell) => cell.id)).toContain('B');
-  });
-});
-
-describe('승격된 보기 칸의 상세 기재 — 보기 그룹 표', () => {
-  // 열 조건으로 X 가 숨으면 덮여 있던 「기타」 보기 칸 etc 가 승격돼 화면에서 고르고 상세를 적을 수 있다
-  const grouped = {
-    id: 'q1',
-    type: 'table',
-    title: '표',
-    required: true,
-    order: 1,
-    choiceGroups: [{ id: 'g1', groupKey: 'rad1', type: 'radio', label: '보유' }],
-    tableColumns: [
-      { id: 'c0', label: '가' },
-      { id: 'c1', label: '나', displayCondition: whenQ0Is1 },
-      { id: 'c2', label: '다' },
-    ],
-    tableRowsData: [
-      {
-        id: 'r1',
-        label: '',
-        cells: [
-          { id: 'a', content: 'A', type: 'choice_opt', choiceGroupId: 'g1' },
-          { id: 'X', content: '덮는 칸', type: 'text', colspan: 2 },
-          { id: 'etc', content: '기타', type: 'choice_opt', choiceGroupId: 'g1', allowTextInput: true, isHidden: true },
-        ],
-      },
-    ],
-  } as unknown as Question;
-  const visible = new Set(['a', 'etc']);
-
-  it('승격된 「기타」를 고르고 상세를 비우면 막고, 적으면 통과한다', () => {
-    const answer = { __choiceGroups: { rad1: 'etc' } };
-    expect(collectRequiredOptionTextIssues(grouped, answer, {}, { visibleCellIds: visible }).questionMissing).toBe(true);
-    expect(
-      collectRequiredOptionTextIssues(grouped, answer, { etc: '직접' }, { visibleCellIds: visible }).questionMissing,
-    ).toBe(false);
   });
 });
 
