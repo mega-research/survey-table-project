@@ -11,15 +11,13 @@
  * 해석할 줄 모르는 모양(값 대조를 못 하는 조건 유형 등)은 건너뛴다. 거짓 오류는 조립을 막는다.
  */
 import { expandHeaderGrid } from '@/features/question-renderer/utils/expand-header-grid';
-import { generateSPSSColumns, type SPSSExportColumn } from '@/lib/analytics/spss-excel-export';
-import { normalizeQuestions, QuestionVariantSchema, type QuestionVariant } from '@/lib/question';
-import { hydrateQuestionsForSpss } from '@/lib/spss/hydrate-questions';
+import { planExportVariables, prepareExportQuestions } from '@/lib/analytics/export-variable-plan';
+import type { SPSSExportColumn } from '@/lib/analytics/spss-excel-export';
+import { QuestionVariantSchema, type QuestionVariant } from '@/lib/question';
 import { assertValidSpssVarNames, isSpssVarNameError } from '@/lib/spss/variable-name-guard';
-import { supportsChangeConfirmation } from '@/lib/survey/change-confirmation';
 import type { CellEnableCondition, ChoiceGroup, QuestionGroup } from '@/types/survey';
 import { collectGateControllerIds } from '@/utils/cell-gate-tree';
 import { resolveChoiceCellGroup } from '@/utils/choice-group-helpers';
-import { resolveLanguageSetLocales } from '@/utils/survey-language';
 
 import { parseOpsFlags, type OpsEnv } from './env';
 
@@ -137,6 +135,8 @@ export interface RawQuestion {
 export interface CheckInput {
   questions: readonly RawQuestion[];
   groups?: readonly unknown[];
+  /** 저장본 점검의 설문 id — 있으면 내보내기와 같은 일회성 행 제외를 건다(Q11). 조립 산출물 파일은 없다 */
+  surveyId?: string | null;
 }
 
 // ── 발견 ──────────────────────────────────────────────────────────────────────────────────
@@ -256,24 +256,25 @@ export interface StructureColumns {
   countByQuestion: Map<string, number>;
 }
 
-/** 내보내기와 같은 사슬(normalize → hydrate → generateSPSSColumns)로 구조의 열을 낸다. */
+/**
+ * 구조의 열 — 준비 사슬과 세 벌의 변수 집합은 내보내기 변수 계획이 정한다(쓰임 structureGate · structureVariables ·
+ * structureCount, 차이의 이유는 쓰임 표의 why). DB 값의 null 은 먼저 걷는다(조립 산출물과 저장본을 같은 모양으로 본다).
+ * 설문 id 가 있으면(저장본) 일회성 행 제외가 걸린다 — 없으면(조립 산출물 파일) 걸 것이 없다.
+ */
 export function buildStructureColumns(
   questions: readonly RawQuestion[],
   groups: readonly unknown[],
+  surveyId: string | null = null,
 ): StructureColumns {
-  const hydrated = hydrateQuestionsForSpss(normalizeQuestions(questions.map(stripNulls)));
+  const prepared = prepareExportQuestions('structureGate', surveyId, questions.map(stripNulls));
   const surveyGroups = groups.map((g) => stripNulls(g as object)) as unknown as QuestionGroup[];
-  const languageSetLocales = resolveLanguageSetLocales(hydrated, surveyGroups);
   const countByQuestion = new Map<string, number>();
-  for (const c of generateSPSSColumns(hydrated))
+  for (const c of planExportVariables({ use: 'structureCount', prepared }).columns)
     countByQuestion.set(c.questionId, (countByQuestion.get(c.questionId) ?? 0) + 1);
   return {
-    hydrated,
-    columns: generateSPSSColumns(hydrated, { languageSetLocales }),
-    gateColumns: generateSPSSColumns(hydrated, {
-      changeConfirmQuestionIds: new Set(hydrated.filter(supportsChangeConfirmation).map((q) => q.id)),
-      languageSetLocales,
-    }),
+    hydrated: [...prepared],
+    columns: planExportVariables({ use: 'structureVariables', prepared, groups: surveyGroups }).columns,
+    gateColumns: planExportVariables({ use: 'structureGate', prepared, groups: surveyGroups }).columns,
     countByQuestion,
   };
 }
@@ -622,7 +623,7 @@ export function checkSurveyStructure(input: CheckInput): CheckReport {
 
   // ── 변수명 — 발행 게이트와 같은 사슬·같은 인자 ──
   const { hydrated, gateColumns: columns, columns: structureColumns, countByQuestion } =
-    buildStructureColumns(questions, input.groups ?? []);
+    buildStructureColumns(questions, input.groups ?? [], input.surveyId ?? null);
   try {
     assertValidSpssVarNames(columns);
   } catch (err) {
