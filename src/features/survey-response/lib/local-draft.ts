@@ -21,6 +21,26 @@ export const LOCAL_DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const KEY_PREFIX = 'survey-draft:';
 
+/** 보낸 순번을 이만큼만 기억한다 — 연결이 끊긴 동안의 재시도·이탈 저장을 덮고도 남는다. */
+const MAX_SENT_SEQS = 100;
+
+/**
+ * 다음 저장 순번 — 1 이 아니라 1~1000 을 무작위로 건너뛴다.
+ *
+ * 서버는 순번을 쓰기 전에 선점해(`claimDraftSeq`) 실패한 요청에도 오른다. 그래서 다시 들어왔을 때 「서버의 마지막 순번이
+ * 이 기기가 보낸 순번인가」로 사본이 최신인지 가른다. 두 기기가 같은 서버 순번에서 출발해 1씩 올리면 같은 숫자를 내서 서로를
+ * 자기 것으로 착각한다(초대 링크를 두 기기에서 연 경우) — 무작위로 건너뛰면 겹칠 확률이 1/1000 로 준다. 서버는 「더 큰가」만 본다.
+ */
+export function nextDraftSeq(current: number): number {
+  return current + 1 + Math.floor(Math.random() * 1000);
+}
+
+/** 보낸 순번 목록에 하나를 더한다(최근 것만 남긴다). */
+export function appendSentSeq(sent: readonly number[], seq: number): number[] {
+  const next = [...sent, seq];
+  return next.length > MAX_SENT_SEQS ? next.slice(next.length - MAX_SENT_SEQS) : next;
+}
+
 /** 세션 키(`sessionStorageKey`)와 같은 범위 — 공개 링크는 설문당 하나, 초대 링크는 토큰마다(실사 PC 의 대상자끼리 섞이지 않게). */
 export function localDraftKey(surveyId: string, inviteToken?: string | null): string {
   return inviteToken ? `${KEY_PREFIX}${surveyId}:invite:${inviteToken}` : `${KEY_PREFIX}${surveyId}`;
@@ -31,8 +51,10 @@ export interface LocalDraft {
   /** 이 응답의 세션 값 — 응답 시작이 실패했어도 다시 열면 같은 세션으로 이어 간다. */
   sessionId: string;
   versionId: string | null;
-  /** 이 기기가 아는 가장 큰 저장 순번(보낸 순번 — 성공 여부 무관 — 과 서버가 알려 준 순번 중 큰 것). */
-  knownSeq: number;
+  /** 서버와 마지막으로 맞춘 순번 — 재개·응답 시작이 알려 준 순번, 또는 적용된 중간 저장의 순번. */
+  baseSeq: number;
+  /** 그 뒤 이 기기가 보낸 순번(성공 여부 모름 — 서버는 쓰기 전에 선점하므로 실패해도 서버 순번이 이 값일 수 있다). */
+  sentSeqs: number[];
   /** 마지막으로 보던 페이지 id. */
   stepId: string | null;
   /** 값을 빼서 적지 못한 개인정보 문항 id. */
@@ -67,38 +89,145 @@ export function stripLocalDraftAnswers(
   const byId = new Map(questions.map((q) => [q.id, q]));
   const answers: Record<string, unknown> = {};
   const piiPending: string[] = [];
+  const pendingIds = new Set<string>();
   for (const [key, value] of Object.entries(pending)) {
+    if (key === OPT_TEXTS_KEY) {
+      const stripped = stripOptTexts(value, byId, pendingIds);
+      if (stripped !== undefined) answers[key] = stripped;
+      continue;
+    }
     if (key.startsWith('__')) {
       if (isPersistedRootSidecarKey(key)) answers[key] = value;
       continue;
     }
     const question = byId.get(key);
     if (question?.piiEncrypted) {
-      piiPending.push(key);
+      pendingIds.add(key);
       continue;
     }
-    const piiCells = question?.type === 'table' ? collectPiiCellIds(question.tableRowsData) : [];
-    if (piiCells.length > 0 && isPlainObject(value)) {
-      const cells = new Set(piiCells);
-      const kept: Record<string, unknown> = {};
-      let dropped = false;
-      for (const [cellId, cellValue] of Object.entries(value)) {
-        if (cells.has(cellId)) dropped = true;
-        else kept[cellId] = cellValue;
-      }
-      if (dropped) piiPending.push(key);
+    const cells = piiCellsOf(question);
+    if (cells.size > 0 && isPlainObject(value)) {
+      const { kept, dropped } = withoutKeys(value, cells);
+      if (dropped) pendingIds.add(key);
       answers[key] = kept;
       continue;
     }
     answers[key] = value;
   }
+  piiPending.push(...pendingIds);
   return { answers, piiPending };
+}
+
+const OPT_TEXTS_KEY = '__optTexts__';
+
+function piiCellsOf(question: Question | undefined): Set<string> {
+  return new Set(question?.type === 'table' ? collectPiiCellIds(question.tableRowsData) : []);
+}
+
+function withoutKeys(
+  value: Record<string, unknown>,
+  keys: ReadonlySet<string>,
+): { kept: Record<string, unknown>; dropped: boolean } {
+  const kept: Record<string, unknown> = {};
+  let dropped = false;
+  for (const [k, v] of Object.entries(value)) {
+    if (keys.has(k)) dropped = true;
+    else kept[k] = v;
+  }
+  return { kept, dropped };
+}
+
+/**
+ * 기타·상세 기재 사이드카(`__optTexts__` — 문항 id → 칸·보기 id → 글자)에서도 개인정보를 뺀다. 보기형 표의 입력 칸 값은
+ * 표 답이 아니라 이 사이드카에 실린다 — 문항 단위로 복사하면 개인정보 칸 값이 평문으로 남는다.
+ */
+function stripOptTexts(
+  value: unknown,
+  byId: ReadonlyMap<string, Question>,
+  pendingIds: Set<string>,
+): unknown {
+  if (!isPlainObject(value)) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [questionId, texts] of Object.entries(value)) {
+    const question = byId.get(questionId);
+    if (question?.piiEncrypted) {
+      pendingIds.add(questionId);
+      continue;
+    }
+    const cells = piiCellsOf(question);
+    if (cells.size > 0 && isPlainObject(texts)) {
+      const { kept, dropped } = withoutKeys(texts, cells);
+      if (dropped) pendingIds.add(questionId);
+      out[questionId] = kept;
+      continue;
+    }
+    out[questionId] = texts;
+  }
+  return out;
+}
+
+/**
+ * 사본 답을 서버 답 위에 얹을 값 — 사본에서 뺀 개인정보(표의 개인정보 칸, 사이드카의 개인정보 항목)는 **서버 값을 지킨다**.
+ * 서버 중간 저장은 문항 단위로 통째 바꾸므로, 개인정보 칸이 빠진 표를 그대로 보내면 서버에 있던 전화번호가 지워진다.
+ * 돌려주는 것은 사본에 있던 키만 — 화면은 `{ ...서버, ...이것 }`, 미저장 답 대기열에는 이것을 넣는다.
+ */
+export function overlayLocalDraftAnswers(
+  server: Record<string, unknown>,
+  local: Record<string, unknown>,
+  questions: readonly Question[],
+): Record<string, unknown> {
+  const byId = new Map(questions.map((q) => [q.id, q]));
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(local)) {
+    if (key === OPT_TEXTS_KEY) {
+      out[key] = overlayOptTexts(server[key], value, byId);
+      continue;
+    }
+    const cells = piiCellsOf(byId.get(key));
+    const serverValue = server[key];
+    if (cells.size > 0 && isPlainObject(value) && isPlainObject(serverValue)) {
+      out[key] = { ...value, ...pick(serverValue, cells) };
+      continue;
+    }
+    out[key] = value;
+  }
+  return out;
+}
+
+function pick(value: Record<string, unknown>, keys: ReadonlySet<string>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) if (keys.has(k)) out[k] = v;
+  return out;
+}
+
+function overlayOptTexts(
+  server: unknown,
+  local: unknown,
+  byId: ReadonlyMap<string, Question>,
+): unknown {
+  if (!isPlainObject(local)) return local;
+  const out: Record<string, unknown> = { ...local };
+  if (!isPlainObject(server)) return out;
+  for (const [questionId, texts] of Object.entries(server)) {
+    const question = byId.get(questionId);
+    if (question?.piiEncrypted) {
+      out[questionId] = texts;
+      continue;
+    }
+    const cells = piiCellsOf(question);
+    if (cells.size > 0 && isPlainObject(texts)) {
+      const localTexts = isPlainObject(out[questionId]) ? out[questionId] : {};
+      out[questionId] = { ...localTexts, ...pick(texts, cells) };
+    }
+  }
+  return out;
 }
 
 export interface WriteLocalDraftInput {
   sessionId: string;
   versionId: string | null;
-  knownSeq: number;
+  baseSeq: number;
+  sentSeqs: readonly number[];
   stepId: string | null;
   /** 미저장 답 대기열 그대로. */
   pending: Record<string, unknown>;
@@ -122,7 +251,8 @@ export function writeLocalDraft(key: string, input: WriteLocalDraftInput): void 
       v: 1,
       sessionId: input.sessionId,
       versionId: input.versionId,
-      knownSeq: input.knownSeq,
+      baseSeq: input.baseSeq,
+      sentSeqs: [...input.sentSeqs],
       stepId: input.stepId,
       piiPending,
       savedAt: input.now,
@@ -134,20 +264,30 @@ export function writeLocalDraft(key: string, input: WriteLocalDraftInput): void 
   }
 }
 
+function isSeq(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** 사본이 아는 가장 큰 순번 — 사본을 쓰면 다음 순번을 이보다 크게 시작해, 지난 방문의 늦은 이탈 저장이 새 답을 덮지 못하게 한다. */
+export function localDraftMaxSeq(draft: LocalDraft): number {
+  return Math.max(draft.baseSeq, ...draft.sentSeqs);
+}
+
 function parseDraft(raw: string | null): LocalDraft | null {
   if (raw == null) return null;
   try {
     const value: unknown = JSON.parse(raw);
     if (!isPlainObject(value) || value['v'] !== 1) return null;
-    const { sessionId, versionId, knownSeq, stepId, piiPending, savedAt, answers } = value;
+    const { sessionId, versionId, baseSeq, sentSeqs, stepId, piiPending, savedAt, answers } = value;
     if (typeof sessionId !== 'string' || sessionId === '') return null;
     if (versionId !== null && typeof versionId !== 'string') return null;
-    if (typeof knownSeq !== 'number' || !Number.isFinite(knownSeq) || knownSeq < 0) return null;
+    if (!isSeq(baseSeq)) return null;
+    if (!Array.isArray(sentSeqs) || !sentSeqs.every(isSeq)) return null;
     if (stepId !== null && typeof stepId !== 'string') return null;
     if (!Array.isArray(piiPending) || !piiPending.every((id) => typeof id === 'string')) return null;
     if (typeof savedAt !== 'number' || !Number.isFinite(savedAt)) return null;
     if (!isPlainObject(answers)) return null;
-    return { v: 1, sessionId, versionId, knownSeq, stepId, piiPending, savedAt, answers };
+    return { v: 1, sessionId, versionId, baseSeq, sentSeqs, stepId, piiPending, savedAt, answers };
   } catch {
     return null;
   }
@@ -235,8 +375,15 @@ export function decideLocalDraftRestore(args: {
   if (args.expectedSessionId != null && args.expectedSessionId !== draft.sessionId) {
     return { action: 'discard' };
   }
-  // 그 사이 다른 기기·탭이 더 저장했다 — 서버가 이긴다(병합하지 않는다). 같은 순번은 이 기기의 요청뿐이라 동률은 사본 승.
-  if (resume.kind === 'open' && resume.draftSeq > draft.knownSeq) return { action: 'discard' };
+  // 서버의 마지막 순번이 이 기기가 맞춘 순번이거나 이 기기가 보낸 순번이면 그 뒤 아무도 쓰지 않았다 — 사본이 최신이다.
+  // 그 밖(다른 기기·탭이 더 저장함, 또는 알 수 없음)은 서버가 이긴다(병합하지 않는다).
+  if (
+    resume.kind === 'open' &&
+    resume.draftSeq !== draft.baseSeq &&
+    !draft.sentSeqs.includes(resume.draftSeq)
+  ) {
+    return { action: 'discard' };
+  }
 
   const { survivingResponses } = applyStructuralSurvival(draft.answers, args.questions);
   const questionIds = new Set(args.questions.map((q) => q.id));

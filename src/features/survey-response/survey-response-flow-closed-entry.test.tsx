@@ -184,6 +184,24 @@ describe('종료된 설문의 첫 화면', () => {
     expect(await screen.findByText(NOT_ACCEPTING)).toBeInTheDocument();
   });
 
+  it('응답 시작이 서버에 닿지 못한 채 남은 기기 사본이 있어도 종료된 설문은 안내로 바뀌고 사본을 지운다(로컬 초안)', async () => {
+    // 첫 답을 보내기 전에 세션 값을 기억하므로(응답 유실 방지 3단계) 서버에 응답이 없는 세션 키가 남을 수 있다 —
+    // 종료된 설문에서 그 방문자는 새 응답이라 사본으로 문항을 열지 않는다(ADR-0030).
+    window.localStorage.setItem(`survey-session:${SURVEY_ID}`, 'session-local');
+    window.localStorage.setItem(
+      `survey-draft:${SURVEY_ID}`,
+      JSON.stringify({
+        v: 1, sessionId: 'session-local', versionId: 'version-1', baseSeq: 0, sentSeqs: [],
+        stepId: null, piiPending: [], savedAt: Date.now(), answers: { q1: '기기 답' },
+      }),
+    );
+    resume.mockResolvedValue(null);
+    renderFlow({}, null);
+
+    expect(await screen.findByText(NOT_ACCEPTING)).toBeInTheDocument();
+    expect(window.localStorage.getItem(`survey-draft:${SURVEY_ID}`)).toBeNull();
+  });
+
   it('종료되지 않은 설문은 처음 온 방문자에게 문항을 보여 준다', async () => {
     renderFlow({ isClosed: false }, null);
 

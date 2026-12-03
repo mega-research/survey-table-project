@@ -31,8 +31,10 @@ import {
 } from '@/utils/branch-logic';
 
 import {
+  appendSentSeq,
   clearLocalDraft,
   localDraftKey,
+  nextDraftSeq,
   sweepLocalDrafts,
   writeLocalDraft,
 } from '../lib/local-draft';
@@ -216,7 +218,12 @@ interface UseResponseLifecycleResult {
    * 로컬 초안(응답 유실 방지 3단계) — 다시 들어와 기기 사본을 쓰기로 했을 때 그 답을 미저장 답 대기열에 넣고
    * 백그라운드 중간 저장으로 보낸다. 화면 답은 호출측이 맞춘다. 행이 아직 없으면 저장은 다음 실제 입력이 행을 만든 뒤 나간다.
    */
-  restoreLocalDraftAnswers: (answers: Record<string, unknown>) => void;
+  restoreLocalDraftAnswers: (answers: Record<string, unknown>, sentSeqs: readonly number[]) => void;
+  /**
+   * 회복이 기기 사본을 쓸지 정했다 — 그때까지는 사본을 건드리지 않는다(새로 열린 화면의 미리 채운 값이 지난 방문의 사본을
+   * 지우지 않게). `restored` 면 사본이 이미 맞으므로 다시 쓰지 않는다. 여러 번 불려도 처음 한 번만 뜻이 있다.
+   */
+  settleLocalDraft: (restored: boolean) => void;
   /** 현재 페이지에서 바뀐 답을 저장한다. 첫 응답 생성 중이면 완료까지 기다린다. */
   flushPendingAnswers: () => Promise<boolean>;
   /**
@@ -343,6 +350,8 @@ export function useResponseLifecycle({
   useEffect(() => {
     if (recoveredDraftSeq === undefined) return;
     draftSeqRef.current = Math.max(draftSeqRef.current, recoveredDraftSeq);
+    baseSeqRef.current = Math.max(baseSeqRef.current, recoveredDraftSeq);
+    sentSeqsRef.current = sentSeqsRef.current.filter((s) => s > recoveredDraftSeq);
   }, [recoveredDraftSeq]);
   useEffect(() => {
     if (currentResponseId) activeResponseIdRef.current = currentResponseId;
@@ -449,25 +458,57 @@ export function useResponseLifecycle({
     !isAdminEdit && !isPreview && !isTestSession && testToken == null && testIdentity === null;
   // 응답자가 직접 적은 키 — 미리 채운 값만 든 대기열은 사본으로 두지 않는다(그것만으로는 응답이 시작되지 않는다).
   const respondentKeysRef = useRef(new Set<string>());
+  // 서버와 마지막으로 맞춘 순번과 그 뒤 보낸 순번 — 다시 들어왔을 때 서버의 마지막 순번이 이 기기의 것인지 가른다.
+  const baseSeqRef = useRef(0);
+  const sentSeqsRef = useRef<number[]>([]);
+  // 회복이 사본을 쓸지 정하기 전에는 쓰지 않는다 — 새 화면의 미리 채운 값이 지난 방문의 사본을 지운다(Codex 리뷰).
+  const localDraftSettledRef = useRef(false);
+  // 제출이 끝난 화면 — 늦게 온 중간 저장 응답이 지운 사본을 다시 만들지 않게 닫는다.
+  const localDraftClosedRef = useRef(false);
   const persistLocalDraft = () => {
     if (!localDraftEnabled || !loadedSurvey) return;
+    if (!localDraftSettledRef.current || localDraftClosedRef.current) return;
     const pending = pendingAnswerSavesRef.current;
     for (const key of [...respondentKeysRef.current]) {
       if (!pending.has(key)) respondentKeysRef.current.delete(key);
     }
+    const hasRespondentInput = respondentKeysRef.current.size > 0;
     writeLocalDraft(localDraftKey(loadedSurvey.id, inviteToken), {
       sessionId,
       versionId: versionId ?? null,
-      knownSeq: draftSeqRef.current,
+      baseSeq: baseSeqRef.current,
+      sentSeqs: sentSeqsRef.current,
       stepId: currentStep ? stepIdOf(currentStep) : null,
       pending: Object.fromEntries(pending),
       questions,
-      hasRespondentInput: respondentKeysRef.current.size > 0,
+      hasRespondentInput,
       now: Date.now(),
     });
+    // 사본이 있으면 그것을 찾을 세션 값도 있어야 한다 — 상세 기재만 적은 첫 입력은 응답 시작을 부르지 않는다.
+    if (hasRespondentInput && pending.size > 0) rememberSessionBeforeCreate();
+  };
+  // 저장 순번 발급 — 보내기 전에 사본에 적어야 다시 들어왔을 때 「이 기기가 보낸 순번」과 맞춰 본다.
+  const issueDraftSeq = (): number => {
+    const seq = nextDraftSeq(draftSeqRef.current);
+    draftSeqRef.current = seq;
+    sentSeqsRef.current = appendSentSeq(sentSeqsRef.current, seq);
+    return seq;
+  };
+  // 서버가 알려 준 순번(재개·응답 시작·적용된 저장)으로 맞춘다.
+  const syncBaseSeq = (seq: number) => {
+    if (seq < baseSeqRef.current) return;
+    baseSeqRef.current = seq;
+    sentSeqsRef.current = sentSeqsRef.current.filter((s) => s > seq);
+  };
+  const settleLocalDraft = (restored: boolean) => {
+    if (localDraftSettledRef.current) return;
+    localDraftSettledRef.current = true;
+    // 되살렸으면 사본이 이미 맞다 — 화면의 세션 값·순번·페이지가 아직 갱신 전이라 지금 쓰면 그 값으로 덮는다.
+    if (!restored) persistLocalDraft();
   };
   // 이탈 리스너·타이머처럼 옛 렌더의 클로저에서 불려도 최신 값으로 적게 한다.
   const persistLocalDraftRef = useLatestRef(persistLocalDraft);
+  const issueDraftSeqRef = useLatestRef(issueDraftSeq);
   // 쪽을 옮기면 마지막으로 보던 페이지를 갱신한다 — 연결이 끊긴 동안 넘긴 페이지는 서버가 모른다.
   useEffect(() => {
     if (pendingAnswerSavesRef.current.size > 0) persistLocalDraftRef.current();
@@ -476,14 +517,14 @@ export function useResponseLifecycle({
   useEffect(() => {
     sweepLocalDrafts(Date.now());
   }, []);
-  const rememberSessionBeforeCreate = () => {
+  function rememberSessionBeforeCreate() {
     if (!localDraftEnabled || !loadedSurvey) return;
     try {
       window.localStorage.setItem(sessionStorageKey(loadedSurvey.id, inviteToken), sessionId);
     } catch {
       // 저장소를 못 쓰면 지금처럼 성공 뒤 기억에 맡긴다.
     }
-  };
+  }
   // 응답 시작이 서버의 일부러 막음으로 끝났다 — 이어 갈 응답이 없으므로 세션 값과 사본을 지운다.
   const forgetSessionAfterBlocked = () => {
     if (!localDraftEnabled || !loadedSurvey) return;
@@ -538,7 +579,7 @@ export function useResponseLifecycle({
     const rawSnapshot = Object.fromEntries(pendingAnswerSavesRef.current);
     const pendingSnapshot = injectCalc(rawSnapshot);
     // 서버는 이 순번을 쓰기 전에 선점한다 — 보내기 전에 사본에 적어야 다시 들어왔을 때 「이 기기가 보낸 순번」과 맞춰 본다.
-    const seq = ++draftSeqRef.current;
+    const seq = issueDraftSeq();
     persistLocalDraft();
     try {
       const result = await client.surveyResponse.response.saveDraft({
@@ -575,6 +616,7 @@ export function useResponseLifecycle({
           pendingAnswerSavesRef.current.delete(questionId);
         }
       }
+      syncBaseSeq(seq);
       persistLocalDraft();
       // flush 성공 후 dedupe 캐시 무효화.
       // 잔여 pending 은 서버에 없는 값이므로 다음 이탈 시점에 반드시 발사돼야 한다.
@@ -688,15 +730,23 @@ export function useResponseLifecycle({
     persistLocalDraft();
   };
 
-  const restoreLocalDraftAnswers = (answers: Record<string, unknown>) => {
+  const restoreLocalDraftAnswers = (answers: Record<string, unknown>, sentSeqs: readonly number[]) => {
     if (!localDraftEnabled) return;
     for (const [key, value] of Object.entries(answers)) {
       pendingAnswerSavesRef.current.set(key, value);
       // 사본은 응답자가 적은 답만 남기므로(미리 채운 값만이면 사본이 없다) 되살린 답은 응답자 입력이다.
       respondentKeysRef.current.add(key);
     }
+    // 지난 방문이 보낸 순번은 이 기기의 것으로 이어 기억하고(다음 재진입 판정), 그보다 크게 시작한다 — 그 방문의 늦은
+    // 이탈 저장이 새 답을 덮지 못하게.
+    for (const seq of sentSeqs) {
+      if (seq > baseSeqRef.current && !sentSeqsRef.current.includes(seq)) {
+        sentSeqsRef.current = appendSentSeq(sentSeqsRef.current, seq);
+      }
+    }
+    draftSeqRef.current = Math.max(draftSeqRef.current, ...sentSeqs);
     lastBeaconSnapshotRef.current = null;
-    persistLocalDraft();
+    // 사본은 다시 쓰지 않는다 — 이미 맞는 값이고, 지금 쓰면 갱신 전의 세션 값·페이지로 덮는다.
     // 바로 보내지 않고 자동 저장 예약에 맡긴다 — 회복이 응답 id·저장 순번을 아직 화면에 넘기는 중이다.
     // 행이 없으면 예약 저장은 아무것도 못 보내고, 다음 실제 입력이 행을 만든 뒤 이어 보낸다.
     if (pendingAnswerSavesRef.current.size > 0) scheduleDraftAutosave();
@@ -800,6 +850,7 @@ export function useResponseLifecycle({
         // localStorage 없는 다른 기기·시크릿창 재진입). resume seed 와 동일 의미론으로
         // 올리는 방향으로만 반영한다.
         draftSeqRef.current = Math.max(draftSeqRef.current, result.draftSeq ?? 0);
+        syncBaseSeq(result.draftSeq ?? 0);
         persistLocalDraft();
         setCurrentResponseId(id);
         if (testIdentity) setHasTestAttemptOwnership(true);
@@ -1009,7 +1060,7 @@ export function useResponseLifecycle({
       // calc 주입은 매번 새 객체를 만들어내므로 지문에 넣으면 항상 새 지문이 되어 dedupe 가 무력화된다.
       const snapshot = snapshotOfAnswers(answers);
       if (snapshot === lastBeaconSnapshotRef.current) return;
-      const seq = ++draftSeqRef.current;
+      const seq = issueDraftSeqRef.current();
       persistLocalDraftRef.current();
       const attempt = sendDraftBeacon(
         responseId,
@@ -1050,6 +1101,7 @@ export function useResponseLifecycle({
     hasTestAttemptOwnership,
     rescueContextRef,
     persistLocalDraftRef,
+    issueDraftSeqRef,
   ]);
 
   const handleSubmit = useCallback(async () => {
@@ -1338,7 +1390,13 @@ export function useResponseLifecycle({
         // 제출 성공 — 회복용 localStorage 키 정리 (재진입 시 새 응답 흐름)
         if (typeof window !== 'undefined' && loadedSurvey) {
           window.localStorage.removeItem(sessionStorageKey(loadedSurvey.id, inviteToken));
-          clearLocalDraft(localDraftKey(loadedSurvey.id, inviteToken));
+          // 로컬 초안 — 이 응답은 끝났다. 늦게 온 중간 저장 응답이 사본을 다시 만들지 않게 닫는다. 테스트 링크는 공개 링크와
+          // 사본 키를 같이 쓰므로 테스트 제출이 실응답의 사본을 지우지 않게 한다.
+          if (localDraftEnabled) {
+            localDraftClosedRef.current = true;
+            pendingAnswerSavesRef.current.clear();
+            clearLocalDraft(localDraftKey(loadedSurvey.id, inviteToken));
+          }
         }
 
         if (completed?.alreadyCompleted && !submitFailedRetryableRef.current) {
@@ -1465,6 +1523,7 @@ export function useResponseLifecycle({
     handleResponse,
     discardPendingAnswers,
     restoreLocalDraftAnswers,
+    settleLocalDraft,
     rebasePendingAnswers,
     flushPendingAnswers,
     flushPendingAnswersInBackground,

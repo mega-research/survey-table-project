@@ -1149,11 +1149,21 @@ function SurveyResponseFlowActive({
   const discardPendingAnswersRef = useRef<(() => void) | null>(null);
   const handleAnswersRestored = useCallback(() => discardPendingAnswersRef.current?.(), []);
   // 로컬 초안(3단계) — 회복이 기기 사본을 쓰기로 하면 그 답을 미저장 답 대기열에 넣는다(같은 ref 경유 이유).
-  const restoreLocalDraftRef = useRef<((answers: Record<string, unknown>) => void) | null>(null);
+  const restoreLocalDraftRef = useRef<
+    ((answers: Record<string, unknown>, sentSeqs: readonly number[]) => void) | null
+  >(null);
   const handleLocalDraftRestored = useCallback(
-    (answers: Record<string, unknown>) => restoreLocalDraftRef.current?.(answers),
+    (answers: Record<string, unknown>, sentSeqs: readonly number[]) =>
+      restoreLocalDraftRef.current?.(answers, sentSeqs),
     [],
   );
+  // 회복할 것이 없으면 회복 effect 가 첫 커밋에서 바로 알린다 — 그때는 아래 연결 effect 가 아직 돌지 않았으므로 받아 두었다가 넘긴다.
+  const settleLocalDraftRef = useRef<((restored: boolean) => void) | null>(null);
+  const earlySettleRef = useRef<boolean | null>(null);
+  const handleLocalDraftSettled = useCallback((restored: boolean) => {
+    if (settleLocalDraftRef.current) settleLocalDraftRef.current(restored);
+    else earlySettleRef.current ??= restored;
+  }, []);
 
   // 운영 현황 콘솔(T6): localStorage 기반 응답 회복 + 회복 토스트 자동 dismiss.
   // 회복 effect + dismiss effect 와 isRecovering/showResumeNotice state 를
@@ -1179,6 +1189,8 @@ function SurveyResponseFlowActive({
     onDraftSeqRecovered: setRecoveredDraftSeq,
     onAnswersRestored: handleAnswersRestored,
     onLocalDraftRestored: handleLocalDraftRestored,
+    onLocalDraftSettled: handleLocalDraftSettled,
+    surveyClosed: control?.isClosed === true,
     setCurrentResponseId,
     setDuplicateStatus,
     setPausedMessage: setRefetchedPausedMessage,
@@ -1516,6 +1528,7 @@ function SurveyResponseFlowActive({
     handleResponse: writeResponse,
     discardPendingAnswers,
     restoreLocalDraftAnswers,
+    settleLocalDraft,
     rebasePendingAnswers,
     flushPendingAnswersInBackground,
     waitForResponseId,
@@ -1650,6 +1663,11 @@ function SurveyResponseFlowActive({
     };
     rebasePendingAnswersRef.current = rebasePendingAnswers;
     restoreLocalDraftRef.current = restoreLocalDraftAnswers;
+    settleLocalDraftRef.current = settleLocalDraft;
+    if (earlySettleRef.current !== null) {
+      settleLocalDraft(earlySettleRef.current);
+      earlySettleRef.current = null;
+    }
   });
   useEffect(() => {
     if (changeConfirmEnabled) return;

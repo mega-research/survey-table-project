@@ -202,7 +202,8 @@ describe('로컬 초안 쓰기 — 답을 적으면 그 기기에도 적힌다 (
       v: 1,
       sessionId: createWithFirstAnswer.mock.calls[0]![0].sessionId,
       answers: { q1: '가' },
-      knownSeq: saveDraft.mock.calls[0]![0].seq,
+      baseSeq: 0,
+      sentSeqs: [saveDraft.mock.calls[0]![0].seq],
     });
     expect(typeof draft?.['stepId']).toBe('string');
   });
@@ -307,7 +308,8 @@ function seedDraft(overrides: Record<string, unknown> = {}, key = DRAFT_KEY) {
       v: 1,
       sessionId: 'sess-1',
       versionId: 'version-1',
-      knownSeq: 3,
+      baseSeq: 3,
+      sentSeqs: [],
       stepId: 'page:q1',
       piiPending: [],
       savedAt: Date.now(),
@@ -346,8 +348,8 @@ describe('로컬 초안 복원 — 다시 들어왔을 때 (issue 23)', () => {
     expect(window.localStorage.getItem(SESSION_KEY)).toBe('sess-1');
   });
 
-  it('서버 순번이 이 기기가 아는 순번 이하면 사본 답이 보이고, 다음 중간 저장이 이어지는 순번으로 올린다', async () => {
-    seedDraft({ knownSeq: 3 });
+  it('서버의 마지막 순번이 이 기기와 맞춘 순번이면 사본 답이 보이고, 다음 중간 저장이 더 큰 순번으로 올린다', async () => {
+    seedDraft({ baseSeq: 3 });
     resume.mockResolvedValue(openRow({ draftSeq: 3 }));
 
     renderPublic();
@@ -357,13 +359,13 @@ describe('로컬 초안 복원 — 다시 들어왔을 때 (issue 23)', () => {
     expect(saveDraft.mock.calls[0]![0]).toMatchObject({
       responseId: 'response-1',
       answers: expect.objectContaining({ q1: '기기' }),
-      seq: 4,
     });
+    expect(saveDraft.mock.calls[0]![0].seq).toBeGreaterThan(3);
     await waitFor(() => expect(storedDraft()).toBeNull());
   });
 
-  it('서버 순번이 더 크면(다른 기기가 더 저장) 서버 답만 보이고 사본은 지워진다', async () => {
-    seedDraft({ knownSeq: 3 });
+  it('서버의 마지막 순번이 이 기기의 것이 아니면(다른 기기가 더 저장) 서버 답만 보이고 사본은 지워진다', async () => {
+    seedDraft({ baseSeq: 3, sentSeqs: [450] });
     resume.mockResolvedValue(openRow({ draftSeq: 4 }));
 
     renderPublic();
@@ -385,7 +387,7 @@ describe('로컬 초안 복원 — 다시 들어왔을 때 (issue 23)', () => {
   });
 
   it('서버에 응답이 없으면 사본 답이 보이고, 다음 입력의 응답 시작이 사본의 세션 값을 쓴다', async () => {
-    seedDraft({ knownSeq: 0 });
+    seedDraft({ baseSeq: 0 });
     resume.mockResolvedValue(null);
     createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-9' });
 
@@ -440,5 +442,139 @@ describe('로컬 초안 복원 — 다시 들어왔을 때 (issue 23)', () => {
     renderPublic();
     expect(await screen.findByDisplayValue('서버')).toBeInTheDocument();
     expect(storedDraft()).toBeNull();
+  });
+});
+
+const tableSurvey = {
+  ...twoPageSurvey,
+  questions: [
+    {
+      id: 'q-table',
+      type: 'table',
+      title: '연락처 표',
+      description: '',
+      required: false,
+      order: 0,
+      tableColumns: [
+        { id: 'col-phone', label: '전화' },
+        { id: 'col-age', label: '나이' },
+      ],
+      tableRowsData: [
+        {
+          id: 'r1',
+          label: '본인',
+          cells: [
+            { id: 'c-phone', content: '', type: 'input', piiEncrypted: true },
+            { id: 'c-age', content: '', type: 'input' },
+          ],
+        },
+      ],
+    },
+  ],
+} as unknown as Survey;
+
+describe('로컬 초안 — Codex 리뷰로 고친 것', () => {
+  beforeEach(() => {
+    window.localStorage.setItem(SESSION_KEY, 'sess-1');
+    saveDraft.mockResolvedValue({ ok: true, applied: true });
+  });
+
+  it('회복이 끝나기 전의 입력은 지난 방문의 사본을 덮지 않는다', async () => {
+    seedDraft();
+    let release: (value: unknown) => void = () => {};
+    resume.mockReturnValue(new Promise((resolve) => (release = resolve)));
+
+    renderPublic();
+    await type('첫 답변', '회복 중 입력');
+    expect(storedDraft()?.['answers']).toEqual({ q1: '기기' });
+
+    await act(async () => release(openRow()));
+    expect(await screen.findByDisplayValue('기기')).toBeInTheDocument();
+  });
+
+  it('되살린 직후 다시 새로고침해도 사본은 그 세션·페이지 그대로다', async () => {
+    seedDraft({ stepId: 'page:q2', answers: { q2: '둘째 기기' }, sentSeqs: [777] });
+    resume.mockResolvedValue(openRow());
+
+    const first = renderPublic();
+    expect(await screen.findByDisplayValue('둘째 기기')).toBeInTheDocument();
+    expect(storedDraft()).toMatchObject({ sessionId: 'sess-1', stepId: 'page:q2', sentSeqs: [777] });
+    first.unmount();
+
+    useSurveyResponseStore.getState().resetResponseState();
+    renderPublic();
+    expect(await screen.findByDisplayValue('둘째 기기')).toBeInTheDocument();
+  });
+
+  it('되살린 뒤의 저장 순번은 지난 방문이 보낸 순번보다 크다(늦게 온 이탈 저장이 새 답을 덮지 않게)', async () => {
+    seedDraft({ baseSeq: 3, sentSeqs: [5000] });
+    resume.mockResolvedValue(openRow({ draftSeq: 3 }));
+
+    renderPublic();
+    expect(await screen.findByDisplayValue('기기')).toBeInTheDocument();
+    await advance(5_100);
+    await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(1));
+    expect(saveDraft.mock.calls[0]![0].seq).toBeGreaterThan(5000);
+  });
+
+  it('제출 뒤 늦게 온 중간 저장 응답이 사본을 다시 만들지 않는다', async () => {
+    window.localStorage.clear();
+    resume.mockResolvedValue(null);
+    const onePage = { ...twoPageSurvey, questions: [twoPageSurvey.questions[0]!] } as Survey;
+    forResponse.mockResolvedValue({ survey: onePage, versionId: 'version-1', control: NORMAL_CONTROL });
+    createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-1' });
+    let finishSave: (value: unknown) => void = () => {};
+    saveDraft.mockReturnValue(new Promise((resolve) => (finishSave = resolve)));
+    complete.mockResolvedValue({ id: 'response-1', status: 'completed' });
+
+    renderPublic();
+    await type('첫 답변', '가');
+    await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
+    await advance(5_100);
+    await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(1));
+    await type('첫 답변', '가나');
+    fireEvent.click(screen.getByRole('button', { name: /다음/ }));
+    expect(await screen.findByText('감사합니다.')).toBeInTheDocument();
+    expect(storedDraft()).toBeNull();
+
+    await act(async () => finishSave({ ok: true, applied: true }));
+    expect(storedDraft()).toBeNull();
+  });
+
+  it('같은 브라우저에서 테스트 링크로 제출해도 실응답의 사본은 남는다', async () => {
+    window.localStorage.clear();
+    seedDraft();
+    resume.mockResolvedValue(null);
+    const onePage = { ...twoPageSurvey, questions: [twoPageSurvey.questions[0]!] } as Survey;
+    forResponse.mockResolvedValue({
+      survey: onePage,
+      versionId: 'version-1',
+      control: { ...NORMAL_CONTROL, testSession: 'valid', testSessionKind: 'anonymous' },
+    });
+    createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'test-response' });
+    complete.mockResolvedValue({ id: 'test-response', status: 'completed' });
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken="test-tok" />);
+    await type('첫 답변', '테스트');
+    await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: /다음/ }));
+    expect(await screen.findByText('감사합니다.')).toBeInTheDocument();
+    expect(storedDraft()).toMatchObject({ sessionId: 'sess-1', answers: { q1: '기기' } });
+  });
+
+  it('개인정보 칸이 빠진 표를 되살려 보내도 서버의 개인정보 칸은 지워지지 않는다', async () => {
+    forResponse.mockResolvedValue({ survey: tableSurvey, versionId: 'version-1', control: NORMAL_CONTROL });
+    seedDraft({ stepId: null, answers: { 'q-table': { 'c-age': '41' } }, piiPending: ['q-table'] });
+    resume.mockResolvedValue(
+      openRow({ currentStepId: null, questionResponses: { 'q-table': { 'c-phone': '010-1111-2222', 'c-age': '40' } } }),
+    );
+
+    renderPublic();
+    await waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
+    await advance(5_100);
+    await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(1));
+    expect(saveDraft.mock.calls[0]![0].answers['q-table']).toEqual({ 'c-age': '41', 'c-phone': '010-1111-2222' });
+    // 기기 사본에는 여전히 개인정보가 없다.
+    expect(window.localStorage.getItem(DRAFT_KEY) ?? '').not.toContain('010-1111-2222');
   });
 });
