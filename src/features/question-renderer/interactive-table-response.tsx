@@ -38,12 +38,9 @@ import { buildMobileRowWiseOriginalModel } from '@/features/question-renderer/ut
 import { substituteTokens } from '@/lib/survey/substitute-tokens';
 import {
   HEADER_ROW_MIN_HEIGHT,
-  STICKY_BODY_Z,
   STICKY_MAX_VIEWPORT_RATIO,
   type StickyLeftInfo,
   computeStickyLeftColumns,
-  getAlignmentClasses,
-  getCellBorderClasses,
   getHeaderRightBorderClass,
   getGridCellAria,
   getHeaderCellStickyStyle,
@@ -54,6 +51,7 @@ import {
   buildRadioGroupBuckets,
   resolveRadioGroupProps,
 } from '@/features/question-renderer/utils/table-radio-groups';
+import { resolveBodyCellPresentation } from '@/features/question-renderer/utils/table-body-cell';
 import {
   SoftWarningNotice,
   ValidationIssueBanner,
@@ -91,7 +89,6 @@ import { systemText } from '@/utils/system-strings';
 import {
   type CellOutlineEdges,
   buildChoiceGroupOutline,
-  outlineBoxShadow,
 } from './utils/choice-group-outline';
 import {
   clampMobileDrilldownOmitLeadingColumns,
@@ -569,8 +566,6 @@ function renderRowCells({
   sliderTitleIdScope,
   sliderHeaderShown,
 }: RenderRowCellsProps) {
-  const stickyCount = stickyInfo?.stickyColCount ?? 0;
-
   // Phase 5-D: 같은 행 + 같은 radioGroupName 셀들 묶음 분석.
   // 같은 그룹 셀 ≥ 2개일 때만 활성 (단일 셀 그룹은 묶을 의미 없음).
   // 같은 열에 걸친 그룹(다른 행끼리 묶음)은 이번 단계 범위 외 — 백엔드 P1 정책이 다중체크를 처리.
@@ -594,55 +589,28 @@ function renderRowCells({
       headerShown: sliderHeaderShown,
     });
     if (sliderTrack !== undefined) return sliderTrack;
-    const col = cellIndex + 1;
-    const rs = cell.rowspan || 1;
-    const cs = cell.colspan || 1;
-    const isSticky = cellIndex < stickyCount;
-    const isLastSticky = isSticky && cellIndex === stickyCount - 1;
-
-    // 격자에서 덮는 줄 수 — 표 안에 끼운 버튼 줄을 가로지르는 병합 칸은 그 줄까지 덮는다.
-    const gridSpan = rs + (cell._gridRowSpanExtra ?? 0);
-    const style: React.CSSProperties = {
-      gridRow: gridSpan > 1 ? `${gridRow} / span ${gridSpan}` : gridRow,
-      gridColumn: cs > 1 ? `${col} / span ${cs}` : col,
-    };
-    if (isSticky && stickyInfo) {
-      style.position = 'sticky';
-      style.left = stickyInfo.leftOffsets[cellIndex];
-      style.zIndex = STICKY_BODY_Z;
-      if (isLastSticky) {
-        style.boxShadow = '2px 0 4px rgba(0,0,0,0.06)';
-      }
-    }
-    if (applyCellBackground) {
-      Object.assign(style, getCellBackgroundStyle(cell), getCellTextStyle(cell));
-    }
-    // 보기 그룹 외곽선 — 칸마다 링을 두르면 다섯 칸짜리 척도가 다섯 상자로 보여 "하나만
-    // 고르면 되는 자리"가 읽히지 않는다. 덩어리 바깥 변만 inset 그림자로 낸다(레이아웃 무변경).
-    const outline = outlineBoxShadow(cellOutlineEdges?.get(cell.id));
-    if (outline) {
-      style.boxShadow = style.boxShadow ? `${style.boxShadow}, ${outline}` : outline;
-    }
+    // 칸의 자리 · 모양은 가상화 본문과 같은 함수 하나다(utils/table-body-cell)
+    const { style, className, colspan, rowspan } = resolveBodyCellPresentation({
+      cell,
+      cellIndex,
+      gridRow,
+      stickyInfo,
+      applyCellBackground,
+      outlineEdges: cellOutlineEdges?.get(cell.id),
+      invalid: errorCellIds?.has(cell.id) ?? false,
+    });
 
     return (
       <div
         key={cell.id}
         // 표 안 트랙이 선 행의 제목 칸 — 그 트랙의 낭독 이름이 이 요소를 가리킨다(그 밖의 칸에는 달지 않는다)
         id={tableSliderRowTitleIdOf(sliderMergePlan, cell, sliderTitleIdScope)}
-        className={cn(
-          'min-w-0 p-2 [overflow-wrap:anywhere] transition-colors duration-200',
-          getCellBorderClasses(cell),
-          // 행 완료 초록 배경은 제거 (2026-08-06 피드백 — 입력 중 배경 변화가 거슬림).
-          // sticky 셀은 뒤가 비치면 안 되므로 불투명 배경은 유지한다.
-          'bg-white',
-          getAlignmentClasses(cell.horizontalAlign, cell.verticalAlign),
-          errorCellIds?.has(cell.id) && !outline && 'ring-2 ring-red-300 ring-inset',
-        )}
+        className={className}
         style={style}
         data-row-id={row.id}
         data-cell-id={cell.id}
         data-grid-cell
-        {...getGridCellAria('gridcell', cs, rs)}
+        {...getGridCellAria('gridcell', colspan, rowspan)}
       >
         <InteractiveCell
           cell={cell}
@@ -1089,7 +1057,6 @@ function InteractiveTableResponseBody({
     selectorGridMap,
     groupSelectedCountMap,
     expandedGroupRows,
-    rowCompletionMap,
     currentResponse,
     groupConfigMap,
     dynamicRows,
@@ -1717,7 +1684,6 @@ function InteractiveTableResponseBody({
                 questionId={questionId}
                 displayRows={displayRows}
                 visibleColumns={visibleColumns}
-                rowCompletionMap={rowCompletionMap}
                 rowGridMap={rowGridMap}
                 value={value}
                 onChange={mergedOnChange}
@@ -1730,8 +1696,9 @@ function InteractiveTableResponseBody({
                 sliderTitleIdScope={sliderTitleIdScope}
                 // 열 라벨을 숨긴 표 — 머리글이 없어 트랙이 눈금 · 척도 밖 보기의 이름을 직접 적는다
                 sliderHeaderShown={!hideColumnLabels}
-                // 표 안 트랙의 필수 강조에만 쓴다 — 트랙이 없는 표에는 넘기지 않아 종전과 같은 prop 이다
-                errorCellIds={sliderMergePlans ? errorCellIds : undefined}
+                // 원본 칸의 오류 링 · 보기 그룹 외곽선과 표 안 트랙의 필수 강조 — 보통 본문과 같은 칸 규칙이다
+                errorCellIds={errorCellIds}
+                cellOutlineEdges={choiceGroupOutline}
               />
             ) : (
               /* 바디 전용 grid */

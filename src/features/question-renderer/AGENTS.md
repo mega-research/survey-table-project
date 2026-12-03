@@ -27,6 +27,7 @@
 
 ## 그 밖의 렌더 규칙
 
+- **원본 표 본문 칸**: 보통 본문과 가상화 본문(보이는 행 100개 이상, `virtualized-table-grid`)은 칸의 자리 · 모양(병합 · 끼운 줄 · 고정 열 · 배경 · 외곽선 · 오류 링)을 `utils/table-body-cell` 의 `resolveBodyCellPresentation` 하나로, 같은 행 라디오 묶음을 `utils/table-radio-groups` 로 그린다 — 칸 규칙을 한쪽 본문에만 고치지 말 것(대조 테스트 `interactive-table-response-grid-parity`). 가상화 행은 자체 메모 비교 함수가 적은 prop 만 보고 다시 그리므로 새 prop 은 비교 함수에도 더하고, 집합 · 맵은 행마다 글자 키로 접어 넘긴다(`rowInvalidCellKeys` · `rowOutlineKey`).
 - **금액 읽기**: 숫자 칸 입력란 아래 읽기(`numberFormat.unit`·`unitSuffix`)는 현재 언어를 따른다 — `utils/number-format` 의 `formatUnitReading(raw, unit, suffix, locale)`(훅 `use-formatted-numeric-input` 이 부른다). 한국어는 기존 `formatKoreanUnitReading` 그대로(「1,500만원」), 中文은 万·亿 로 끊고 묶음 안은 숫자 그대로(「111万1111元」), English 는 백만 이상을 million·billion·trillion 소수 둘째 자리까지(「1.11 million USD」, 어절 앞 띄움), Tiếng Việt 는 영어와 같은 규칙에 낱말만 triệu·tỷ·nghìn tỷ. 만(영어·베트남어는 백만) 미만은 콤마 숫자 + 어절. 중·영판 금액 칸은 `unit: 'one'` + 통화 어절을 준다.
 
 > **이미지 크게 보기**: 설정 없는 기본 기능(표 이미지 · 순위형 보기 이미지 · 안내문·설명 본문 이미지). 표 이미지는 `TableImageEnlargeProvider` 안에서만 켜진다(빌더 편집 표는 밖). 창은 휴대폰 뒤로 가기로 닫히도록 방문 기록 칸을 하나 쌓는다 — 페이지 위에 칸을 쌓는 기능을 새로 만들면 지금 칸(`stepIndex` 포함)을 이어 쌓는 같은 방식을 따를 것. 상세는 `image-enlarge.ts` 머리 주석.

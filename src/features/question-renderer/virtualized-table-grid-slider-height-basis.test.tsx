@@ -124,7 +124,6 @@ function gridOf({ columns, rows }: TableShape) {
       questionId="q1"
       displayRows={rows}
       visibleColumns={columns}
-      rowCompletionMap={new Map()}
       rowGridMap={rowGridMap}
       value={EMPTY_VALUE}
       onChange={noop}

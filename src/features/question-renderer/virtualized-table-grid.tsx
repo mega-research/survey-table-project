@@ -19,7 +19,12 @@
  *   병합 칸(여백 없음)이 기준 칸이면 **그 칸의 자리 표시만** 높이를 잡는다 — 여백 있는 다른 칸에도 주면 행이
  *   여백 · 테두리만큼 커진다. 바깥 높이를 재서 안쪽에 적용하는 식으로 기준을 섞지 말 것.
  * - 필수 강조는 행마다 「미충족 묶음의 키」 글자로 받는다 — 오류 칸 집합의 참조가 바뀔 때마다 모든 행이 다시
- *   그려지지 않게 한다. 원본 칸의 오류 링은 종전대로 이 본문에서 그리지 않는다.
+ *   그려지지 않게 한다. 원본 칸의 오류 링 · 보기 그룹 외곽선도 같은 식으로 행마다 글자로 받는다.
+ *
+ * 원본 칸의 자리 · 모양(병합 · 끼운 줄 · 고정 열 · 배경 · 외곽선 · 오류 링)과 같은 행 라디오 묶음은 보통 본문과
+ * 같은 함수다(`utils/table-body-cell` · `utils/table-radio-groups`). 따로 갖던 동안 이 본문에만 행 완료 초록
+ * 배경이 남고 라디오 묶음 · 끼운 줄 병합 · 외곽선 · 오류 링이 빠졌다(2026-12-03 아키텍처 리뷰 D1). 이 본문의 몫은
+ * 화면 밖 자리 표시와 높이 측정뿐이다.
  */
 import React, { useCallback, useMemo } from 'react';
 
@@ -27,16 +32,17 @@ import { useCellHeightCache } from '@/features/question-renderer/hooks/use-cell-
 import { useRowHeights } from '@/features/question-renderer/hooks/use-row-heights';
 import { useRowVisibility } from '@/features/question-renderer/hooks/use-row-visibility';
 import { useTablePerf } from '@/features/question-renderer/hooks/use-table-perf';
+import { resolveBodyCellPresentation } from '@/features/question-renderer/utils/table-body-cell';
 import {
   type StickyLeftInfo,
   fitTableMarker,
-  getAlignmentClasses,
-  getCellBorderClasses,
   getGridCellAria,
 } from '@/features/question-renderer/utils/table-grid-utils';
-import { cn } from '@/lib/utils';
+import {
+  buildRadioGroupBuckets,
+  resolveRadioGroupProps,
+} from '@/features/question-renderer/utils/table-radio-groups';
 import type { TableColumn, TableRow } from '@/types/survey';
-import { getCellBackgroundStyle, getCellTextStyle } from '@/utils/cell-style';
 
 import { InteractiveCell } from './cells';
 import { tableSliderRowTitleIdOf } from './scale-slider-merged-cell';
@@ -45,12 +51,54 @@ import {
   renderTableSliderTrackCell,
   startsTableSliderTrack,
 } from './table-choice-group-scale-slider-in-table';
+import type { CellOutlineEdges } from './utils/choice-group-outline';
 import type { RowSliderMergePlan } from './utils/scale-slider-row-merge';
-
-const STICKY_BODY_Z = 10;
 
 /** 미충족 묶음의 키를 한 글자로 잇는 구분자 — 묶음 키(그룹 id · 칸 id)에 나올 수 없는 글자 */
 const INVALID_KEY_SEPARATOR = '\u0000';
+/** 외곽선 키 안에서 칸 id 와 변 표시를 가르는 글자 — 칸 id 에 나올 수 없는 글자 */
+const OUTLINE_FIELD_SEPARATOR = '\u0001';
+
+/** 이 행의 원본 칸 중 위반 칸 id 를 잇는 글자 — 오류 칸 집합이 바뀌어도 이 행 몫이 같으면 다시 그리지 않는다 */
+function rowInvalidCellKeys(row: TableRow, errorCellIds: ReadonlySet<string> | undefined): string {
+  if (!errorCellIds || errorCellIds.size === 0) return '';
+  return row.cells
+    .filter((cell) => errorCellIds.has(cell.id))
+    .map((cell) => cell.id)
+    .join(INVALID_KEY_SEPARATOR);
+}
+
+/** 이 행의 보기 그룹 외곽선을 잇는 글자 — 칸 id 와 네 변(위 · 오른쪽 · 아래 · 왼쪽) 표시 */
+function rowOutlineKey(
+  row: TableRow,
+  cellOutlineEdges: ReadonlyMap<string, CellOutlineEdges> | undefined,
+): string {
+  if (!cellOutlineEdges || cellOutlineEdges.size === 0) return '';
+  return row.cells
+    .flatMap((cell) => {
+      const edges = cellOutlineEdges.get(cell.id);
+      if (!edges) return [];
+      const flags = [edges.top, edges.right, edges.bottom, edges.left].map((on) => (on ? '1' : '0'));
+      return [`${cell.id}${OUTLINE_FIELD_SEPARATOR}${flags.join('')}`];
+    })
+    .join(INVALID_KEY_SEPARATOR);
+}
+
+function decodeOutlineKey(key: string): Map<string, CellOutlineEdges> {
+  const edgesByCell = new Map<string, CellOutlineEdges>();
+  if (!key) return edgesByCell;
+  for (const part of key.split(INVALID_KEY_SEPARATOR)) {
+    const [cellId, flags = ''] = part.split(OUTLINE_FIELD_SEPARATOR);
+    if (!cellId) continue;
+    edgesByCell.set(cellId, {
+      top: flags[0] === '1',
+      right: flags[1] === '1',
+      bottom: flags[2] === '1',
+      left: flags[3] === '1',
+    });
+  }
+  return edgesByCell;
+}
 
 // ── 행 단위 메모이제이션 컴포넌트 ──
 
@@ -58,7 +106,6 @@ interface VirtualizedRowProps {
   row: TableRow;
   rowIdx: number;
   gridRow: number | undefined;
-  completed: boolean;
   visible: boolean;
   cachedHeight: number | undefined;
   estimatedHeight: number;
@@ -77,13 +124,16 @@ interface VirtualizedRowProps {
   sliderHeaderShown: boolean;
   /** 이 행의 미충족 슬라이더 묶음 키(`INVALID_KEY_SEPARATOR` 로 이은 글자) — 없으면 빈 글자 */
   invalidSliderKeys: string;
+  /** 이 행의 원본 칸 중 위반 칸 id(`rowInvalidCellKeys`) — 없으면 빈 글자 */
+  invalidCellKeys: string;
+  /** 이 행의 보기 그룹 외곽선(`rowOutlineKey`) — 없으면 빈 글자 */
+  outlineKey: string;
 }
 
 const VirtualizedRow = React.memo(
   function VirtualizedRow({
     row,
     gridRow,
-    completed,
     visible,
     cachedHeight,
     estimatedHeight,
@@ -98,8 +148,14 @@ const VirtualizedRow = React.memo(
     sliderTitleIdScope,
     sliderHeaderShown,
     invalidSliderKeys,
+    invalidCellKeys,
+    outlineKey,
   }: VirtualizedRowProps) {
     const stickyCount = stickyInfo?.stickyColCount ?? 0;
+    const invalidCells = new Set(invalidCellKeys ? invalidCellKeys.split(INVALID_KEY_SEPARATOR) : []);
+    const outlineEdges = decodeOutlineKey(outlineKey);
+    // 같은 행 라디오 묶음 — 보통 본문과 같은 함수다(한 칸을 고르면 묶음의 다른 칸 답이 풀린다)
+    const radioGroupBuckets = buildRadioGroupBuckets(row);
     // 병합 칸이 행의 첫 칸일 때 — 화면 진입 감지는 그 칸 요소로, 높이 측정은 그 칸을 꽉 채운 트랙으로 한다
     // (측정은 보일 때만). 칸의 바깥이 아니라 안쪽을 재야 보통 칸(안쪽 내용 래퍼를 잰다)과 같은 기준이다 —
     // 바깥 높이를 재면 자리 표시가 설 때 칸의 아래 선만큼 더해진다
@@ -142,29 +198,18 @@ const VirtualizedRow = React.memo(
           });
           if (sliderTrack !== undefined) return sliderTrack;
 
-          const col = cellIndex + 1;
-          const rs = cell.rowspan || 1;
-          const cs = cell.colspan || 1;
-          const isSticky = cellIndex < stickyCount;
-          const isLastSticky = isSticky && cellIndex === stickyCount - 1;
           // 좌측 sticky 정적 셀은 placeholder 대신 항상 실제 콘텐츠 렌더
-          const renderContent = visible || isSticky;
-
-          const style: React.CSSProperties = {
-            gridRow: rs > 1 ? `${gridRow} / span ${rs}` : gridRow,
-            gridColumn: cs > 1 ? `${col} / span ${cs}` : col,
-          };
-          if (isSticky && stickyInfo) {
-            style.position = 'sticky';
-            style.left = stickyInfo.leftOffsets[cellIndex];
-            style.zIndex = STICKY_BODY_Z;
-            if (isLastSticky) {
-              style.boxShadow = '2px 0 4px rgba(0,0,0,0.06)';
-            }
-          }
-          if (applyCellBackground) {
-            Object.assign(style, getCellBackgroundStyle(cell), getCellTextStyle(cell));
-          }
+          const renderContent = visible || cellIndex < stickyCount;
+          // 칸의 자리 · 모양은 보통 본문과 같은 함수 하나다(utils/table-body-cell)
+          const { style, className, colspan, rowspan } = resolveBodyCellPresentation({
+            cell,
+            cellIndex,
+            gridRow,
+            stickyInfo,
+            applyCellBackground,
+            outlineEdges: outlineEdges.get(cell.id),
+            invalid: invalidCells.has(cell.id),
+          });
 
           return (
             <div
@@ -172,23 +217,12 @@ const VirtualizedRow = React.memo(
               ref={isFirstVisibleCell ? sentinelRef : undefined}
               // 표 안 트랙이 선 행의 제목 칸 — 그 트랙의 낭독 이름이 이 요소를 가리킨다
               id={tableSliderRowTitleIdOf(sliderMergePlan, cell, sliderTitleIdScope)}
-              className={cn(
-                'min-w-0 p-2 [overflow-wrap:anywhere] transition-colors duration-200',
-                getCellBorderClasses(cell),
-                isSticky
-                  ? completed
-                    ? 'bg-green-50'
-                    : 'bg-white'
-                  : completed
-                    ? 'bg-green-50/40'
-                    : 'bg-white',
-                getAlignmentClasses(cell.horizontalAlign, cell.verticalAlign),
-              )}
+              className={className}
               style={style}
               data-row-id={row.id}
               data-cell-id={cell.id}
               data-grid-cell
-              {...getGridCellAria('gridcell', cs, rs)}
+              {...getGridCellAria('gridcell', colspan, rowspan)}
             >
               {renderContent ? (
                 // visible=true일 때만 measureRef를 달아 정확한 높이 측정 (sticky 상시 렌더가 cache를 오염시키지 않도록)
@@ -199,6 +233,7 @@ const VirtualizedRow = React.memo(
                     value={value}
                     onChange={onChange}
                     rowCells={row.cells}
+                    {...resolveRadioGroupProps(cell, row.id, radioGroupBuckets)}
                   />
                 </div>
               ) : cachedHeight != null ? (
@@ -218,10 +253,9 @@ const VirtualizedRow = React.memo(
       </>
     );
   },
-  // 커스텀 비교: visible, completed, row, stickyInfo 변경 시에만 리렌더
+  // 커스텀 비교: 이 행을 그리는 데 쓰는 값이 바뀔 때만 리렌더 — 새 prop 을 더하면 여기에도 더한다
   (prev, next) =>
     prev.visible === next.visible &&
-    prev.completed === next.completed &&
     prev.row === next.row &&
     prev.gridRow === next.gridRow &&
     prev.cachedHeight === next.cachedHeight &&
@@ -231,7 +265,9 @@ const VirtualizedRow = React.memo(
     prev.sliderMergePlan === next.sliderMergePlan &&
     prev.sliderTitleIdScope === next.sliderTitleIdScope &&
     prev.sliderHeaderShown === next.sliderHeaderShown &&
-    prev.invalidSliderKeys === next.invalidSliderKeys,
+    prev.invalidSliderKeys === next.invalidSliderKeys &&
+    prev.invalidCellKeys === next.invalidCellKeys &&
+    prev.outlineKey === next.outlineKey,
 );
 
 // ── Props ──
@@ -240,7 +276,6 @@ interface VirtualizedTableGridProps {
   questionId: string;
   displayRows: TableRow[];
   visibleColumns: TableColumn[];
-  rowCompletionMap: Map<string, boolean>;
   rowGridMap: Map<string, number>;
   value?: Record<string, unknown> | undefined;
   onChange?: ((value: Record<string, unknown>) => void) | undefined;
@@ -257,8 +292,10 @@ interface VirtualizedTableGridProps {
   sliderTitleIdScope?: string | undefined;
   /** 머리글이 화면에 그려지는가 — 기본 참. 열 라벨을 숨긴 표는 거짓(표 안 트랙이 머리에서 온 글자도 적는다) */
   sliderHeaderShown?: boolean | undefined;
-  /** 차단형 검증 위반 칸 — 표 안 트랙의 필수 강조에만 쓴다(원본 칸의 오류 링은 이 본문에서 그리지 않는다) */
+  /** 차단형 검증 위반 칸 — 원본 칸의 오류 링과 표 안 트랙의 필수 강조(보통 본문과 같다) */
   errorCellIds?: ReadonlySet<string> | undefined;
+  /** 미충족 필수 보기 그룹의 덩어리 외곽선 — 이 칸들은 칸 링 대신 변 표시선을 그린다(보통 본문과 같다) */
+  cellOutlineEdges?: ReadonlyMap<string, CellOutlineEdges> | undefined;
   // 컨테이너가 내부 세로 스크롤 영역일 때 IntersectionObserver root로 사용 (미지정 시 뷰포트)
   scrollRootRef?: React.RefObject<HTMLElement | null> | undefined;
 }
@@ -269,7 +306,6 @@ export const VirtualizedTableGrid = React.memo(function VirtualizedTableGrid({
   questionId,
   displayRows,
   visibleColumns,
-  rowCompletionMap,
   rowGridMap,
   value,
   onChange,
@@ -282,6 +318,7 @@ export const VirtualizedTableGrid = React.memo(function VirtualizedTableGrid({
   sliderTitleIdScope = '',
   sliderHeaderShown = true,
   errorCellIds,
+  cellOutlineEdges,
   scrollRootRef,
 }: VirtualizedTableGridProps) {
   useTablePerf(`VirtualizedTable(${displayRows.length}×${visibleColumns.length})`, {
@@ -315,7 +352,6 @@ export const VirtualizedTableGrid = React.memo(function VirtualizedTableGrid({
             row={row}
             rowIdx={rowIdx}
             gridRow={rowGridMap.get(row.id)}
-            completed={rowCompletionMap.get(row.id) ?? false}
             visible={isVisible(rowIdx)}
             cachedHeight={heightCache.get(row.id)}
             estimatedHeight={estimatedHeights[rowIdx] ?? 44}
@@ -337,6 +373,8 @@ export const VirtualizedTableGrid = React.memo(function VirtualizedTableGrid({
                     .join(INVALID_KEY_SEPARATOR)
                 : ''
             }
+            invalidCellKeys={rowInvalidCellKeys(row, errorCellIds)}
+            outlineKey={rowOutlineKey(row, cellOutlineEdges)}
           />
         );
       })}
