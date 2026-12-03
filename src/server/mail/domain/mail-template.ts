@@ -65,9 +65,11 @@ export const CheckReplyToInput = z.object({
 });
 export type CheckReplyToInput = z.infer<typeof CheckReplyToInput>;
 
-/** registered = 활성 직원 계정 · inactive = 직원 계정이지만 활성이 아님(퇴사 등) · unregistered = 계정 없음. */
-export const replyToAccountStatusValues = ['registered', 'inactive', 'unregistered'] as const;
-export const CheckReplyToOutput = z.object({ status: z.enum(replyToAccountStatusValues) });
+/**
+ * registered = 활성 직원 계정 주소인가. 퇴사·정지 계정과 없는 주소를 가르지 않는다 — 한 설문의 발송 권한으로
+ * 다른 팀 직원의 계정 상태를 알아내는 길이 되지 않게(참여자 초대 검색도 활성 직원만 보인다).
+ */
+export const CheckReplyToOutput = z.object({ registered: z.boolean() });
 export type CheckReplyToOutput = z.infer<typeof CheckReplyToOutput>;
 
 /** 목록/단건 read 출력 — MailTemplate row 전체(복잡 JSONB 포함) */

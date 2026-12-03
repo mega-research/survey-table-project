@@ -45,20 +45,25 @@ export async function resolveSendReplyTo(input: ResolveSendReplyToInput): Promis
 }
 
 /**
- * 템플릿의 「답장 받을 메일」이 이 시스템의 직원 계정 주소인가 — 오타 알림용(2026-12-03).
+ * 템플릿의 「답장 받을 메일」이 이 시스템의 활성 직원 계정 주소인가 — 오타 알림용(2026-12-03).
  *
  * 저장을 막지 않는다. 고객 담당자 주소처럼 일부러 바깥 주소를 적는 경우가 있어서다. 회신 주소 오타
  * (`silveriorn@` — 1,940명 회차)는 답장이 없는 주소로 가 반송되는데 담당자는 그 사실을 모른다.
  * 비교는 대소문자를 무시한다(`users.email` UNIQUE 는 대소문자를 가리지만 메일 주소는 가리지 않는다).
- * 게스트·실사 계정은 직원 주소가 아니라 「계정 없음」으로 본다.
+ * 게스트·실사 계정과 활성이 아닌 계정은 「아님」이다 — 상태를 가려 돌려주지 않는다(`CheckReplyToOutput` 주석).
  */
 export async function checkReplyToAccount(address: string): Promise<CheckReplyToOutput> {
   const normalized = address.trim().toLowerCase();
   const rows = await db
-    .select({ status: users.status })
+    .select({ id: users.id })
     .from(users)
-    .where(and(sql`lower(${users.email}) = ${normalized}`, eq(users.userType, 'internal')))
-    .limit(2);
-  if (rows.length === 0) return { status: 'unregistered' };
-  return { status: rows.some((row) => row.status === 'active') ? 'registered' : 'inactive' };
+    .where(
+      and(
+        sql`lower(${users.email}) = ${normalized}`,
+        eq(users.userType, 'internal'),
+        eq(users.status, 'active'),
+      ),
+    )
+    .limit(1);
+  return { registered: rows.length > 0 };
 }
