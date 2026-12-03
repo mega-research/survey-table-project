@@ -30,6 +30,12 @@ import {
   shouldDisplayRow,
 } from '@/utils/branch-logic';
 
+import {
+  clearLocalDraft,
+  localDraftKey,
+  sweepLocalDrafts,
+  writeLocalDraft,
+} from '../lib/local-draft';
 import { reportSaveFailure } from '../lib/report-save-failure';
 import {
   BAND_FAILURE_THRESHOLD,
@@ -206,6 +212,11 @@ interface UseResponseLifecycleResult {
   discardPendingAnswers: () => void;
   /** 버전 갈아타기 — 미저장 답을 새 버전 구조로 거른다(화면과 같은 생존 판정). */
   rebasePendingAnswers: (newQuestions: Question[]) => void;
+  /**
+   * 로컬 초안(응답 유실 방지 3단계) — 다시 들어와 기기 사본을 쓰기로 했을 때 그 답을 미저장 답 대기열에 넣고
+   * 백그라운드 중간 저장으로 보낸다. 화면 답은 호출측이 맞춘다. 행이 아직 없으면 저장은 다음 실제 입력이 행을 만든 뒤 나간다.
+   */
+  restoreLocalDraftAnswers: (answers: Record<string, unknown>) => void;
   /** 현재 페이지에서 바뀐 답을 저장한다. 첫 응답 생성 중이면 완료까지 기다린다. */
   flushPendingAnswers: () => Promise<boolean>;
   /**
@@ -431,6 +442,59 @@ export function useResponseLifecycle({
     injectCalcRef.current = injectCalc;
   }, [injectCalc]);
 
+  // 로컬 초안(응답 유실 방지 3단계, `.scratch/response-loss-guard/PRD-stage3.md`) — 미저장 답 대기열의 기기 사본.
+  // 대기열을 바꾸는 자리마다 persistLocalDraft 를 부른다(넣기·적용된 값 빼기·비우기·거르기, 순번을 올릴 때, 쪽을 옮길 때).
+  // 테스트 링크·테스트 대상자·미리보기·관리자 수정은 쓰지 않는다 — 테스트 링크는 공개 링크와 세션 키를 같이 써 사본이 섞인다.
+  const localDraftEnabled =
+    !isAdminEdit && !isPreview && !isTestSession && testToken == null && testIdentity === null;
+  // 응답자가 직접 적은 키 — 미리 채운 값만 든 대기열은 사본으로 두지 않는다(그것만으로는 응답이 시작되지 않는다).
+  const respondentKeysRef = useRef(new Set<string>());
+  const persistLocalDraft = () => {
+    if (!localDraftEnabled || !loadedSurvey) return;
+    const pending = pendingAnswerSavesRef.current;
+    for (const key of [...respondentKeysRef.current]) {
+      if (!pending.has(key)) respondentKeysRef.current.delete(key);
+    }
+    writeLocalDraft(localDraftKey(loadedSurvey.id, inviteToken), {
+      sessionId,
+      versionId: versionId ?? null,
+      knownSeq: draftSeqRef.current,
+      stepId: currentStep ? stepIdOf(currentStep) : null,
+      pending: Object.fromEntries(pending),
+      questions,
+      hasRespondentInput: respondentKeysRef.current.size > 0,
+      now: Date.now(),
+    });
+  };
+  // 이탈 리스너·타이머처럼 옛 렌더의 클로저에서 불려도 최신 값으로 적게 한다.
+  const persistLocalDraftRef = useLatestRef(persistLocalDraft);
+  // 쪽을 옮기면 마지막으로 보던 페이지를 갱신한다 — 연결이 끊긴 동안 넘긴 페이지는 서버가 모른다.
+  useEffect(() => {
+    if (pendingAnswerSavesRef.current.size > 0) persistLocalDraftRef.current();
+  }, [currentStepIndex, persistLocalDraftRef]);
+  // 응답 화면을 열 때 모든 설문의 7일 지난 사본을 지운다.
+  useEffect(() => {
+    sweepLocalDrafts(Date.now());
+  }, []);
+  const rememberSessionBeforeCreate = () => {
+    if (!localDraftEnabled || !loadedSurvey) return;
+    try {
+      window.localStorage.setItem(sessionStorageKey(loadedSurvey.id, inviteToken), sessionId);
+    } catch {
+      // 저장소를 못 쓰면 지금처럼 성공 뒤 기억에 맡긴다.
+    }
+  };
+  // 응답 시작이 서버의 일부러 막음으로 끝났다 — 이어 갈 응답이 없으므로 세션 값과 사본을 지운다.
+  const forgetSessionAfterBlocked = () => {
+    if (!localDraftEnabled || !loadedSurvey) return;
+    try {
+      window.localStorage.removeItem(sessionStorageKey(loadedSurvey.id, inviteToken));
+    } catch {
+      // 무시
+    }
+    clearLocalDraft(localDraftKey(loadedSurvey.id, inviteToken));
+  };
+
   const clearInvalidTargetTestSession = () => {
     if (!testIdentity) return;
     if (typeof window !== 'undefined' && loadedSurvey) {
@@ -473,11 +537,14 @@ export function useResponseLifecycle({
     // Object.is 가 항상 실패해 calc 테이블 질문의 pending 항목이 영영 삭제되지 않는다.
     const rawSnapshot = Object.fromEntries(pendingAnswerSavesRef.current);
     const pendingSnapshot = injectCalc(rawSnapshot);
+    // 서버는 이 순번을 쓰기 전에 선점한다 — 보내기 전에 사본에 적어야 다시 들어왔을 때 「이 기기가 보낸 순번」과 맞춰 본다.
+    const seq = ++draftSeqRef.current;
+    persistLocalDraft();
     try {
       const result = await client.surveyResponse.response.saveDraft({
         responseId,
         answers: pendingSnapshot,
-        seq: ++draftSeqRef.current,
+        seq,
         ...(testIdentity ?? {}),
         ...(rescueContextRef.current ? { rescueContext: rescueContextRef.current } : {}),
       });
@@ -486,6 +553,7 @@ export function useResponseLifecycle({
         // "이미 완료된 설문입니다" 안내로 접는다 (동시 세션 정책 G1). pending 은 어떤
         // 재시도로도 적용될 수 없으므로 비워 이탈 beacon 재발사도 멈춘다.
         pendingAnswerSavesRef.current.clear();
+        persistLocalDraft();
         // 이 화면의 완료 제출이 응답을 못 받은 채 다시 보내기를 기다리는 중이면, 종결은 그 제출이 들어간 것일 수 있다 —
         // 안내로 접지 않고 제출 재시도가 받을 「이미 완료」에 맡긴다(감사 화면).
         if (submitFailedRetryableRef.current) return false;
@@ -507,6 +575,7 @@ export function useResponseLifecycle({
           pendingAnswerSavesRef.current.delete(questionId);
         }
       }
+      persistLocalDraft();
       // flush 성공 후 dedupe 캐시 무효화.
       // 잔여 pending 은 서버에 없는 값이므로 다음 이탈 시점에 반드시 발사돼야 한다.
       lastBeaconSnapshotRef.current = null;
@@ -589,6 +658,7 @@ export function useResponseLifecycle({
    * 저장본으로 통째 바꾸므로, 그 전에 쌓인 값은 화면에도 없는 값이다 — 남길 이유가 없다.
    */
   const discardPendingAnswers = () => {
+    // 기기 사본은 여기서 건드리지 않는다 — 회복이 바로 뒤에 사본을 쓸지 정한다(restoreLocalDraftAnswers 또는 지움).
     pendingAnswerSavesRef.current.clear();
     lastBeaconSnapshotRef.current = null;
     clearDraftAutosave();
@@ -615,6 +685,19 @@ export function useResponseLifecycle({
       }
     }
     lastBeaconSnapshotRef.current = null;
+    persistLocalDraft();
+  };
+
+  const restoreLocalDraftAnswers = (answers: Record<string, unknown>) => {
+    if (!localDraftEnabled) return;
+    for (const [key, value] of Object.entries(answers)) {
+      pendingAnswerSavesRef.current.set(key, value);
+      // 사본은 응답자가 적은 답만 남기므로(미리 채운 값만이면 사본이 없다) 되살린 답은 응답자 입력이다.
+      respondentKeysRef.current.add(key);
+    }
+    lastBeaconSnapshotRef.current = null;
+    persistLocalDraft();
+    if (pendingAnswerSavesRef.current.size > 0) void enqueueFlush(true);
   };
 
   const flushPendingAnswers = (): Promise<boolean> => enqueueFlush(false);
@@ -674,6 +757,8 @@ export function useResponseLifecycle({
   const startResponseCreation = (questionId: string, value: unknown, isRetry: boolean) => {
     if (!loadedSurvey || !currentStep) return;
     isCreatingResponseRef.current = true;
+    // 로컬 초안(3단계) — 보내기 전에 세션 값을 기억한다. 응답 시작이 실패한 채 창을 닫아도 같은 기기에서 같은 세션으로 이어 간다.
+    rememberSessionBeforeCreate();
     // signalsRef.current 가 null 이면 그대로 전달 — server action 이 신호 기반 검사 skip
     // (placeholder 신호로 hash 충돌 발생을 방지하기 위함)
     const creationRequest = client.surveyResponse.response.createWithFirstAnswer({
@@ -699,6 +784,7 @@ export function useResponseLifecycle({
           failedCreationRef.current = null;
           draftRetry.reportSuccess();
           if (result.reason === 'invalid_test_token') clearInvalidTargetTestSession();
+          forgetSessionAfterBlocked();
           setDuplicateStatus({ kind: 'blocked', reason: result.reason });
           return null;
         }
@@ -712,6 +798,7 @@ export function useResponseLifecycle({
         // localStorage 없는 다른 기기·시크릿창 재진입). resume seed 와 동일 의미론으로
         // 올리는 방향으로만 반영한다.
         draftSeqRef.current = Math.max(draftSeqRef.current, result.draftSeq ?? 0);
+        persistLocalDraft();
         setCurrentResponseId(id);
         if (testIdentity) setHasTestAttemptOwnership(true);
         // invite 토큰이 있었는데 contactTargetId 매칭 실패 → 무효 토큰. 익명 응답으로 폴백 알림.
@@ -822,6 +909,9 @@ export function useResponseLifecycle({
       });
 
       pendingAnswerSavesRef.current.set(questionId, value);
+      if (!isSeedWrite) respondentKeysRef.current.add(questionId);
+      // 로컬 초안(3단계) — 서버가 받기 전까지 그 기기에도 적어 둔다(새로고침·창 닫기·크래시 대비).
+      persistLocalDraft();
       // 입력이 잦아들면 백그라운드로 체크포인트 저장 — "다음" 클릭 시 대기 왕복을 없앤다.
       scheduleDraftAutosave();
       // 제출 다시 보내기를 기다리는 중에 답을 고치면 예약한 제출은 더는 응답자가 확인한 내용이 아니다 — 예약을 버리고
@@ -917,10 +1007,12 @@ export function useResponseLifecycle({
       // calc 주입은 매번 새 객체를 만들어내므로 지문에 넣으면 항상 새 지문이 되어 dedupe 가 무력화된다.
       const snapshot = snapshotOfAnswers(answers);
       if (snapshot === lastBeaconSnapshotRef.current) return;
+      const seq = ++draftSeqRef.current;
+      persistLocalDraftRef.current();
       const attempt = sendDraftBeacon(
         responseId,
         injectCalcRef.current(answers),
-        ++draftSeqRef.current,
+        seq,
         testIdentity,
         rescueContextRef.current,
       );
@@ -955,6 +1047,7 @@ export function useResponseLifecycle({
     testIdentity,
     hasTestAttemptOwnership,
     rescueContextRef,
+    persistLocalDraftRef,
   ]);
 
   const handleSubmit = useCallback(async () => {
@@ -1091,6 +1184,7 @@ export function useResponseLifecycle({
         currentStep
       ) {
         try {
+          rememberSessionBeforeCreate();
           // signalsRef.current 가 null 이면 그대로 전달 — server action 이 신호 기반 검사 skip
           const created = await client.surveyResponse.response.createBlank({
             surveyId: loadedSurvey.id,
@@ -1108,6 +1202,7 @@ export function useResponseLifecycle({
           });
           if (created.kind === 'blocked') {
             if (created.reason === 'invalid_test_token') clearInvalidTargetTestSession();
+            forgetSessionAfterBlocked();
             setDuplicateStatus({ kind: 'blocked', reason: created.reason });
             setIsSubmitting(false);
             return;
@@ -1241,6 +1336,7 @@ export function useResponseLifecycle({
         // 제출 성공 — 회복용 localStorage 키 정리 (재진입 시 새 응답 흐름)
         if (typeof window !== 'undefined' && loadedSurvey) {
           window.localStorage.removeItem(sessionStorageKey(loadedSurvey.id, inviteToken));
+          clearLocalDraft(localDraftKey(loadedSurvey.id, inviteToken));
         }
 
         if (completed?.alreadyCompleted && !submitFailedRetryableRef.current) {
@@ -1366,6 +1462,7 @@ export function useResponseLifecycle({
   return {
     handleResponse,
     discardPendingAnswers,
+    restoreLocalDraftAnswers,
     rebasePendingAnswers,
     flushPendingAnswers,
     flushPendingAnswersInBackground,
