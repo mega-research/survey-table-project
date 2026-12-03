@@ -100,8 +100,9 @@ export function buildTimestampUpdate(
  * 캠페인이 종료 조건(미발송·발신중 0건)에 도달했으면 status를 finalize한다.
  *   - queued_count=0 AND sent_count=0 이고 보관되지 않은 회차만
  *   - bounced/failed/complained 가 하나라도 있으면 'partial', 아니면 'completed'
- *   - 'sending' 회차를 끝내고, 이미 'completed' 인 회차에 늦은 반송 · 신고가 와 오류가 생기면 'partial' 로
- *     바꾼다(끝난 시각은 그대로) — 같은 규칙인데 늦게 온 알림만 빠지면 오류 수가 있는 회차가 「완료」로 남는다
+ *   - 'sending' 회차를 끝내고, 이미 끝난 회차는 집계가 바뀌면 같은 규칙으로 다시 맞춘다(끝난 시각은 그대로) —
+ *     'completed' 에 늦은 반송 · 신고가 와 오류가 생기면 'partial', 'partial' 의 오류가 보관으로 0건이 되면
+ *     'completed'. 같은 규칙인데 늦게 바뀐 집계만 빠지면 목록의 상태와 오류 수가 어긋난다
  *
  * webhook/reconcile(applyRecipientTransition)뿐 아니라 dispatch에서 전건 failed로
  * 끝난 캠페인(webhook 미도착)도 직접 종결시키기 위한 공용 진입점이다.
@@ -119,6 +120,7 @@ export async function finalizeCampaignIfDone(tx: Tx, campaignId: string): Promis
       AND (
         status = 'sending'
         OR (status = 'completed' AND bounced_count + failed_count + complained_count > 0)
+        OR (status = 'partial' AND bounced_count + failed_count + complained_count = 0)
       )
       AND archived_at IS NULL
       AND queued_count = 0

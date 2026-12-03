@@ -6,6 +6,7 @@ import { db } from '@/db';
 import { contactTargets, mailCampaigns, mailRecipients, surveys } from '@/db/schema';
 import { listCampaignsForSurvey } from '@/server/mail/services/campaigns-read';
 import { processResendWebhookEvent } from '@/server/mail/services/resend-webhook';
+import { archiveTestMailForTargets } from '@/server/workflows/test-mail-archive';
 
 vi.mock('@/lib/inngest/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/inngest/client')>()),
@@ -116,6 +117,39 @@ run('회차 집계 — 열람 뒤 반송 · 신고', () => {
 
     const row = await campaignRow(campaignId);
     expect(row.status).toBe('partial');
+    expect(row.completedAt?.toISOString()).toBe(completedAt.toISOString());
+  });
+
+  it('신고한 테스트 대상을 보관해 오류가 0건이 되면 「일부 실패」 회차가 「완료」로 돌아간다 — 끝난 시각은 그대로다', async () => {
+    // 보관은 남은 수신자로 집계를 다시 세고 종결 판정을 부른다(workflows/test-mail-archive). 오류가 0건인데
+    // 「일부 실패」로 남으면 목록에 오류 0 과 일부 실패가 함께 보인다(Codex 적대적 리뷰).
+    const { campaignId, messageId } = await seedOpenedCampaign();
+    const second = randomUUID();
+    resid += 1;
+    await db.insert(contactTargets).values({ id: second, surveyId, resid, inviteCode: `cc-${second}` });
+    await db.insert(mailRecipients).values({
+      id: randomUUID(),
+      campaignId,
+      contactTargetId: second,
+      emailSnapshot: 'other@example.com',
+      status: 'opened',
+      resendMessageId: `msg-${randomUUID()}`,
+    });
+    await db.update(mailCampaigns).set({ recipientCount: 2, openedCount: 2 }).where(eq(mailCampaigns.id, campaignId));
+
+    await notify(messageId, 'email.complained');
+    expect((await campaignRow(campaignId)).status).toBe('partial');
+
+    const [complainer] = await db
+      .select({ contactTargetId: mailRecipients.contactTargetId })
+      .from(mailRecipients)
+      .where(eq(mailRecipients.resendMessageId, messageId));
+    await db.transaction((tx) => archiveTestMailForTargets(tx, [complainer!.contactTargetId!]));
+
+    const row = await campaignRow(campaignId);
+    expect(row.complainedCount).toBe(0);
+    expect(row.openedCount).toBe(1);
+    expect(row.status).toBe('completed');
     expect(row.completedAt?.toISOString()).toBe(completedAt.toISOString());
   });
 
