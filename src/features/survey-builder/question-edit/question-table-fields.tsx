@@ -2,7 +2,7 @@
 
 import { Label } from '@/components/ui/label';
 import { TablePreview } from '@/features/question-renderer/table-preview';
-import { isStagedRowsIntact } from '@/features/question-renderer/utils/staged-rows';
+import { isStagedRowsIntact } from '@/lib/survey/staged-rows';
 import { DynamicTableEditor } from '@/features/survey-builder/table-editor/dynamic-table-editor';
 import { disableRowRepeat, expandRepeatRows, isRowRepeatIntact } from '@/lib/question/row-repeat';
 import { getGroupTypeOfCell } from '@/utils/choice-group-helpers';

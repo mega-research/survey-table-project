@@ -11,10 +11,10 @@
  * - **구조를 펼치지도 접지도 않는다.** 묶음의 행은 평범한 행이라 선택 칸·셀 게이팅·합계 제약이 그대로 동작하고,
  *   내보내기 열은 열림 여부와 무관하게 항상 나간다(행 반복의 미사용 벌 pruning 없음).
  * - 열린 행 수는 저장하지 않고 값에서 파생한다 — `max(처음 보이는 행 수, 값이 있는 마지막 묶음
- *   행)`(`features/question-renderer/utils/staged-rows.ts` 의 `deriveOpenStagedCount`, 게이팅으로 닫힌 칸의
+ *   행)`(이 파일의 `deriveOpenStagedCount`, 게이팅으로 닫힌 칸의
  *   값은 없는 것으로 친다).
  * - **필수 판정도 같은 함수를 쓴다** — 그 뒤의 묶음 행은 필수뿐 아니라 계산 칸 비교·범위·합계 등 모든 차단
- *   검증에서 빠진다(`stagedOptionalCellIds` → `collectVisibleTableCells`).
+ *   검증에서 빠진다(「보이는 칸」 판정 `visible-cells` 의 값 파생 숨김 등록부).
  * - 행 반복의 「1벌만」과 다르다.
  * - `−` 는 마지막으로 연 행의 값을 비우고 닫는다.
  * - 버튼 줄은 묶음 바로 아래에 선다: 데스크톱 표는 격자 한 줄(`use-dynamic-row-layout` 의 `stagedControl`)이고
@@ -32,7 +32,8 @@
  *   저장 전후로 열린 수가 달라진다.
  * - 설정 카드는 테이블 유형 문항에만 나온다(보기·순위 문항의 내장 표는 다른 렌더러라 설정을 읽지 않는다).
  * - 문항 복제는 `remapStagedRowIds` 로 행 id 를 옮긴다.
- * - 순수 로직이 lib 이 아니라 renderer 에 있는 것은 소비자가 features 뿐이어서다.
+ * - 이 파일이 lib 에 있는 것은 「보이는 칸」 판정(`visible-cells`)이 저장 경계 strip 과 함께 읽어서다 — 렌더러에 두면
+ *   서버 · lib 이 같은 판정을 쓸 수 없다(2026-12-03, 보이는 칸 스펙).
  */
 import { GATABLE_CELL_TYPES, collectTableCells, isCellEnabled } from '@/lib/survey/cell-gating';
 import { collectTableChoiceSelection } from '@/lib/survey/choice-selection';

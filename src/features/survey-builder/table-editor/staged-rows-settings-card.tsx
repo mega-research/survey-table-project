@@ -11,7 +11,7 @@ import {
   DEFAULT_STAGED_ROWS_ADD_LABEL,
   isStagedRowsActive,
   validateStagedRows,
-} from '@/features/question-renderer/utils/staged-rows';
+} from '@/lib/survey/staged-rows';
 import type { StagedRowsConfig, TableRow } from '@/types/survey';
 
 interface StagedRowsSettingsCardProps {

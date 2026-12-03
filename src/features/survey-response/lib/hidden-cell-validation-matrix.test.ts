@@ -2,12 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import type { SumConstraint, TableCell } from '@/types/survey';
 
-import {
-  type NumericIssue,
-  STRUCTURAL_CELL_HIDERS,
-  VALUE_DERIVED_CELL_HIDERS,
-  collectNumericIssues,
-} from './numeric-validation';
+import { STRUCTURAL_CELL_HIDERS, VALUE_DERIVED_CELL_HIDERS } from '@/lib/survey/visible-cells';
+
+import { type NumericIssue, collectNumericIssues } from './numeric-validation';
 import {
   HELPER,
   MECHANISMS,

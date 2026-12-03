@@ -19,9 +19,11 @@ import {
 /**
  * 응답 화면 표의 가시 투영 — 행·열 표시조건과 동적 행 선택으로 지금 응답자에게 보이는 격자.
  *
- * 렌더러·차단 검증·저장 경계 strip 이 **같은 투영**을 쓴다. 판정이 갈리면 "화면엔 없는데 답으로
- * 친다"(숨은 칸의 선택이 필수를 채움) 또는 "화면엔 있는데 지운다"(보이는 칸의 답이 strip 에 지워짐)
- * 가 생긴다. 서버 저장 경계도 부르므로 순수 함수로 공용 구역에 둔다.
+ * 「보이는 칸」 판정(`lib/survey/visible-cells`)이 이 투영 위에 선다 — 차단 검증 · 저장 경계 strip · 보기 소스 표
+ * 화면이 그 판정을 읽는다. 표 문항 화면(`interactive-table-response`)은 아직 같은 규칙을 인라인으로 계산한다
+ * (보이는 칸 스펙 티켓 04 가 갈아 끼운다 — 그때까지 `hidden-cell-screen-parity` · `-grid-parity` 가 대조한다).
+ * 판정이 갈리면 "화면엔 없는데 답으로 친다"(숨은 칸의 선택이 필수를 채움) 또는 "화면엔 있는데 지운다"(보이는
+ * 칸의 답이 strip 에 지워짐)가 생긴다. 서버 저장 경계도 부르므로 순수 함수로 공용 구역에 둔다.
  */
 
 interface ProjectConditionalTableLayoutInput {
@@ -32,6 +34,12 @@ interface ProjectConditionalTableLayoutInput {
   allQuestions?: Question[] | undefined;
   /** 조건 평가 컨텍스트. 빠뜨리면 attr/lookup 피연산자가 undefined 로 평가된다. */
   evalCtx?: BranchEvalCtx | undefined;
+  /**
+   * 값에서 파생해 닫힌 열 · 행(열 차례로 열기 · 행 차례로 열기 · 열지 않은 반복 벌) — 조건과 같은 자리에서 빼고
+   * 병합을 다시 투영한다. 조건 재료가 없어도 뺀다. 정하는 곳은 「보이는 칸」 판정(`lib/survey/visible-cells`)이다.
+   */
+  closedColumnIds?: ReadonlySet<string> | undefined;
+  closedRowIds?: ReadonlySet<string> | undefined;
 }
 
 export interface ConditionalTableLayout {
@@ -40,25 +48,29 @@ export interface ConditionalTableLayout {
   headerGrid?: HeaderCell[][] | undefined;
 }
 
+const EMPTY_IDS: ReadonlySet<string> = new Set();
+
 export function projectConditionalTableLayout(
   input: ProjectConditionalTableLayoutInput,
 ): ConditionalTableLayout {
   const { allResponses, allQuestions, evalCtx } = input;
-  if (!allResponses || !allQuestions) {
+  const closedColumnIds = input.closedColumnIds ?? EMPTY_IDS;
+  const closedRowIds = input.closedRowIds ?? EMPTY_IDS;
+  const evaluates = !!allResponses && !!allQuestions;
+  if (!evaluates && closedColumnIds.size === 0 && closedRowIds.size === 0) {
     return {
       columns: input.columns,
       rows: input.rows,
       ...(input.headerGrid ? { headerGrid: input.headerGrid } : {}),
     };
   }
+  const rowShown = (row: TableRow) =>
+    !closedRowIds.has(row.id) &&
+    (!evaluates || shouldDisplayRow(row, allResponses!, allQuestions!, evalCtx));
   // 열 정의가 없는 표(레거시 데이터)는 열을 투영하지 않는다 — 보이는 열이 0개로 잡혀 셀이 통째로
   // 사라지면 화면은 비고, 같은 투영을 쓰는 strip 은 그 표의 답을 전부 지운다.
   if (input.columns.length === 0) {
-    const visibleRowIds = new Set(
-      input.rows
-        .filter((row) => shouldDisplayRow(row, allResponses, allQuestions, evalCtx))
-        .map((row) => row.id),
-    );
+    const visibleRowIds = new Set(input.rows.filter(rowShown).map((row) => row.id));
     return {
       columns: input.columns,
       rows: recalculateRowspansForVisibleRows(input.rows, visibleRowIds),
@@ -68,7 +80,11 @@ export function projectConditionalTableLayout(
 
   const visibleColumnIds = new Set(
     input.columns
-      .filter((column) => shouldDisplayColumn(column, allResponses, allQuestions, evalCtx))
+      .filter(
+        (column) =>
+          !closedColumnIds.has(column.id) &&
+          (!evaluates || shouldDisplayColumn(column, allResponses!, allQuestions!, evalCtx)),
+      )
       .map((column) => column.id),
   );
   const columnProjection = recalculateColspansForVisibleColumns(
@@ -77,11 +93,7 @@ export function projectConditionalTableLayout(
     visibleColumnIds,
     input.headerGrid,
   );
-  const visibleRowIds = new Set(
-    columnProjection.rows
-      .filter((row) => shouldDisplayRow(row, allResponses, allQuestions, evalCtx))
-      .map((row) => row.id),
-  );
+  const visibleRowIds = new Set(columnProjection.rows.filter(rowShown).map((row) => row.id));
 
   return {
     columns: columnProjection.columns,
@@ -97,6 +109,13 @@ interface ProjectResponseTableLayoutInput extends ProjectConditionalTableLayoutI
    * 루트 사이드카 `__dynamicRowSelections__[문항 id]` 에 있다 — 출처는 호출부가 고른다.
    */
   selectedDynamicRowIds: readonly string[];
+  /**
+   * 소계 행(`showWhenDynamicGroupId`)이 「그 그룹에서 하나라도 골랐는가」를 셀 때 **행 조건으로 숨은 고른 행도**
+   * 세는가. 화면 · 차단 검증은 센다(true). 꺼 두면(기본) 행 조건을 통과한 고른 행만 센다 — 저장 경계 strip 의
+   * 지금 결과다. 고른 행이 전부 행 조건으로 숨은 그룹에서만 갈리고, strip 을 화면 쪽으로 맞추면 지우던 소계 행
+   * 값이 남아 저장 결과가 바뀌므로 사용자 결정을 기다린다(`.scratch/visible-cells/PRD.md` 6절 · 대기열 6번 질문).
+   */
+  subtotalCountsConditionHiddenSelections?: boolean | undefined;
 }
 
 export interface ResponseTableLayout extends ConditionalTableLayout {
@@ -149,7 +168,7 @@ export function projectResponseTableLayout(
 
   const selected = new Set(input.selectedDynamicRowIds);
   const groupsWithSelection = new Set<string>();
-  for (const row of conditional.rows) {
+  for (const row of input.subtotalCountsConditionHiddenSelections ? input.rows : conditional.rows) {
     if (row.dynamicGroupId && shownGroupIds.has(row.dynamicGroupId) && selected.has(row.id)) {
       groupsWithSelection.add(row.dynamicGroupId);
     }

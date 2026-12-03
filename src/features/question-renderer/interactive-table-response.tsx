@@ -10,7 +10,7 @@ import { useDynamicRows } from '@/features/question-renderer/hooks/use-dynamic-r
 import { useElementWidth } from '@/features/question-renderer/hooks/use-element-width';
 import { useFitTableToWidth } from '@/features/question-renderer/hooks/use-fit-table-to-width';
 import { useStagedColumns } from '@/features/question-renderer/hooks/use-staged-columns';
-import { stagedColumnRevealScrollLeft } from '@/features/question-renderer/utils/staged-columns';
+import { stagedColumnRevealScrollLeft } from '@/lib/survey/staged-columns';
 import { useHorizontalScrollIndicators } from '@/features/question-renderer/hooks/use-horizontal-scroll-indicators';
 import { usePageStickyThreshold } from '@/features/question-renderer/hooks/use-page-sticky-threshold';
 import { useScrollLeftSync } from '@/features/question-renderer/hooks/use-scroll-left-sync';

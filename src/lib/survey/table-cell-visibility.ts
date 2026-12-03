@@ -1,69 +1,25 @@
-import { applyRepeatBlockCondition } from '@/lib/question/row-repeat';
 import type { Question } from '@/types/survey';
 import type { BranchEvalCtx } from '@/utils/branch-eval';
-import { isChoiceTableSource } from '@/utils/choice-source';
-import {
-  collectProjectedCellIds,
-  projectResponseTableLayout,
-} from '@/utils/conditional-table-layout';
-import { getDynamicRowSelections } from '@/utils/dynamic-row-selection-sidecar';
 
 import { CHOICE_GROUPS_KEY } from './choice-selection';
+import { resolveVisibleCells } from './visible-cells';
 
 /**
- * 보기를 표로 그리는 문항에서 **지금 응답자에게 보이지 않는 칸** 판정.
+ * 보기를 표로 그리는 문항에서 **지금 응답자에게 보이지 않는 칸** — 저장 경계 strip 이 읽는 창.
  *
- * 대상은 표 문항과 보기 소스 표(radio·checkbox)다. 숨김의 원인은 셋 — 행 표시조건, 열 표시조건,
- * 고르지 않은 동적 행. 투영은 렌더러와 같은 `projectResponseTableLayout` 이다(규칙은 그 주석).
+ * 판정은 「보이는 칸」(`visible-cells`)이고 여기서는 그 **구조로 숨은 칸** 갈래만 낸다 — 행 표시조건, 열 표시조건,
+ * 고르지 않은 동적 행과 그 소계 행, 행 반복 블록 조건. 값에서 파생해 닫힌 칸(행 · 열 차례로 열기, 열지 않은 벌)과
+ * 병합에 덮인 칸의 잔존값은 지우지 않는다(보이는 칸 스펙 5절 「그대로 둔다」).
  *
  * 숨은 칸을 가리키는 선택은 답이 아니다 — 필수·최소 선택·단독 보기를 채우지 않고, 최대 선택에
  * 세지 않으며, 저장 경계에서 지운다(`stripHiddenQuestionValues`). 순위형 표 소스는 대상이 아니다 —
  * 순위형 렌더러가 조건을 적용하지 않고, 빌더도 순위형 표에는 행·열 조건과 동적 행을 막는다.
  */
 
-/** 표로 그리는 문항인가 — 순위형은 뺀다(위 주석). */
-function isResponseTableQuestion(question: Question): boolean {
-  if (question.type === 'table') return true;
-  return (
-    (question.type === 'radio' || question.type === 'checkbox') && isChoiceTableSource(question)
-  );
-}
-
-/**
- * 숨김이 생길 수 있는 표인가 — 행·열 표시조건이나 켜진 동적 그룹의 행이 하나라도 있으면.
- * 아니면 판정 자체를 건너뛴다(대다수 문항) — 투영 비용도, 동작 변화도 없다.
- */
-function canHideCells(question: Question): boolean {
-  const rows = question.tableRowsData ?? [];
-  if (rows.some((row) => row.displayCondition)) return true;
-  // 행 반복 블록 표시 조건 — 블록 행에 런타임으로 얹히는 행 조건이다(applyRepeatBlockCondition)
-  if ((question.rowRepeatConfig?.displayCondition?.conditions ?? []).length > 0) return true;
-  if ((question.tableColumns ?? []).some((column) => column.displayCondition)) return true;
-  const enabledGroupIds = new Set(
-    (question.dynamicRowConfigs ?? []).filter((c) => c.enabled).map((c) => c.groupId),
-  );
-  return rows.some((row) => row.dynamicGroupId && enabledGroupIds.has(row.dynamicGroupId));
-}
-
-/**
- * 동적 행 선택 — 표 문항은 표 응답 안 `__selectedRowIds`, 보기 소스 표는 루트 사이드카.
- * 보기 소스 표는 문항 값이 선택 셀 id 라 그 안에 둘 자리가 없다.
- */
-function readSelectedDynamicRowIds(
-  question: Question,
-  allResponses: Record<string, unknown>,
-): string[] {
-  if (question.type !== 'table') return getDynamicRowSelections(allResponses, question.id);
-  const value = allResponses[question.id];
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
-  const ids = (value as Record<string, unknown>)['__selectedRowIds'];
-  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
-}
-
 export interface TableCellVisibility {
-  /** 그려지는 칸 id */
+  /** 그려지는 칸 id — 값 파생 숨김까지 뺀 보이는 칸(보기 소스 표는 값 파생 숨김이 없어 구조 판정과 같다) */
   visibleCellIds: ReadonlySet<string>;
-  /** 작성된(병합으로 덮이지 않은) 칸 중 지금 숨은 칸 id */
+  /** 작성된(병합으로 덮이지 않은) 칸 중 구조로 숨은 칸 id — strip 이 지우는 칸 */
   hiddenCellIds: ReadonlySet<string>;
 }
 
@@ -82,26 +38,15 @@ export function resolveTableCellVisibility(
   allQuestions: Question[],
   evalCtx?: BranchEvalCtx,
 ): TableCellVisibility | null {
-  if (!isResponseTableQuestion(question) || !canHideCells(question)) return null;
-  const rows = applyRepeatBlockCondition(question.tableRowsData ?? [], question.rowRepeatConfig);
-  const layout = projectResponseTableLayout({
-    columns: question.tableColumns ?? [],
-    rows,
-    ...(question.tableHeaderGrid ? { headerGrid: question.tableHeaderGrid } : {}),
-    dynamicRowConfigs: question.dynamicRowConfigs,
-    selectedDynamicRowIds: readSelectedDynamicRowIds(question, allResponses),
+  const verdict = resolveVisibleCells({
+    question,
+    response: allResponses[question.id],
     allResponses,
     allQuestions,
     evalCtx,
   });
-  const visibleCellIds = collectProjectedCellIds(layout.rows);
-  const hiddenCellIds = new Set<string>();
-  for (const row of rows) {
-    for (const cell of row.cells) {
-      if (!cell.isHidden && !visibleCellIds.has(cell.id)) hiddenCellIds.add(cell.id);
-    }
-  }
-  return { visibleCellIds, hiddenCellIds };
+  if (!verdict || !verdict.canHide) return null;
+  return { visibleCellIds: verdict.visibleCellIds, hiddenCellIds: verdict.structuralHiddenCellIds };
 }
 
 /** 그룹 선택 맵에서 숨은 칸을 뺀다. 그룹이 비면 키째 뺀다. 뺄 것이 없으면 null. */

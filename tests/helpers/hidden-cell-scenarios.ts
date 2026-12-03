@@ -15,10 +15,7 @@ import type {
   TableRow,
 } from '@/types/survey';
 
-import type {
-  StructuralCellHider,
-  ValueDerivedCellHiderKey,
-} from '@/features/survey-response/lib/numeric-validation';
+import type { StructuralCellHider, ValueDerivedCellHiderKey } from '@/lib/survey/visible-cells';
 
 export const whenQ0Is1: QuestionConditionGroup = {
   logicType: 'AND',

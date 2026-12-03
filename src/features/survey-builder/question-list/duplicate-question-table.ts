@@ -13,7 +13,7 @@ import { generateId } from '@/lib/utils';
 import type { Question, TableColumn, TableRow } from '@/types/survey';
 import { remapCellRefs } from '@/utils/table-cell-refs';
 
-import { remapStagedRowIds } from '@/features/question-renderer/utils/staged-rows';
+import { remapStagedRowIds } from '@/lib/survey/staged-rows';
 import { regenerateCellOptionIds } from '@/features/survey-builder/table-editor/utils/drag-copy-utils';
 
 /** 복제된 표 조각 — 값이 있는 키만 담는다 (표가 없는 질문이면 빈 객체). */
