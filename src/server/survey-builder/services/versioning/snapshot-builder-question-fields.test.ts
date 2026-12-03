@@ -16,7 +16,9 @@ import { buildSurveySnapshot } from './snapshot-builder';
  * 가 실제로 그렇게 새어 나갔다(2026-09-08: 「이월값 불러오기」를 꺼도 응답 화면은 계속
  * 이월값을 채웠다). 읽기 경로가 둘이라 `map-question-row.test.ts` 만으로는 못 막는다.
  *
- * 스냅샷이 **의도적으로** 담지 않는 필드는 아래 목록에 사유와 함께 등재한다.
+ * 스냅샷이 **의도적으로** 담지 않는 필드는 아래 목록에 사유와 함께 등재한다. 목록에 넣은 필드는
+ * 이 대조가 보지 않으므로, 실제로 스냅샷에 실리는 필드를 넣으면 그 필드가 빠져도 초록이다 —
+ * 그래서 목록의 필드가 정말 없는지도 함께 단언한다.
  */
 /** 읽기 방향은 빌더 밖 화면이 쓰는 컬럼(CONSOLE_OWNED_QUESTION_FIELDS)까지 대조한다. */
 const READ_FIELDS = [...PERSISTED_QUESTION_FIELDS, ...CONSOLE_OWNED_QUESTION_FIELDS];
@@ -27,14 +29,6 @@ const INTENTIONALLY_OMITTED: ReadonlySet<string> = new Set([
   'spssVarType',
   'spssMeasure',
   'exportCellOrder',
-  // 응답 인용 문구는 응답 화면이 라이브 질문에서 읽는다.
-  'answerQuoteEnabled',
-  'answerQuoteName',
-  'answerQuoteText',
-  // 표 헤더 격자는 tableColumns/tableRowsData 에서 파생한다.
-  'tableHeaderGrid',
-  // 응답값 암호화는 저장 경계(라이브 질문)가 판정한다.
-  'piiEncrypted',
 ]);
 
 /** 각 필드에 non-null 최소값을 준 질문 하나. */
@@ -115,7 +109,7 @@ const SENTINEL = {
 } as unknown as Question;
 
 describe('발행 스냅샷 — 영속 필드 전수 대조', () => {
-  it('스냅샷이 담아야 할 영속 필드가 결과에 존재한다', () => {
+  const snapshotSentinel = () => {
     const snapshot = buildSurveySnapshot({
       id: 's1',
       title: '설문',
@@ -124,12 +118,27 @@ describe('발행 스냅샷 — 영속 필드 전수 대조', () => {
       settings: { isPublic: true, allowMultipleResponses: false, showProgressBar: true },
       lookups: [],
     } as never);
+    return snapshot.questions[0] as unknown as Record<string, unknown>;
+  };
 
-    const question = snapshot.questions[0] as unknown as Record<string, unknown>;
+  it('스냅샷이 담아야 할 영속 필드가 결과에 존재한다', () => {
+    const question = snapshotSentinel();
     const missing = READ_FIELDS.filter(
       (field) => !INTENTIONALLY_OMITTED.has(field) && question[field] === undefined,
     );
     expect(missing).toEqual([]);
+  });
+
+  it('일부러 뺀다고 적은 필드는 정말 스냅샷에 없다', () => {
+    const question = snapshotSentinel();
+    const present = [...INTENTIONALLY_OMITTED].filter((field) => question[field] !== undefined);
+    expect(present).toEqual([]);
+  });
+
+  it('개인정보 암호화 표시는 스냅샷에 실린다 — 저장 경계가 「배포본 ∪ 지금 문항」으로 암호화 대상을 고른다', () => {
+    // submitted-answers 의 loadPiiQuestionIds 가 스냅샷의 piiEncrypted 를 SQL 로 읽는다. 여기서 빠지면
+    // 배포 뒤 지금 문항에서 끈 문항의 진행 중 응답이 그 버전의 설정과 달리 평문으로 저장된다.
+    expect(snapshotSentinel()['piiEncrypted']).toBe(true);
   });
 
   it('sentinel 이 모든 영속 필드를 덮는다 (테스트 자기 검증)', () => {
