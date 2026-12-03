@@ -706,7 +706,7 @@ describe('일회성 행 제외 (Q11)', () => {
           cells: [{ id: 'cell11', type: 'input', content: '', cellCode: 'bad-name', isCustomCellCode: true }],
         },
       ],
-    } as Loose);
+    });
 
   it('등재 설문의 저장본 점검은 제외 행의 변수를 검사하지도 세지도 않는다', () => {
     const report = checkSurveyStructure({ questions: [table()], groups: [], surveyId: EXCLUDED_SURVEY_ID });
