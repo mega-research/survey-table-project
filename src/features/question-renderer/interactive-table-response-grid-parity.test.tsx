@@ -83,28 +83,39 @@ const radioRows = (count: number): TableRow[] =>
   }));
 
 
-function drawRadioTable(count: number, extra: { errorCellIds?: Set<string> } = {}) {
+function drawRadioTable(count: number) {
+  // 행 객체는 한 번만 만든다 — 다시 그릴 때마다 새로 만들면 가상화 행의 메모 비교가 늘 「바뀜」이라
+  // 비교 함수에서 빠진 prop 을 테스트가 잡지 못한다.
+  const rows = radioRows(count);
   let latest: Record<string, unknown> = {};
-  function Harness() {
+  function Harness({ errorCellIds }: { errorCellIds?: Set<string> }) {
     const [value, setValue] = useState<Record<string, unknown>>({});
     return (
       <InteractiveTableResponse
         questionId="q1"
         columns={radioColumns}
-        rows={radioRows(count)}
+        rows={rows}
         value={value}
         onChange={(next) => {
           latest = next;
           setValue(next);
         }}
-        {...extra}
+        errorCellIds={errorCellIds}
       />
     );
   }
   const utils = render(<Harness />);
   const radioOf = (cellId: string) =>
     utils.container.querySelector(`[data-cell-id="${cellId}"] input[type="radio"]`) as HTMLInputElement;
-  return { ...utils, radioOf, latest: () => latest };
+  const cellClass = (cellId: string) =>
+    utils.container.querySelector(`[data-cell-id="${cellId}"]`)!.className;
+  return {
+    ...utils,
+    radioOf,
+    cellClass,
+    latest: () => latest,
+    setErrors: (ids: Set<string>) => utils.rerender(<Harness errorCellIds={ids} />),
+  };
 }
 
 describe.each([99, 100])('보통 본문과 가상화 본문이 같은 칸 규칙을 쓴다 — %s행 표', (count) => {
@@ -126,9 +137,16 @@ describe.each([99, 100])('보통 본문과 가상화 본문이 같은 칸 규칙
     expect(latest()['r57-yes']).toBe('');
   });
 
-  it('차단형 검증 위반 칸은 칸 링으로 강조된다', () => {
-    const { container } = drawRadioTable(count, { errorCellIds: new Set(['r57-yes']) });
-    expect(container.querySelector('[data-cell-id="r57-yes"]')!.className).toContain('ring-red-300');
-    expect(container.querySelector('[data-cell-id="r57-no"]')!.className).not.toContain('ring-red-300');
+  it('차단형 검증 위반 칸은 칸 링으로 강조되고, 같은 행 객체로 오류만 바뀌어도 링이 따라 옮겨 간다', () => {
+    const { cellClass, setErrors } = drawRadioTable(count);
+    expect(cellClass('r57-yes')).not.toContain('ring-red-300');
+
+    setErrors(new Set(['r57-yes']));
+    expect(cellClass('r57-yes')).toContain('ring-red-300');
+    expect(cellClass('r57-no')).not.toContain('ring-red-300');
+
+    setErrors(new Set(['r57-no']));
+    expect(cellClass('r57-yes')).not.toContain('ring-red-300');
+    expect(cellClass('r57-no')).toContain('ring-red-300');
   });
 });

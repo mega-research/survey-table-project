@@ -12,6 +12,12 @@ import {
   getCellBorderClasses,
 } from './table-grid-utils';
 
+/**
+ * 위반 칸 링을 그림자 값으로 — `ring-2 ring-red-300 ring-inset` 과 같은 모양. 인라인 그림자(마지막 고정 열의
+ * 경계 그림자)가 있는 칸은 링 클래스의 box-shadow 가 인라인 값에 덮이므로 같은 값에 잇는다.
+ */
+const INVALID_RING_SHADOW = 'inset 0 0 0 2px var(--color-red-300, #fca5a5)';
+
 export interface BodyCellPresentation {
   style: CSSProperties;
   className: string;
@@ -76,6 +82,11 @@ export function resolveBodyCellPresentation({
   if (outline) {
     style.boxShadow = style.boxShadow ? `${style.boxShadow}, ${outline}` : outline;
   }
+  const ring = invalid && !outline;
+  if (ring && style.boxShadow) {
+    // 마지막 고정 열 — 경계 그림자(인라인)가 링 클래스를 덮지 않게 같은 값에 잇는다
+    style.boxShadow = `${style.boxShadow}, ${INVALID_RING_SHADOW}`;
+  }
 
   return {
     style,
@@ -86,7 +97,7 @@ export function resolveBodyCellPresentation({
       // sticky 셀은 뒤가 비치면 안 되므로 불투명 배경은 유지한다.
       'bg-white',
       getAlignmentClasses(cell.horizontalAlign, cell.verticalAlign),
-      invalid && !outline && 'ring-2 ring-red-300 ring-inset',
+      ring && 'ring-2 ring-red-300 ring-inset',
     ),
     colspan,
     rowspan,

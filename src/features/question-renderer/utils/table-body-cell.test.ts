@@ -56,6 +56,18 @@ describe('resolveBodyCellPresentation — 원본 표 본문 칸의 자리와 모
     expect(String(last.style.boxShadow)).toContain('inset');
   });
 
+  it('마지막 고정 열의 위반 칸은 그림자에 링을 잇는다 — 인라인 그림자가 링 클래스를 덮지 않게', () => {
+    const stickyInfo = { stickyColCount: 2, leftOffsets: [0, 120], totalWidth: 240 } as never;
+    const lastSticky = resolveBodyCellPresentation({ ...base, cell: cell(), stickyInfo, invalid: true });
+    expect(String(lastSticky.style.boxShadow)).toContain('2px 0 4px');
+    expect(String(lastSticky.style.boxShadow)).toContain('inset 0 0 0 2px');
+
+    // 그림자가 없는 칸은 링 클래스만으로 보인다
+    const plain = resolveBodyCellPresentation({ ...base, cell: cell(), invalid: true });
+    expect(plain.style.boxShadow).toBeUndefined();
+    expect(plain.className).toContain('ring-red-300');
+  });
+
   it('행 완료 초록 배경을 칠하지 않는다 — 배경은 늘 흰색이다(2026-08-06 피드백)', () => {
     const { className } = resolveBodyCellPresentation({ ...base, cell: cell() });
     expect(className).toContain('bg-white');
