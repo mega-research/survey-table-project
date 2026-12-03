@@ -45,6 +45,26 @@ export function collectVisibleTableCells(
   return collectNumericVisibleTableCells(question, cellValues, undefined);
 }
 
+/**
+ * 보이는 칸 집합에 든 칸은 원본의 「덮인 칸」 표식을 걷은 문항 — 보기 정의(`resolveChoiceOptions`)는 덮인 칸을 빼는데,
+ * 조건으로 숨은 열에서 시작한 병합이 승격시킨 보기 칸은 화면에서 고르고 상세를 적는 보이는 칸이다(11/23 Q10).
+ * 걷을 것이 없으면 입력 참조 그대로.
+ */
+function withPromotedCells(question: Question, visibleCellIds: ReadonlySet<string> | undefined): Question {
+  if (!visibleCellIds) return question;
+  const rows = question.tableRowsData ?? [];
+  if (!rows.some((row) => row.cells.some((cell) => cell.isHidden && visibleCellIds.has(cell.id)))) return question;
+  return {
+    ...question,
+    tableRowsData: rows.map((row) => ({
+      ...row,
+      cells: row.cells.map((cell) =>
+        cell.isHidden && visibleCellIds.has(cell.id) ? { ...cell, isHidden: false } : cell,
+      ),
+    })),
+  };
+}
+
 function hasText(value: string | undefined): boolean {
   return typeof value === 'string' && value.trim().length > 0;
 }
@@ -211,7 +231,7 @@ export function collectRequiredOptionTextIssues(
           readTableChoiceGroups(tableResponse),
           context?.visibleCellIds,
         ),
-        resolveChoiceOptions(question),
+        resolveChoiceOptions(withPromotedCells(question, context?.visibleCellIds)),
         resolvedOptionTexts,
       );
       if (groupTargets.length > 0) {
@@ -227,7 +247,7 @@ export function collectRequiredOptionTextIssues(
       detailTargetIds = collectMissingSelectedOptionTextTargetIds(
         question.id,
         dropSelectionsOutsideVisibleCells(question, response, context?.visibleCellIds),
-        resolveChoiceOptions(question),
+        resolveChoiceOptions(withPromotedCells(question, context?.visibleCellIds)),
         resolvedOptionTexts,
       );
     } else if (question.type === 'select') {
