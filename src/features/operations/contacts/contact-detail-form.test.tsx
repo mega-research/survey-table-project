@@ -78,6 +78,8 @@ describe('ContactDetailForm — 판정이 그릴 것을 정한다', () => {
     renderForm(surveyCapabilityValues);
     expect(screen.getByRole('button', { name: '삭제' })).toBeTruthy();
     expect(screen.getByText('저장')).toBeTruthy();
+    // 컬럼 표시 토글 — 외주 링크 단언(switch 0개)의 짝이다.
+    expect(screen.queryAllByRole('switch').length).toBeGreaterThan(0);
   });
 
   it('외주 실사 링크에게는 명단 삭제·응답 관리 자리가 하나도 없다', () => {
@@ -102,8 +104,19 @@ describe('ContactDetailForm — 판정이 그릴 것을 정한다', () => {
     expect(screen.getByText(/수정 \/ 편집 현황/)).toBeTruthy();
   });
 
-  it('연락처는 평문으로 보이되 고칠 수 없다 — 값을 감추는 것이 아니다', () => {
-    renderForm(LINK_CAPABILITIES);
+  /**
+   * 정보를 못 고치는 주체 — 회차·메모만 쓰는 옛 실사 계정 열(ADR-0019). 외주 링크는
+   * 2026-12-02 부터 정보 수정(`contacts.editInfo`)을 가져 이 자리에 없다.
+   */
+  const MEMO_ONLY: readonly SurveyCapability[] = [
+    'survey.view',
+    'operations.view',
+    'contacts.view',
+    'contacts.writeAttempts',
+  ];
+
+  it('정보 수정이 없으면 연락처는 평문으로 보이되 고칠 수 없다 — 값을 감추는 것이 아니다', () => {
+    renderForm(MEMO_ONLY);
     expect(screen.getByDisplayValue('010-1234-5678').hasAttribute('readonly')).toBe(true);
   });
 
@@ -113,10 +126,19 @@ describe('ContactDetailForm — 판정이 그릴 것을 정한다', () => {
     expect(screen.getByDisplayValue('010-1234-5678').hasAttribute('readonly')).toBe(false);
   });
 
-  it('저장 버튼이 메모 저장으로 바뀐다 — 화면의 값 전부가 간다고 읽히면 안 된다', () => {
-    renderForm(LINK_CAPABILITIES);
+  it('정보 수정이 없으면 저장 버튼이 메모 저장으로 바뀐다 — 화면의 값 전부가 간다고 읽히면 안 된다', () => {
+    renderForm(MEMO_ONLY);
     expect(screen.getByText('메모 저장')).toBeTruthy();
     expect(screen.queryAllByText('저장')).toEqual([]);
+  });
+
+  it('외주 실사 링크는 연락처 칸을 고치고 「저장」으로 저장한다 — 삭제·컬럼 토글은 없다', () => {
+    renderForm(LINK_CAPABILITIES);
+    expect(screen.getByDisplayValue('010-1234-5678').hasAttribute('readonly')).toBe(false);
+    expect(screen.getByText('저장')).toBeTruthy();
+    expect(screen.queryAllByText('메모 저장')).toEqual([]);
+    expect(screen.queryAllByRole('button', { name: '삭제' })).toEqual([]);
+    expect(screen.queryAllByRole('switch')).toEqual([]);
   });
 
   it('회차 추가 카드는 남는다 — 외주 업무의 본체다', () => {

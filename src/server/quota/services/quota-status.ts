@@ -21,6 +21,7 @@ import {
 import { needsContactAttrs } from '@/lib/quota/matching';
 import { normalizeQuotaConfig, quotaTotalTarget } from '@/lib/quota/normalize';
 import { countQuotaTotalCompleted } from '@/server/read-models/quota-cell';
+import { loadQuotaLanguageBridge } from '@/server/read-models/quota-language';
 
 /**
  * 설문 쿼터 현황(셀별 + 요약). 쿼터 미설정이면 null.
@@ -38,8 +39,13 @@ export async function getQuotaStatus(
   const config = normalizeQuotaConfig(surveyRow?.quotaConfig ?? null);
   if (!config) return null;
 
+  // 다국어 설문이면 쿼터 문항의 언어판 답도 센다 — 집행(입장·제출)과 같은 다리를 쓴다.
+  const languageBridge = await loadQuotaLanguageBridge(surveyId, config);
   const [subjects, totalCompleted] = await Promise.all([
-    loadCompletedQuotaSubjects(surveyId, scope, { withAttrs: needsContactAttrs(config) }),
+    loadCompletedQuotaSubjects(surveyId, scope, {
+      withAttrs: needsContactAttrs(config),
+      languageBridge,
+    }),
     // 「완료」 조건이 있을 때만 센다 — 집행 판정(checkQuota·제출 하드 차단)과 같은 셈.
     quotaTotalTarget(config) !== null ? countQuotaTotalCompleted(db, surveyId, scope) : 0,
   ]);
@@ -68,8 +74,10 @@ export async function getShareQuotaStatus(
   const config = normalizeQuotaConfig(surveyRow?.quotaConfig ?? null);
   if (!config) return null;
 
+  const languageBridge = await loadQuotaLanguageBridge(surveyId, config);
   const { all, mine } = await loadCompletedQuotaSubjectsWithShare(surveyId, EXTERNAL_VIEWER_DATA_SCOPE, {
     withAttrs: needsContactAttrs(config),
+    languageBridge,
     shareCondition: shareTargetCondition(share, surveyResponses.contactTargetId),
   });
   return buildShareQuotaStatus(config, all, mine);

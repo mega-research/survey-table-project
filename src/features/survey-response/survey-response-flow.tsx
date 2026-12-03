@@ -72,7 +72,11 @@ import {
   collectVisibleTableCells,
   resolveChoiceTableVisibleCellIds,
 } from '@/features/survey-response/lib/numeric-validation';
-import { isQuotaTargetFilled, shouldCheckQuota } from '@/features/survey-response/lib/quota-gate';
+import {
+  isQuotaTargetFilled,
+  quotaGateQuestionIds,
+  shouldCheckQuota,
+} from '@/features/survey-response/lib/quota-gate';
 import { collectRequiredOptionTextIssues } from '@/features/survey-response/lib/required-option-text-validation';
 import { SPLIT_MIN_VIEWPORT_WIDTH } from '@/features/survey-response/lib/split-viewport';
 import { MobileBottomNav } from '@/features/survey-response/mobile-bottom-nav';
@@ -587,7 +591,7 @@ function SurveyResponseFlowActive({
 
   // 쿼터 게이트 — 이 문항들은 런타임 필수로 취급하고, 전부 답변되면 checkQuota 1회 호출.
   const quotaGateIds = useMemo(
-    () => new Set(loadedSurvey?.quotaGate?.questionIds ?? []),
+    () => quotaGateQuestionIds(loadedSurvey?.quotaGate),
     [loadedSurvey],
   );
   const quotaCheckedRef = useRef(false);

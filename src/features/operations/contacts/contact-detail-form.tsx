@@ -289,11 +289,11 @@ export function ContactDetailForm({
     const editTarget = isEdit && initial ? initial : null;
     startTransition(async () => {
       try {
-        if (editTarget && !permissions.manageContacts) {
+        if (editTarget && !permissions.editInfo) {
           // **메모·연락 방법만 쓰는 좁은 표면**이다(`contacts.targets.setMemo`).
           // 형제 `update` 와 요구 capability 가 다른 것이 그 표면의 존재 이유이고
-          // (writeAttempts ↔ manage), 여기서 `update` 를 부르면 외주가 명단 수정 권한을
-          // 요구받아 거부당한다 — 화면은 메모만 고쳤는데 저장이 실패한다.
+          // (writeAttempts ↔ editInfo), 여기서 `update` 를 부르면 정보 수정 권한이 없는 주체가
+          // 거부당한다 — 화면은 메모만 고쳤는데 저장이 실패한다.
           await client.contacts.targets.setMemo({
             surveyId,
             id: editTarget.id,
@@ -313,8 +313,9 @@ export function ContactDetailForm({
             memo,
             contactMethod,
           });
-          // I2: localScheme 이 prop scheme 과 다르면 컬럼 스킴도 함께 저장
-          if (!schemeEqual(localScheme, scheme)) {
+          // I2: localScheme 이 prop scheme 과 다르면 컬럼 스킴도 함께 저장. 컬럼 토글은 명단 관리
+          // 권한에만 그려지지만, 정보 수정만 가진 주체(외주 링크)의 저장이 컬럼 표면을 부르지 않게 한 번 더 묻는다.
+          if (permissions.manageContacts && !schemeEqual(localScheme, scheme)) {
             await client.contacts.columns.update({ surveyId, scheme: localScheme });
           }
           // 회차 라디오 선택돼 있으면 함께 추가 선택 안 됐으면 silent no-op.
@@ -384,7 +385,7 @@ export function ContactDetailForm({
             responseId={initial?.responseId ?? null}
             responseReeditable={initial?.responseReeditable ?? false}
             inviteCode={initial?.inviteCode ?? null}
-            readOnlyFields={!permissions.manageContacts}
+            readOnlyFields={!permissions.editInfo}
             canWriteMemo={permissions.writeAttempts}
             canEditResponses={permissions.editResponses && isEdit}
             canManageResponses={permissions.manageResponses && isEdit}
@@ -422,14 +423,14 @@ export function ContactDetailForm({
               <CopyInviteUrlButton inviteCode={initial.inviteCode} />
             )}
             <span className="flex-1" />
-            {/* 명단을 못 고치는 주체에게 남는 저장은 메모·연락 방법뿐이라 그렇게 적는다 —
+            {/* 정보를 못 고치는 주체에게 남는 저장은 메모·연락 방법뿐이라 그렇게 적는다 —
                 「저장」이라고 쓰면 화면의 값 전부가 간다고 읽힌다. 회차는 자기 버튼이 따로
                 있어 이 버튼이 눌린다고 회차가 쌓이지 않는다(AC). */}
-            {(permissions.manageContacts || permissions.writeAttempts) && (
+            {(permissions.editInfo || permissions.writeAttempts) && (
               <Button onClick={save} disabled={isPending}>
                 {isPending
                   ? '저장 중…'
-                  : permissions.manageContacts
+                  : permissions.editInfo
                     ? '저장'
                     : '메모 저장'}
               </Button>

@@ -6,6 +6,7 @@ import { surveyResponses, surveys } from '@/db/schema/surveys';
 import { type OperationsDataScope, responseScopeCondition } from '@/server/data-scope';
 import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 import { completedResponse, notDeletedResponse } from '@/server/response-filters';
+import { bridgeQuotaAnswers, type QuotaLanguageBridge } from '@/lib/quota/language-bridge';
 import {
   cellKeyOf,
   countCell,
@@ -21,6 +22,7 @@ import {
 
 import { loadCompletedQuotaSubjects, loadContactAttrsForQuota } from './completed-answers';
 import { getFieldworkCompletedCounts } from './fieldwork-completions';
+import { loadQuotaLanguageBridge } from './quota-language';
 
 /**
  * 쿼터 판정 읽기 조각 — 플랜 읽기 · 판정 대상의 셀 분류 · 셀 완료 수 · 「완료」 조건의 전체 완료 수.
@@ -58,14 +60,17 @@ export interface QuotaTargetCell {
   cellKey: string;
   target: number;
   withAttrs: boolean;
+  /** 분류에 쓴 언어판 다리 — 셀 완료 수를 셀 때 모수에도 같은 다리를 얹는다. */
+  languageBridge: QuotaLanguageBridge | null;
 }
 
 /**
  * 평문 답 + 서버가 읽은 조사 대상 attrs 로 셀을 분류한다. 미분류·목표 없는 셀은 null
  * (쿼터에 걸리지 않고 통과). attrs 는 응답 행의 연결(contactTargetId)로 서버가 읽는다 —
- * 클라이언트가 보낸 값은 받지 않는다.
+ * 클라이언트가 보낸 값은 받지 않는다. 다국어 설문이면 쿼터 문항의 언어판 답도 본다(`loadQuotaLanguageBridge`).
  */
 export async function resolveQuotaTargetCell(
+  surveyId: string,
   config: NormalizedQuotaConfig,
   plainAnswers: Record<string, unknown>,
   contactTargetId: string | null,
@@ -74,11 +79,15 @@ export async function resolveQuotaTargetCell(
 ): Promise<QuotaTargetCell | null> {
   const withAttrs = needsContactAttrs(config);
   const attrs = withAttrs ? await loadContactAttrsForQuota(contactTargetId, executor) : null;
-  const categoryIds = deriveCategoryIds(config, { answers: plainAnswers, attrs });
+  const languageBridge = await loadQuotaLanguageBridge(surveyId, config, executor);
+  const categoryIds = deriveCategoryIds(config, {
+    answers: bridgeQuotaAnswers(languageBridge, plainAnswers),
+    attrs,
+  });
   if (!categoryIds) return null;
   const target = findTarget(config, categoryIds);
   if (target === null) return null;
-  return { categoryIds, cellKey: cellKeyOf(categoryIds), target, withAttrs };
+  return { categoryIds, cellKey: cellKeyOf(categoryIds), target, withAttrs, languageBridge };
 }
 
 /**
@@ -94,6 +103,7 @@ export async function countQuotaCellCompleted(
   const subjects = await loadCompletedQuotaSubjects(surveyId, 'real', {
     withAttrs: cell.withAttrs,
     executor,
+    languageBridge: cell.languageBridge,
   });
   return countCell(config, cell.categoryIds, subjects);
 }

@@ -55,7 +55,7 @@ export async function reopenQuotaClosedResponse(responseId: string): Promise<boo
       (row.questionResponses ?? {}) as Record<string, unknown>,
       { responseId },
     );
-    const cell = await resolveQuotaTargetCell(plan, plain, row.contactTargetId);
+    const cell = await resolveQuotaTargetCell(row.surveyId, plan, plain, row.contactTargetId);
     if (cell && (await countQuotaCellCompleted(db, row.surveyId, plan, cell)) >= cell.target) {
       return false;
     }

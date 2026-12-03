@@ -355,12 +355,12 @@ const SURFACES: Record<string, SurfaceSpec> = {
   // ── 컨택 ────────────────────────────────────────────────────────────────
   'contacts.targets.add': {
     gate: 'scoped',
-    capability: 'contacts.manage',
+    capability: 'contacts.append',
     input: { surveyId: S, attrs: {} },
   },
   'contacts.targets.update': {
     gate: 'scoped',
-    capability: 'contacts.manage',
+    capability: 'contacts.editInfo',
     input: { surveyId: S, id: C, attrs: {} },
   },
   // 메모·연락 방법만 쓰는 좁은 표면 (티켓 26). 형제 `update` 와 요구 capability 가
@@ -456,15 +456,22 @@ const SURFACES: Record<string, SurfaceSpec> = {
     capability: 'survey.edit',
     input: { surveyId: S, anchorId: C },
   },
+  // 업로드 셋은 scoped — 외주 링크도 추가 업로드를 한다(2026-12-02). 첫 관문은 contacts.append 이고,
+  // 교체·병합이면 contacts.manage 를 더 묻는다(procedures/uploads.test.ts).
+  'contacts.uploads.parsePreview': {
+    gate: 'scoped',
+    capability: 'contacts.append',
+    input: { surveyId: S, file: xlsxFile() },
+  },
   'contacts.uploads.ingest': {
-    gate: 'rpc',
-    capability: 'contacts.manage',
-    input: { surveyId: S, file: xlsxFile(), mapping: {} },
+    gate: 'scoped',
+    capability: 'contacts.append',
+    input: { surveyId: S, file: xlsxFile(), mapping: { mode: 'append' } },
   },
   'contacts.uploads.matchPreview': {
-    gate: 'rpc',
-    capability: 'contacts.manage',
-    input: { surveyId: S, file: xlsxFile(), mapping: {} },
+    gate: 'scoped',
+    capability: 'contacts.append',
+    input: { surveyId: S, file: xlsxFile(), mapping: { mode: 'append' } },
   },
   'contacts.uploads.existingCount': {
     gate: 'rpc',
@@ -621,6 +628,11 @@ const SURFACES: Record<string, SurfaceSpec> = {
     gate: 'scoped',
     capability: 'mail.send',
     input: { surveyId: S, templateId: C },
+  },
+  'mail.templates.checkReplyTo': {
+    gate: 'scoped',
+    capability: 'mail.send',
+    input: { surveyId: S, address: 'ops@megaresearch.co.kr' },
   },
   'mail.preview.sample': {
     gate: 'scoped',

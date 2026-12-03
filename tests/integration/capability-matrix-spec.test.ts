@@ -244,8 +244,14 @@ const SPEC_ROWS: readonly Row[] = [
     cells: cells(O, O, O, O, X, X, X, X, X, X, X) },
   { label: 'contacts.view 원본', capabilities: ['contacts.view'],
     cells: cells(O, O, O, O, X, X, X, O, O, O, X) },
-  { label: 'contacts.manage (업로드·수정)', capabilities: ['contacts.manage'],
+  { label: 'contacts.manage (교체·병합 업로드·삭제·컬럼·컨택원)', capabilities: ['contacts.manage'],
     cells: cells(O, O, O, O, X, X, X, X, X, X, X) },
+  // 명단 관리와 가른 행이다(2026-12-02) — 외주 링크가 전화로 확인한 정보를 한 명씩 고치되 명단은 못 올린다.
+  { label: 'contacts.editInfo (조사 대상 한 명 정보 수정)', capabilities: ['contacts.editInfo'],
+    cells: cells(O, O, O, O, X, X, X, X, X, O, X) },
+  // 기존 대상을 바꾸지 않는 쓰기라 외주 링크에 연 행이다(2026-12-02) — 한 명 추가·추가 업로드.
+  { label: 'contacts.append (한 명 추가·추가 업로드)', capabilities: ['contacts.append'],
+    cells: cells(O, O, O, O, X, X, X, X, X, O, X) },
   { label: '결과코드·메모 쓰기', capabilities: ['contacts.writeAttempts'],
     cells: cells(O, O, O, O, X, X, X, O, X, O, X) },
   { label: 'mail.view / mail.send', capabilities: ['mail.view', 'mail.send'],

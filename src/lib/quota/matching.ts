@@ -33,6 +33,22 @@ export function normalizeAnswerValues(answer: unknown): string[] {
   return [];
 }
 
+/**
+ * 선택형 답의 매칭 후보 — `normalizeAnswerValues` 에 **보기표 그룹 답**(`{그룹키: 칸 id | 칸 id[]}`,
+ * 보기를 표로 배치한 radio·checkbox)을 더한다. 래퍼(`selectedValue`·`optionId`)가 아닌 객체는 그룹 맵으로
+ * 보고 값을 펼친다. 선택형 차원 전용이다 — 숫자형은 첫 값을 읽으므로 객체를 펼치면 아무 칸이나 숫자가 된다.
+ */
+export function choiceAnswerValues(answer: unknown): string[] {
+  if (answer !== null && typeof answer === 'object' && !Array.isArray(answer)) {
+    const obj = answer as Record<string, unknown>;
+    if (typeof obj['selectedValue'] === 'string' || typeof obj['optionId'] === 'string') {
+      return normalizeAnswerValues(answer);
+    }
+    return Object.values(obj).flatMap(normalizeAnswerValues);
+  }
+  return normalizeAnswerValues(answer);
+}
+
 function matchesNumeric(category: QuotaCategory, answer: unknown): boolean {
   const raw = normalizeAnswerValues(answer)[0];
   if (raw === undefined) return false;
@@ -49,7 +65,7 @@ function matchesNumeric(category: QuotaCategory, answer: unknown): boolean {
 function matchesChoice(category: QuotaCategory, answer: unknown): boolean {
   const values = category.values ?? [];
   if (!values.length) return false;
-  const answered = normalizeAnswerValues(answer);
+  const answered = choiceAnswerValues(answer);
   return answered.some((v) => values.includes(v));
 }
 

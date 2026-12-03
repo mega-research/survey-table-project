@@ -41,12 +41,14 @@ describe('contacts.targets procedures', () => {
     const client = createRouterClient({ targets }, { context });
     const input = { surveyId: 'sv-1', attrs: { name: '홍길동' } };
     const res = await client.targets.add(input);
+    // 대상 추가는 명단 관리와 가른 칸이다 — 외주 링크도 갖는다(2026-12-02).
     expect(assertScopedSurveyCapabilityRpc).toHaveBeenCalledWith(
       context.user,
       'sv-1',
-      'contacts.manage',
+      'contacts.append',
     );
-    expect(svc.addContactTarget).toHaveBeenCalledWith(input, false, { kind: 'all' });
+    // 계정 주체는 넣은 링크가 없다.
+    expect(svc.addContactTarget).toHaveBeenCalledWith(input, false, { kind: 'all' }, null);
     expect(res).toEqual({ id: 'ct-1', resid: 42 });
   });
 
@@ -56,10 +58,11 @@ describe('contacts.targets procedures', () => {
     const client = createRouterClient({ targets }, { context });
     const input = { id: 'ct-1', surveyId: 'sv-1', attrs: { name: '수정' } };
     const res = await client.targets.update(input);
+    // 한 명의 정보 수정은 명단 관리와 가른 칸이다 — 외주 링크도 갖는다(2026-12-02).
     expect(assertScopedSurveyCapabilityRpc).toHaveBeenCalledWith(
       context.user,
       'sv-1',
-      'contacts.manage',
+      'contacts.editInfo',
     );
     // 편집자는 인증된 context 에서 넘긴다 — 「대상 정보 수정 현황」의 누가.
     expect(svc.updateContactTarget).toHaveBeenCalledWith(
@@ -143,7 +146,7 @@ describe('contacts.targets procedures', () => {
     );
     const input = { surveyId: 'sv-1', attrs: { name: '홍길동' } };
     const res = await client.targets.add(input);
-    expect(svc.addContactTarget).toHaveBeenCalledWith(input, true, { kind: 'all' });
+    expect(svc.addContactTarget).toHaveBeenCalledWith(input, true, { kind: 'all' }, null);
     expect(res).toEqual({ id: 'ct-1', resid: 42 });
   });
 

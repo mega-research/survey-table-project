@@ -12,6 +12,7 @@ import {
 } from '@/db/schema';
 import { logger } from '@/lib/logger';
 import { normalizeQuestions } from '@/lib/question';
+import { buildQuotaLanguageBridge, quotaQuestionIds } from '@/lib/quota/language-bridge';
 import { buildQuotaGate } from '@/lib/quota/quota-gate-build';
 import { getR2PublicUrl } from '@/lib/r2-env';
 import { normalizeResponseHeaderConfig } from '@/lib/survey/response-header-config';
@@ -61,6 +62,7 @@ import {
   normalizeSurveyStatus,
   remembersSurveyListWhose,
 } from '@/shared/contracts/survey-builder-io';
+import type { QuotaConfig } from '@/shared/contracts/quota';
 import type { SurveyAnchorSnapshot } from '@/shared/contracts/survey-document';
 import type { VariableDef } from '@/shared/contracts/template-variables';
 import type { QuestionGroup, Question as QuestionType, Survey as SurveyType } from '@/types/survey';
@@ -505,6 +507,21 @@ export async function buildDocumentView(
   };
 }
 
+/**
+ * 응답 화면의 쿼터 게이트 — 응답자가 보는 구조(발행 스냅샷 또는 저장본)로 쿼터 문항의 언어판을 찾아
+ * 함께 싣는다. 다국어 설문에서 언어판으로 답한 응답자도 쿼터 확인이 발동하게 하려는 것이다.
+ * 서버 판정(`read-models/quota-language`)과 같은 다리 함수를 쓴다.
+ */
+function buildResponseQuotaGate(
+  config: QuotaConfig | null | undefined,
+  questions: readonly QuestionType[],
+  groups: readonly QuestionGroup[],
+) {
+  const targetIds = quotaQuestionIds(config);
+  const bridge = targetIds.length > 0 ? buildQuotaLanguageBridge(questions, groups, targetIds) : null;
+  return buildQuotaGate(config, bridge);
+}
+
 // 응답 페이지용 설문 조회 (배포 버전 스냅샷 우선, fallback 기존 방식)
 export async function getSurveyForResponse(
   input: SurveyForResponseInput,
@@ -628,6 +645,7 @@ export async function getSurveyForResponse(
     // endDate 는 snapshot 에서 string 으로 보관되므로 spread 전에 분리해 Date 로 재구성한다
     // (base spread 가 string endDate 를 끌고오면 string | Date 로 충돌).
     const { endDate: snapshotEndDate, ...snapshotSettingsRest } = snapshot.settings;
+    const normalizedSnapshotQuestions = normalizeQuestions(snapshot.questions);
     const surveyData: SurveyType = {
       id: survey.id,
       title: snapshot.title,
@@ -638,7 +656,7 @@ export async function getSurveyForResponse(
       // survey_versions 스냅샷 읽기 경계(공개 응답자 경로): 세대별 키셋이 다른 질문을
       // 정규화(보존 모드)로 수렴 — 무변형 passthrough, 알 수 없는 형태만 관측 로그.
       // 이후 table 셀 코드 복원 불변식은 동일하게 유지한다.
-      questions: normalizeQuestions(snapshot.questions).map((q) => {
+      questions: normalizedSnapshotQuestions.map((q) => {
         if (q.type === 'table' && q.tableRowsData && q.tableColumns) {
           return {
             ...q,
@@ -667,7 +685,7 @@ export async function getSurveyForResponse(
       },
       lookups: snapshot.lookups ?? survey.lookups ?? [],
       ...(survey.contactColumns != null ? { contactColumns: survey.contactColumns } : {}),
-      quotaGate: buildQuotaGate(survey.quotaConfig),
+      quotaGate: buildResponseQuotaGate(survey.quotaConfig, normalizedSnapshotQuestions, snapshot.groups),
       // 문의 이메일만 스냅샷 원칙 밖이다(티켓 20) — 미설정이면 **현재** 소유자로 해석한다.
       // 스냅샷에 굳히면 소유권 이전이 응답 화면에 영영 반영되지 않고, 설정값이 있으면
       // 그것이 답이라 조회 자체를 하지 않는다(지연 평가).
@@ -689,7 +707,11 @@ export async function getSurveyForResponse(
   const surveyData = await getSurveyWithDetails(surveyId);
   if (!surveyData) return null;
 
-  const quotaGate = buildQuotaGate(survey.quotaConfig);
+  const quotaGate = buildResponseQuotaGate(
+    survey.quotaConfig,
+    surveyData.questions,
+    surveyData.groups ?? [],
+  );
 
   // 미배포 경로도 같은 규칙이다 — 두 갈래가 갈리면 publish 전후로 문의 안내가 달라진다.
   // 겹치는 것은 **pub 조회**뿐이다: 빌더가 쓰는 getSurveyWithDetails 는 그대로 둔다

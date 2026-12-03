@@ -13,12 +13,13 @@ import { eq, inArray } from 'drizzle-orm';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { db } from '@/db';
-import { surveys as surveysTable } from '@/db/schema';
+import { surveys as surveysTable, users as usersTable } from '@/db/schema';
 import { mailCampaigns, mailRecipients, mailTemplates, webhookEvents } from '@/db/schema/mail';
 import {
   findReplyAddressByRespondent,
   loadAccountReplyAddresses,
 } from '@/server/mail/services/reply-address-lookup';
+import { checkReplyToAccount } from '@/server/mail/services/reply-to';
 import {
   isWebhookEventRecorded,
   recordReplyForwardEvent,
@@ -35,20 +36,43 @@ const daysAgo = (days: number) => new Date(NOW.getTime() - days * DAY_MS);
 describe.skipIf(!isLocalDb)('회신 주소 조회 (real local DB)', () => {
   const surveyIds: string[] = [];
   const eventIds: string[] = [];
+  const userIds: string[] = [];
   let runNumber = 0;
 
   afterAll(async () => {
     // 설문을 지우면 발송 회차·템플릿은 FK cascade 로 함께 지워진다.
     if (surveyIds.length > 0) await db.delete(surveysTable).where(inArray(surveysTable.id, surveyIds));
     if (eventIds.length > 0) await db.delete(webhookEvents).where(inArray(webhookEvents.id, eventIds));
+    if (userIds.length > 0) await db.delete(usersTable).where(inArray(usersTable.id, userIds));
   });
 
   const newAccount = () => `rf${randomUUID().replace(/-/g, '').slice(0, 12)}`;
 
-  async function seedSurvey(): Promise<string> {
+  /** 설문 소유자 계정 — 회신 주소를 비운 템플릿이 읽는 「지금 소유자」 이메일. */
+  async function seedOwner(
+    email: string,
+    values: { status?: 'active' | 'departed'; userType?: 'internal' | 'guest' } = {},
+  ): Promise<string> {
+    const id = randomUUID();
+    const now = new Date();
+    await db.insert(usersTable).values({
+      id,
+      name: '설문 소유자',
+      email,
+      emailVerified: true,
+      status: values.status ?? 'active',
+      userType: values.userType ?? 'internal',
+      createdAt: now,
+      updatedAt: now,
+    });
+    userIds.push(id);
+    return id;
+  }
+
+  async function seedSurvey(ownerUserId?: string): Promise<string> {
     const [survey] = await db
       .insert(surveysTable)
-      .values({ title: '회신 전달 조회 테스트 설문' })
+      .values({ title: '회신 전달 조회 테스트 설문', ...(ownerUserId ? { ownerUserId } : {}) })
       .returning({ id: surveysTable.id });
     if (!survey) throw new Error('survey 삽입 실패');
     surveyIds.push(survey.id);
@@ -88,7 +112,12 @@ describe.skipIf(!isLocalDb)('회신 주소 조회 (real local DB)', () => {
   /** 수신자 한 줄 — 조사 대상 없이 발송 스냅샷 주소만 심는다(조회가 보는 것은 주소와 보낸 시각뿐이다). */
   async function seedRecipient(
     campaignId: string,
-    values: { email: string | null; sentAt?: Date | null; createdAt?: Date; archivedAt?: Date | null },
+    values: {
+      email: string | null;
+      sentAt?: Date | null;
+      createdAt?: Date;
+      archivedAt?: Date | null;
+    },
   ): Promise<void> {
     await db.insert(mailRecipients).values({
       campaignId,
@@ -172,7 +201,7 @@ describe.skipIf(!isLocalDb)('회신 주소 조회 (real local DB)', () => {
     expect(await lookup(account)).toEqual({ source: 'campaign', addresses: ['recent@example.co.kr'] });
   });
 
-  it('회신 주소가 빈 발송 회차와 발송 전용 도메인의 주소는 전달 주소가 되지 않는다', async () => {
+  it('소유자가 없는 설문의 회신 주소가 빈 발송 회차와 발송 전용 도메인의 주소는 전달 주소가 되지 않는다', async () => {
     const account = newAccount();
     const surveyId = await seedSurvey();
     await seedCampaign(surveyId, { fromLocal: account, replyTo: null, createdAt: daysAgo(1) });
@@ -235,6 +264,57 @@ describe.skipIf(!isLocalDb)('회신 주소 조회 (real local DB)', () => {
       source: 'campaign',
       addresses: ['recent@example.co.kr', 'old@example.co.kr'],
     });
+  });
+
+  // 발송이 성공하면 수신자의 발송 스냅샷은 비워진다 — 아래 수신자는 운영과 같이 스냅샷 없이 심는다.
+  const ownerAddress = () => `owner-${randomUUID().slice(0, 8)}@example.co.kr`;
+
+  it('회신 주소를 비운 발송 회차는 그 설문의 지금 소유자 이메일을 후보로 낸다 — 적힌 회차와 함께 최근 회차 순', async () => {
+    const account = newAccount();
+    const ownerA = ownerAddress();
+    const ownerB = ownerAddress();
+    const surveyA = await seedSurvey(await seedOwner(ownerA));
+    const surveyB = await seedSurvey(await seedOwner(ownerB));
+    await seedCampaign(surveyA, { fromLocal: account, replyTo: null, createdAt: daysAgo(1) });
+    await seedCampaign(surveyA, { fromLocal: account, replyTo: '  ', createdAt: daysAgo(2) });
+    await seedCampaign(surveyB, { fromLocal: account, replyTo: 'middle@example.co.kr', createdAt: daysAgo(5) });
+    await seedCampaign(surveyB, { fromLocal: account, replyTo: null, createdAt: daysAgo(10) });
+
+    expect(await lookup(account)).toEqual({
+      source: 'campaign',
+      addresses: [ownerA, 'middle@example.co.kr', ownerB],
+    });
+  });
+
+  it('회신 주소를 비운 발송 회차도 1년이 넘었으면 보지 않고, 다른 계정의 비운 회차는 섞이지 않는다', async () => {
+    const account = newAccount();
+    const surveyId = await seedSurvey(await seedOwner(ownerAddress()));
+    await seedCampaign(surveyId, { fromLocal: account, replyTo: null, createdAt: daysAgo(400) });
+    await seedCampaign(surveyId, { fromLocal: newAccount(), replyTo: null, createdAt: daysAgo(1) });
+
+    expect(await lookup(account)).toEqual({ source: null, addresses: [] });
+  });
+
+  it('회신 주소를 비운 템플릿은 그 설문의 지금 소유자 이메일을 후보로 낸다 — 소유자가 없는 설문은 후보가 없다', async () => {
+    const account = newAccount();
+    const ownerEmail = `owner-${randomUUID()}@example.co.kr`;
+    const owned = await seedSurvey(await seedOwner(ownerEmail));
+    const ownerless = await seedSurvey();
+    await seedTemplate(owned, { fromLocal: account, replyTo: null });
+    await seedTemplate(owned, { fromLocal: account, replyTo: '   ', updatedAt: daysAgo(3) });
+    await seedTemplate(ownerless, { fromLocal: account, replyTo: null });
+
+    expect(await lookup(account)).toEqual({ source: 'template', addresses: [ownerEmail] });
+  });
+
+  it('삭제된 설문의 비운 템플릿은 소유자로 풀지 않는다 — 적어 둔 회신 주소는 종전대로 후보다', async () => {
+    const account = newAccount();
+    const deleted = await seedSurvey(await seedOwner(ownerAddress()));
+    await db.update(surveysTable).set({ deletedAt: daysAgo(1) }).where(eq(surveysTable.id, deleted));
+    await seedTemplate(deleted, { fromLocal: account, replyTo: null });
+    await seedTemplate(deleted, { fromLocal: account, replyTo: 'written@example.co.kr' });
+
+    expect(await lookup(account)).toEqual({ source: 'template', addresses: ['written@example.co.kr'] });
   });
 
   it('쓴 적 없는 보낸이 계정은 전달 주소가 없다', async () => {
@@ -437,6 +517,35 @@ describe.skipIf(!isLocalDb)('회신 주소 조회 (real local DB)', () => {
     });
   });
 
+  it('응답자 주소: 걸린 회차의 회신 주소를 비웠으면 그 설문의 지금 소유자 이메일을 쓴다 — 같은 계정의 다른 설문으로 새지 않는다', async () => {
+    const account = newAccount();
+    const owner = ownerAddress();
+    const surveyA = await seedSurvey();
+    const surveyB = await seedSurvey(await seedOwner(owner));
+    // 같은 응답자가 회신 주소를 적은 설문 A 의 메일을 먼저 받고, 비운 설문 B 의 메일을 나중에 받았다.
+    const written = await seedCampaign(surveyA, { fromLocal: account, replyTo: 'other-team@example.co.kr', createdAt: daysAgo(5) });
+    const blank = await seedCampaign(surveyB, { fromLocal: account, replyTo: null, createdAt: daysAgo(1) });
+    await seedRecipient(written, { email: 'kim@corp.co.kr', sentAt: daysAgo(5) });
+    await seedRecipient(blank, { email: 'kim@corp.co.kr', sentAt: daysAgo(1) });
+
+    expect(await lookupByRespondent(account, 'kim@corp.co.kr')).toEqual({
+      source: 'respondent',
+      addresses: [owner],
+    });
+  });
+
+  it('응답자 주소: 회신 주소를 적은 회차는 소유자보다 회차의 값을 쓴다', async () => {
+    const account = newAccount();
+    const surveyId = await seedSurvey(await seedOwner(ownerAddress()));
+    const campaignId = await seedCampaign(surveyId, { fromLocal: account, replyTo: 'written@example.co.kr', createdAt: daysAgo(1) });
+    await seedRecipient(campaignId, { email: 'kim@corp.co.kr', sentAt: daysAgo(1) });
+
+    expect(await lookupByRespondent(account, 'kim@corp.co.kr')).toEqual({
+      source: 'respondent',
+      addresses: ['written@example.co.kr'],
+    });
+  });
+
   it('응답자 주소: 걸린 회차에 쓸 회신 주소가 하나도 없으면 못 찾은 것이다', async () => {
     const account = newAccount();
     const surveyId = await seedSurvey();
@@ -499,6 +608,25 @@ describe.skipIf(!isLocalDb)('회신 주소 조회 (real local DB)', () => {
       source: 'respondent',
       addresses: ['help@example.co.kr'],
     });
+  });
+
+  // ── 답장 받을 메일 오타 알림 ─────────────────────────────────────────────────
+
+  it('회신 주소 확인: 활성 직원 계정 주소는 등록됨 — 대소문자와 앞뒤 공백을 무시한다', async () => {
+    const tag = randomUUID().slice(0, 8);
+    await seedOwner(`Staff-${tag}@Example.co.kr`);
+
+    expect(await checkReplyToAccount(`  staff-${tag}@example.CO.KR `)).toEqual({ registered: true });
+  });
+
+  it('회신 주소 확인: 퇴사한 직원 계정·게스트 계정·없는 주소는 가르지 않고 모두 아님', async () => {
+    const tag = randomUUID().slice(0, 8);
+    await seedOwner(`left-${tag}@example.co.kr`, { status: 'departed' });
+    await seedOwner(`guest-${tag}@example.co.kr`, { userType: 'guest' });
+
+    expect(await checkReplyToAccount(`left-${tag}@example.co.kr`)).toEqual({ registered: false });
+    expect(await checkReplyToAccount(`guest-${tag}@example.co.kr`)).toEqual({ registered: false });
+    expect(await checkReplyToAccount(`silveriorn-${tag}@example.co.kr`)).toEqual({ registered: false });
   });
 
   it('웹훅 장부: 적기 전에는 없고, 적은 뒤에는 있다 — 결과를 갈라 적는다', async () => {

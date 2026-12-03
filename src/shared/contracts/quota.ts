@@ -85,6 +85,12 @@ export interface QuotaGate {
    * 1회뿐인 확인이 소진된다. 여기 등재된 문항은 대상 칸 중 하나라도 값이 있어야 답변으로 본다.
    */
   cellIdsByQuestion?: Record<string, string[]>;
+  /**
+   * 다국어 설문의 언어판 — 쿼터 문항 id → 같은 문항의 다른 언어판 문항 id. 쿼터 문항 대신 언어판 중
+   * 하나에 답했어도 그 문항은 답한 것으로 보고, 언어판도 런타임 필수로 취급한다. 언어판 표의 대상 칸은
+   * `cellIdsByQuestion` 에 언어판 문항 id 로 실린다. 다국어가 아니면 없다(`lib/quota/language-bridge`).
+   */
+  alternativesByQuestion?: Record<string, string[]>;
   /** 문항 기반 차원이 하나도 없는 플랜(조사 대상 속성형·「완료」 조건만) — 첫 페이지 전환에서 확인한다. */
   checkWithoutQuestions?: boolean;
   /**

@@ -98,3 +98,25 @@ describe('buildQuotaGate', () => {
     expect(buildQuotaGate({ ...plan([], false), totalTarget: 1100 })).toBeNull();
   });
 });
+
+describe('buildQuotaGate — 다국어 설문의 언어판', () => {
+  it('다리가 있으면 쿼터 문항의 언어판을 alternativesByQuestion 으로 싣는다', () => {
+    const gate = buildQuotaGate(plan([choiceDim]), {
+      'q-gender': [{ questionId: 'q-gender-en', valueMap: { m: 'male' } }],
+    });
+    expect(gate?.questionIds).toEqual(['q-gender']);
+    expect(gate?.alternativesByQuestion).toEqual({ 'q-gender': ['q-gender-en'] });
+  });
+
+  it('텍스트형 표 차원의 대상 칸은 언어판 칸 id 로도 싣는다', () => {
+    const gate = buildQuotaGate(plan([textDim]), {
+      q1: [{ questionId: 'q1-en', cellMap: { 'en-sido': 'sido', 'en-other': 'other', 'en-sigungu': 'sigungu' } }],
+    });
+    expect(gate?.cellIdsByQuestion?.['q1-en']).toEqual(['en-sido', 'en-sigungu']);
+  });
+
+  it('다리가 없으면 종전 모양 그대로다', () => {
+    expect(buildQuotaGate(plan([choiceDim]), null)).toEqual(buildQuotaGate(plan([choiceDim])));
+    expect(buildQuotaGate(plan([choiceDim]))).not.toHaveProperty('alternativesByQuestion');
+  });
+});

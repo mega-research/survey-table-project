@@ -166,9 +166,13 @@ GET    /api/legacy-guest-link/[surveyId]/[[...rest]]  # 옛 게스트 주소 다
 /fw/[token]/operations/contacts   # 조사 대상 목록 — **내부 콘솔과 같은 화면 정의**(ContactsListView)
                                   # 다운로드·업로드·이월 임포트·대상 추가·컬럼 설정은 그려지지 않고
                                   # 메일 열은 열·필터 후보·정렬 셋이 로더에서 함께 닫힌다
+/fw/[token]/operations/contacts/new  # 조사 대상 한 명 추가(contacts.append) — 내부 추가 화면과 같은 본문, 컬럼 설정에 있는 열만 저장
+/fw/[token]/operations/contacts/upload/new  # 엑셀 업로드 — 같은 마법사를 appendOnly 로(교체·병합 없음, 없는 열은 「저장 안 됨」)
+                                  # 넣은 대상은 added_by_link_id 로 남고 나눈 링크면 자기 범위에 든다(0178)
 /fw/[token]/operations/contacts/[contactId]  # 단건 상세 — 연락처 복호 평문 + 회차·메모(저장 버튼이 다르다)
                                   # + 응답 수정 진입·편집 이력(연구원 이메일은 걷는다)·단건 메일·그 사람의 발송 이력 (ADR-0027)
-                                  # 명단 수정 폼·삭제·응답 초기화·재응답 허용은 없고, 그리지 않는 것은 읽지도 않는다
+                                  # + 이 대상의 정보 수정(명단 값·개인정보 열 — contacts.editInfo, 2026-12-02, 「외주」로 기록)
+                                  # 삭제·컬럼 표시 토글·컨택원·응답 초기화·재응답 허용은 없고, 그리지 않는 것은 읽지도 않는다
 /fw/[token]/operations/profiles   # 응답 내역 — 내부 콘솔과 같은 본문(profiles-screen). 삭제·복원·초기화·휴지통 보기·
                                   # 컬럼 설정은 없다 · [responseId]/edit 응답 수정 (ADR-0027)
 /fw/[token]/operations/overview   # 응답 현황 · report 진척 보고 — 운영 위젯을 그대로 쓰되 숫자는 그 링크의 **담당 범위 대상** 기준이다

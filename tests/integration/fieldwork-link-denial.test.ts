@@ -205,13 +205,16 @@ const LINK_COLUMN: SurveyCapability[] = [
   // 메일 탭(`mail.view`·`mail.send`)은 없다 — 아래 BLOCKED 목록이 그것을 관문으로 확인한다.
   'responses.view',
   'mail.sendSingle',
+  // 2026-12-02 — 조사 대상 한 명의 정보 수정과 추가(한 명·추가 업로드). 명단 관리(`contacts.manage`)는 없다.
+  'contacts.editInfo',
+  'contacts.append',
 ];
 
 const BLOCKED_CAPABILITIES = surveyCapabilityValues.filter(
   (capability) => !LINK_COLUMN.includes(capability),
 );
 
-describe('자기 설문에서 열리는 capability 가 정확히 여섯이다', () => {
+describe('자기 설문에서 열리는 capability 가 정확히 여덟이다', () => {
   it('판정 결과가 링크 열과 정확히 같다', async () => {
     const { capabilities } = await loadSurveyAccess(linkActor, SURVEY_ID);
     expect([...capabilities].sort()).toEqual([...LINK_COLUMN].sort());

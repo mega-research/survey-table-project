@@ -207,6 +207,8 @@ const PARTICIPANT_CAPS: readonly SurveyCapability[] = [
   'responses.manage',
   'contacts.view',
   'contacts.manage',
+  'contacts.editInfo',
+  'contacts.append',
   'contacts.writeAttempts',
   'mail.view',
   'mail.send',
@@ -284,11 +286,9 @@ const CLIENT_LINK_CAPS: readonly SurveyCapability[] = ['survey.view', 'operation
  * `contacts.manage` 가 없는 것이 `contacts.view`·`contacts.writeAttempts` 와 갈리는 요점이다 —
  * 읽고 **결과코드·시도 기록**을 남기지만 명단 자체는 못 고친다.
  *
- * **스펙 §6 의 「메모(memo·contactMethod) 쓰기」는 아직 열려 있지 않다.** 그 두 필드는
- * `contacts.targets.update` 의 입력인데 그 표면은 `contacts.manage` 로 잠겨 있고, 같은 표면이
- * `attrs`(명단 자체)도 고친다 — 실사에게 열면 조사 대상 명단 수정이 함께 열린다. 메모만
- * 쓰는 좁은 표면이 필요하고, 그것을 소비할 화면은 조사 대상(티켓 26)이라 그 티켓이 함께
- * 세운다. 여기서 미리 열지 않는 것은 소비자 없는 권한을 만들지 않기 위해서다.
+ * 메모·연락 방법은 좁은 표면 `contacts.targets.setMemo`(`contacts.writeAttempts`)로 쓴다.
+ * 정보 수정(`contacts.targets.update` — `contacts.editInfo`)은 외주 링크에는 열렸지만 이 옛
+ * 모델에는 주지 않는다 — 입구가 닫힌 철거 전 모델이라 넓히지 않는다.
  */
 const FIELDWORK_INVITED_CAPS: readonly SurveyCapability[] = [
   'survey.view',
@@ -317,10 +317,16 @@ const FIELDWORK_ORG_VIEW_CAPS: readonly SurveyCapability[] = FIELDWORK_INVITED_C
  * (`responses.view`)과 **조사 대상 한 명에게 보내는 단건 메일**(`mail.sendSingle`). 외주가
  * 전화로 받은 답을 고치고, 연락이 닿은 사람에게 링크 메일을 다시 보내는 것이 현장 업무라서다.
  *
+ * 2026-12-02 에 두 칸을 더 열었다 — **조사 대상 한 명의 정보 수정**(`contacts.editInfo`)과 **조사
+ * 대상 추가**(`contacts.append` — 한 명 추가·추가 업로드). 외주가 전화로 확인한 담당자·연락처를
+ * 바로 고치고 새로 찾은 대상을 넣는 것이 현장 업무라서다(옛 게스트 계정 시절에는 됐고, 링크로
+ * 옮기며 막혔다). 명단 **관리**(`contacts.manage` — 교체·병합 업로드·삭제·컬럼 설정·컨택원)는
+ * 여전히 없다 — 병합은 기존 값을 덮는데 되돌릴 기록이 남지 않는다.
+ *
  * 여기 없는 것이 곧 「항상 차단」의 정본이다: 설문 편집·응답 삭제/초기화/재응답 허용
- * (`responses.manage`)·메일 탭(`mail.view`·`mail.send`)·분석·내보내기·명단 수정.
- * 칸을 새로 가른 것도 그래서다 — 옛 `responses.view`·`mail.send` 를 그대로 주면 초기화와
- * 단체 메일이 함께 열린다.
+ * (`responses.manage`)·메일 탭(`mail.view`·`mail.send`)·분석·내보내기·명단 관리.
+ * 칸을 새로 가른 것도 그래서다 — 옛 `responses.view`·`mail.send`·`contacts.manage` 를 그대로
+ * 주면 초기화·단체 메일·명단 업로드가 함께 열린다.
  *
  * 같은 값을 FIELDWORK_INVITED_CAPS 에서 파생시키지 않는 것은 의도다 — 저쪽은 철거될 모델의
  * 열이라(ADR-0019 supersede) 사라질 때 이 열이 따라 비어서는 안 된다.
@@ -330,6 +336,8 @@ const LINK_CAPS: readonly SurveyCapability[] = [
   'operations.view',
   'responses.view',
   'contacts.view',
+  'contacts.editInfo',
+  'contacts.append',
   'contacts.writeAttempts',
   'mail.sendSingle',
 ];

@@ -35,6 +35,8 @@ export const contactUploads = pgTable('contact_uploads', {
   skippedRows: integer('skipped_rows').notNull().default(0),
   mapping: jsonb('mapping').$type<ContactUploadMapping>().notNull(),
   uploadedBy: uuid('uploaded_by'),
+  /** 이 업로드를 올린 외주 실사 링크 (0178) — NULL 이면 연구원 업로드. FK 는 마이그레이션이 만든다(순환 import 회피). */
+  fieldworkLinkId: uuid('fieldwork_link_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -83,6 +85,11 @@ export const contactTargets = pgTable(
     unsubscribedAt: timestamp('unsubscribed_at', { withTimezone: true }),
     attrs: jsonb('attrs').$type<Record<string, string>>().notNull().default({}),
     uploadId: uuid('upload_id').references(() => contactUploads.id, { onDelete: 'set null' }),
+    /**
+     * 이 대상을 한 명 추가·추가 업로드로 만든 외주 실사 링크 (0178). NULL 이면 링크가 아닌 경로.
+     * 일괄 쓰기는 대상 정보 수정 현황에 남지 않아, 외주가 넣은 대상을 골라 보는 자리가 이 칸이다.
+     */
+    addedByLinkId: uuid('added_by_link_id'),
     respondedAt: timestamp('responded_at', { withTimezone: true }),
     responseId: uuid('response_id').references(() => surveyResponses.id, { onDelete: 'set null' }),
     memo: text('memo'),

@@ -12,8 +12,13 @@
 import type { SurveyCapability } from '@/shared/contracts/workspace';
 
 export interface ContactDetailPermissions {
-  /** 명단 수정 — attrs·PII 입력, 컬럼 표시 토글, 대상 삭제 (`contacts.manage`). */
+  /** 명단 관리 — 컬럼 표시 토글, 대상 삭제, 컨택원 (`contacts.manage`). */
   manageContacts: boolean;
+  /**
+   * 이 대상의 정보 수정 — attrs·PII 입력과 그것을 함께 보내는 「저장」 (`contacts.editInfo`).
+   * 외주 링크도 갖는다(2026-12-02) — 명단 관리와 가른 칸이라 삭제·컬럼 토글은 열리지 않는다.
+   */
+  editInfo: boolean;
   /** 회차 기록과 메모·연락 방법 저장 (`contacts.writeAttempts`). */
   writeAttempts: boolean;
   /** 응답 수정 화면 진입과 편집 이력 (`responses.view`). */
@@ -45,6 +50,7 @@ export function contactDetailPermissions(
 ): ContactDetailPermissions {
   return {
     manageContacts: capabilities.has('contacts.manage'),
+    editInfo: capabilities.has('contacts.editInfo'),
     writeAttempts: capabilities.has('contacts.writeAttempts'),
     editResponses: capabilities.has('responses.view'),
     manageResponses: capabilities.has('responses.manage'),

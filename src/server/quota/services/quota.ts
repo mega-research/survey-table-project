@@ -104,7 +104,12 @@ export async function checkQuota(input: {
 
   // 조사 대상 attrs 는 응답 행의 연결로 서버가 읽는다 — 클라이언트가 보낸 값은 받지 않는다.
   // 미분류·목표 없는 셀은 null → 통과.
-  const cell = await resolveQuotaTargetCell(config, input.answers, response.contactTargetId);
+  const cell = await resolveQuotaTargetCell(
+    input.surveyId,
+    config,
+    input.answers,
+    response.contactTargetId,
+  );
   if (!cell) return { blocked: false, closedMessage: null };
 
   // 집행 모수는 언제나 실응답(real) — 테스트 파티션은 쿼터를 소비하지 않는다.

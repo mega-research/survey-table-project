@@ -240,6 +240,14 @@ async function writesOn(contactTargetId: string) {
   return { target: row, attempts, editLogs: editLogs.length, campaigns: campaigns.length };
 }
 
+async function attrsOf(contactTargetId: string) {
+  const [row] = await db
+    .select({ attrs: contactTargets.attrs })
+    .from(contactTargets)
+    .where(eq(contactTargets.id, contactTargetId));
+  return row?.attrs;
+}
+
 function entryInput(inviteToken: string) {
   return {
     surveyId,
@@ -406,6 +414,24 @@ run('담당 범위 — 단건 표면 (real DB)', () => {
       });
     });
 
+    it.each([3, 6])('정보 수정 — 시스템ID %i 는 NOT_FOUND 이고 명단 값이 그대로다', async (resid) => {
+      await expect(
+        linkClient(A).contacts.targets.update({
+          surveyId,
+          id: target(resid),
+          attrs: { 기업명: '바꿔치기' },
+          piiUpdates: [{ columnKey: '이메일', fieldType: 'email', plain: 'evil@example.com' }],
+        }),
+      ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      expect(await attrsOf(target(resid))).toEqual({ 기업명: `기업${resid}` });
+      expect((await writesOn(target(resid))).editLogs).toBe(0);
+      // 개인정보 열도 잠금 조회가 범위에서 접혀 덮이지 않는다 — 3 은 B 의 대상이라 B 로 읽는다.
+      if (resid === 3) {
+        const sample = await linkClient(B).mail.preview.contactSample({ surveyId, contactTargetId: target(3) });
+        expect(sample?.email).toBe('target3@example.com');
+      }
+    });
+
     it.each([3, 6])('단건 메일 — 시스템ID %i 는 NOT_FOUND 이고 캠페인이 생기지 않는다', async (resid) => {
       await expect(
         linkClient(A).mail.campaigns.sendSingle({
@@ -478,6 +504,43 @@ run('담당 범위 — 단건 표면 (real DB)', () => {
       const writes = await writesOn(target(resid));
       expect(writes.target).toEqual({ memo: '오후에 다시', contactMethod: 'visit' });
       expect(writes.attempts).toEqual([]);
+    });
+
+    it('범위 안 대상의 정보를 고친다 — 기록은 「외주」로 남고 다른 업체 대상은 건드리지 않는다', async () => {
+      try {
+        await linkClient(A).contacts.targets.update({
+          surveyId,
+          id: target(1),
+          attrs: { 기업명: '기업1(수정)' },
+          piiUpdates: [{ columnKey: '이메일', fieldType: 'email', plain: 'fixed1@example.com' }],
+        });
+        expect(await attrsOf(target(1))).toEqual({ 기업명: '기업1(수정)' });
+        const sample = await linkClient(A).mail.preview.contactSample({
+          surveyId,
+          contactTargetId: target(1),
+        });
+        expect(sample?.email).toBe('fixed1@example.com');
+        const logs = await db
+          .select({
+            action: contactTargetEditLogs.action,
+            editedBy: contactTargetEditLogs.editedBy,
+            editorEmail: contactTargetEditLogs.editorEmail,
+          })
+          .from(contactTargetEditLogs)
+          .where(eq(contactTargetEditLogs.contactTargetId, target(1)));
+        expect(logs).toEqual([
+          { action: 'info_edit', editedBy: `link:${A.linkId}`, editorEmail: '외주' },
+        ]);
+        expect(await attrsOf(target(3))).toEqual({ 기업명: '기업3' });
+      } finally {
+        await db
+          .update(contactTargets)
+          .set({ attrs: { 기업명: '기업1' } })
+          .where(eq(contactTargets.id, target(1)));
+        await db.transaction((tx) =>
+          upsertPiiValue(tx, target(1), '이메일', 'email', 'target1@example.com'),
+        );
+      }
     });
 
     it('같이 맡은 대상의 상세에 다른 외주가 남긴 회차가 「외주」로 보인다', async () => {

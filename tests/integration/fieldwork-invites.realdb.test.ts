@@ -367,6 +367,8 @@ describe.skipIf(!isLocalDb)('실사 초대 · 실사 홈 (real local DB)', () =>
         'survey.manageAccess',
         'responses.view',
         'contacts.manage',
+        'contacts.editInfo',
+        'contacts.append',
         'mail.view',
         'mail.send',
         'analytics.view',
