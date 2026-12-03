@@ -62,25 +62,17 @@ import {
   snapshotStepResponses,
 } from '@/features/survey-response/lib/admin-edit-required-relax';
 import {
-  hasExplicitRequiredChoiceGroup,
-  isQuestionAnswered as isQuestionAnsweredPure,
-} from '@/features/survey-response/lib/answer-validation';
+  type VerdictMaterials,
+  isQuestionAnswered as isQuestionAnsweredOf,
+  isQuestionRequired as isQuestionRequiredOf,
+  judgeStep,
+} from '@/features/survey-response/lib/blocking-verdict';
 import {
   resolveHeaderDescriptions,
   resolveHeaderTitle,
 } from '@/features/survey-response/lib/localized-survey-texts';
-import {
-  type NumericIssue,
-  collectNumericIssues,
-  collectVisibleTableCells,
-  resolveChoiceTableVisibleCellIds,
-} from '@/features/survey-response/lib/numeric-validation';
-import {
-  isQuotaTargetFilled,
-  quotaGateQuestionIds,
-  shouldCheckQuota,
-} from '@/features/survey-response/lib/quota-gate';
-import { collectRequiredOptionTextIssues } from '@/features/survey-response/lib/required-option-text-validation';
+import type { NumericIssue } from '@/features/survey-response/lib/numeric-validation';
+import { shouldCheckQuota } from '@/features/survey-response/lib/quota-gate';
 import { SPLIT_MIN_VIEWPORT_WIDTH } from '@/features/survey-response/lib/split-viewport';
 import { MobileBottomNav } from '@/features/survey-response/mobile-bottom-nav';
 import { ResponseDocumentPane } from '@/features/survey-response/response-document-pane';
@@ -112,9 +104,7 @@ import { withCalcValues } from '@/lib/survey/cell-formula';
 import type { FormulaEvalCtx } from '@/lib/survey/cell-formula';
 import {
   CHANGE_CONFIRM_KEY,
-  collectUnconfirmedQuestionIds,
   collectUnmodifiedChangedQuestionIds,
-  isAwaitingChangeConfirmation,
   readChangeConfirmations,
 } from '@/lib/survey/change-confirmation';
 import { isChoiceGroupTableQuestion } from '@/lib/survey/choice-selection';
@@ -617,11 +607,7 @@ function SurveyResponseFlowActive({
   // 제출 시도 후 하이라이트할 질문 ID 집합
   const [highlightQuestionIds, setHighlightQuestionIds] = useState<Set<string>>(() => new Set());
 
-  // 쿼터 게이트 — 이 문항들은 런타임 필수로 취급하고, 전부 답변되면 checkQuota 1회 호출.
-  const quotaGateIds = useMemo(
-    () => quotaGateQuestionIds(loadedSurvey?.quotaGate),
-    [loadedSurvey],
-  );
+  // 쿼터 게이트 — 그 문항들은 런타임 필수(차단 판정의 isQuestionRequired)이고, 전부 답변되면 checkQuota 1회 호출.
   const quotaCheckedRef = useRef(false);
   // 첫 판정(기다리는 확인)이 진행 중 — 그 사이 재클릭은 낙관 전환도 재확인도 하지 않는다.
   // 첫 판정이 blocked 인데 다음 쪽이 잠깐 보였다 마감 화면으로 바뀌는 것을 막는다.
@@ -837,23 +823,6 @@ function SurveyResponseFlowActive({
         ? getDisplayableItemsOfStep(currentStep, responses, questions, groups, evalCtx)
         : [],
     [currentStep, responses, questions, groups, evalCtx],
-  );
-
-  /**
-   * 아직 변동 여부를 밝히지 않아 입력이 잠겨 있는 문항(추적조사).
-   *
-   * 필수·숫자 검증에서 제외한다 — 잠긴 입력을 두고 "답변해주세요"라고 하면 응답자가
-   * 따를 수 없는 요구가 된다. 이 문항들은 변동 확인 게이트가 대신 막고, 밝히는 순간
-   * 이월 값이 복사돼 검증 대상으로 돌아온다.
-   */
-  const awaitingConfirmationIds = useMemo(
-    () =>
-      new Set(
-        currentStepQuestions
-          .filter((q) => isAwaitingChangeConfirmation(q, confirmPriorAnswers, responses))
-          .map((q) => q.id),
-      ),
-    [currentStepQuestions, confirmPriorAnswers, responses],
   );
 
   // 전역으로 표시되는 모든 질문 (노출 로깅용)
@@ -1226,67 +1195,49 @@ function SurveyResponseFlowActive({
 
   const hasPreviousDisplayable = stepHistory.length > 0;
 
-  const isQuestionRequired = useCallback(
-    (question: Question) =>
-      question.required ||
-      quotaGateIds.has(question.id) ||
-      // 질문 필수 OFF 여도 그룹별 required:true 오버라이드가 있으면 차단 판정에 태운다
-      hasExplicitRequiredChoiceGroup(question),
-    [quotaGateIds],
+  // 차단 판정 재료(lib/blocking-verdict) — 「다음」의 판정 · 쪽마다 그리는 안내 · 진행 수가 이 한 벌을 읽는다.
+  // 경로(분기 시뮬레이션) — 분기 규칙으로 건너뛰는 스텝의 질문은 세지도 검증하지도 않는다.
+  const traversedQuestionIds = useMemo(
+    () => collectTraversedQuestionIds(steps, responses, questions, groups, evalCtx),
+    [steps, responses, questions, groups, evalCtx],
   );
-
-  // 타입별 응답 충족 판정은 순수 함수(isQuestionAnswered)로 추출.
-  // 상세기입 필수 옵션은 선택값만으로 충족되지 않으며, 테이블은 실제 노출 셀만 검사한다.
-  const isQuestionAnswered = useCallback(
-    (question: Question) => {
-      const response = responses[question.id];
-      // 조건 평가 재료는 렌더러(useBranchEvalCtx)·evalCtx 와 같게 — 인용값을 명단 attrs 에 얹는다.
-      const visibilityCtx = {
-        allResponses: responses,
-        allQuestions: questions,
-        lookups: loadedSurvey?.lookups ?? [],
-        contactAttrs: { ...contactAttrs, ...answerQuotes },
-      };
-      // 보기를 표로 그리는 문항의 보이는 칸 — 숨은 칸(행·열 조건, 고르지 않은 동적 행)의 필수 그룹은
-      // 빼고, 숨은 칸을 가리키는 선택은 답으로 치지 않는다.
-      const choiceVisibleCellIds = resolveChoiceTableVisibleCellIds(
-        question,
-        response,
-        visibilityCtx,
-      );
-      const visibleCellIds =
-        question.type === 'table'
-          ? new Set(
-              collectVisibleTableCells(
-                question,
-                response && typeof response === 'object'
-                  ? (response as Record<string, unknown>)
-                  : {},
-                visibilityCtx,
-              ).map((cell) => cell.id),
-            )
-          : choiceVisibleCellIds;
-      return (
-        isQuestionAnsweredPure(question, response, { visibleCellIds: choiceVisibleCellIds }) &&
-        // 텍스트형 쿼터 차원 — 대상 칸이 비면 쿼터 확인이 발동하지 않으므로 미답변으로 막는다.
-        isQuotaTargetFilled(loadedSurvey?.quotaGate, question.id, response) &&
-        !collectRequiredOptionTextIssues(
-          question,
-          response,
-          effectiveOptionTextsByQuestion[question.id],
-          visibleCellIds ? { visibleCellIds } : undefined,
-        ).questionMissing
-      );
-    },
+  const verdictMaterials = useMemo<VerdictMaterials>(
+    () => ({
+      questions,
+      responses,
+      optionTextsByQuestion: effectiveOptionTextsByQuestion,
+      contactAttrs,
+      answerQuotes,
+      lookups: loadedSurvey?.lookups ?? [],
+      // 이월 원본은 형식 검사 면제 판정에만 쓴다 — 손대지 않은 지난 회차 값은 막지 않는다.
+      priorAnswers,
+      confirmPriorAnswers,
+      quotaGate: loadedSurvey?.quotaGate,
+      // 검증 문구는 한 줄짜리라 미정이면 한국어(inlineLocale 과 같은 규칙)
+      locale: toInlineLocale(systemLocale),
+      traversedQuestionIds,
+    }),
     [
+      questions,
       responses,
       effectiveOptionTextsByQuestion,
-      questions,
       contactAttrs,
       answerQuotes,
       loadedSurvey?.lookups,
+      priorAnswers,
+      confirmPriorAnswers,
       loadedSurvey?.quotaGate,
+      systemLocale,
+      traversedQuestionIds,
     ],
+  );
+  const isQuestionRequired = useCallback(
+    (question: Question) => isQuestionRequiredOf(question, verdictMaterials.quotaGate),
+    [verdictMaterials],
+  );
+  const isQuestionAnswered = useCallback(
+    (question: Question) => isQuestionAnsweredOf(question, verdictMaterials),
+    [verdictMaterials],
   );
 
   // 다음 step 결정 (step 내 분기 규칙 평가)
@@ -1318,54 +1269,23 @@ function SurveyResponseFlowActive({
 
   // 응답 완료 카운트 (피드백) — 실제 경로(분기 시뮬레이션) 기준.
   // 분기 규칙으로 건너뛰는 스텝의 질문을 세면 카운트가 제출 버튼과 모순된다.
-  const traversedQuestionIds = useMemo(
-    () => collectTraversedQuestionIds(steps, responses, questions, groups, evalCtx),
-    [steps, responses, questions, groups, evalCtx],
-  );
   const answeredCount = useMemo(
     () =>
       visibleQuestions.filter((q) => traversedQuestionIds.has(q.id) && isQuestionAnswered(q))
         .length,
     [visibleQuestions, traversedQuestionIds, isQuestionAnswered],
   );
-  // 숫자 차단형 검증 (min/합계/필수 셀) — 라이브 계산, 표시는 "다음"을 시도한 step 에서만
-  const numericIssuesByQuestion = useMemo(() => {
-    const map = new Map<string, NumericIssue[]>();
-    for (const q of currentStepQuestions) {
-      // 잠긴 문항은 검증하지 않는다 — 값이 아직 이번 회차 응답이 아니다.
-      if (awaitingConfirmationIds.has(q.id)) continue;
-      const issues = collectNumericIssues(
-        q,
-        responses[q.id],
-        {
-          allResponses: responses,
-          allQuestions: questions,
-          optionTexts: effectiveOptionTextsByQuestion[q.id],
-          lookups: loadedSurvey?.lookups ?? [],
-          contactAttrs,
-          // 이월 원본은 형식 검사 면제 판정에만 쓴다 — 손대지 않은 지난 회차 값은 막지 않는다.
-          priorAnswers,
-          // 문항 사이의 중복 불가 묶음은 경로 위 문항끼리만 비교한다
-          traversedQuestionIds,
-        },
-        // 검증 문구는 한 줄짜리라 미정이면 한국어(inlineLocale 과 같은 규칙)
-        toInlineLocale(systemLocale),
-      );
-      if (issues.length > 0) map.set(q.id, issues);
-    }
-    return map;
-  }, [
-    currentStepQuestions,
-    awaitingConfirmationIds,
-    responses,
-    questions,
-    effectiveOptionTextsByQuestion,
-    loadedSurvey?.lookups,
-    contactAttrs,
-    priorAnswers,
-    traversedQuestionIds,
-    systemLocale,
-  ]);
+  // 지금 쪽의 차단 판정 — 「다음」이 이 결과로 막고, 화면은 같은 결과로 안내를 그린다.
+  // 숫자 차단형 검증(min/합계/필수 셀)은 라이브 계산이고, 표시는 "다음"을 시도한 step 에서만.
+  const stepVerdict = useMemo(
+    () => judgeStep(currentStepQuestions, verdictMaterials),
+    [currentStepQuestions, verdictMaterials],
+  );
+  const {
+    numericIssuesByQuestion,
+    unansweredRequiredIds,
+    unconfirmedIds: unconfirmedChangeQuestionIds,
+  } = stepVerdict;
   const [numericErrorStepIndex, setNumericErrorStepIndex] = useState<number | null>(null);
   const showNumericErrors = numericErrorStepIndex === currentStepIndex;
   // 필수 게이트 안내는 "다음"을 시도해 막힌 스텝에서만 띄운다(숫자 검증·변동 확인과 같은 방식).
@@ -1388,11 +1308,7 @@ function SurveyResponseFlowActive({
   const requiredMessageQuestionIds = new Set(
     currentStepQuestions
       .filter(
-        (q) =>
-          highlightQuestionIds.has(q.id) &&
-          !awaitingConfirmationIds.has(q.id) &&
-          isQuestionRequired(q) &&
-          !isQuestionAnswered(q),
+        (q) => highlightQuestionIds.has(q.id) && unansweredRequiredIds.includes(q.id),
       )
       .map((q) => q.id),
   );
@@ -1402,10 +1318,6 @@ function SurveyResponseFlowActive({
   // 숨겨진 문항은 currentStepQuestions 단계에서 이미 빠져 있다.
   // 이월 응답이 없는 응답자(익명·미보유 대상자)와 admin-edit/미리보기는 priorAnswers 가
   // null 이라 이 목록이 항상 비고, 게이트 전체가 무동작이다.
-  const unconfirmedChangeQuestionIds = useMemo(
-    () => collectUnconfirmedQuestionIds(currentStepQuestions, confirmPriorAnswers, responses),
-    [currentStepQuestions, confirmPriorAnswers, responses],
-  );
   // 안내 문구는 "다음"을 시도한 스텝에서만 띄운다(숫자 검증과 같은 방식). 목록 자체는
   // 라이브 계산이라 응답자가 선택하는 순간 문구가 사라진다.
   const [changeConfirmErrorStepIndex, setChangeConfirmErrorStepIndex] = useState<number | null>(
@@ -1446,9 +1358,7 @@ function SurveyResponseFlowActive({
     // step 내 표시되는 필수 질문 전부가 답변되어야 함.
     // 변동 확인 대기 문항은 별개 축이라 여기서 세지 않는다 — 잠긴 입력을 두고
     // "필수 질문에 답변해주세요"를 띄우면 응답자가 따를 수 없다.
-    return currentStepQuestions.every(
-      (q) => awaitingConfirmationIds.has(q.id) || !isQuestionRequired(q) || isQuestionAnswered(q),
-    );
+    return unansweredRequiredIds.length === 0;
   };
   // 하단 안내(데스크톱 문구·모바일 소표시) — 이 스텝에서 필수 게이트에 막힌 뒤에만, 답을
   // 다 채우면 canProceed 가 참이 되어 즉시 사라진다.
@@ -1478,21 +1388,8 @@ function SurveyResponseFlowActive({
   }
   const adminStepClassification = useMemo(() => {
     if (!isAdminEdit) return null;
-    const unansweredIds = currentStepQuestions
-      .filter(
-        (q) =>
-          !awaitingConfirmationIds.has(q.id) && isQuestionRequired(q) && !isQuestionAnswered(q),
-      )
-      .map((q) => q.id);
-    return classifyStepIssues(unansweredIds, numericIssuesByQuestion);
-  }, [
-    isAdminEdit,
-    numericIssuesByQuestion,
-    currentStepQuestions,
-    isQuestionAnswered,
-    isQuestionRequired,
-    awaitingConfirmationIds,
-  ]);
+    return classifyStepIssues(unansweredRequiredIds, numericIssuesByQuestion);
+  }, [isAdminEdit, numericIssuesByQuestion, unansweredRequiredIds]);
   // 경고 배너 표시 조건: "방금 첫 클릭으로 경고했고, 그 이후 값/스텝이 그대로인 상태"
   // — 이 조건이 참인 동안에만 다음 클릭이 통과(bypass)로 이어진다(handleNext 참고).
   const showAdminRelaxWarning =
@@ -1506,16 +1403,14 @@ function SurveyResponseFlowActive({
   // handleNext 의 첫 클릭 자동 스크롤과 배너 클릭 스크롤이 같은 대상을 가리키도록 공유한다.
   const adminFirstRelaxTarget = useMemo(() => {
     if (!isAdminEdit) return null;
-    const firstUnanswered = currentStepQuestions.find(
-      (q) => !awaitingConfirmationIds.has(q.id) && isQuestionRequired(q) && !isQuestionAnswered(q),
-    );
+    const firstUnansweredId = unansweredRequiredIds[0];
     // 비-테이블 상세기입 누락은 firstUnanswered(질문 단위)와 numericIssuesByQuestion(같은
     // 질문의 required-detail 이슈) 양쪽에 동시에 잡힌다 — 있으면 detailTargetIds 를 붙여
     // 질문 카드가 아니라 실제 입력란으로 정확히 스크롤한다(기존 Gate A 의 firstIssue 동일 패턴).
-    if (firstUnanswered) {
+    if (firstUnansweredId) {
       return {
-        questionId: firstUnanswered.id,
-        issue: numericIssuesByQuestion.get(firstUnanswered.id)?.[0],
+        questionId: firstUnansweredId,
+        issue: numericIssuesByQuestion.get(firstUnansweredId)?.[0],
       };
     }
     const firstViolatedQuestionId = numericIssuesByQuestion.keys().next().value;
@@ -1524,14 +1419,7 @@ function SurveyResponseFlowActive({
       questionId: firstViolatedQuestionId,
       issue: numericIssuesByQuestion.get(firstViolatedQuestionId)?.[0],
     };
-  }, [
-    isAdminEdit,
-    numericIssuesByQuestion,
-    currentStepQuestions,
-    isQuestionAnswered,
-    isQuestionRequired,
-    awaitingConfirmationIds,
-  ]);
+  }, [isAdminEdit, numericIssuesByQuestion, unansweredRequiredIds]);
 
   // 무중단 갈아타기(티켓 04): create 결과의 versionId 가 알던 값과 다르면(서버 재핀) 호출된다.
   // 최신 스냅샷을 재취득하고(steps 는 loadedSurvey 파생이라 자동 재계산), 메모리의 응답 맵을
@@ -1824,10 +1712,6 @@ function SurveyResponseFlowActive({
       setCurrentStepIndex(nextIndex);
       return;
     }
-    const unansweredCurrent = currentStepQuestions.filter(
-      (q) => !awaitingConfirmationIds.has(q.id) && isQuestionRequired(q) && !isQuestionAnswered(q),
-    );
-
     // admin-edit 전용(요구 1~4/6) — 완화 대상(빈 필수·형식 불일치)만 있고 차단형 위반이
     // 없으면 경고 1회 후 통과시킨다. isAdminEdit=false 인 응답자/미리보기/테스트 흐름은 이 블록이 항상
     // 스킵되어 아래 기존 Gate A/B 가 그대로(무변경) 적용된다.
@@ -1865,45 +1749,34 @@ function SurveyResponseFlowActive({
       setAdminWarnedSnapshot(null);
     }
 
-    // 변동 확인 게이트(추적조사) — 이월 값이 있는 문항의 "같음/달라짐"을 밝히지 않으면
-    // 넘어갈 수 없다. 필수·숫자 게이트보다 **앞**에 둔다: 그 문항들은 잠겨 있어 필수·숫자
-    // 검증이 요구하는 조작 자체가 불가능하고(위 awaitingConfirmationIds 제외 참조),
-    // 밝히는 순간 이월 값이 복사돼 두 검증의 대상으로 돌아온다.
-    // admin-edit 완화(bypassEmptyRequired)는 빈 필수 전용이라 이 게이트를 풀지 않는다 —
-    // 애초에 admin-edit 에는 이월 응답이 실리지 않아 목록이 비어 있다.
-    const firstUnconfirmed = unconfirmedChangeQuestionIds[0];
-    if (firstUnconfirmed) {
-      setHighlightQuestionIds(new Set([firstUnconfirmed]));
-      setChangeConfirmErrorStepIndex(currentStepIndex);
-      landOnValidationNotice(firstUnconfirmed);
-      return;
-    }
-
-    if (!bypassEmptyRequired && unansweredCurrent.length > 0) {
-      const firstUnanswered = unansweredCurrent[0];
-      if (!firstUnanswered) return;
-      // 미답 필수 전부를 강조한다 — 첫 문항만 짚으면 답할 때마다 다음 것이 하나씩 나타나
-      // 응답자가 몇 번 더 막힐지 알 수 없다. 스크롤·숫자 이슈 판정은 첫 문항 기준 그대로.
-      setHighlightQuestionIds(new Set(unansweredCurrent.map((q) => q.id)));
-      setRequiredErrorStepIndex(currentStepIndex);
-      const firstIssue = numericIssuesByQuestion.get(firstUnanswered.id)?.[0];
-      if (firstIssue) {
-        setNumericErrorStepIndex(currentStepIndex);
+    // 차단 판정(lib/blocking-verdict) — 변동 확인 → 필수 → 차단형 검증 순서로 하나만 낸다.
+    // admin-edit 완화(bypassEmptyRequired)는 완화 대상만 있을 때라 필수 · 차단형 검증만 푼다 —
+    // 변동 확인은 풀지 않는다(애초에 admin-edit 에는 이월 응답이 실리지 않아 목록이 비어 있다).
+    const block = stepVerdict.block;
+    if (block && !(bypassEmptyRequired && block.kind !== 'change-confirm')) {
+      switch (block.kind) {
+        case 'change-confirm':
+          setHighlightQuestionIds(new Set([block.questionId]));
+          setChangeConfirmErrorStepIndex(currentStepIndex);
+          landOnValidationNotice(block.questionId);
+          return;
+        case 'required': {
+          // 미답 필수 전부를 강조한다 — 첫 문항만 짚으면 답할 때마다 다음 것이 하나씩 나타나
+          // 응답자가 몇 번 더 막힐지 알 수 없다. 착지는 첫 문항.
+          setHighlightQuestionIds(new Set(block.questionIds));
+          setRequiredErrorStepIndex(currentStepIndex);
+          if (block.withNumericNotice) setNumericErrorStepIndex(currentStepIndex);
+          const firstUnanswered = block.questionIds[0];
+          if (firstUnanswered) landOnValidationNotice(firstUnanswered);
+          return;
+        }
+        case 'numeric':
+          // 위반 셀 이동은 배너의 "위치로 이동" 버튼이 담당(자동 스크롤은 표가 커서 어중간하게 멈춤).
+          setHighlightQuestionIds(new Set([block.questionId]));
+          landOnValidationNotice(block.questionId);
+          setNumericErrorStepIndex(currentStepIndex);
+          return;
       }
-      landOnValidationNotice(firstUnanswered.id);
-      return;
-    }
-
-    // 숫자 차단형 검증 — 위반이 있으면 진행하지 않고 에러 배너만 표시한다.
-    // 위반 셀 이동은 배너의 "위치로 이동" 버튼이 담당(자동 스크롤은 표가 커서 어중간하게 멈침).
-    if (!bypassEmptyRequired && numericIssuesByQuestion.size > 0) {
-      const firstViolatedQuestionId = numericIssuesByQuestion.keys().next().value;
-      if (firstViolatedQuestionId) {
-        setHighlightQuestionIds(new Set([firstViolatedQuestionId]));
-        landOnValidationNotice(firstViolatedQuestionId);
-      }
-      setNumericErrorStepIndex(currentStepIndex);
-      return;
     }
 
     // 제출 직전 되묻기(추적조사) — 차단이 아니라 확인이다. 다이얼로그에서 "이대로 제출"을
