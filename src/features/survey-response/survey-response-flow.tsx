@@ -1185,7 +1185,7 @@ function SurveyResponseFlowActive({
   const earlySettleRef = useRef<LocalDraftSettleOutcome | null>(null);
   const handleLocalDraftSettled = useCallback((outcome: LocalDraftSettleOutcome) => {
     if (settleLocalDraftRef.current) settleLocalDraftRef.current(outcome);
-    else earlySettleRef.current ??= outcome;
+    else if (earlySettleRef.current === null) earlySettleRef.current = outcome;
   }, []);
 
   // 운영 현황 콘솔(T6): localStorage 기반 응답 회복 + 회복 토스트 자동 dismiss.
