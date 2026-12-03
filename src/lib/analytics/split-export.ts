@@ -112,9 +112,12 @@ export interface SplitPlan {
   exceedsExcelLimit: boolean;
 }
 
-/** 식별자 열 1개를 더한 실제 열 수가 Excel 한계를 넘는지 */
-export function splitPlanExceedsExcelLimit(maxVars: number): boolean {
-  return maxVars + 1 > SPLIT_EXCEL_LIMIT;
+/**
+ * 시트 폭(문항 변수 + 메타 열)이 Excel 한계를 넘는지. 메타 열 수는 워크북과 같은 활성 메타 열(`buildRawMetaHeaders`)을
+ * 호출자가 넘긴다 — 모르면 1(식별자 열 하나)로 센다.
+ */
+export function splitPlanExceedsExcelLimit(maxVars: number, metaColumnCount = 1): boolean {
+  return maxVars + metaColumnCount > SPLIT_EXCEL_LIMIT;
 }
 
 export function planSplit(
@@ -122,6 +125,8 @@ export function planSplit(
   basisQuestionId: string,
   respCounts: Record<string, number> = {},
   options?: SpssColumnOptions,
+  /** 시트마다 붙는 메타 열 수 — 「분할 불가」 판정에만 쓴다(표시하는 변수 수는 문항 변수만) */
+  metaColumnCount = 1,
 ): SplitPlan {
   const basis = questions.find((q) => q.id === basisQuestionId);
   if (!basis) throw new Error(`기준 문항을 찾을 수 없습니다: ${basisQuestionId}`);
@@ -165,7 +170,7 @@ export function planSplit(
     sheets,
     maxVars,
     exceedsSoftLimit: maxVars > SPLIT_SOFT_LIMIT,
-    exceedsExcelLimit: splitPlanExceedsExcelLimit(maxVars),
+    exceedsExcelLimit: splitPlanExceedsExcelLimit(maxVars, metaColumnCount),
   };
 }
 

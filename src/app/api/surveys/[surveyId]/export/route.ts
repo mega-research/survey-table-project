@@ -23,6 +23,7 @@ import type { PiiFieldType } from '@/lib/crypto/pii-fields';
 import { withRouteLogging, type RouteLogContext } from '@/lib/logger';
 import {
   autoFitRawColumns,
+  buildRawMetaHeaders,
   generateRawDataWorkbook,
   styleHeaderRows,
 } from '@/lib/analytics/raw-workbook';
@@ -225,8 +226,10 @@ async function handleExport(
     // 설정이 없는 설문은 키 자체를 싣지 않아 옵션 모양이 도입 전과 같다.
     const entryParamNames = normalizePassParamNames(surveyData.endRedirects?.passParams);
     // 실사완료 코드 — 「미응답자 포함」을 꺼도 컨택결과코드 1 인 대상은 넣는다. 켜면 어차피 전부라 읽지 않는다.
+    // .sps 도 Raw 와 같은 행을 읽는다 — 실사완료 대상의 이월값이 살린 열이 사전에서 빠지지 않게(쓰임 sps = raw).
+    const readsRawRows = isRawExport || type === 'sps';
     const fieldCompletedCodes =
-      isRawExport && !includeNonRespondents ? await loadFieldCompletedCodes(surveyId) : [];
+      readsRawRows && !includeNonRespondents ? await loadFieldCompletedCodes(surveyId) : [];
     const rawOptions: RawExportLoadOptions = {
       includeNonRespondents,
       includePriorAnswers,
@@ -378,7 +381,14 @@ async function handleExport(
       // 한계 판정과 워크북이 같은 변수 계획(워크북에 싣는 행으로 판정한 사용 벌 · 안 쓴 열)을 쓴다 — 실제로는
       // 들어가는 분할이 413 으로 막히지 않는다(Q12).
       const variablePlan = planVariables('rawSplit', rows);
-      const plan = planSplit(variablePlan.questions, basis, {}, variablePlan.options);
+      // 시트 폭은 메타 열까지 — 워크북과 같은 활성 메타 열 수로 판정한다(메타 열을 1개로 세면 생성에서 깨진다).
+      const plan = planSplit(
+        variablePlan.questions,
+        basis,
+        {},
+        variablePlan.options,
+        buildRawMetaHeaders(exportCtx).length,
+      );
       if (plan.exceedsExcelLimit) {
         return NextResponse.json(
           { error: '선택한 기준으로는 일부 시트가 Excel 열 한계를 초과합니다. 다른 기준을 선택해 주세요.' },

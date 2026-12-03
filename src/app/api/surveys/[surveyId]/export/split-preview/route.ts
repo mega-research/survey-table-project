@@ -31,6 +31,10 @@ import {
   rawResponseWhere,
 } from '../raw-export-load';
 import { getSurveyContactStats } from '@/server/operations/services/contact-stats';
+import { getContactColumnScheme } from '@/server/read-models/contacts';
+import { buildRawMetaHeaders } from '@/lib/analytics/raw-workbook';
+import { selectRawExportContactColumns } from '@/lib/operations/profile-columns-format';
+import { normalizePassParamNames } from '@/lib/survey/end-redirect';
 
 export const maxDuration = 30;
 
@@ -40,6 +44,32 @@ const NOTHING_TO_REDUCE: ColumnUsageFacts = {
   usedRepeatCounts: new Map(),
   unusedColumnIds: new Map(),
 };
+
+/**
+ * 분할 시트마다 붙는 메타 열 수 — 내려받기 라우트와 같은 재료(명단 열 = 응답 내역 컬럼 설정의 표시 열 · 이어 넘길 값 ·
+ * 조사 대상 유무)로 워크북과 같은 활성 메타 열(`buildRawMetaHeaders`)을 센다. 「분할 불가」 판정에만 쓴다.
+ */
+async function loadSheetMetaColumnCount(
+  surveyId: string,
+  scope: OperationsDataScope,
+  survey: {
+    profileColumns: Parameters<typeof selectRawExportContactColumns>[1] | null;
+    endRedirects: { passParams?: unknown } | null;
+  },
+): Promise<number> {
+  const [{ hasContacts }, scheme] = await Promise.all([
+    getSurveyContactStats(surveyId, scope),
+    getContactColumnScheme(surveyId, scope),
+  ]);
+  return buildRawMetaHeaders({
+    appUrl: '',
+    stepLabels: new Map(),
+    questionMeta: new Map(),
+    hasContacts,
+    contactColumns: selectRawExportContactColumns(scheme, survey.profileColumns ?? null),
+    entryParamNames: normalizePassParamNames(survey.endRedirects?.passParams),
+  }).length;
+}
 
 /**
  * 사용 벌 · 안 쓴 열 — 분할 내려받기가 워크북에 싣는 행과 **같은 행**으로 판정한다(Q12). 그래서 내려받기
@@ -137,6 +167,8 @@ async function handleSplitPreview(
         excelLimit: SPLIT_EXCEL_LIMIT,
         candidates: detectSplitCandidates(variablePlan.questions, variablePlan.options),
         hasContacts,
+        // 내려받기 옵션(미응답자 · 이월 응답)이 변수 수를 바꿀 수 있는가 — 줄일 열이 없는 설문은 옵션을 바꿔도 다시 세지 않는다.
+        varsDependOnRows: columnUsage !== NOTHING_TO_REDUCE,
       });
     }
 
@@ -161,7 +193,13 @@ async function handleSplitPreview(
       }
     }
 
-    const plan = planSplit(variablePlan.questions, basis, respCounts, variablePlan.options);
+    const plan = planSplit(
+      variablePlan.questions,
+      basis,
+      respCounts,
+      variablePlan.options,
+      await loadSheetMetaColumnCount(surveyId, scope, surveyData),
+    );
     if (!includeNonRespondents) return NextResponse.json({ plan });
 
     // 켜졌을 때만 모수 count 를 더한다 — 꺼진 경로의 쿼리 수를 늘리지 않기 위해서다.

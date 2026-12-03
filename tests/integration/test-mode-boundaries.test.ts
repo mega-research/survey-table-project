@@ -174,9 +174,9 @@ describe('테스트 모드 최종 읽기 경계', () => {
     expect([sav.status, raw.status, preview.status]).toEqual([200, 200, 200]);
     expect(responseWhereArgs).toHaveLength(3);
     responseWhereArgs.forEach(expectRealOnly);
-    // select 3건 = sav count 가드 + raw count 선가드 + 컨택 통계(real 스코프).
-    // 컨택 통계도 targetScopeCondition 으로 is_test 조건을 갖게 돼 전건 검증 가능.
-    expect(selectWhereArgs).toHaveLength(3);
+    // select 4건 = sav count 가드 + raw count 선가드 + 컨택 통계(raw 메타 열, real 스코프) + 컨택 통계(분할 미리보기의
+    // 시트 메타 열 수 — 「분할 불가」 판정). 컨택 통계도 targetScopeCondition 으로 is_test 조건을 갖게 돼 전건 검증 가능.
+    expect(selectWhereArgs).toHaveLength(4);
     selectWhereArgs.forEach(expectRealOnly);
   });
 
@@ -200,7 +200,7 @@ describe('테스트 모드 최종 읽기 경계', () => {
     expect([sav.status, raw.status, preview.status]).toEqual([200, 200, 200]);
     expect(responseWhereArgs).toHaveLength(3);
     responseWhereArgs.forEach(expectTestOnly);
-    expect(selectWhereArgs).toHaveLength(3);
+    expect(selectWhereArgs).toHaveLength(4);
     selectWhereArgs.forEach(expectTestOnly);
   });
 

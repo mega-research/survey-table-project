@@ -4,21 +4,42 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ExportDataModal } from './export-data-modal';
 
-// 분할 미리보기 숫자는 내려받기 옵션 둘(미응답자 · 이월 응답)에 따라 달라진다(Q12) — 옵션이 요청과 조회 키에 실려
-// 바꾸면 다시 세는지, 다시 세는 동안 옵션 영역이 사라지지 않는지 본다.
+// 분할 미리보기 숫자는 내려받기 옵션 둘(미응답자 · 이월 응답)에 따라 달라질 수 있다(Q12) — 달라질 수 있는 설문만
+// 옵션을 실어 다시 세고, 다시 세는 동안이나 실패해도 옵션 영역(선택값)이 사라지지 않는지 본다.
 
 const fetchMock = vi.fn();
 
-function summary(totalVars: number) {
-  return { totalVars, softLimit: 3000, excelLimit: 16384, candidates: [], hasContacts: true };
+function summary(totalVars: number, varsDependOnRows: boolean) {
+  return { totalVars, softLimit: 3000, excelLimit: 16384, candidates: [], hasContacts: true, varsDependOnRows };
+}
+
+function previewUrls(): string[] {
+  return fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.includes('/split-preview'));
+}
+
+function respond(varsDependOnRows: boolean, failRecount = false) {
+  fetchMock.mockImplementation(async (url: string) => {
+    const prior = new URL(url, 'http://localhost').searchParams.get('includePriorAnswers') === '1';
+    if (prior && failRecount) return new Response('{}', { status: 500 });
+    return new Response(JSON.stringify(summary(prior ? 5000 : 100, varsDependOnRows)), { status: 200 });
+  });
+}
+
+async function openAndTogglePrior() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <ExportDataModal surveyId="s1" surveyTitle="설문" />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: /엑셀 다운로드/ }));
+  await screen.findByText('이월 응답 포함');
+  expect(previewUrls()).toEqual(['/api/surveys/s1/export/split-preview']);
+  fireEvent.click(screen.getByRole('checkbox', { name: /이월 응답 포함/ }));
 }
 
 beforeEach(() => {
   fetchMock.mockReset();
-  fetchMock.mockImplementation(async (url: string) => {
-    const prior = new URL(url, 'http://localhost').searchParams.get('includePriorAnswers') === '1';
-    return new Response(JSON.stringify(summary(prior ? 5000 : 100)), { status: 200 });
-  });
   vi.stubGlobal('fetch', fetchMock);
 });
 
@@ -26,29 +47,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function previewUrls(): string[] {
-  return fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.includes('/split-preview'));
-}
-
 describe('ExportDataModal — 분할 미리보기 옵션', () => {
-  it('「이월 응답 포함」을 켜면 그 옵션을 실어 다시 세고, 그동안 옵션 영역은 그대로 있다', async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={client}>
-        <ExportDataModal surveyId="s1" surveyTitle="설문" />
-      </QueryClientProvider>,
-    );
-    fireEvent.click(screen.getByRole('button', { name: /엑셀 다운로드/ }));
-    await screen.findByText('이월 응답 포함');
-    expect(previewUrls()).toEqual(['/api/surveys/s1/export/split-preview']);
-
-    fireEvent.click(screen.getByRole('checkbox', { name: /이월 응답 포함/ }));
-    // 다시 세는 사이에도 옵션 영역이 남는다(앞 숫자를 둔다)
+  it('옵션이 변수 수를 바꾸는 설문은 「이월 응답 포함」을 실어 다시 세고, 그동안 옵션 영역은 그대로 있다', async () => {
+    respond(true);
+    await openAndTogglePrior();
     expect(screen.getByText('이월 응답 포함')).toBeTruthy();
     await waitFor(() =>
       expect(previewUrls()).toContain('/api/surveys/s1/export/split-preview?includePriorAnswers=1'),
     );
-    // 새 숫자가 「분할 권장」 안내를 연다(softLimit 3000 초과)
     await screen.findByText(/변수가 5,000개/);
+  });
+
+  it('줄일 열이 없는 설문은 옵션을 바꿔도 다시 세지 않는다', async () => {
+    respond(false);
+    await openAndTogglePrior();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(previewUrls()).toEqual(['/api/surveys/s1/export/split-preview']);
+  });
+
+  it('다시 세기에 실패해도 선택한 옵션이 화면에 남고 다시 셀 수 있다', async () => {
+    respond(true, true);
+    await openAndTogglePrior();
+    await screen.findByText(/변수 수를 다시 세지 못했습니다/);
+    const prior = screen.getByRole('checkbox', { name: /이월 응답 포함/ });
+    expect(prior.getAttribute('aria-checked') ?? (prior as HTMLInputElement).checked.toString()).toBe('true');
+    expect(screen.getByRole('button', { name: '다시 세기' })).toBeTruthy();
   });
 });

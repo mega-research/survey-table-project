@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 
-import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -74,6 +74,8 @@ interface PreviewSummary {
   candidates: SplitCandidateDTO[];
   /** 조사 대상이 있는 설문인지 — false 면 「조사 대상 중 미응답자 포함」 영역을 그리지 않는다 */
   hasContacts: boolean;
+  /** 내려받기 옵션이 변수 수를 바꿀 수 있는가(행 반복 · 「안 쓰면 뺀다」가 있는 설문) — 아니면 옵션을 바꿔도 다시 세지 않는다 */
+  varsDependOnRows: boolean;
 }
 
 interface SplitPlanResponse {
@@ -236,13 +238,23 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
   // 「이월 응답 포함」 — 같은 수명. 행 수는 그대로지만 이월 값이 안 쓴 열을 살려 변수 수가 달라질 수 있다.
   const [includePriorAnswers, setIncludePriorAnswers] = useState(false);
 
-  // 옵션을 바꾸면 다시 센다 — 그동안 앞 숫자를 두어 옵션 영역(hasContacts 로 그린다)이 깜빡이지 않게 한다.
-  const summary = useQuery({
+  // 기본 요약 — 옵션 없이 한 번. 옵션 영역(hasContacts)과 「옵션이 변수 수를 바꾸는가」는 이것으로 정한다.
+  const baseSummary = useQuery({
+    queryKey: ['split-summary', surveyId],
+    queryFn: () =>
+      fetchSplitSummary(surveyId, { includeNonRespondents: false, includePriorAnswers: false }),
+    enabled: isOpen,
+  });
+  // 옵션이 행을 바꿔 안 쓴 벌 · 열 판정이 달라지는 설문만 옵션을 실어 다시 센다(Q12) — 그동안 앞 숫자를 둔다.
+  const recount =
+    baseSummary.data?.varsDependOnRows === true && (includeNonRespondents || includePriorAnswers);
+  const optionSummary = useQuery({
     queryKey: ['split-summary', surveyId, includeNonRespondents, includePriorAnswers],
     queryFn: () => fetchSplitSummary(surveyId, { includeNonRespondents, includePriorAnswers }),
-    enabled: isOpen,
-    placeholderData: keepPreviousData,
+    enabled: isOpen && recount,
+    placeholderData: (previous) => previous ?? baseSummary.data,
   });
+  const summary = recount ? optionSummary : baseSummary;
   const overLimit = !!summary.data && summary.data.totalVars > summary.data.softLimit;
 
   const planQuery = useQuery({
@@ -306,7 +318,7 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
               onClick={() => handleExport('raw')}
             />
 
-            {summary.data?.hasContacts && (
+            {baseSummary.data?.hasContacts && (
               <div className="rounded-lg border p-4">
                 <div className="mb-2 text-xs font-bold text-slate-500">Raw Data 옵션</div>
                 <label className="flex cursor-pointer items-start gap-3">
@@ -344,6 +356,18 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
                     </span>
                   </span>
                 </label>
+                {recount && optionSummary.isError && (
+                  <p className="mt-3 text-xs text-red-600">
+                    선택한 옵션으로 변수 수를 다시 세지 못했습니다.{' '}
+                    <button
+                      type="button"
+                      className="font-semibold underline"
+                      onClick={() => void optionSummary.refetch()}
+                    >
+                      다시 세기
+                    </button>
+                  </p>
+                )}
               </div>
             )}
 

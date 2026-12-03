@@ -611,8 +611,9 @@ describe('분할 한계 판정 — 실제 워크북과 같은 집합 (Q12)', () 
       nonRespondentCount: 0,
     });
     const res = await splitPreviewGet(previewRequest(''), params);
-    const body = (await res.json()) as { totalVars: number };
+    const body = (await res.json()) as { totalVars: number; varsDependOnRows: boolean };
     expect(body.totalVars).toBe(rawColumnCount(firstBundleOnly));
+    expect(body.varsDependOnRows).toBe(true);
     expect(body.totalVars).toBeLessThan(rawColumnCount([]) + COLUMN_COUNT * 29);
   });
 
@@ -670,8 +671,61 @@ describe('분할 한계 판정 — 실제 워크북과 같은 집합 (Q12)', () 
     loadFieldCompletedCodesMock.mockResolvedValue([]);
   });
 
+  // 시트 폭 = 문항 변수 + 메타 열(고정 열 · 명단 열 · 이어 넘길 값). 메타 열을 1개로 세면 한계 바로 아래의 분할이
+  // 판정을 통과한 뒤 워크북 생성에서 깨진다(Codex 1차 high).
+  const NEAR_LIMIT_SURVEY = {
+    ...SURVEY_FIXTURE,
+    questions: [
+      ...SURVEY_FIXTURE.questions,
+      {
+        id: 'flat',
+        surveyId,
+        type: 'table',
+        title: '한계 바로 아래 표',
+        required: false,
+        order: 1,
+        questionCode: 'F1',
+        tableColumns: Array.from({ length: 16379 }, (_, i) => ({ id: `fc${i}`, label: `열${i}`, columnCode: `c${i + 1}` })),
+        tableRowsData: [
+          {
+            id: 'frow',
+            label: '행',
+            rowCode: 'r1',
+            cells: Array.from({ length: 16379 }, (_, i) => ({ id: `fx${i}`, type: 'input', content: '' })),
+          },
+        ],
+      },
+    ],
+  };
+
+  it('분할 한계는 메타 열까지 더한 시트 폭으로 판정한다 — 내려받기 413', async () => {
+    surveyFindFirstMock.mockResolvedValue(NEAR_LIMIT_SURVEY);
+    const res = await exportGet(exportRequest('type=raw-split&basis=basis'), params);
+    expect(res.status).toBe(413);
+  });
+
+  it('분할 한계는 메타 열까지 더한 시트 폭으로 판정한다 — 기준별 미리보기', async () => {
+    surveyFindFirstMock.mockResolvedValue(NEAR_LIMIT_SURVEY);
+    const res = await splitPreviewGet(previewRequest('basis=basis'), params);
+    const body = (await res.json()) as { plan: { maxVars: number; exceedsExcelLimit: boolean } };
+    // 문항 변수만으로는 한계 안이다(식별자 열 하나를 더해도) — 메타 열까지 더해야 넘는다
+    expect(body.plan.maxVars + 1).toBeLessThanOrEqual(16384);
+    expect(body.plan.exceedsExcelLimit).toBe(true);
+  });
+
+  it('.sps 도 Raw 처럼 실사완료 코드 대상을 읽는다 — 그 대상의 이월값이 살린 열이 사전에서 빠지지 않게', async () => {
+    loadFieldCompletedCodesMock.mockResolvedValue(['01']);
+    await exportGet(exportRequest('type=sps&includePriorAnswers=1'), params);
+    expect(loadRawExportRowsMock.mock.lastCall?.[2]).toMatchObject({ fieldCompletedCodes: ['01'] });
+    loadFieldCompletedCodesMock.mockResolvedValue([]);
+  });
+
   it('줄일 열이 없는 설문의 미리보기는 행을 더 읽지 않는다', async () => {
-    await splitPreviewGet(previewRequest(''), params);
+    const summaryBody = (await (await splitPreviewGet(previewRequest(''), params)).json()) as {
+      varsDependOnRows: boolean;
+    };
+    // 다이얼로그는 이 값이 false 면 옵션을 바꿔도 다시 세지 않는다
+    expect(summaryBody.varsDependOnRows).toBe(false);
     await splitPreviewGet(previewRequest('basis=basis&includePriorAnswers=1'), params);
     expect(loadRawExportRowsMock).not.toHaveBeenCalled();
     expect(loadFieldCompletedCodesMock).not.toHaveBeenCalled();
