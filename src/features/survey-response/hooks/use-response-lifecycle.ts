@@ -404,6 +404,8 @@ export function useResponseLifecycle({
   const submitFailedRetryableRef = useRef(false);
   // 제출 진행 중 — 「지금 다시 보내기」·「제출」·예약 재시도가 겹쳐도 한 번만 나간다.
   const submitInFlightRef = useRef(false);
+  // 이 화면의 제출이 끝났다(감사 화면) — 늦게 돌아온 중간 저장의 「종결」은 그 제출이 만든 것이다.
+  const submitSucceededRef = useRef(false);
   const online = useOnlineStatus();
   const saveBand: SaveBandState = !saveGuardEnabled
     ? 'hidden'
@@ -615,9 +617,16 @@ export function useResponseLifecycle({
         // 재시도로도 적용될 수 없으므로 비워 이탈 beacon 재발사도 멈춘다.
         pendingAnswerSavesRef.current.clear();
         persistLocalDraft();
-        // 이 화면의 완료 제출이 응답을 못 받은 채 다시 보내기를 기다리는 중이면, 종결은 그 제출이 들어간 것일 수 있다 —
-        // 안내로 접지 않고 제출 재시도가 받을 「이미 완료」에 맡긴다(감사 화면).
-        if (submitFailedRetryableRef.current) return false;
+        // 이 화면의 완료 제출이 응답을 기다리거나(제출은 중간 저장 체인을 기다리지 않는다) 다시 보내기를 기다리는 중이거나
+        // 이미 끝났으면, 종결은 그 제출이 들어간 것일 수 있다 — 안내로 접지 않고 화면을 제출 결과에 맡긴다(감사 화면 ·
+        // 제출 재시도가 받을 「이미 완료」). 서버가 종결을 순번보다 먼저 판정하면서 늦은 중간 저장도 종결을 받는다(Codex 리뷰 D4).
+        if (
+          submitInFlightRef.current ||
+          submitFailedRetryableRef.current ||
+          submitSucceededRef.current
+        ) {
+          return false;
+        }
         setDuplicateStatus({ kind: 'blocked', reason: 'response_concluded' });
         return false;
       }
@@ -1436,6 +1445,7 @@ export function useResponseLifecycle({
 
       resetResponseState();
       setCompletionOutcome?.(completionOutcome);
+      submitSucceededRef.current = true;
       setIsCompleted(true);
     } catch (error) {
       if (handleTestVersionRepublishedError({ err: error, setDuplicateStatus })) {

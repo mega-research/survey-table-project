@@ -256,7 +256,7 @@ describe('saveDraftResponse — seq 가드(배치 claim)', () => {
     // 게이트 통과용 활성 행만 준비 — claim 이 stale 이면 updateQuestionResponse 에 도달하지 않는다.
     findFirstMock.mockResolvedValueOnce({ id: 'r1', status: 'in_progress', deletedAt: null });
     // claim UPDATE 0행 → 존재 확인 SELECT 1행(열린 행) → stale.
-    executeMock.mockResolvedValueOnce([]).mockResolvedValueOnce([{ status: 'in_progress', deleted: false }]);
+    executeMock.mockResolvedValueOnce([]).mockResolvedValueOnce([{ status: 'in_progress', deleted: false, is_test: false }]);
     const { saveDraftResponseIfActive } = await import(
       '@/server/survey-response/services/response-draft'
     );
@@ -270,7 +270,7 @@ describe('saveDraftResponse — seq 가드(배치 claim)', () => {
   it('claim 0행인데 행이 종결돼 있으면 순번 밀림이 아니라 concluded 다 — 답변 쓰기는 없다', async () => {
     executeMock
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ status: 'completed', deleted: false }]);
+      .mockResolvedValueOnce([{ status: 'completed', deleted: false, is_test: false }]);
     const { saveDraftResponse } = await import(
       '@/server/survey-response/services/response-draft'
     );
@@ -284,7 +284,19 @@ describe('saveDraftResponse — seq 가드(배치 claim)', () => {
   it('claim 0행 + 삭제된 종결 행은 종전대로 stale 이다', async () => {
     executeMock
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ status: 'completed', deleted: true }]);
+      .mockResolvedValueOnce([{ status: 'completed', deleted: true, is_test: false }]);
+    const { saveDraftResponse } = await import(
+      '@/server/survey-response/services/response-draft'
+    );
+    expect(await saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' }, seq: 1 })).toEqual({
+      applied: false,
+    });
+  });
+
+  it('claim 0행 + 계약에 없는 상태는 종결로 확정하지 않는다 — stale', async () => {
+    executeMock
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ status: 'weird_status', deleted: false, is_test: false }]);
     const { saveDraftResponse } = await import(
       '@/server/survey-response/services/response-draft'
     );

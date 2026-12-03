@@ -151,6 +151,34 @@ describe.skipIf(!isLocalDb)('draft seq 동시성 가드 (real local DB)', () => 
     expect(outcome).toBe('concluded');
   });
 
+  it('선점 뒤 추월 + 삭제 — 0행 판정은 삭제를 순번보다 먼저 봐 CONFLICT(저장 불가 · beacon 보관 경로)', async () => {
+    const { responseId, questionId } = await seedResponse();
+    await db.execute(sql`
+      UPDATE survey_responses
+      SET deleted_at = now(),
+          metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), ARRAY['draftSeq'], '2', true)
+      WHERE id = ${responseId}
+    `);
+
+    await expect(
+      applyDraftAnswersUpdate(db, responseId, [questionId], { [questionId]: '낡은값' }, 1),
+    ).rejects.toThrow('응답을 수정할 수 없습니다.');
+  });
+
+  it('테스트 응답 — 완료 행 + 작은 순번은 선점 단계에서 종전대로 stale(시도 소유권을 보기 전이라 종결로 닫지 않는다)', async () => {
+    const { responseId, questionId } = await seedResponse();
+    await db.execute(sql`
+      UPDATE survey_responses
+      SET is_test = true, status = 'completed', is_completed = true, completed_at = now(),
+          metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), ARRAY['draftSeq'], '900', true)
+      WHERE id = ${responseId}
+    `);
+
+    await expect(
+      saveDraftResponse({ responseId, answers: { [questionId]: '늦은값' }, seq: 5 }),
+    ).resolves.toEqual({ applied: false });
+  });
+
   it('saveDraftResponse 왕복 — 사다리 정상 적용과 stale 거부가 그대로 동작한다', async () => {
     const { responseId, questionId } = await seedResponse();
 
