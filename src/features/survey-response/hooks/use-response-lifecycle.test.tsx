@@ -1580,6 +1580,32 @@ describe('디바운스 백그라운드 자동 저장', () => {
     }, expect.anything());
   });
 
+  it('순번 밀림(stale)으로 거절되면 다음 입력 없이 다시 보내고, 다음 순번은 서버가 알려 준 순번보다 크다', async () => {
+    // 다른 기기·탭이 더 큰 순번으로 먼저 썼다 — 서버가 지금 순번을 알려 준다(2026-12-03 아키텍처 리뷰 D4).
+    // 전에는 다시 보내기 채널에 아무것도 알리지 않아 다음 입력까지 멈췄고, 알려도 순번을 1~1000 씩만 올려
+    // 앞선 기기를 따라잡지 못한 채 10분 마감에 닿을 수 있었다.
+    saveDraft.mockResolvedValueOnce({ ok: true, applied: false, draftSeq: 50_000 });
+    const { result } = renderHook(() =>
+      useResponseLifecycle(baseArgs({ currentResponseId: 'resp-1' })),
+    );
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+
+    // 입력 없이 기다리기만 해도 다시 보낸다(첫 재시도 간격 2초 ± 흔들림)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    expect(saveDraft).toHaveBeenCalledTimes(2);
+    const retry = saveDraft.mock.calls[1]?.[0] as { seq: number; answers: unknown };
+    expect(retry.answers).toEqual({ q1: '답' });
+    expect(retry.seq).toBeGreaterThan(50_000);
+  });
+
   it('연속 입력은 타이머를 리셋해 마지막 입력 후 5초에 최신 값으로 1회만 발사한다', async () => {
     const { result } = renderHook(() =>
       useResponseLifecycle(baseArgs({ currentResponseId: 'resp-1' })),
