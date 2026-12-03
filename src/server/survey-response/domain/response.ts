@@ -118,11 +118,6 @@ export const SaveDraftResponseOutput = z.object({
   applied: z.boolean(),
   /** 응답이 이미 종결(완료 등)돼 답변을 쓰지 않았음 — 잔여 화면은 안내로 접는다. */
   concluded: z.boolean().optional(),
-  /**
-   * 순번 밀림(stale)일 때 서버가 쥔 지금 순번 — 다른 기기·탭이 앞서 썼다. 호출측은 다음 순번을 이 값보다
-   * 크게 올려 미저장 답을 다시 보낸다(뜻 없는 숫자라 답 값과 무관하다).
-   */
-  draftSeq: z.number().int().nonnegative().optional(),
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -285,8 +285,8 @@ describe('익명 테스트 세션 재진입 — 종결 행 제자리 리셋', ()
     const LATE_BEACON_SEQ = 7;
     mockExecute
       .mockResolvedValueOnce(floor < LATE_BEACON_SEQ ? [{ id: EXISTING_RESPONSE_ID }] : [])
-      // claim 0행이면 행의 지금 순번을 읽는 SELECT → stale 판정(그 순번을 함께 돌려준다).
-      .mockResolvedValueOnce([{ draft_seq: String(floor) }]);
+      // claim 0행이면 행 존재 확인 SELECT → stale 판정.
+      .mockResolvedValueOnce([{ id: EXISTING_RESPONSE_ID }]);
 
     const { saveDraftResponse } = await import(
       '@/server/survey-response/services/response-draft'
@@ -297,7 +297,7 @@ describe('익명 테스트 세션 재진입 — 종결 행 제자리 리셋', ()
       seq: LATE_BEACON_SEQ,
     });
 
-    expect(late).toEqual({ applied: false, draftSeq: 7 });
+    expect(late).toEqual({ applied: false });
   });
 
   it('알 수 없는 status 는 테스트 세션이어도 초기화하지 않고 차단한다', async () => {

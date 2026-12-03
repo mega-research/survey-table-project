@@ -172,8 +172,7 @@ async function judgeDraftZeroRow(
   throw new ORPCError('CONFLICT', { message: '응답을 수정할 수 없습니다.' });
 }
 
-/** stale 이면 서버가 쥔 지금 순번을 함께 돌려준다 — 기기가 다음 순번을 그 위로 올려 다시 보내기가 통과하게 한다. */
-type DraftSeqClaim = { kind: 'claimed' } | { kind: 'stale'; draftSeq: number } | { kind: 'not_found' };
+type DraftSeqClaim = 'claimed' | 'stale' | 'not_found';
 
 
 /**
@@ -196,14 +195,12 @@ async function claimDraftSeq(responseId: string, seq: number): Promise<DraftSeqC
       AND COALESCE((metadata->>'draftSeq')::bigint, 0) < ${seq}
     RETURNING id
   `);
-  if (claimed.length > 0) return { kind: 'claimed' };
+  if (claimed.length > 0) return 'claimed';
 
-  const existing = await db.execute<{ draft_seq: string | null }>(sql`
-    SELECT metadata->>'draftSeq' AS draft_seq FROM survey_responses WHERE id = ${responseId} LIMIT 1
+  const existing = await db.execute<{ id: string }>(sql`
+    SELECT id FROM survey_responses WHERE id = ${responseId} LIMIT 1
   `);
-  const row = existing[0];
-  if (!row) return { kind: 'not_found' };
-  return { kind: 'stale', draftSeq: Number(row.draft_seq ?? 0) };
+  return existing.length > 0 ? 'stale' : 'not_found';
 }
 
 /**
@@ -224,12 +221,11 @@ async function claimDraftSeq(responseId: string, seq: number): Promise<DraftSeqC
  */
 export async function saveDraftResponse(
   input: SaveDraftResponseInput,
-): Promise<{ applied: boolean; concluded?: boolean; draftSeq?: number }> {
+): Promise<{ applied: boolean; concluded?: boolean }> {
   if (input.seq !== undefined) {
     const claim = await claimDraftSeq(input.responseId, input.seq);
     // 더 새로운 쓰기가 이미 반영됐다. 지연 도착한 이 요청을 적용하면 최신 답변을 덮는다.
-    // 서버가 쥔 순번을 함께 돌려준다 — 기기는 다음 순번을 그 위로 올려 미저장 답을 다시 보낸다(아키텍처 리뷰 D4).
-    if (claim.kind === 'stale') return { applied: false, draftSeq: claim.draftSeq };
+    if (claim === 'stale') return { applied: false };
     // 'not_found' 는 그대로 진행시켜 아래 응답 행 조회의 기존 에러 경로를 타게 한다.
   }
 

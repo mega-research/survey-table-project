@@ -120,10 +120,9 @@ describe.skipIf(!isLocalDb)('draft seq 동시성 가드 (real local DB)', () => 
     await expect(
       saveDraftResponse({ responseId, answers: { [questionId]: 'v-seq2' }, seq: 2 }),
     ).resolves.toEqual({ applied: true });
-    // 거절할 때 서버가 쥔 순번을 함께 돌려준다 — 기기가 다음 순번을 그 위로 올려 다시 보낸다(아키텍처 리뷰 D4)
     await expect(
       saveDraftResponse({ responseId, answers: { [questionId]: 'v-seq1-late' }, seq: 1 }),
-    ).resolves.toEqual({ applied: false, draftSeq: 2 });
+    ).resolves.toEqual({ applied: false });
 
     const [row] = await db
       .select({ questionResponses: surveyResponses.questionResponses })
