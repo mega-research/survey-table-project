@@ -231,21 +231,29 @@ it('render', async () => {
     await settle(container);
     const text = outlinePage(container, { mobile });
     const afterLines = text.split('\n');
-    // 앞 쪽의 줄이 전부 남아 있으면 넘어가지 못한 것이다 — 새로 생긴 줄(오류 문구)만 찍는다.
-    const kept = new Set(afterLines);
-    if (beforeLines.every((line) => kept.has(line))) {
-      const prev = new Set(beforeLines);
-      const added = afterLines.filter((line) => !prev.has(line));
+    const prev = new Set(beforeLines);
+    const added = afterLines.filter((line) => !prev.has(line));
+    const addedText = added.length > 0 ? added.join('\n') : '(새로 생긴 글자 없음)';
+    // 머묾 · 옮겨짐은 판정 보고의 쪽 번호로 가른다 — 화면 글자로 가르면 막힌 문항이 펼쳐지며(접어 두기) 글자가
+    // 바뀐 것을 쪽 이동으로 잘못 읽는다. 새로 생긴 줄(오류 문구)만 찍고, 옮겨졌으면 그 쪽 전체를 찍는다.
+    const report = blockReports[0];
+    if (report && report.stepIndex === report.fromStepIndex) {
       sections.push(
-        `## 「다음」 ${i}번째 — 막힘, 같은 쪽에 머묾\n${describeBlocks(blockReports, dump.survey)}\n${added.length > 0 ? added.join('\n') : '(새로 생긴 글자 없음)'}`,
+        `## 「다음」 ${i}번째 — 막힘, 같은 쪽에 머묾\n${describeBlocks(blockReports, dump.survey)}\n${addedText}`,
       );
       break;
     }
-    if (blockReports.length > 0) {
-      // 제출(마지막 쪽)이 앞쪽에서 막혀 그 쪽으로 옮겨졌다 — 옮겨진 쪽 전체를 사유와 함께 찍는다.
+    if (report) {
+      // 제출(마지막 쪽)이 앞쪽에서 막혀 그 쪽으로 옮겨졌다.
       sections.push(
-        `## 「다음」 ${i}번째 — 막힘, 앞쪽으로 옮겨짐\n${describeBlocks(blockReports, dump.survey)}\n${text}`,
+        `## 「다음」 ${i}번째 — 막힘, ${report.stepIndex + 1}쪽으로 옮겨짐\n${describeBlocks(blockReports, dump.survey)}\n${text}`,
       );
+      break;
+    }
+    // 판정 밖의 이유(쿼터 마감 등)로 넘어가지 못했으면 앞 쪽의 줄이 전부 남는다.
+    const kept = new Set(afterLines);
+    if (beforeLines.every((line) => kept.has(line))) {
+      sections.push(`## 「다음」 ${i}번째 — 막힘, 같은 쪽에 머묾\n${describeBlocks(blockReports, dump.survey)}\n${addedText}`);
       break;
     }
     sections.push(`## 「다음」 ${i}번 뒤\n${text}`);

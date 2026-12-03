@@ -233,8 +233,12 @@ export interface SurveyResponseFlowProps {
 /** 막은 사유 — 종류 · 막힌 쪽 · 문항 · 칸(차단형 검증 이슈가 가리키는 칸, 지금 쪽에서 막혔을 때만). */
 export interface BlockReport {
   kind: StepBlock['kind'];
+  /** 「다음」 · 제출을 누른 쪽 — `stepIndex` 와 다르면 막힌 쪽으로 옮겨졌다 */
+  fromStepIndex: number;
+  /** 막힌 쪽 */
   stepIndex: number;
   questionIds: string[];
+  /** 막은 칸 — 막힌 쪽의 차단형 검증 이슈 칸, 필수 사유면 텍스트형 쿼터 대상 칸도 */
   cellIds: string[];
 }
 
@@ -1708,16 +1712,25 @@ function SurveyResponseFlowActive({
   const showBlock = (block: StepBlock, stepIndex: number) => {
     if (previewContext?.onBlocked) {
       const questionIds = block.kind === 'required' ? block.questionIds : [block.questionId];
+      // 막힌 쪽이 지금 쪽이 아니면(제출이 앞쪽에서 막힘) 그 쪽을 다시 판정해 이슈 칸을 얻는다 — 운영 도구 전용이라
+      // 응답자 화면에서는 돌지 않는다.
+      const blockedStep = steps[stepIndex];
+      const issuesByQuestion =
+        stepIndex === currentStepIndex || !blockedStep
+          ? numericIssuesByQuestion
+          : judgeStep(
+              getDisplayableItemsOfStep(blockedStep, responses, questions, groups, evalCtx),
+              verdictMaterials,
+            ).numericIssuesByQuestion;
       previewContext.onBlocked({
         kind: block.kind,
+        fromStepIndex: currentStepIndex,
         stepIndex,
         questionIds,
-        cellIds:
-          stepIndex === currentStepIndex
-            ? questionIds.flatMap((id) =>
-                (numericIssuesByQuestion.get(id) ?? []).flatMap((issue) => issue.cellIds ?? []),
-              )
-            : [],
+        cellIds: questionIds.flatMap((id) => [
+          ...(issuesByQuestion.get(id) ?? []).flatMap((issue) => issue.cellIds ?? []),
+          ...(block.kind === 'required' ? (loadedSurvey?.quotaGate?.cellIdsByQuestion?.[id] ?? []) : []),
+        ]),
       });
     }
     if (stepIndex !== currentStepIndex) setCurrentStepIndex(stepIndex);
@@ -2422,6 +2435,7 @@ function SurveyResponseFlowActive({
                     requiredMessageQuestionIds={requiredMessageQuestionIds}
                     changeConfirmMessageQuestionIds={changeConfirmMessageQuestionIds}
                     numericIssues={visibleNumericIssues}
+                    evalCtx={evalCtx}
                     onQuestionFocus={selectAnchorQuestion}
                     onGroupSelect={selectAnchorGroup}
                     activeGroupId={activeAnchorGroupId}
