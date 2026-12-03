@@ -1,5 +1,5 @@
 import { ORPCError } from '@orpc/server';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import 'server-only';
 
 import { db } from '@/db';
@@ -24,6 +24,7 @@ import {
 import {
   isConcludedResponseStatus,
   isOpenResponseStatus,
+  openResponseStatusValues,
 } from '@/shared/contracts/survey-response';
 import { pinnedVersionId } from '@/shared/contracts/survey';
 
@@ -212,6 +213,7 @@ async function reopenQuotaClosedOnResume(
  * 페이지 이동(스텝 전환) 기록.
  *
  * - 동일 stepId면 no-op (React 더블 이펙트, 네비게이션 레이스 방어)
+ * - 열린 응답(진행 중·이탈)이고 지워지지 않은 행만 쓴다 — 지운 행·끝난 행에 늦게 온 이동은 아무것도 바꾸지 않는다
  * - 그 외 단일 UPDATE로 원자적 처리:
  *   - 이전 마지막 pageVisits 항목의 leftAt을 now()로 (NULL일 때만 — 뒤로갔다 앞으로 시 기존 leftAt 보존)
  *   - 새 항목을 pageVisits 끝에 append
@@ -270,6 +272,10 @@ export async function recordStepVisit(
           eq(surveyResponses.id, responseId),
           // 동일 스텝이면 UPDATE 자체를 건너뛴다 (no-op idempotency)
           sql`COALESCE(${surveyResponses.currentStepId}, '') <> ${nextStepId}`,
+          // 열린 응답(진행 중·이탈 — 중간 저장과 같은 술어)이고 지워지지 않은 행만 — 관리자가 지운 행이나 이미 끝난 행에
+          // 늦게 온 페이지 이동이 페이지 기록·멈춘 쪽·활동 시각을 바꾸지 않게(이탈 판정·운영 현황이 흔들린다).
+          inArray(surveyResponses.status, [...openResponseStatusValues]),
+          isNull(surveyResponses.deletedAt),
         ),
       );
     return response;
@@ -293,7 +299,7 @@ export async function recordStepVisit(
  * - show: 마지막 visit이 닫혀 있으면(또는 빈 배열) currentStepId로 새 visit을 append.
  *   lastActivityAt을 갱신한다(복귀 = 활동).
  * - 둘 다 단일 UPDATE문 — 동시 hide/show 경합 시 PG 행 잠금으로 직렬화(lost update 방지).
- * - status='in_progress' 가드 — 공개 엔드포인트 IDOR 영향 제한 + 완료 후 늦은 beacon no-op.
+ * - status='in_progress' + 미삭제 가드 — 공개 엔드포인트 IDOR 영향 제한 + 완료·삭제 후 늦은 beacon no-op.
  */
 export async function recordVisibilitySegment(input: RecordVisibilitySegmentInput): Promise<void> {
   const { responseId, action } = input;
@@ -319,6 +325,8 @@ export async function recordVisibilitySegment(input: RecordVisibilitySegmentInpu
           and(
             eq(surveyResponses.id, responseId),
             eq(surveyResponses.status, 'in_progress'),
+            // 지운 행은 진행 중이어도 건드리지 않는다(관리자 삭제 뒤 늦게 온 이탈·복귀 신호).
+            isNull(surveyResponses.deletedAt),
             sql`jsonb_array_length(COALESCE(${surveyResponses.pageVisits}, '[]'::jsonb)) > 0`,
             sql`(${surveyResponses.pageVisits} -> -1 ->> 'leftAt') IS NULL`,
           ),
@@ -339,6 +347,7 @@ export async function recordVisibilitySegment(input: RecordVisibilitySegmentInpu
         and(
           eq(surveyResponses.id, responseId),
           eq(surveyResponses.status, 'in_progress'),
+          isNull(surveyResponses.deletedAt),
           sql`${surveyResponses.currentStepId} IS NOT NULL`,
           sql`(
           jsonb_array_length(COALESCE(${surveyResponses.pageVisits}, '[]'::jsonb)) = 0
