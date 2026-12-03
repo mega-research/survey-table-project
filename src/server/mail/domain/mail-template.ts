@@ -55,6 +55,21 @@ export const UpdateMailTemplateOutput = z.object({
 });
 export type UpdateMailTemplateOutput = z.infer<typeof UpdateMailTemplateOutput>;
 
+/**
+ * 회신 주소 확인 — 「답장 받을 메일」에 적은 주소가 이 시스템의 직원 계정 주소인가.
+ * 저장을 막지 않는 알림용이다(오타 확인). 주소 모양이 아니면 입력 단계에서 거부한다.
+ */
+export const CheckReplyToInput = z.object({
+  surveyId: z.string(),
+  address: z.string().trim().max(320).pipe(z.email()),
+});
+export type CheckReplyToInput = z.infer<typeof CheckReplyToInput>;
+
+/** registered = 활성 직원 계정 · inactive = 직원 계정이지만 활성이 아님(퇴사 등) · unregistered = 계정 없음. */
+export const replyToAccountStatusValues = ['registered', 'inactive', 'unregistered'] as const;
+export const CheckReplyToOutput = z.object({ status: z.enum(replyToAccountStatusValues) });
+export type CheckReplyToOutput = z.infer<typeof CheckReplyToOutput>;
+
 /** 목록/단건 read 출력 — MailTemplate row 전체(복잡 JSONB 포함) */
 export const MailTemplateRowSchema = z.custom<MailTemplate>();
 export type MailTemplateRow = z.infer<typeof MailTemplateRowSchema>;

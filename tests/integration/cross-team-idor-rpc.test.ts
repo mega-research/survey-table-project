@@ -629,6 +629,11 @@ const SURFACES: Record<string, SurfaceSpec> = {
     capability: 'mail.send',
     input: { surveyId: S, templateId: C },
   },
+  'mail.templates.checkReplyTo': {
+    gate: 'scoped',
+    capability: 'mail.send',
+    input: { surveyId: S, address: 'ops@megaresearch.co.kr' },
+  },
   'mail.preview.sample': {
     gate: 'scoped',
     capability: 'mail.view',

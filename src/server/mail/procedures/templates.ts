@@ -6,12 +6,15 @@ import { scoped } from '@/server/orpc';
 import { assertScopedSurveyCapabilityRpc } from '@/server/rpc-survey-access';
 
 import {
+  CheckReplyToInput,
+  CheckReplyToOutput,
   CreateMailTemplateInput,
   CreateMailTemplateOutput,
   DeleteMailTemplateInput,
   UpdateMailTemplateInput,
   UpdateMailTemplateOutput,
 } from '../domain/mail-template';
+import { checkReplyToAccount } from '../services/reply-to';
 import * as svc from '../services/templates';
 
 /**
@@ -75,8 +78,21 @@ const remove = scoped
     }
   });
 
+/**
+ * 「답장 받을 메일」 오타 알림 — 직원 계정 주소인지 답한다. 저장을 막지 않는다.
+ * 템플릿 쓰기와 같은 문(mail.send)이다 — 그 칸을 쓰는 사람만 묻는다.
+ */
+const checkReplyTo = scoped
+  .input(CheckReplyToInput)
+  .output(CheckReplyToOutput)
+  .handler(async ({ context, input }) => {
+    await assertScopedSurveyCapabilityRpc(context.actor, input.surveyId, 'mail.send');
+    return checkReplyToAccount(input.address);
+  });
+
 export const templates = {
   create,
   update,
   remove,
+  checkReplyTo,
 };

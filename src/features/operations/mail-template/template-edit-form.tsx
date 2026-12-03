@@ -170,6 +170,7 @@ export function TemplateEditForm({ surveyId, fromDomain, catalog, template, curr
     <Card>
       <CardContent className="space-y-8 p-8 pt-8">
         <MetaFields
+          surveyId={surveyId}
           values={meta}
           onChange={(next) => setState((prev) => ({ ...prev, ...next }))}
           fromDomain={fromDomain}

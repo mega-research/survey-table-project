@@ -56,6 +56,7 @@ export const SCOPED_INPUTS: Record<string, Record<string, unknown>> = {
   'mail.templates.create': { input: MAIL_TEMPLATE_INPUT },
   'mail.templates.update': { templateId: CHILD_ID, input: MAIL_TEMPLATE_INPUT },
   'mail.templates.remove': { templateId: CHILD_ID },
+  'mail.templates.checkReplyTo': { address: 'ops@megaresearch.co.kr' },
   'mail.preview.sample': { contactTargetId: CHILD_ID },
   'mail.preview.contactSample': { contactTargetId: CHILD_ID },
   'mail.preview.testSend': {
