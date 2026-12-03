@@ -22,7 +22,9 @@ import {
   type Scenario,
   TARGET,
   type ValidatorCase,
+  horizontalMerge,
   q0,
+  verticalMerge,
 } from '../../../tests/helpers/hidden-cell-scenarios';
 
 const view = vi.hoisted(() => ({ mobile: false }));
@@ -109,10 +111,25 @@ function snapshotOf(container: HTMLElement) {
     const id = el.getAttribute('data-cell-id')!;
     if (cells.at(-1) !== id) cells.push(id);
   }
-  const controls = container.querySelectorAll(
-    'input:not([type="hidden"]), textarea, select, [role="combobox"], [role="radio"], [role="checkbox"]',
-  ).length;
-  return `${cells.join(',')} | ${controls}`;
+  const controls = [
+    ...container.querySelectorAll(
+      'input:not([type="hidden"]), textarea, select, [role="combobox"], [role="radio"], [role="checkbox"]',
+    ),
+  ];
+  // 보기 컨트롤은 이름까지 DOM 순서대로 — data-cell-id 를 싣지 않는 카드에서도 어느 보기가 남았는지 보이게
+  const choiceNames = controls
+    .filter((el) => /radio|checkbox/.test(el.getAttribute('type') ?? el.getAttribute('role') ?? ''))
+    .map((el) => controlName(el));
+  const groupSections = [...container.querySelectorAll('[data-testid^="choice-group-section"]')].length;
+  return `${cells.join(',')} | ${controls.length} | ${choiceNames.join(',')} | 그룹 섹션 ${groupSections}`;
+}
+
+function controlName(el: Element): string {
+  const aria = el.getAttribute('aria-label');
+  if (aria) return aria;
+  const id = el.getAttribute('id');
+  const label = id ? el.ownerDocument.querySelector(`label[for="${CSS.escape(id)}"]`) : null;
+  return (label ?? el.closest('label'))?.textContent?.trim() || '(이름 없음)';
 }
 
 function clickByName(name: string): void {
@@ -123,20 +140,34 @@ function clickByName(name: string): void {
 }
 
 /** 첫 화면과, 버튼을 두 단계까지 하나씩 눌러 들어간 화면마다 그려진 칸 */
-function explore(scenario: Scenario, mode: MobileTableDisplayMode | null): Record<string, string> {
+function explore(
+  scenario: Scenario,
+  mode: MobileTableDisplayMode | null,
+  openSession = false,
+): Record<string, string> {
   const out: Record<string, string> = {};
-  const first = renderTable(scenario, mode);
+  // 세션으로 연 빈 범위 — 같은 마운트에서 「… 추가」를 먼저 누르고 들어간다
+  const renderOpened = () => {
+    const result = renderTable(scenario, mode);
+    if (openSession) {
+      for (const button of screen.queryAllByRole('button', { name: /추가$/ })) {
+        if (!(button as HTMLButtonElement).disabled) fireEvent.click(button);
+      }
+    }
+    return result;
+  };
+  const first = renderOpened();
   out['(첫 화면)'] = snapshotOf(first.container);
   const level1 = [...new Set(pressable())];
   first.unmount();
   for (const a of level1) {
-    const r1 = renderTable(scenario, mode);
+    const r1 = renderOpened();
     clickByName(a);
     out[a] = snapshotOf(r1.container);
     const level2 = [...new Set(pressable())].filter((name) => !level1.includes(name));
     r1.unmount();
     for (const b of level2) {
-      const r2 = renderTable(scenario, mode);
+      const r2 = renderOpened();
       clickByName(a);
       clickByName(b);
       out[`${a} > ${b}`] = snapshotOf(r2.container);
@@ -156,6 +187,33 @@ describe('드릴다운 · 카드 안까지 — 글자 입력 대상', () => {
         숨었을때: explore(mechanism.build(plainCase, true), mode),
         보일때: explore(mechanism.build(plainCase, false), mode),
       }).toMatchSnapshot();
+    });
+  });
+});
+
+describe('병합 조합 — 드릴다운 · 카드 안까지, 「+」를 누른 뒤 포함', () => {
+  describe.each([
+    ['가로 병합 시작 열 — 조건', (hidden: boolean) => horizontalMerge('condition', hidden)],
+    ['가로 병합 시작 열 — 열 단계', (hidden: boolean) => horizontalMerge('staged', hidden)],
+    ['세로 병합 시작 행 — 조건', (hidden: boolean) => verticalMerge('condition', hidden)],
+    ['세로 병합 시작 행 — 행 차례로 열기', (hidden: boolean) => verticalMerge('staged', hidden)],
+  ] as const)('%s', (_name, build) => {
+    it.each(MOBILE_VIEWS)('모바일 %s', (_viewName, mode) => {
+      view.mobile = true;
+      expect({
+        숨었을때: explore(build(true), mode),
+        보일때: explore(build(false), mode),
+        숨은채_추가누른뒤: explore(build(true), mode, true),
+      }).toMatchSnapshot();
+    });
+  });
+});
+
+describe('세션으로 연 빈 범위 — 드릴다운 · 카드 안까지', () => {
+  describe.each([['staged-rows'], ['staged-columns'], ['unopened-repeat-bundles']] as const)('%s', (key) => {
+    it.each(MOBILE_VIEWS)('모바일 %s', (_viewName, mode) => {
+      view.mobile = true;
+      expect(explore(MECHANISMS[key].build(plainCase, true), mode, true)).toMatchSnapshot();
     });
   });
 });

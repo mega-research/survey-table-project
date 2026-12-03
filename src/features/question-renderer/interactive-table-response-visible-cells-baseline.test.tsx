@@ -12,15 +12,15 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { InteractiveTableResponse } from '@/features/question-renderer/interactive-table-response';
 import { MOBILE_TABLE_DISPLAY_MODES, type MobileTableDisplayMode } from '@/types/mobile-table-display';
-import type { Question, TableCell, TableColumn, TableRow } from '@/types/survey';
 
 import {
   MECHANISMS,
   type Scenario,
   TARGET,
   type ValidatorCase,
+  horizontalMerge,
   q0,
-  whenQ0Is1,
+  verticalMerge,
 } from '../../../tests/helpers/hidden-cell-scenarios';
 
 const view = vi.hoisted(() => ({ mobile: false }));
@@ -52,68 +52,7 @@ afterEach(() => {
   view.mobile = false;
 });
 
-const input = (id: string): TableCell => ({ id, type: 'input', content: '' });
-const text = (id: string, content: string): TableCell => ({ id, type: 'text', content });
-const plainCase: ValidatorCase = { name: '글자 입력', target: input(TARGET) };
-
-function tableQuestion(parts: Partial<Question>): Question {
-  return { id: 'q1', type: 'table', title: '표', required: false, order: 1, ...parts } as Question;
-}
-
-/** 가로 병합 — A 가 c1 · c2 를 덮고 B 는 덮인 입력 칸. c1 이 조건 또는 열 단계로 빠진다 */
-function horizontalMerge(hider: 'condition' | 'staged', hidden: boolean): Scenario {
-  const columns: TableColumn[] = [
-    { id: 'c0', label: '항목' },
-    {
-      id: 'c1',
-      label: '가',
-      ...(hider === 'condition' ? { displayCondition: whenQ0Is1 } : hidden ? { revealStep: 2 } : {}),
-    },
-    { id: 'c2', label: '나' },
-  ];
-  const rows: TableRow[] = [
-    { id: 'r0', label: '앞', cells: [text('r0c0', '앞'), input('r0c1'), input('r0c2')] },
-    {
-      id: 'rm',
-      label: '병합',
-      cells: [text('rmc0', '병합'), { ...input('A'), colspan: 2 }, { ...input('B'), isHidden: true }],
-    },
-  ];
-  return {
-    question: tableQuestion({ tableColumns: columns, tableRowsData: rows }),
-    values: { r0c2: '1' },
-    allResponses: hider === 'condition' && !hidden ? { q0: '1' } : {},
-  };
-}
-
-/** 세로 병합 — rs 의 A 가 아래 rt 의 칸까지 덮는다. rs 가 조건 또는 행 차례로 열기로 빠진다 */
-function verticalMerge(hider: 'condition' | 'staged', hidden: boolean): Scenario {
-  const columns: TableColumn[] = [
-    { id: 'c0', label: '항목' },
-    { id: 'c1', label: '값' },
-  ];
-  const rows: TableRow[] = [
-    { id: 'r0', label: '앞', cells: [text('r0c0', '앞'), input('r0c1')] },
-    {
-      id: 'rs',
-      label: '시작',
-      cells: [text('rsc0', '시작'), { ...input('A'), rowspan: 2 }],
-      ...(hider === 'condition' ? { displayCondition: whenQ0Is1 } : {}),
-    },
-    { id: 'rt', label: '아래', cells: [text('rtc0', '아래'), { ...input('B'), isHidden: true }] },
-  ];
-  return {
-    question: tableQuestion({
-      tableColumns: columns,
-      tableRowsData: rows,
-      ...(hider === 'staged'
-        ? { stagedRowsConfig: { enabled: true, rowIds: ['rs', 'rt'], initialVisibleCount: hidden ? 0 : 2 } }
-        : {}),
-    }),
-    values: { r0c1: '1' },
-    allResponses: hider === 'condition' && !hidden ? { q0: '1' } : {},
-  };
-}
+const plainCase: ValidatorCase = { name: '글자 입력', target: { id: TARGET, type: 'input', content: '' } };
 
 interface Drawn {
   cells: string[];
