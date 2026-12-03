@@ -92,3 +92,112 @@ export function rescueObjectKey(args: {
   const seq = args.seq != null && Number.isInteger(args.seq) && args.seq >= 0 ? args.seq : 0;
   return `${args.surveyId}/${owner}/${args.kind}-${seq}-${stamp}-${args.tail}.bin`;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 복구 판정 — 복구 스크립트(`scripts/response-rescue.ts`)가 응답 하나의 보관 파일 묶음을 보고 고른다.
+// 판정표는 PRD-stage2 「복구 스크립트」. 순수 함수라 갈래표를 단위 테스트로 고정한다.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type RescueRowState = {
+  status: string;
+  deleted: boolean;
+  /** 응답자·저장이 마지막으로 이 행을 만진 시각. */
+  lastActivityAt: Date;
+};
+
+export type RescueJudgeInput = {
+  /** 설문이 있는가, 개인정보 보유기한이 지났는가. */
+  survey: { exists: boolean; retentionExpired: boolean };
+  /** 보관 파일이 가리키는 응답 행(응답 id 가 없거나 행이 없으면 null). */
+  row: RescueRowState | null;
+  /** 같은 설문·세션의 **다른** 행이 있는가 — 응답자가 새로 시작했거나 응답 시작 재시도가 성공함. */
+  otherRowForSession: boolean;
+  /** 이 묶음의 보관 파일들(복호화·검증 뒤). 비어 있지 않다. */
+  records: readonly Pick<RescueRecord, 'kind' | 'savedAt'>[];
+};
+
+export type RescueVerdict =
+  | { action: 'discard'; reason: RescueDiscardReason }
+  | { action: 'review'; reason: 'changed_after_rescue' }
+  | { action: 'complete_existing' }
+  | { action: 'write_answers_existing' }
+  | { action: 'create_and_complete'; rowMissing: true }
+  | { action: 'create_in_progress'; rowMissing: true };
+
+export type RescueDiscardReason =
+  | 'survey_missing'
+  | 'retention_expired'
+  | 'already_concluded'
+  | 'deleted'
+  | 'session_restarted';
+
+/** 판정을 미리보기 한 줄에 쓰는 말. */
+export const RESCUE_VERDICT_LABEL: Record<RescueVerdict['action'], string> = {
+  discard: '버림',
+  review: '확인 필요(적용 안 함)',
+  complete_existing: '완료로 넣기',
+  write_answers_existing: '답 쓰기(진행 중 유지)',
+  create_and_complete: '행 없음 → 만들고 완료로 넣기',
+  create_in_progress: '행 없음 → 진행 중으로 만들기',
+};
+
+export function judgeRescue(input: RescueJudgeInput): RescueVerdict {
+  if (!input.survey.exists) return { action: 'discard', reason: 'survey_missing' };
+  if (input.survey.retentionExpired) return { action: 'discard', reason: 'retention_expired' };
+
+  const hasComplete = input.records.some((r) => r.kind === 'complete');
+  const { row } = input;
+
+  if (row) {
+    if (row.deleted) return { action: 'discard', reason: 'deleted' };
+    if (row.status !== 'in_progress') return { action: 'discard', reason: 'already_concluded' };
+    // 마지막 보관 뒤에 행이 움직였다 — 응답자가 이어서 답했거나 그 뒤 저장이 성공했다. 옛 답으로 덮지 않는다.
+    const lastSaved = Math.max(...input.records.map((r) => Date.parse(r.savedAt)));
+    if (row.lastActivityAt.getTime() > lastSaved) {
+      return { action: 'review', reason: 'changed_after_rescue' };
+    }
+    return hasComplete ? { action: 'complete_existing' } : { action: 'write_answers_existing' };
+  }
+
+  if (input.otherRowForSession) return { action: 'discard', reason: 'session_restarted' };
+  return hasComplete
+    ? { action: 'create_and_complete', rowMissing: true }
+    : { action: 'create_in_progress', rowMissing: true };
+}
+
+/**
+ * 중간 저장·응답 시작 파일을 순서대로 합친 답. 응답 시작의 첫 답이 바닥이고, 중간 저장은 seq 순(같으면 보관 시각 순)으로
+ * 덮는다 — 실패한 동안 화면은 못 보낸 답을 버리지 않고 다음 요청에 다시 실으므로 뒤 파일이 앞 파일을 포함한다.
+ */
+export function mergeRescuedAnswers(
+  records: readonly Pick<RescueRecord, 'kind' | 'savedAt' | 'input'>[],
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = {};
+  for (const r of records) {
+    if (r.kind !== 'create') continue;
+    const input = r.input as { questionId?: unknown; value?: unknown } | null;
+    if (input && typeof input.questionId === 'string' && 'value' in input) {
+      merged[input.questionId] = input.value;
+    }
+  }
+  const drafts = records
+    .filter((r) => r.kind === 'draft')
+    .map((r) => ({
+      seq: Number((r.input as { seq?: unknown } | null)?.seq ?? 0) || 0,
+      at: Date.parse(r.savedAt),
+      answers: ((r.input as { answers?: unknown } | null)?.answers ?? {}) as Record<string, unknown>,
+    }))
+    .sort((a, b) => a.seq - b.seq || a.at - b.at);
+  for (const d of drafts) Object.assign(merged, d.answers);
+  return merged;
+}
+
+/** 가장 늦게 보관된 완료 제출 파일의 입력(없으면 null). */
+export function latestCompleteInput(
+  records: readonly Pick<RescueRecord, 'kind' | 'savedAt' | 'input'>[],
+): unknown {
+  const completes = records
+    .filter((r) => r.kind === 'complete')
+    .sort((a, b) => Date.parse(a.savedAt) - Date.parse(b.savedAt));
+  return completes.at(-1)?.input ?? null;
+}

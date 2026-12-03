@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { OptionalRescueContextField, rescueObjectKey } from './response-rescue';
+import {
+  judgeRescue,
+  latestCompleteInput,
+  mergeRescuedAnswers,
+  OptionalRescueContextField,
+  rescueObjectKey,
+} from './response-rescue';
 
 const SURVEY = '11111111-1111-4111-8111-111111111111';
 const RESPONSE = '22222222-2222-4222-8222-222222222222';
@@ -56,5 +62,58 @@ describe('OptionalRescueContextField — 복구 재료가 이상해도 저장 �
   it('모양이 틀리면 거부 대신 undefined', () => {
     expect(OptionalRescueContextField.parse({ surveyId: 3 })).toBeUndefined();
     expect(OptionalRescueContextField.parse('x'.repeat(10))).toBeUndefined();
+  });
+});
+
+
+describe('judgeRescue — 복구 판정표', () => {
+  const saved = '2026-12-03T01:00:00.000Z';
+  const before = new Date('2026-12-03T00:59:00.000Z');
+  const after = new Date('2026-12-03T01:05:00.000Z');
+  const okSurvey = { exists: true, retentionExpired: false };
+  const complete = [{ kind: 'draft' as const, savedAt: saved }, { kind: 'complete' as const, savedAt: saved }];
+  const draftsOnly = [{ kind: 'draft' as const, savedAt: saved }];
+  const open = { status: 'in_progress', deleted: false, lastActivityAt: before };
+
+  it.each([
+    ['설문 없음', { survey: { exists: false, retentionExpired: false }, row: null }, complete, { action: 'discard', reason: 'survey_missing' }],
+    ['보유기한 지남', { survey: { exists: true, retentionExpired: true }, row: null }, complete, { action: 'discard', reason: 'retention_expired' }],
+    ['그 뒤 정상 완료', { survey: okSurvey, row: { ...open, status: 'completed' } }, complete, { action: 'discard', reason: 'already_concluded' }],
+    ['자격미달로 종결', { survey: okSurvey, row: { ...open, status: 'screened_out' } }, complete, { action: 'discard', reason: 'already_concluded' }],
+    ['휴지통', { survey: okSurvey, row: { ...open, deleted: true } }, complete, { action: 'discard', reason: 'deleted' }],
+    ['진행 중 + 보관 뒤 변경', { survey: okSurvey, row: { ...open, lastActivityAt: after } }, complete, { action: 'review', reason: 'changed_after_rescue' }],
+    ['진행 중 + 완료 파일', { survey: okSurvey, row: open }, complete, { action: 'complete_existing' }],
+    ['진행 중 + 중간 저장만', { survey: okSurvey, row: open }, draftsOnly, { action: 'write_answers_existing' }],
+    ['행 없음 + 같은 세션 다른 행', { survey: okSurvey, row: null, otherRowForSession: true }, complete, { action: 'discard', reason: 'session_restarted' }],
+    ['행 없음 + 완료 파일', { survey: okSurvey, row: null }, complete, { action: 'create_and_complete', rowMissing: true }],
+    ['행 없음 + 중간 저장만', { survey: okSurvey, row: null }, draftsOnly, { action: 'create_in_progress', rowMissing: true }],
+  ] as const)('%s', (_label, state, records, expected) => {
+    expect(
+      judgeRescue({ otherRowForSession: false, ...state, records }),
+    ).toEqual(expected);
+  });
+});
+
+describe('mergeRescuedAnswers — 응답 시작 첫 답 위에 중간 저장을 seq 순으로', () => {
+  it('뒤 seq 가 앞 seq 를 덮고, 도착 순서와 상관없다', () => {
+    const merged = mergeRescuedAnswers([
+      { kind: 'draft', savedAt: '2026-12-03T01:00:02Z', input: { seq: 3, answers: { q1: 'c', q3: 'z' } } },
+      { kind: 'create', savedAt: '2026-12-03T01:00:00Z', input: { questionId: 'q1', value: 'a' } },
+      { kind: 'draft', savedAt: '2026-12-03T01:00:01Z', input: { seq: 2, answers: { q1: 'b', q2: 'y' } } },
+      { kind: 'complete', savedAt: '2026-12-03T01:00:03Z', input: { data: { questionResponses: { q9: 'ignored' } } } },
+    ]);
+    expect(merged).toEqual({ q1: 'c', q2: 'y', q3: 'z' });
+  });
+});
+
+describe('latestCompleteInput', () => {
+  it('가장 늦은 완료 제출 입력, 없으면 null', () => {
+    expect(
+      latestCompleteInput([
+        { kind: 'complete', savedAt: '2026-12-03T01:00:05Z', input: { n: 2 } },
+        { kind: 'complete', savedAt: '2026-12-03T01:00:01Z', input: { n: 1 } },
+      ]),
+    ).toEqual({ n: 2 });
+    expect(latestCompleteInput([{ kind: 'draft', savedAt: '2026-12-03T01:00:00Z', input: {} }])).toBeNull();
   });
 });

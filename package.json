@@ -46,6 +46,8 @@
     "workspace:seed:live": "DRY_RUN=false tsx --tsconfig tsconfig.scripts.json scripts/seed-workspace.ts",
     "versions:prune": "tsx --tsconfig tsconfig.scripts.json scripts/prune-version-snapshots.ts",
     "versions:prune:live": "DRY_RUN=false tsx --tsconfig tsconfig.scripts.json scripts/prune-version-snapshots.ts",
+    "rescue:check": "tsx --tsconfig tsconfig.scripts.json scripts/response-rescue.ts",
+    "rescue:check:live": "DRY_RUN=false tsx --tsconfig tsconfig.scripts.json scripts/response-rescue.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
