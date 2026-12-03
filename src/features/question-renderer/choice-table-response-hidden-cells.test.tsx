@@ -200,3 +200,56 @@ describe('동적 행 — 데스크톱도 고른 행만 그린다', () => {
     expect(screen.getByRole('button', { name: /항목 고르기/ })).toBeInTheDocument();
   });
 });
+
+describe('열 표시조건 — 앞 열이 숨어도 행 단위 카드의 축 이름은 남은 열의 이름이다', () => {
+  // 행 단위 카드는 화면에 남은 행(투영된 행)의 칸 번호로 축 이름을 찾는다 — 원래 열 목록을 같은 번호로 읽으면
+  // 앞 열이 숨은 만큼 한 칸 앞 열의 이름이 나온다(2026-12-03 아키텍처 리뷰 D6).
+  const axisQuestion = {
+    id: 'q19',
+    type: 'radio',
+    title: '축 이름',
+    required: false,
+    order: 2,
+    optionsSource: 'table',
+    mobileTableDisplayMode: 'row-cards',
+    choiceGroups: [
+      { id: 'now', groupKey: 'rad1', type: 'radio', label: '' },
+      { id: 'plan', groupKey: 'rad2', type: 'radio', label: '' },
+    ],
+    tableColumns: [
+      { id: 'c-note', label: '비고', displayCondition: showWhenYes },
+      { id: 'c-label', label: '항목' },
+      { id: 'c-now', label: '현재 활용' },
+      { id: 'c-plan', label: '활용 계획' },
+    ],
+    tableRowsData: [
+      {
+        id: 'r1',
+        label: '회의실',
+        cells: [
+          { id: 'r1-note', type: 'text', content: '비고' },
+          { id: 'r1-label', type: 'text', content: '회의실' },
+          { id: 'r1-now', type: 'choice_opt', content: '', choiceLabel: '회의실', choiceGroupId: 'now' },
+          { id: 'r1-plan', type: 'choice_opt', content: '', choiceLabel: '회의실', choiceGroupId: 'plan' },
+        ],
+      },
+    ],
+  } as Question;
+
+  it('숨은 첫 열을 건너뛰고 「현재 활용」·「활용 계획」을 축 이름으로 쓴다', () => {
+    view.mobile = true;
+    render(
+      <ChoiceTableResponse
+        question={axisQuestion}
+        value={[]}
+        onChange={vi.fn()}
+        allResponses={hiddenResponses}
+        allQuestions={[source, axisQuestion]}
+      />,
+    );
+    expect(screen.getAllByText('현재 활용').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('활용 계획').length).toBeGreaterThan(0);
+    // 숨지 않은 열 「항목」이 축 이름으로 끌려오지 않는다
+    expect(screen.queryByText('항목')).toBeNull();
+  });
+});

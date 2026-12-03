@@ -873,13 +873,15 @@ function ChoiceTableResponseBody({
   /**
    * 보기 셀의 축 라벨 — 행 하나에 보기 셀이 여럿일 때(열마다 하나씩 고르는 표) 각 컨트롤이
    * 어느 열 것인지 알려준다. 보기 그룹 라벨을 먼저 쓰고, 없으면 그 셀이 선 열의 헤더로 폴백.
+   * 행은 화면에 남은 행(rowWiseLayout.rows)이라 칸 번호는 남은 열 목록의 번호다 — 원래 열 목록을 같은 번호로
+   * 읽으면 앞 열이 표시 조건으로 숨은 만큼 다른 열의 이름이 나온다(2026-12-03 아키텍처 리뷰 D6).
    */
   const resolveChoiceAxisLabel = (row: TableRow, choiceCell: TableCell): string => {
     const group = (question.choiceGroups ?? []).find((g) => g.id === choiceCell.choiceGroupId);
     const groupLabel = (group?.label ?? '').trim();
     if (groupLabel) return substituteTokens(groupLabel, attrs, quotes);
     const colIndex = row.cells.findIndex((c) => c.id === choiceCell.id);
-    const columnLabel = (question.tableColumns?.[colIndex]?.label ?? '').trim();
+    const columnLabel = (rowWiseLayout.columns[colIndex]?.label ?? '').trim();
     return columnLabel ? substituteTokens(columnLabel, attrs, quotes) : '';
   };
 
