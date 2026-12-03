@@ -5,11 +5,13 @@ import {
   buildValidationCtx,
   isQuestionAnswered,
   isQuestionRequired,
+  judgePath,
   judgeStep,
 } from '@/features/survey-response/lib/blocking-verdict';
 import { collectTableSoftWarnings } from '@/features/survey-response/lib/numeric-validation';
 import { CHANGE_CONFIRM_KEY } from '@/lib/survey/change-confirmation';
 import type { Question } from '@/types/survey';
+import { buildRenderSteps } from '@/utils/group-ordering';
 
 function text(id: string, overrides: Partial<Question> = {}): Question {
   return { id, type: 'text', title: id, required: false, order: 0, ...overrides } as Question;
@@ -277,5 +279,192 @@ describe('judgeStep — 수식 · 프리필 잠금은 명단 값만 (Q8)', () =>
     expect(
       judgeStep([q], materials([q], { responses, contactAttrs: { 메일: '주소아님' } })).block,
     ).toBeNull();
+  });
+});
+
+/** 쪽 나눔을 넣은 설문 — 각 배열이 한 쪽 */
+function pages(...pageQuestions: Question[][]): Question[] {
+  let order = 0;
+  return pageQuestions.flatMap((page) =>
+    page.map((q, i) => ({ ...q, order: order++, ...(i === 0 && order > 1 ? { pageBreakBefore: true } : {}) })),
+  );
+}
+function scope(questions: Question[], adminEdit = false) {
+  return {
+    steps: buildRenderSteps(questions, []),
+    groups: [],
+    evalCtx: { responses: {}, contactAttrs: {}, lookups: [] },
+    adminEdit,
+  };
+}
+
+describe('judgePath — 제출도 지나온 쪽 전체에 「다음」과 같은 순서 (Q7)', () => {
+  it('시나리오 A — 앞쪽의 밝히지 않은 변동 확인 문항으로 막는다', () => {
+    const qs = pages([text('p1')], [text('p2')]);
+    const m = materials(qs, { confirmPriorAnswers: { p1: '작년' }, responses: { p2: '답' } });
+    expect(judgePath(scope(qs), m)).toEqual({
+      stepIndex: 0,
+      block: { kind: 'change-confirm', questionId: 'p1' },
+    });
+  });
+
+  it('시나리오 B — 확인 대기인 빈 필수 문항은 필수가 아니라 변동 확인 사유로 나온다', () => {
+    const qs = pages([text('p1', { required: true })], [text('p2')]);
+    const m = materials(qs, { confirmPriorAnswers: { p1: '작년' } });
+    expect(judgePath(scope(qs), m)?.block).toEqual({ kind: 'change-confirm', questionId: 'p1' });
+  });
+
+  it('확인 대기인 표 문항은 제출에서도 차단형 검증에 걸리지 않는다', () => {
+    const qs = pages([rangedNumber('p1')], [text('p2')]);
+    const m = materials(qs, {
+      confirmPriorAnswers: { p1: '5' },
+      responses: { p1: '5', [CHANGE_CONFIRM_KEY]: {} },
+    });
+    expect(judgePath(scope(qs), m)?.block.kind).toBe('change-confirm');
+  });
+
+  it('시나리오 C — 막힌 쪽의 빠진 필수 전부를 강조 대상으로 낸다', () => {
+    const qs = pages([text('a', { required: true }), text('b', { required: true })], [text('c')]);
+    expect(judgePath(scope(qs), materials(qs, { responses: { c: '답' } }))).toEqual({
+      stepIndex: 0,
+      block: { kind: 'required', questionIds: ['a', 'b'], withNumericNotice: false },
+    });
+  });
+
+  it('처음 막히는 쪽을 낸다 — 뒤쪽의 빈 필수보다 앞쪽의 범위 위반이 먼저다', () => {
+    const qs = pages([rangedNumber('a')], [text('b', { required: true })]);
+    expect(judgePath(scope(qs), materials(qs, { responses: { a: '5' } }))).toEqual({
+      stepIndex: 0,
+      block: { kind: 'numeric', questionId: 'a' },
+    });
+  });
+
+  it('여러 쪽에서 결과는 처음 막힌 쪽의 쪽 범위 결과와 같다', () => {
+    const qs = pages([text('a')], [text('b', { required: true }), rangedNumber('c')], [text('d')]);
+    const m = materials(qs, { responses: { a: '답', c: '500' } });
+    const steps = buildRenderSteps(qs, []);
+    const second = steps[1]!.items.map((item) => item.question);
+    expect(judgePath(scope(qs), m)).toEqual({ stepIndex: 1, block: judgeStep(second, m).block });
+  });
+
+  it('한 쪽짜리 경로에서 두 범위의 결과가 같다', () => {
+    const qs = [text('a', { required: true }), rangedNumber('b')];
+    for (const responses of [{}, { a: '답', b: '5' }, { a: '답', b: '50' }]) {
+      const m = materials(qs, { responses });
+      expect(judgePath(scope(qs), m)?.block ?? null).toEqual(judgeStep(qs, m).block);
+    }
+  });
+
+  it('표시 조건으로 숨은 문항은 대상이 아니다', () => {
+    const hidden = text('h', {
+      required: true,
+      displayCondition: {
+        logicType: 'AND',
+        conditions: [
+          {
+            id: 'c',
+            enabled: true,
+            logicType: 'AND',
+            conditionType: 'value-match',
+            sourceQuestionId: 'a',
+            requiredValues: ['보여줘'],
+          },
+        ],
+      },
+    } as Partial<Question>);
+    const qs = pages([text('a')], [hidden]);
+    expect(judgePath(scope(qs), materials(qs, { responses: { a: '아님' } }))).toBeNull();
+  });
+});
+
+describe('judgePath — 관리자 응답 수정 (완화 정책 무변경)', () => {
+  it('빈 필수는 경고 없이 통과한다', () => {
+    const qs = pages([text('a', { required: true })], [text('b', { required: true })]);
+    expect(judgePath(scope(qs, true), materials(qs))).toBeNull();
+  });
+
+  it('형식 불일치처럼 완화할 수 있는 것은 통과한다', () => {
+    const qs = [text('mail', { inputType: 'email' })];
+    const m = materials(qs, { responses: { mail: '주소아님' } });
+    expect(judgeStep(qs, m).block?.kind).toBe('numeric');
+    expect(judgePath(scope(qs, true), m)).toBeNull();
+  });
+
+  it('값이 든 칸의 범위 위반은 막는다', () => {
+    const qs = pages([text('a', { required: true })], [rangedNumber('b')]);
+    expect(judgePath(scope(qs, true), materials(qs, { responses: { b: '5' } }))).toEqual({
+      stepIndex: 1,
+      block: { kind: 'numeric', questionId: 'b' },
+    });
+  });
+});
+
+describe('judgePath — 훅의 제출 검증에서 옮겨 온 것', () => {
+  it('쿼터 게이트 문항도 제출 전에 필수로 막는다', () => {
+    const qs = pages([text('gate')], [text('b')]);
+    const gate = { questionIds: ['gate'] } as unknown as VerdictMaterials['quotaGate'];
+    expect(judgePath(scope(qs), materials(qs, { quotaGate: gate, responses: { b: '답' } }))).toEqual({
+      stepIndex: 0,
+      block: { kind: 'required', questionIds: ['gate'], withNumericNotice: false },
+    });
+  });
+
+  it('편집 중인 상세 기재를 경로 판정에도 쓴다 — 표의 필수 칸 상세 기재가 채워졌으면 통과', () => {
+    const t = {
+      id: 't',
+      type: 'table',
+      title: '선택 표',
+      required: false,
+      order: 0,
+      tableRowsData: [
+        {
+          id: 'row-1',
+          label: '행',
+          cells: [
+            {
+              id: 'required-radio',
+              type: 'radio',
+              content: '',
+              required: true,
+              radioOptions: [
+                { id: 'detail-option', value: 'detail-value', label: '기타', allowTextInput: true },
+              ],
+            },
+          ],
+        },
+      ],
+    } as Question;
+    const responses = { t: { 'required-radio': 'detail-value' } };
+    expect(
+      judgePath(
+        scope([t]),
+        materials([t], { responses, optionTextsByQuestion: { t: { 'detail-option': '유효한 상세기입' } } }),
+      ),
+    ).toBeNull();
+    expect(judgePath(scope([t]), materials([t], { responses }))?.block.kind).toBe('numeric');
+  });
+
+  it('관리자 수정 — 필수 셀 누락(required-cells)만 있으면 통과한다', () => {
+    const t = {
+      id: 't',
+      type: 'table',
+      title: '표',
+      required: false,
+      order: 0,
+      tableRowsData: [
+        {
+          id: 'row-1',
+          label: '행',
+          cells: [
+            { id: 'required-input', type: 'input', content: '', required: true },
+            { id: 'note', type: 'input', content: '' },
+          ],
+        },
+      ],
+    } as Question;
+    // 표를 건드렸고(다른 칸에 값) 필수 칸이 비었다 — 응답자에게는 required-cells 차단
+    const m = materials([t], { responses: { t: { note: '메모' } } });
+    expect(judgeStep([t], m).block?.kind).toBe('numeric');
+    expect(judgePath(scope([t], true), m)).toBeNull();
   });
 });

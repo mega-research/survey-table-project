@@ -5,8 +5,8 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useResponseLifecycle } from '@/features/survey-response/hooks/use-response-lifecycle';
-import { buildRenderSteps, type RenderStep } from '@/utils/group-ordering';
-import type { Question, QuestionGroup, Survey } from '@/types/survey';
+import type { RenderStep } from '@/utils/group-ordering';
+import type { Question, Survey } from '@/types/survey';
 import type { BranchEvalCtx } from '@/utils/branch-logic';
 
 // RPC client 모킹 — 응답 쓰기 경로(createWithFirstAnswer/createBlank/complete) +
@@ -77,12 +77,9 @@ function baseArgs(over: Partial<Parameters<typeof useResponseLifecycle>[0]> = {}
     setHasTestAttemptOwnership: vi.fn(),
     loadedSurvey: survey,
     contactAttrs: {} as Record<string, string | undefined>,
-    priorAnswers: null,
     currentStep: step,
     currentStepIndex: 0,
-    steps: [step] as RenderStep[],
     questions: [] as Question[],
-    groups: [] as QuestionGroup[],
     visibleQuestions: [] as Question[],
     evalCtx: emptyEvalCtx,
     responses: {} as Record<string, unknown>,
@@ -97,16 +94,12 @@ function baseArgs(over: Partial<Parameters<typeof useResponseLifecycle>[0]> = {}
     resetResponseState: vi.fn(),
     isRecovering: false,
     recoveredDraftSeq: undefined as number | undefined,
-    isQuestionAnswered: vi.fn(() => true),
-    isQuestionRequired: vi.fn((q: Question) => q.required),
     visibleProgressRef,
     setHighlightQuestionIds: vi.fn(),
     setDuplicateStatus: vi.fn(),
     setInviteIsInvalid: vi.fn(),
     setIsSubmitting: vi.fn(),
-    setCurrentStepIndex: vi.fn(),
     setIsCompleted: vi.fn(),
-    setNumericErrorStepIndex: vi.fn(),
     buildOptTextsPayload: vi.fn((_vq: Question[], r: Record<string, unknown>) => r),
     ...over,
   } satisfies Parameters<typeof useResponseLifecycle>[0];
@@ -517,26 +510,21 @@ describe('useResponseLifecycle - handleSubmit', () => {
     vi.clearAllMocks();
   });
 
-  it('필수 판정은 화면이 넘겨준 술어를 쓴다 — 쿼터 게이트·그룹 필수 문항도 제출 전에 막는다', async () => {
-    // 「다음」은 question.required 에 쿼터 게이트·그룹별 필수까지 보는데, 제출의 최종 검사는
-    // question.required 만 봐서 재개 등으로 앞 페이지 검사를 건너뛴 응답이 그 문항을 비운 채 완료됐다.
-    const gate = {
-      id: 'q-gate',
-      type: 'radio',
-      title: '쿼터 게이트',
-      required: false,
+  it('제출은 검증하지 않는다 — 빈 필수 · 범위 위반이 있어도 행 확보 · 저장 · 종결만 한다(차단 판정은 흐름이 부르기 전에 한다)', async () => {
+    const requiredNumber = {
+      id: 'q-num',
+      type: 'text',
+      title: '숫자',
+      required: true,
       order: 0,
-      options: [],
+      inputType: 'number',
+      numberFormat: { min: 10 },
     } as unknown as Question;
-    const steps = buildRenderSteps([gate], []);
     const args = baseArgs({
       currentResponseId: 'r1',
-      questions: [gate],
-      visibleQuestions: [gate],
-      steps,
-      currentStep: steps[0]!,
-      isQuestionAnswered: vi.fn(() => false),
-      isQuestionRequired: vi.fn((q: Question) => q.id === 'q-gate'),
+      questions: [requiredNumber, { ...requiredNumber, id: 'q-empty' }],
+      visibleQuestions: [requiredNumber],
+      responses: { 'q-num': '5' },
     });
     const { result } = renderHook(() => useResponseLifecycle(args));
 
@@ -544,8 +532,8 @@ describe('useResponseLifecycle - handleSubmit', () => {
       await result.current.handleSubmit();
     });
 
-    expect(complete).not.toHaveBeenCalled();
-    expect(args.setHighlightQuestionIds).toHaveBeenCalledWith(new Set(['q-gate']));
+    expect(complete).toHaveBeenCalledWith(expect.objectContaining({ responseId: 'r1' }));
+    expect(args.setIsCompleted).toHaveBeenCalledWith(true);
   });
 
   it('currentResponseId 가 null 이면 blank fallback INSERT 후 complete 한다', async () => {
@@ -740,233 +728,6 @@ describe('useResponseLifecycle - handleSubmit', () => {
     expect(complete).not.toHaveBeenCalled();
     expect(args.resetResponseState).toHaveBeenCalledTimes(1);
     expect(args.setIsCompleted).not.toHaveBeenCalled();
-  });
-
-  it('숫자 차단형 검증 위반이면 제출을 진행하지 않고 setNumericErrorStepIndex 를 호출한다', async () => {
-    const numQ = {
-      id: 'q-num',
-      type: 'text',
-      title: '숫자',
-      required: false,
-      order: 0,
-      inputType: 'number',
-      numberFormat: { min: 10 },
-    } as unknown as Question;
-    const numStep: RenderStep = {
-      kind: 'page',
-      items: [{ question: numQ, rootGroupId: null, rootGroupName: null, subgroupName: null }],
-    } as unknown as RenderStep;
-    const args = baseArgs({
-      questions: [numQ],
-      steps: [numStep],
-      currentStep: numStep,
-      currentStepIndex: 0,
-      // min 10 미달 — collectNumericIssues 가 range 위반을 반환한다
-      responses: { 'q-num': '5' },
-    });
-    const { result } = renderHook(() => useResponseLifecycle(args));
-
-    await act(async () => {
-      await result.current.handleSubmit();
-    });
-
-    expect(args.setNumericErrorStepIndex).toHaveBeenCalledWith(0);
-    expect(args.setIsSubmitting).toHaveBeenCalledWith(false);
-    expect(createBlank).not.toHaveBeenCalled();
-    expect(complete).not.toHaveBeenCalled();
-    expect(args.setIsCompleted).not.toHaveBeenCalled();
-  });
-
-  it('현재 단계에서 통과한 필수 셀 상세기입을 전체 제출 검증에도 전달한다', async () => {
-    const tableQuestion = {
-      id: 'q-table',
-      type: 'table',
-      title: '선택 표',
-      required: false,
-      order: 0,
-      tableRowsData: [
-        {
-          id: 'row-1',
-          label: '행',
-          cells: [
-            {
-              id: 'required-radio',
-              type: 'radio',
-              content: '',
-              required: true,
-              radioOptions: [
-                {
-                  id: 'detail-option',
-                  value: 'detail-value',
-                  label: '기타',
-                  allowTextInput: true,
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    } as Question;
-    const tableStep: RenderStep = {
-      kind: 'page',
-      items: [
-        {
-          question: tableQuestion,
-          rootGroupId: null,
-          rootGroupName: null,
-          subgroupName: null,
-        },
-      ],
-    } as RenderStep;
-    const args = baseArgs({
-      currentResponseId: 'response-with-detail',
-      questions: [tableQuestion],
-      visibleQuestions: [tableQuestion],
-      steps: [tableStep],
-      currentStep: tableStep,
-      responses: {
-        'q-table': {
-          'required-radio': 'detail-value',
-        },
-      },
-    });
-    Object.assign(args, {
-      optionTextsByQuestion: {
-        'q-table': { 'detail-option': '유효한 상세기입' },
-      },
-    });
-    const { result } = renderHook(() => useResponseLifecycle(args));
-
-    await act(async () => {
-      await result.current.handleSubmit();
-    });
-
-    expect(args.setNumericErrorStepIndex).not.toHaveBeenCalled();
-    expect(complete).toHaveBeenCalledWith(
-      expect.objectContaining({ responseId: 'response-with-detail' }),
-    );
-    expect(args.setIsCompleted).toHaveBeenCalledWith(true);
-  });
-
-  describe('admin-edit — 빈 필수 완화(요구 5/6)', () => {
-    function adminArgs(over: Partial<Parameters<typeof useResponseLifecycle>[0]> = {}) {
-      const onSubmit = vi.fn().mockResolvedValue(undefined);
-      const adminContext = {
-        responseId: 'r',
-        surveyId: 's',
-        initialResponses: {},
-        versionSnapshot: null,
-        initialContactAttrs: {},
-        onSubmit,
-      };
-      return { args: baseArgs({ isAdminEdit: true, adminContext, ...over }), onSubmit };
-    }
-
-    it('완전 미응답 필수 질문이 있어도 차단하지 않고 onSubmit 을 호출한다 (다른 스텝에 남은 빈 필수는 handleNext 가 이미 페이지 단위로 경고했다고 전제)', async () => {
-      const requiredQ = {
-        id: 'q-required',
-        type: 'text',
-        title: '이름',
-        required: true,
-        order: 0,
-      } as unknown as Question;
-      const requiredStep: RenderStep = {
-        kind: 'page',
-        items: [
-          { question: requiredQ, rootGroupId: null, rootGroupName: null, subgroupName: null },
-        ],
-      } as unknown as RenderStep;
-      const { args, onSubmit } = adminArgs({
-        questions: [requiredQ],
-        visibleQuestions: [requiredQ],
-        steps: [requiredStep],
-        currentStep: requiredStep,
-        responses: {},
-        isQuestionAnswered: vi.fn(() => false),
-      });
-      const { result } = renderHook(() => useResponseLifecycle(args));
-
-      await act(async () => {
-        await result.current.handleSubmit();
-      });
-
-      expect(args.setNumericErrorStepIndex).not.toHaveBeenCalled();
-      expect(args.setCurrentStepIndex).not.toHaveBeenCalled();
-      expect(onSubmit).toHaveBeenCalledTimes(1);
-    });
-
-    it('필수 셀 누락(required-cells)만 있어도 차단하지 않고 onSubmit 을 호출한다', async () => {
-      const tableQuestion = {
-        id: 'q-table',
-        type: 'table',
-        title: '표',
-        required: false,
-        order: 0,
-        tableRowsData: [
-          {
-            id: 'row-1',
-            label: '행',
-            cells: [{ id: 'required-radio', type: 'radio', content: '', required: true }],
-          },
-        ],
-      } as Question;
-      const tableStep: RenderStep = {
-        kind: 'page',
-        items: [
-          { question: tableQuestion, rootGroupId: null, rootGroupName: null, subgroupName: null },
-        ],
-      } as RenderStep;
-      const { args, onSubmit } = adminArgs({
-        questions: [tableQuestion],
-        visibleQuestions: [tableQuestion],
-        steps: [tableStep],
-        currentStep: tableStep,
-        // required-radio 미입력 — required-cells 이슈만 발생, 차단형 아님
-        responses: { 'q-table': {} },
-      });
-      const { result } = renderHook(() => useResponseLifecycle(args));
-
-      await act(async () => {
-        await result.current.handleSubmit();
-      });
-
-      expect(args.setNumericErrorStepIndex).not.toHaveBeenCalled();
-      expect(onSubmit).toHaveBeenCalledTimes(1);
-    });
-
-    it('차단형 위반(range)은 admin-edit 이어도 계속 막고 onSubmit 을 호출하지 않는다', async () => {
-      const numQ = {
-        id: 'q-num',
-        type: 'text',
-        title: '숫자',
-        required: false,
-        order: 0,
-        inputType: 'number',
-        numberFormat: { min: 10 },
-      } as unknown as Question;
-      const numStep: RenderStep = {
-        kind: 'page',
-        items: [{ question: numQ, rootGroupId: null, rootGroupName: null, subgroupName: null }],
-      } as unknown as RenderStep;
-      const { args, onSubmit } = adminArgs({
-        questions: [numQ],
-        visibleQuestions: [numQ],
-        steps: [numStep],
-        currentStep: numStep,
-        currentStepIndex: 0,
-        // min 10 미달 — collectNumericIssues 가 range 위반을 반환한다(차단형, 완화 불가)
-        responses: { 'q-num': '5' },
-      });
-      const { result } = renderHook(() => useResponseLifecycle(args));
-
-      await act(async () => {
-        await result.current.handleSubmit();
-      });
-
-      expect(args.setNumericErrorStepIndex).toHaveBeenCalledWith(0);
-      expect(onSubmit).not.toHaveBeenCalled();
-      expect(args.setIsCompleted).not.toHaveBeenCalled();
-    });
   });
 });
 

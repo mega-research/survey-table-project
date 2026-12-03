@@ -64,8 +64,9 @@ import {
 import {
   type VerdictMaterials,
   isQuestionAnswered as isQuestionAnsweredOf,
-  isQuestionRequired as isQuestionRequiredOf,
+  judgePath,
   judgeStep,
+  type StepBlock,
 } from '@/features/survey-response/lib/blocking-verdict';
 import {
   resolveHeaderDescriptions,
@@ -1231,10 +1232,6 @@ function SurveyResponseFlowActive({
       traversedQuestionIds,
     ],
   );
-  const isQuestionRequired = useCallback(
-    (question: Question) => isQuestionRequiredOf(question, verdictMaterials.quotaGate),
-    [verdictMaterials],
-  );
   const isQuestionAnswered = useCallback(
     (question: Question) => isQuestionAnsweredOf(question, verdictMaterials),
     [verdictMaterials],
@@ -1467,12 +1464,9 @@ function SurveyResponseFlowActive({
     setHasTestAttemptOwnership,
     loadedSurvey,
     contactAttrs,
-    priorAnswers,
     currentStep,
     currentStepIndex,
-    steps,
     questions,
-    groups,
     visibleQuestions,
     evalCtx,
     responses,
@@ -1488,9 +1482,6 @@ function SurveyResponseFlowActive({
     resetResponseState,
     isRecovering,
     recoveredDraftSeq,
-    isQuestionAnswered,
-    isQuestionRequired,
-    optionTextsByQuestion: effectiveOptionTextsByQuestion,
     visibleProgressRef,
     setHighlightQuestionIds,
     setDuplicateStatus,
@@ -1499,11 +1490,9 @@ function SurveyResponseFlowActive({
     localeRef: systemLocaleRef,
     setInviteIsInvalid,
     setIsSubmitting,
-    setCurrentStepIndex,
     setIsCompleted,
     setCompletionOutcome,
     buildOptTextsPayload: buildSubmissionPayload,
-    setNumericErrorStepIndex,
   });
   // 제출 자리 상자(응답 유실 방지 1단계) — 휴대폰은 하단 바 위, PC 는 제출 줄 위에 같은 상태를 그린다.
   const submitRetryBoxState = useSubmitRetryBoxState(
@@ -1695,6 +1684,38 @@ function SurveyResponseFlowActive({
   };
 
   /**
+   * 차단 판정이 낸 사유를 화면에 세운다 — 강조 · 안내 상태 · 착지. 「다음」(지금 쪽)과 제출(처음 막힌 쪽)이
+   * 같이 쓴다. 다른 쪽이면 그 쪽으로 옮기고 안내 상태를 **옮길 쪽 번호로** 세운다(필수 안내는 쪽이 바뀌면
+   * 스스로 지워지므로). 상단 스크롤은 쪽 전환 effect 가 커밋 뒤에 하고, 검증 안내 착지는 그 뒤 두 프레임이다.
+   */
+  const showBlock = (block: StepBlock, stepIndex: number) => {
+    if (stepIndex !== currentStepIndex) setCurrentStepIndex(stepIndex);
+    switch (block.kind) {
+      case 'change-confirm':
+        setHighlightQuestionIds(new Set([block.questionId]));
+        setChangeConfirmErrorStepIndex(stepIndex);
+        landOnValidationNotice(block.questionId);
+        return;
+      case 'required': {
+        // 미답 필수 전부를 강조한다 — 첫 문항만 짚으면 답할 때마다 다음 것이 하나씩 나타나
+        // 응답자가 몇 번 더 막힐지 알 수 없다. 착지는 첫 문항.
+        setHighlightQuestionIds(new Set(block.questionIds));
+        setRequiredErrorStepIndex(stepIndex);
+        if (block.withNumericNotice) setNumericErrorStepIndex(stepIndex);
+        const firstUnanswered = block.questionIds[0];
+        if (firstUnanswered) landOnValidationNotice(firstUnanswered);
+        return;
+      }
+      case 'numeric':
+        // 위반 셀 이동은 배너의 "위치로 이동" 버튼이 담당(자동 스크롤은 표가 커서 어중간하게 멈춤).
+        setHighlightQuestionIds(new Set([block.questionId]));
+        setNumericErrorStepIndex(stepIndex);
+        landOnValidationNotice(block.questionId);
+        return;
+    }
+  };
+
+  /**
    * 「다음」. 언어 페이지의 자동 넘김(`useLanguagePage`)은 `languageAdvance` 를 함께 넘긴다 —
    * 방문 기록을 고쳐 쌓고, 쿼터 첫 판정을 기다리는 사이 응답자가 다시 골랐으면 낡은 답으로 넘기지
    * 않고 지금 답으로 다시 넘긴다.
@@ -1754,29 +1775,8 @@ function SurveyResponseFlowActive({
     // 변동 확인은 풀지 않는다(애초에 admin-edit 에는 이월 응답이 실리지 않아 목록이 비어 있다).
     const block = stepVerdict.block;
     if (block && !(bypassEmptyRequired && block.kind !== 'change-confirm')) {
-      switch (block.kind) {
-        case 'change-confirm':
-          setHighlightQuestionIds(new Set([block.questionId]));
-          setChangeConfirmErrorStepIndex(currentStepIndex);
-          landOnValidationNotice(block.questionId);
-          return;
-        case 'required': {
-          // 미답 필수 전부를 강조한다 — 첫 문항만 짚으면 답할 때마다 다음 것이 하나씩 나타나
-          // 응답자가 몇 번 더 막힐지 알 수 없다. 착지는 첫 문항.
-          setHighlightQuestionIds(new Set(block.questionIds));
-          setRequiredErrorStepIndex(currentStepIndex);
-          if (block.withNumericNotice) setNumericErrorStepIndex(currentStepIndex);
-          const firstUnanswered = block.questionIds[0];
-          if (firstUnanswered) landOnValidationNotice(firstUnanswered);
-          return;
-        }
-        case 'numeric':
-          // 위반 셀 이동은 배너의 "위치로 이동" 버튼이 담당(자동 스크롤은 표가 커서 어중간하게 멈춤).
-          setHighlightQuestionIds(new Set([block.questionId]));
-          landOnValidationNotice(block.questionId);
-          setNumericErrorStepIndex(currentStepIndex);
-          return;
-      }
+      showBlock(block, currentStepIndex);
+      return;
     }
 
     // 제출 직전 되묻기(추적조사) — 차단이 아니라 확인이다. 다이얼로그에서 "이대로 제출"을
@@ -1901,6 +1901,17 @@ function SurveyResponseFlowActive({
     setStepHistory((prev) => [...(rebaseHistory ? rebaseHistory(prev) : prev), currentStepIndex]);
 
     if (nextIndex === -1) {
+      // 제출도 지나온 쪽 전체에 「다음」과 같은 순서 · 같은 안내로 막는다(경로 범위 판정, Q7). 처음 막히는
+      // 쪽으로 옮겨 그 쪽에서 「다음」을 눌렀을 때와 같은 화면을 세운다 — 재접속으로 앞쪽의 변동 확인을
+      // 다시 지나지 않은 응답자도 그 문항을 밝힌 뒤에 제출된다.
+      const pathBlock = judgePath(
+        { steps, groups, evalCtx, adminEdit: isAdminEdit },
+        verdictMaterials,
+      );
+      if (pathBlock) {
+        showBlock(pathBlock.block, pathBlock.stepIndex);
+        return;
+      }
       quotaRecheckStaleRef.current = true;
       handleSubmit();
       return;

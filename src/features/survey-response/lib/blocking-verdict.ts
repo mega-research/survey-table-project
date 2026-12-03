@@ -13,6 +13,7 @@ import {
   hasExplicitRequiredChoiceGroup,
   isQuestionAnswered as isQuestionAnsweredPure,
 } from '@/features/survey-response/lib/answer-validation';
+import { isRelaxableIssueKind } from '@/features/survey-response/lib/admin-edit-required-relax';
 import {
   type NumericIssue,
   type NumericValidationCtx,
@@ -28,8 +29,10 @@ import {
 } from '@/lib/survey/change-confirmation';
 import type { PriorAnswers } from '@/lib/survey/prior-answers';
 import type { QuotaGate } from '@/shared/contracts/quota';
-import type { Question, SurveyLookup } from '@/types/survey';
+import type { Question, QuestionGroup, SurveyLookup } from '@/types/survey';
 import type { SurveyLocale } from '@/types/survey-locale';
+import { type BranchEvalCtx, collectTraversedSteps } from '@/utils/branch-logic';
+import type { RenderStep } from '@/utils/group-ordering';
 
 /** 판정 재료 — 흐름이 렌더마다 가진 값 그대로다. 범위(문항 집합)는 따로 받는다. */
 export interface VerdictMaterials {
@@ -210,5 +213,50 @@ function decideStepBlock(
   }
   const firstViolated = numericIssuesByQuestion.keys().next().value;
   if (firstViolated) return { kind: 'numeric', questionId: firstViolated };
+  return null;
+}
+
+/** 경로 범위에서 막힌 자리 — 그 쪽으로 옮기면 그 쪽에서 「다음」을 눌렀을 때와 같은 화면이 된다. */
+export interface PathBlock {
+  stepIndex: number;
+  block: StepBlock;
+}
+
+export interface PathScope {
+  steps: RenderStep[];
+  groups: QuestionGroup[];
+  /** 경로 시뮬레이션의 조건 재료 — 흐름의 evalCtx(계산 칸 값 · 인용값을 얹은 것) */
+  evalCtx: BranchEvalCtx;
+  /**
+   * 관리자 응답 수정 — 필수를 건너뛰고 차단형 검증은 완화할 수 없는 종류만 막는다(경고 없음). 빈 필수 ·
+   * 형식 불일치는 「다음」이 쪽마다 경고 한 번 뒤 통과시켰고, 방문하지 않은 쪽의 빈 필수는 관리자가 값을 알 수
+   * 없어 채울 수 없다 — 최종 저장을 막지 않는다(완화 정책 무변경).
+   */
+  adminEdit: boolean;
+}
+
+/**
+ * 경로 범위 판정 — 제출. 지나온 쪽(분기로 건너뛴 쪽 · 표시 조건으로 숨은 문항 제외)을 앞에서부터 훑어
+ * **처음 막히는 쪽의 쪽 범위 판정**을 돌려준다. 막는 것이 없으면 null.
+ */
+export function judgePath(scope: PathScope, m: VerdictMaterials): PathBlock | null {
+  const traversed = collectTraversedSteps(
+    scope.steps,
+    m.responses,
+    m.questions,
+    scope.groups,
+    scope.evalCtx,
+  );
+  for (const { index, displayable } of traversed) {
+    const verdict = judgeStep(displayable, m);
+    if (scope.adminEdit) {
+      const firstBlocking = [...verdict.numericIssuesByQuestion].find(([, issues]) =>
+        issues.some((issue) => !isRelaxableIssueKind(issue.kind)),
+      );
+      if (firstBlocking) return { stepIndex: index, block: { kind: 'numeric', questionId: firstBlocking[0] } };
+      continue;
+    }
+    if (verdict.block) return { stepIndex: index, block: verdict.block };
+  }
   return null;
 }
