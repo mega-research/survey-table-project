@@ -6,7 +6,10 @@ import { ChevronDown, ChevronRight, FileText, ListChecks, Minus, Plus } from 'lu
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useBranchEvalCtx } from '@/features/question-renderer/contact-attrs-context';
-import { useDynamicRows } from '@/features/question-renderer/hooks/use-dynamic-rows';
+import {
+  useDynamicRowSession,
+  useDynamicRows,
+} from '@/features/question-renderer/hooks/use-dynamic-rows';
 import { useElementWidth } from '@/features/question-renderer/hooks/use-element-width';
 import { useFitTableToWidth } from '@/features/question-renderer/hooks/use-fit-table-to-width';
 import { useStagedColumns } from '@/features/question-renderer/hooks/use-staged-columns';
@@ -66,6 +69,7 @@ import {
   repeatStartsCollapsed,
 } from '@/lib/question/row-repeat';
 import { collectTableCells } from '@/lib/survey/cell-gating';
+import { resolveVisibleCells } from '@/lib/survey/visible-cells';
 import { cn } from '@/lib/utils';
 import { resolveMobilePieceColumnsPerView } from '@/types/mobile-table-display';
 import {
@@ -81,12 +85,7 @@ import {
   TableColumn,
   TableRow,
 } from '@/types/survey';
-import {
-  evaluateQuestionConditionGroup,
-  shouldDisplayColumn,
-  shouldDisplayDynamicGroup,
-  shouldDisplayRow,
-} from '@/utils/branch-logic';
+import { evaluateQuestionConditionGroup } from '@/utils/branch-logic';
 import { getCellBackgroundStyle, getCellTextClassName, getCellTextStyle } from '@/utils/cell-style';
 import { systemText } from '@/utils/system-strings';
 import {
@@ -98,10 +97,6 @@ import {
   isRowWiseMobileTableDisplayMode,
   resolveMobileTableDisplayMode,
 } from '@/utils/mobile-table-display-mode';
-import {
-  recalculateColspansForVisibleColumns,
-  recalculateRowspansForVisibleRows,
-} from '@/utils/table-merge-helpers';
 
 import { InteractiveCell } from './cells';
 import { ChoiceOptCell } from './cells/choice-opt-cell';
@@ -912,66 +907,72 @@ function InteractiveTableResponseBody({
     value,
     onChange: mergedOnChange,
   });
-  const stagedHiddenColumnIds = stagedColumns.hiddenColumnIds;
 
-  // displayCondition 기반 가시 열 필터링 + colspan 재계산
-  const { visibleColumns, columnFilteredRows, visibleHeaderGrid } = useMemo(() => {
-    const evaluateConditions =
-      !ignoreDisplayConditions && !!allResponses && !!allQuestions && columns.some((col) => col.displayCondition);
-    if (columns.length === 0 || (!evaluateConditions && stagedHiddenColumnIds.size === 0)) {
-      return {
-        visibleColumns: columns,
-        columnFilteredRows: rows,
-        visibleHeaderGrid: tableHeaderGrid,
-      };
-    }
-    const visibleColumnIds = new Set<string>();
-    for (const col of columns) {
-      if (stagedHiddenColumnIds.has(col.id)) continue;
-      if (
-        !evaluateConditions ||
-        shouldDisplayColumn(col, allResponses!, allQuestions!, branchEvalCtx)
-      ) {
-        visibleColumnIds.add(col.id);
-      }
-    }
-    const result = recalculateColspansForVisibleColumns(
-      columns,
-      rows,
-      visibleColumnIds,
-      tableHeaderGrid,
-    );
-    return {
-      visibleColumns: result.columns,
-      columnFilteredRows: result.rows,
-      visibleHeaderGrid: result.headerGrid,
-    };
+  // 동적 행 선택 · 펼침, 행 반복 · 행 차례로 열기의 열린 수 — 화면 상태(세션으로 「+」를 누른 것 포함)
+  const dynamicRowSession = useDynamicRowSession({
+    questionId,
+    rows: authoredRowsProp,
+    dynamicRowConfigs,
+    rowRepeatConfig,
+    repeatMinOpen,
+    repeatBlockHidden,
+    stagedRowsConfig,
+    value,
+    onChange: mergedOnChange,
+  });
+
+  // 보이는 칸 — 행 · 열 · 동적 행 · 닫힌 범위를 판정 하나로(lib/survey/visible-cells). 화면이 아직 닫아 둔 범위를
+  // 넘겨 세션으로 연 빈 범위만큼 넓힌다. 조건을 무시하는 화면(빌더 편집 미리보기)은 조건 재료를 넘기지 않는다.
+  const screenRepeatHiddenRowIds = dynamicRowSession.rowRepeat.hiddenRowIds;
+  const screenStagedHiddenRowIds = dynamicRowSession.stagedRows.hiddenRowIds;
+  const screenHiddenColumnIds = stagedColumns.hiddenColumnIds;
+  const visibleCells = useMemo(() => {
+    const question = {
+      id: questionId,
+      type: 'table',
+      title: '',
+      required: false,
+      order: 0,
+      tableColumns: columns,
+      tableRowsData: authoredRowsProp,
+      ...(tableHeaderGrid ? { tableHeaderGrid } : {}),
+      dynamicRowConfigs,
+      rowRepeatConfig: rowRepeatConfig ?? undefined,
+      stagedRowsConfig: stagedRowsConfig ?? undefined,
+    } as Question;
+    return resolveVisibleCells({
+      question,
+      response: dynamicRowSession.currentResponse,
+      ...(evaluatesConditions ? { allResponses, allQuestions, evalCtx: branchEvalCtx } : {}),
+      screenClosed: {
+        rowIds: new Set([...screenRepeatHiddenRowIds, ...screenStagedHiddenRowIds]),
+        columnIds: screenHiddenColumnIds,
+      },
+    })!;
   }, [
+    questionId,
     columns,
-    rows,
+    authoredRowsProp,
     tableHeaderGrid,
+    dynamicRowConfigs,
+    rowRepeatConfig,
+    stagedRowsConfig,
+    dynamicRowSession.currentResponse,
+    evaluatesConditions,
     allResponses,
     allQuestions,
-    ignoreDisplayConditions,
     branchEvalCtx,
-    stagedHiddenColumnIds,
+    screenRepeatHiddenRowIds,
+    screenStagedHiddenRowIds,
+    screenHiddenColumnIds,
   ]);
-
-  // 행 displayCondition 평가 결과 — null 이면 조건 필터 없음.
-  // 동적 행 필터링·rowspan 재계산은 useDynamicRows(동적 행 파이프라인)가 소유하고,
-  // branch-logic 의존인 조건 평가만 여기(호출자) 소유로 남긴다.
-  const conditionVisibleRowIds = useMemo(() => {
-    if (ignoreDisplayConditions || !allResponses || !allQuestions) return null;
-    const hasConditions = columnFilteredRows.some((row) => row.displayCondition);
-    if (!hasConditions) return null;
-    const ids = new Set<string>();
-    for (const row of columnFilteredRows) {
-      if (shouldDisplayRow(row, allResponses, allQuestions, branchEvalCtx)) {
-        ids.add(row.id);
-      }
-    }
-    return ids;
-  }, [columnFilteredRows, allResponses, allQuestions, ignoreDisplayConditions, branchEvalCtx]);
+  const {
+    columns: visibleColumns,
+    columnRows: columnFilteredRows,
+    headerGrid: visibleHeaderGrid,
+    shownRowIds,
+    hiddenDynamicGroupIds: hiddenGroupIds,
+  } = visibleCells;
 
   // 머리글 입력칸 — 머리글을 그리는 화면(데스크톱 표·모바일 원본)에서만 본문 칸을 머리글로 올리고 그 행을 뺀다.
   // 카드 화면은 머리글이 없어 그 행을 그대로 그린다. 판정은 구조 전체로 한다 — 열 단계로 칸이 잠시 숨어도
@@ -983,14 +984,14 @@ function InteractiveTableResponseBody({
   );
   const hoistedRowIds = rendersHeaderGrid ? headerInputs.hoistedRowIds : null;
   const bodyVisibleRowIds = useMemo(() => {
-    if (!hoistedRowIds || hoistedRowIds.size === 0) return conditionVisibleRowIds;
+    if (!hoistedRowIds || hoistedRowIds.size === 0) return shownRowIds;
     const ids = new Set<string>();
     for (const row of columnFilteredRows) {
       if (hoistedRowIds.has(row.id)) continue;
-      if (conditionVisibleRowIds === null || conditionVisibleRowIds.has(row.id)) ids.add(row.id);
+      if (shownRowIds === null || shownRowIds.has(row.id)) ids.add(row.id);
     }
     return ids;
-  }, [hoistedRowIds, conditionVisibleRowIds, columnFilteredRows]);
+  }, [hoistedRowIds, shownRowIds, columnFilteredRows]);
   const hoistedRowCellsByCellId = useMemo(() => {
     const map = new Map<string, TableCell[]>();
     if (!hoistedRowIds) return map;
@@ -1036,26 +1037,7 @@ function InteractiveTableResponseBody({
     return 1;
   }, [hideColumnLabels, visibleHeaderGrid]);
 
-  // 그룹 조건부 표시: 숨겨야 할 그룹 ID 집합
-  const hiddenGroupIds = useMemo(() => {
-    if (ignoreDisplayConditions || !allResponses || !allQuestions || !dynamicRowConfigs)
-      return undefined;
-    const hidden = new Set<string>();
-    for (const g of dynamicRowConfigs) {
-      if (
-        g.enabled &&
-        g.displayCondition &&
-        // 행·열 조건과 같은 평가 컨텍스트 — 저장 경계 strip 도 이 컨텍스트로 숨은 동적 그룹의 답을
-        // 지운다. 빠뜨리면 attr/lookup 조건이 화면과 strip 에서 다르게 평가된다.
-        !shouldDisplayDynamicGroup(g, allResponses, allQuestions, branchEvalCtx)
-      ) {
-        hidden.add(g.groupId);
-      }
-    }
-    return hidden.size > 0 ? hidden : undefined;
-  }, [dynamicRowConfigs, allResponses, allQuestions, ignoreDisplayConditions, branchEvalCtx]);
-
-  // 동적 행 파이프라인 — 상태 → 가시 행 필터링 → 레이아웃 → 행 완료 맵을 한 seam 뒤로
+  // 동적 행 배치 — 판정이 보인다고 낸 행을 본문 격자 · 선택 줄 아래 펼친 자리 · 버튼 줄로 나눈다
   const {
     displayRows,
     rowGridMap,
@@ -1077,18 +1059,12 @@ function InteractiveTableResponseBody({
     stagedRows,
     stagedControl,
   } = useDynamicRows({
-    questionId,
+    session: dynamicRowSession,
     rows,
     columnFilteredRows,
-    conditionVisibleRowIds: bodyVisibleRowIds,
+    visibleRowIds: bodyVisibleRowIds,
     hiddenGroupIds,
-    dynamicRowConfigs,
-    rowRepeatConfig,
-    repeatMinOpen,
-    repeatBlockHidden,
     stagedRowsConfig,
-    value,
-    onChange: mergedOnChange,
     headerRowCount,
   });
   // 버튼 줄이 묶음 바로 아래에 서는 화면인가 — 데스크톱 표(모바일의 「원본」 포함)에서
@@ -1119,59 +1095,9 @@ function InteractiveTableResponseBody({
         : undefined,
     [stagedInItemCards, stagedRowsConfig, stagedRows],
   );
-  // 응답자가 볼 수 있는 행 — 본문 격자의 행(displayRows)에 응답자가 고른 동적 행과 그 그룹에 딸린 행을
-  // 더한 것. 데스크톱은 동적 행을 본문이 아니라 선택 줄 아래 펼친 자리에 그리므로 displayRows 에 없다.
-  // 그룹을 접어 두었어도 고른 행은 「보이는 행」이다 — 차단 검증(collectVisibleTableCells)과 같은 기준.
-  const selectionVisibleRows = useMemo(() => {
-    if (!hasDynamicRows) return displayRows;
-
-    const selectedSet = new Set(selectedRowIds);
-    const selectedGroupIds = new Set<string>();
-    for (const row of columnFilteredRows) {
-      if (
-        row.dynamicGroupId &&
-        selectedSet.has(row.id) &&
-        groupConfigMap.has(row.dynamicGroupId) &&
-        !hiddenGroupIds?.has(row.dynamicGroupId)
-      ) {
-        selectedGroupIds.add(row.dynamicGroupId);
-      }
-    }
-
-    const visibleRowIds = new Set(displayRows.map((row) => row.id));
-    for (const row of columnFilteredRows) {
-      const conditionVisible =
-        conditionVisibleRowIds === null || conditionVisibleRowIds.has(row.id);
-      if (!conditionVisible) continue;
-
-      if (
-        row.dynamicGroupId &&
-        groupConfigMap.has(row.dynamicGroupId) &&
-        !hiddenGroupIds?.has(row.dynamicGroupId) &&
-        selectedSet.has(row.id)
-      ) {
-        visibleRowIds.add(row.id);
-      }
-      if (
-        row.showWhenDynamicGroupId &&
-        groupConfigMap.has(row.showWhenDynamicGroupId) &&
-        !hiddenGroupIds?.has(row.showWhenDynamicGroupId) &&
-        selectedGroupIds.has(row.showWhenDynamicGroupId)
-      ) {
-        visibleRowIds.add(row.id);
-      }
-    }
-
-    return recalculateRowspansForVisibleRows(columnFilteredRows, visibleRowIds);
-  }, [
-    columnFilteredRows,
-    conditionVisibleRowIds,
-    displayRows,
-    groupConfigMap,
-    hasDynamicRows,
-    hiddenGroupIds,
-    selectedRowIds,
-  ]);
+  // 응답자가 볼 수 있는 행 — 판정의 격자(고른 동적 행 · 그 그룹에 딸린 행 포함, 그룹을 접어 두었어도 고른 행은
+  // 「보이는 행」이다). 데스크톱은 동적 행을 본문이 아니라 선택 줄 아래 펼친 자리에 그리므로 displayRows 에 없다.
+  const selectionVisibleRows = visibleCells.rows;
   // 행별 원본·행별 척도 시트는 고른 동적 행까지 한 목록으로 그린다. 나머지 표시 방식은 본문 격자의 행만.
   const rowWiseDisplayRows = usesRowWiseSheet ? selectionVisibleRows : displayRows;
 
@@ -1564,12 +1490,8 @@ function InteractiveTableResponseBody({
     ) {
       return null;
     }
-    const ids = new Set<string>();
-    for (const row of selectionVisibleRows) {
-      for (const cell of row.cells) if (!cell.isHidden) ids.add(cell.id);
-    }
-    return ids;
-  }, [gatingTableCells, selectionVisibleRows]);
+    return visibleCells.visibleCellIds;
+  }, [gatingTableCells, visibleCells]);
 
   // ── 빈 테이블 ──
   if (columns.length === 0 || rows.length === 0) {

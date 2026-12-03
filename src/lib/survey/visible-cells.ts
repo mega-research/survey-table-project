@@ -7,7 +7,7 @@ import {
 } from '@/lib/question/row-repeat';
 import type { HeaderCell, Question, QuestionConditionGroup, TableColumn, TableRow } from '@/types/survey';
 import { type BranchEvalCtx, emptyBranchEvalCtx } from '@/utils/branch-eval';
-import { evaluateQuestionConditionGroup } from '@/utils/branch-logic';
+import { evaluateQuestionConditionGroup, shouldDisplayDynamicGroup } from '@/utils/branch-logic';
 import { isChoiceTableSource } from '@/utils/choice-source';
 import {
   collectProjectedCellIds,
@@ -37,8 +37,9 @@ import { deriveOpenStagedCount, hiddenStagedRowIds, resolveStagedRows } from './
  * - 차단 검증(`collectVisibleTableCells`): `visibleCellIds` · `rows` 전부 — 구조 숨김과 값 파생 숨김을 함께 뺀 것.
  * - 저장 경계 strip · Raw 마지막 그물 · 화면의 숨는 순간 지우기(`resolveTableCellVisibility`): `structuralHiddenCellIds`
  *   만 — 값에서 파생해 닫힌 칸(계산 칸 값 · 빈 키가 남는다)과 병합에 덮인 칸의 잔존값은 지우지 않는다.
- * - 응답 화면(표 문항)은 아직 인라인 계산이다 — 스펙 티켓 04 가 이 판정으로 갈아 끼운다. 그 위에 세션으로 연 빈
- *   범위(「+」로 연 빈 행 · 벌 · 열 단계)를 얹는 것은 화면의 일이다 — 판정은 화면 상태를 받지 않는다.
+ * - 응답 화면(표 문항 `interactive-table-response`): `screenClosed` 를 넘겨 격자 · 보이는 칸 · 화면 배치용 행을 받는다.
+ *   세션으로 연 빈 범위(「+」로 연 빈 행 · 벌 · 열 단계)는 화면만 안다 — 화면이 아직 닫아 둔 범위를 넘기면 판정은 제
+ *   파생과의 **교집합만** 닫는다(넓히는 쪽만, 스펙 3절). 차단 검증 · strip 은 넘기지 않는다(화면 상태를 받지 않는다).
  *
  * 받지 않는 것 — 셀 게이팅(「열림」은 `cell-gating`), 수식 · 프리필 잠금 재료, 기기 · 표시 방식, 문항 가시성 · 경로.
  * 조건 재료(`allResponses` · `allQuestions`)가 없으면 조건은 참으로 본다(빌더 편집 미리보기 · 검증 ctx 없음 경로).
@@ -124,6 +125,12 @@ export interface VisibleCellsInput {
   allQuestions?: Question[] | undefined;
   /** 응답 화면과 같은 조건 재료(명단 값 위에 응답 인용값 · 참조표) — 차단 판정이 조립해 넘긴다 */
   evalCtx?: BranchEvalCtx | undefined;
+  /**
+   * 응답 화면만 — 화면이 지금 닫아 둔 값 파생 범위(행 · 열 차례로 열기 · 반복 벌, 세션으로 연 것은 빠진 것). 주면
+   * 판정은 제 파생과의 교집합만 닫고, 닫힌 열 단계도 조건으로 숨은 열처럼 가로 병합을 다시 투영한다 — 화면이 연
+   * 단계를 알기 때문이다(화면 결과 그대로 — 덮여 있던 칸이 시작 열이 닫힌 동안 승격돼 그려진다).
+   */
+  screenClosed?: { rowIds: ReadonlySet<string>; columnIds: ReadonlySet<string> } | undefined;
 }
 
 export interface VisibleCells {
@@ -139,6 +146,15 @@ export interface VisibleCells {
   structuralHiddenCellIds: ReadonlySet<string>;
   /** 숨김이 생길 수 있는 표인가 — 아니면 격자가 구조 그대로다(대다수 표의 빠른 길) */
   canHide: boolean;
+  /** 화면 배치용 — 열만 투영한 행(행을 거르기 전). 동적 행을 펼친 자리에 그릴 때 이 행에서 고른다 */
+  columnRows: TableRow[];
+  /**
+   * 화면 배치용 — 행 조건 · 닫힌 범위를 지난 행 id(동적 행 선택은 반영하지 않는다 — 고른 행을 어디에 그릴지는 화면이
+   * 정한다). null 이면 거른 행이 없다.
+   */
+  shownRowIds: ReadonlySet<string> | null;
+  /** 켜져 있지만 그룹 표시 조건이 거짓이라 통째로 숨은 동적 그룹 */
+  hiddenDynamicGroupIds: ReadonlySet<string>;
 }
 
 /** 표로 그리는 문항인가 — 순위형 내장 표는 렌더러가 조건을 읽지 않아 대상 밖이다. */
@@ -245,6 +261,23 @@ export function resolveStructuralCellVisibility(
   );
 }
 
+/** 그룹 표시 조건이 거짓인 켜진 동적 그룹 — 투영과 같은 규칙(재료가 없으면 보인다) */
+function resolveHiddenDynamicGroupIds(input: VisibleCellsInput): ReadonlySet<string> {
+  const { allResponses, allQuestions, evalCtx } = input;
+  if (!allResponses || !allQuestions) return EMPTY_IDS;
+  const hidden = new Set<string>();
+  for (const config of input.question.dynamicRowConfigs ?? []) {
+    if (
+      config.enabled &&
+      config.displayCondition &&
+      !shouldDisplayDynamicGroup(config, allResponses, allQuestions, evalCtx)
+    ) {
+      hidden.add(config.groupId);
+    }
+  }
+  return hidden.size > 0 ? hidden : EMPTY_IDS;
+}
+
 /** 닫힌 열을 격자에서 뺀다 — 열과 칸의 위치를 맞춰 함께 뺀다(병합 폭은 다시 계산하지 않는다) */
 function dropClosedColumns<T extends { columns: TableColumn[]; rows: TableRow[] }>(
   layout: T,
@@ -271,7 +304,14 @@ export function resolveVisibleCells(input: VisibleCellsInput): VisibleCells | nu
   const columns = question.tableColumns ?? [];
   // 행 반복 블록 표시 조건은 블록 행의 행 조건으로 얹어 같은 판정을 탄다
   const rows = applyRepeatBlockCondition(question.tableRowsData ?? [], question.rowRepeatConfig);
-  const closed = deriveClosedRanges(input, rows);
+  const derived = deriveClosedRanges(input, rows);
+  const { screenClosed } = input;
+  const closed = screenClosed
+    ? {
+        rowIds: new Set([...derived.rowIds].filter((id) => screenClosed.rowIds.has(id))),
+        columnIds: new Set([...derived.columnIds].filter((id) => screenClosed.columnIds.has(id))),
+      }
+    : derived;
   const structural = canHideStructurally(question);
   const authored = rows.flatMap((row) => row.cells);
 
@@ -286,6 +326,9 @@ export function resolveVisibleCells(input: VisibleCellsInput): VisibleCells | nu
       hiddenReasons,
       structuralHiddenCellIds: EMPTY_IDS,
       canHide: false,
+      columnRows: rows,
+      shownRowIds: null,
+      hiddenDynamicGroupIds: EMPTY_IDS,
     };
   }
 
@@ -294,12 +337,13 @@ export function resolveVisibleCells(input: VisibleCellsInput): VisibleCells | nu
   const projected = projectResponseTableLayout({
     ...projectionBase(input, rows),
     closedRowIds: closed.rowIds,
+    ...(screenClosed ? { closedColumnIds: closed.columnIds } : {}),
     subtotalCountsConditionHiddenSelections: question.type === 'table',
   });
-  // 닫힌 열 단계는 병합을 다시 투영하지 않고 그 열의 칸만 뺀다 — 응답자가 「+」로 빈 단계를 열면(판정이 모르는 화면
-  // 상태) 시작 칸이 돌아와 덮인 칸을 다시 덮는다. 승격 칸을 보이는 칸으로 치면 「+」 뒤 화면에 없는 칸이 「다음」을
+  // 화면 상태를 모르면 닫힌 열 단계는 병합을 다시 투영하지 않고 그 열의 칸만 뺀다 — 응답자가 「+」로 빈 단계를 열면
+  // 시작 칸이 돌아와 덮인 칸을 다시 덮는다. 승격 칸을 보이는 칸으로 치면 「+」 뒤 화면에 없는 칸이 「다음」을
   // 막는다(Codex 1차 high). 닫힌 행은 다시 투영해도 된다 — 세로 병합은 시작 칸 자신이 올라와 「+」 전후로 그대로 보인다.
-  const layout = dropClosedColumns(projected, closed.columnIds);
+  const layout = screenClosed ? projected : dropClosedColumns(projected, closed.columnIds);
   const visibleCellIds = collectProjectedCellIds(layout.rows);
 
   // strip 이 지우는 칸 — 닫힌 범위 없이 구조만 본 투영(지금 strip 결과 그대로 · 소계 행은 위 머리 주석의 갈림).
@@ -337,5 +381,8 @@ export function resolveVisibleCells(input: VisibleCellsInput): VisibleCells | nu
     hiddenReasons,
     structuralHiddenCellIds,
     canHide: true,
+    columnRows: projected.columnRows,
+    shownRowIds: new Set(projected.conditionalRows.map((row) => row.id)),
+    hiddenDynamicGroupIds: resolveHiddenDynamicGroupIds(input),
   };
 }

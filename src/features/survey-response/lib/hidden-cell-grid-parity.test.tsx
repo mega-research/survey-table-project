@@ -1,7 +1,7 @@
 /**
  * 격자가 **실제로 그리는 칸**과 저장 쪽의 「보이는 칸」이 같은 집합인가.
  *
- * 옆 파일 `hidden-cell-screen-parity.test.tsx` 는 화면이 공급하는 집합(`visibleCellIds`)을 대조한다. 여기서는
+ * 화면이 공급하는 집합(`visibleCellIds`)이 판정에서 오는지는 렌더러의 배선 확인이 본다. 여기서는
  * 데스크톱 격자의 DOM 을 본다 — 그려진 칸에는 답을 적을 수 있고, 저장 쪽이 그 칸을 숨은 것으로 보면 적은 답이
  * 완료 때 말없이 지워진다(차단 검증 `collectVisibleTableCells` · 저장 경계 strip `resolveTableCellVisibility`).
  * 2026-11-30 에 실제로 갈려 있었다: 선택 줄 아래 펼친 동적 행이 행 표시 조건을 보지 않고 그려졌다.

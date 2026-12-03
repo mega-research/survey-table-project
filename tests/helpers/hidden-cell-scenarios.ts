@@ -1,6 +1,6 @@
 /**
  * 숨기는 장치 시나리오 — `src/features/survey-response/lib` 의 차단 검증 표
- * (`hidden-cell-validation-matrix.test.ts`)와 화면 대조(`hidden-cell-screen-parity.test.tsx`)가 같은 표를 쓴다.
+ * (`hidden-cell-validation-matrix.test.ts`) · 격자 대조 · 표 문항 화면의 기준선과 배선 확인이 같은 표를 쓴다.
  *
  * 장치는 타입으로 묶여 있다 — `STRUCTURAL_CELL_HIDERS` · `VALUE_DERIVED_CELL_HIDERS` 의 키 전부에 시나리오가
  * 있어야 컴파일된다. 숨는 자리는 대상 행 `rt` 의 두 번째 열이고 그 칸의 id 는 `TARGET` 이다.

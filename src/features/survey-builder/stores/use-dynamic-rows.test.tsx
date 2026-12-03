@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ReactNode } from 'react';
 
-import { useDynamicRows } from '@/features/question-renderer/hooks/use-dynamic-rows';
+import {
+  useDynamicRowSession,
+  useDynamicRows,
+} from '@/features/question-renderer/hooks/use-dynamic-rows';
 import { ResponseSourcesProvider } from '@/features/question-renderer/response-sources';
 import { previewResponseSources } from '@/features/survey-builder/stores/preview-response-sources';
 import { useTestResponseStore } from '@/features/survey-builder/stores/test-response-store';
@@ -15,7 +18,8 @@ const preview = ({ children }: { children: ReactNode }) => (
 import type { DynamicRowGroupConfig, TableRow } from '@/types/survey';
 
 /**
- * 동적 행 파이프라인 facade(useDynamicRows) 테스트.
+ * 동적 행 파이프라인(useDynamicRowSession → useDynamicRows) 테스트. 「보이는 행」은 판정이 정해 넘긴다 —
+ * 여기서는 conditionVisibleRowIds 로 그 집합을 흉내 낸다.
  *
  * interactive-table-response 에 흩어져 있던 접착 로직(가시 행 필터링 + 동적 그룹 제외 +
  * rowspan 재계산 경유 + 상태→레이아웃 배선 + 행 완료 맵)을 facade 로 옮기면서,
@@ -65,14 +69,17 @@ function setup(props: HookProps = {}) {
   return renderHook(
     (p: HookProps) =>
       useDynamicRows({
-        questionId: p.questionId ?? 'q1',
+        session: useDynamicRowSession({
+          questionId: p.questionId ?? 'q1',
+          rows: p.rows ?? rows,
+          dynamicRowConfigs: p.dynamicRowConfigs,
+          value: p.value,
+          onChange: p.onChange as ((v: Record<string, unknown>) => void) | undefined,
+        }),
         rows: p.rows ?? rows,
         columnFilteredRows: p.columnFilteredRows ?? p.rows ?? rows,
-        conditionVisibleRowIds: p.conditionVisibleRowIds ?? null,
+        visibleRowIds: p.conditionVisibleRowIds ?? null,
         hiddenGroupIds: p.hiddenGroupIds,
-        dynamicRowConfigs: p.dynamicRowConfigs,
-        value: p.value,
-        onChange: p.onChange as ((v: Record<string, unknown>) => void) | undefined,
         headerRowCount: p.headerRowCount ?? 1,
       }),
     { initialProps: props, ...(props.preview ? { wrapper: preview } : {}) },

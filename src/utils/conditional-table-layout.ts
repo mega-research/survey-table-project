@@ -19,9 +19,8 @@ import {
 /**
  * 응답 화면 표의 가시 투영 — 행·열 표시조건과 동적 행 선택으로 지금 응답자에게 보이는 격자.
  *
- * 「보이는 칸」 판정(`lib/survey/visible-cells`)이 이 투영 위에 선다 — 차단 검증 · 저장 경계 strip · 보기 소스 표
- * 화면이 그 판정을 읽는다. 표 문항 화면(`interactive-table-response`)은 아직 같은 규칙을 인라인으로 계산한다
- * (보이는 칸 스펙 티켓 04 가 갈아 끼운다 — 그때까지 `hidden-cell-screen-parity` · `-grid-parity` 가 대조한다).
+ * 「보이는 칸」 판정(`lib/survey/visible-cells`)이 이 투영 위에 선다 — 차단 검증 · 저장 경계 strip · 두 표 화면
+ * (표 문항 `interactive-table-response` · 보기 소스 표)이 그 판정을 읽는다.
  * 판정이 갈리면 "화면엔 없는데 답으로 친다"(숨은 칸의 선택이 필수를 채움) 또는 "화면엔 있는데 지운다"(보이는
  * 칸의 답이 strip 에 지워짐)가 생긴다. 서버 저장 경계도 부르므로 순수 함수로 공용 구역에 둔다.
  */
@@ -40,12 +39,19 @@ interface ProjectConditionalTableLayoutInput {
    * 빼지 않는다 — 판정이 병합을 다시 투영하지 않고 칸만 뺀다(그 주석).
    */
   closedRowIds?: ReadonlySet<string> | undefined;
+  /**
+   * 닫힌 열 단계 — 조건으로 숨은 열과 같이 빼고 가로 병합을 다시 투영한다. 화면이 연 단계(세션 포함)를 아는 호출자만
+   * 넘긴다(판정의 `screenClosed` — 응답 화면). 화면 상태를 모르는 차단 검증은 넘기지 않는다(그 판정 주석).
+   */
+  closedColumnIds?: ReadonlySet<string> | undefined;
 }
 
 export interface ConditionalTableLayout {
   columns: TableColumn[];
   rows: TableRow[];
   headerGrid?: HeaderCell[][] | undefined;
+  /** 열만 투영한 행(행 조건 · 닫힌 행을 거르기 전, 가로 병합 다시 계산) — 화면이 동적 행 배치에 쓴다 */
+  columnRows: TableRow[];
 }
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
@@ -55,12 +61,14 @@ export function projectConditionalTableLayout(
 ): ConditionalTableLayout {
   const { allResponses, allQuestions, evalCtx } = input;
   const closedRowIds = input.closedRowIds ?? EMPTY_IDS;
+  const closedColumnIds = input.closedColumnIds ?? EMPTY_IDS;
   const evaluates = !!allResponses && !!allQuestions;
-  if (!evaluates && closedRowIds.size === 0) {
+  if (!evaluates && closedRowIds.size === 0 && closedColumnIds.size === 0) {
     return {
       columns: input.columns,
       rows: input.rows,
       ...(input.headerGrid ? { headerGrid: input.headerGrid } : {}),
+      columnRows: input.rows,
     };
   }
   const rowShown = (row: TableRow) =>
@@ -74,13 +82,16 @@ export function projectConditionalTableLayout(
       columns: input.columns,
       rows: recalculateRowspansForVisibleRows(input.rows, visibleRowIds),
       ...(input.headerGrid ? { headerGrid: input.headerGrid } : {}),
+      columnRows: input.rows,
     };
   }
 
   const visibleColumnIds = new Set(
     input.columns
       .filter(
-        (column) => !evaluates || shouldDisplayColumn(column, allResponses!, allQuestions!, evalCtx),
+        (column) =>
+          !closedColumnIds.has(column.id) &&
+          (!evaluates || shouldDisplayColumn(column, allResponses!, allQuestions!, evalCtx)),
       )
       .map((column) => column.id),
   );
@@ -96,6 +107,7 @@ export function projectConditionalTableLayout(
     columns: columnProjection.columns,
     rows: recalculateRowspansForVisibleRows(columnProjection.rows, visibleRowIds),
     ...(columnProjection.headerGrid ? { headerGrid: columnProjection.headerGrid } : {}),
+    columnRows: columnProjection.rows,
   };
 }
 

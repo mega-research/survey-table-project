@@ -17,7 +17,7 @@ interface UseDynamicRowLayoutParams {
   hasDynamicRows: boolean;
   headerRowCount: number;
   expandedGroupIds: Set<string>;
-  hiddenGroupIds?: Set<string> | undefined;
+  hiddenGroupIds?: ReadonlySet<string> | undefined;
   /** 행 차례로 열기 묶음의 행 id — 있으면 마지막으로 보이는 묶음 행 아래에 버튼 줄 자리를 낸다 */
   stagedRowIds?: ReadonlySet<string> | undefined;
 }
