@@ -547,51 +547,6 @@ describe('완료 제출 다시 보내기 — 제출 자리 상자', () => {
     expect(saveDraft).toHaveBeenCalledTimes(1);
   });
 
-  // 제출은 중간 저장 체인을 기다리지 않는다 — 늦게 돌아온 중간 저장이 내 제출로 끝난 행의 「종결」을 받아도 화면은 제출 결과가 정한다
-  // (Codex 리뷰 12/03 D4 — 서버가 종결을 순번보다 먼저 판정하면서 이 경합이 넓어졌다).
-  it('제출을 기다리는 동안 늦은 중간 저장이 「종결」을 받아도 차단 안내로 접지 않고 제출 결과(감사 화면)를 띄운다', async () => {
-    let finishDraft!: (value: unknown) => void;
-    saveDraft.mockImplementationOnce(() => new Promise((resolve) => (finishDraft = resolve)));
-    let finishComplete!: (value: unknown) => void;
-    complete.mockImplementationOnce(() => new Promise((resolve) => (finishComplete = resolve)));
-
-    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
-    await answerFirst('가');
-    await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
-    await advance(5_100); // 중간 저장이 나가 응답을 기다린다
-    await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(1));
-
-    fireEvent.click(screen.getByRole('button', { name: /다음/ }));
-    await waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
-    await act(async () => {
-      finishDraft({ ok: true, applied: false, concluded: true });
-    });
-    await act(async () => {
-      finishComplete({ id: 'response-1', status: 'completed' });
-    });
-    expect(await screen.findByText('감사합니다.')).toBeInTheDocument();
-  });
-
-  it('제출이 끝난 뒤 늦은 중간 저장이 「종결」을 받아도 감사 화면 그대로다', async () => {
-    let finishDraft!: (value: unknown) => void;
-    saveDraft.mockImplementationOnce(() => new Promise((resolve) => (finishDraft = resolve)));
-    complete.mockResolvedValue({ id: 'response-1', status: 'completed' });
-
-    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
-    await answerFirst('가');
-    await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
-    await advance(5_100);
-    await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(1));
-
-    fireEvent.click(screen.getByRole('button', { name: /다음/ }));
-    expect(await screen.findByText('감사합니다.')).toBeInTheDocument();
-    await act(async () => {
-      finishDraft({ ok: true, applied: false, concluded: true });
-    });
-    await advance(100);
-    expect(screen.getByText('감사합니다.')).toBeInTheDocument();
-  });
-
   it('레이트리밋(429) 뒤 다시 보낸 제출이 「이미 완료」를 받으면 내 제출이 아니다 — 이미 완료 안내', async () => {
     complete
       .mockRejectedValueOnce(new ORPCError('TOO_MANY_REQUESTS', { status: 429 }))

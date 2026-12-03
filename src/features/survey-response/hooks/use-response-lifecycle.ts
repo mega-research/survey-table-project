@@ -367,10 +367,10 @@ export function useResponseLifecycle({
   // 응답 유실 방지 1단계 — 중간 저장·응답 시작의 다시 보내기 채널. 실패 결과는 runFlushPendingAnswers 와
   // 응답 생성이 알려 주고, 채널은 일정표대로 retryDraftRef 를 부른다(`.scratch/response-loss-guard/PRD.md`).
   const saveGuardEnabled = !isAdminEdit && !isPreview && !isCompleted && !terminalBlocked;
-  const retryDraftRef = useRef<(attempt: number) => void>(() => {});
+  const retryDraftRef = useRef<() => void>(() => {});
   const draftRetry = useSaveRetry({
     enabled: saveGuardEnabled,
-    onRetry: (attempt) => retryDraftRef.current(attempt),
+    onRetry: () => retryDraftRef.current(),
     onGiveUp: (reason, failures) =>
       reportSaveFailure({
         kind: reason === 'stopped' ? 'draft_stopped' : 'draft_unsavable',
@@ -404,8 +404,6 @@ export function useResponseLifecycle({
   const submitFailedRetryableRef = useRef(false);
   // 제출 진행 중 — 「지금 다시 보내기」·「제출」·예약 재시도가 겹쳐도 한 번만 나간다.
   const submitInFlightRef = useRef(false);
-  // 이 화면의 제출이 끝났다(감사 화면) — 늦게 돌아온 중간 저장의 「종결」은 그 제출이 만든 것이다.
-  const submitSucceededRef = useRef(false);
   const online = useOnlineStatus();
   const saveBand: SaveBandState = !saveGuardEnabled
     ? 'hidden'
@@ -617,16 +615,9 @@ export function useResponseLifecycle({
         // 재시도로도 적용될 수 없으므로 비워 이탈 beacon 재발사도 멈춘다.
         pendingAnswerSavesRef.current.clear();
         persistLocalDraft();
-        // 이 화면의 완료 제출이 응답을 기다리거나(제출은 중간 저장 체인을 기다리지 않는다) 다시 보내기를 기다리는 중이거나
-        // 이미 끝났으면, 종결은 그 제출이 들어간 것일 수 있다 — 안내로 접지 않고 화면을 제출 결과에 맡긴다(감사 화면 ·
-        // 제출 재시도가 받을 「이미 완료」). 서버가 종결을 순번보다 먼저 판정하면서 늦은 중간 저장도 종결을 받는다(Codex 리뷰 D4).
-        if (
-          submitInFlightRef.current ||
-          submitFailedRetryableRef.current ||
-          submitSucceededRef.current
-        ) {
-          return false;
-        }
+        // 이 화면의 완료 제출이 응답을 못 받은 채 다시 보내기를 기다리는 중이면, 종결은 그 제출이 들어간 것일 수 있다 —
+        // 안내로 접지 않고 제출 재시도가 받을 「이미 완료」에 맡긴다(감사 화면).
+        if (submitFailedRetryableRef.current) return false;
         setDuplicateStatus({ kind: 'blocked', reason: 'response_concluded' });
         return false;
       }
@@ -637,10 +628,7 @@ export function useResponseLifecycle({
         persistLocalDraft();
         // 서버가 stale seq 로 판정해 답변을 쓰지 않았다. pending 을 비우면 서버에 반영되지
         // 않은 값을 "저장됨" 으로 착각해 유실하므로, 삭제 루프와 지문 초기화를 모두 건너뛴다.
-        // 다른 기기·탭이 더 큰 순번으로 먼저 썼다 — 서버가 이기므로 다시 보내기 대상이 아니다. 채널에는 알리지 않는다:
-        // 이 저장이 채널의 재시도였으면 그 재시도만 닫히고(retryDraftRef 의 settleAttempt), 채널 밖의 저장이었으면 채널의
-        // 예약·응답 시작 재시도를 건드리지 않는다(아키텍처 리뷰 D4). 미저장 답은 다음 중간 저장·이탈 저장·완료 제출에 실린다.
-        // 서버 순번을 따라잡지 않는다 — 익명 테스트를 다시 시작한 행에서 옛 탭이 새 시도의 답을 덮는다.
+        // 다음 재시도는 더 큰 seq 로 나가 통과한다.
         console.error('응답 임시 저장 오류: 서버가 stale seq 로 판정해 적용하지 않음');
         if (!background) {
           toast.error(systemText('toast.draftSaveFailed', toInlineLocale(localeRef?.current)));
@@ -964,11 +952,8 @@ export function useResponseLifecycle({
   // 같은 첫 답으로 다시 만들고(진행 중인 생성이 있으면 그 결과가 채널에 알린다), 아니면 미저장 답을 다시 보낸다.
   // 완료 제출이 진행 중이거나 다시 보내기를 기다리면 보내지 않는다 — 제출이 답 전부를 싣고, 초안이 먼저 「종결」을 받아
   // 제출의 복구를 가로채면 안 된다.
-  // 다시 보낸 저장이 채널에 아무것도 알리지 않고 끝나면(순번 밀림 — 서버가 이긴다) 그 재시도를 닫는다. 닫지 않으면 「보내는 중」이
-  // 남아 연결 복구·화면 복귀의 당겨 보내기가 막히고 끊김 띠가 다음 입력까지 선다(아키텍처 리뷰 D4). 그 사이 다른 보고가 왔으면
-  // 채널이 무시한다 — 응답 시작 재시도·새 예약을 지우지 않는다.
   useEffect(() => {
-    retryDraftRef.current = (attempt) => {
+    retryDraftRef.current = () => {
       if (submitInFlightRef.current || submitRetry.failures > 0) return;
       const failedCreation = failedCreationRef.current;
       if (failedCreation) {
@@ -976,7 +961,7 @@ export function useResponseLifecycle({
         startResponseCreation(failedCreation.questionId, failedCreation.value, true);
         return;
       }
-      void enqueueFlush(true).then(() => draftRetry.settleAttempt(attempt));
+      void enqueueFlush(true);
     };
   });
 
@@ -1445,7 +1430,6 @@ export function useResponseLifecycle({
 
       resetResponseState();
       setCompletionOutcome?.(completionOutcome);
-      submitSucceededRef.current = true;
       setIsCompleted(true);
     } catch (error) {
       if (handleTestVersionRepublishedError({ err: error, setDuplicateStatus })) {
