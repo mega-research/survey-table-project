@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import type { DispatchCleanupScope } from '@/server/mail/services/campaign-dispatch';
+
 import {
   campaignDispatcher,
   campaignDispatcherFast,
@@ -119,10 +121,11 @@ describe('campaign dispatcher chunk loop', () => {
     await finishCampaignDispatch('campaign-1', 'survey-1', true, step, terminalize, scope);
 
     expect(scope).toEqual({ createdBefore: new Date('2026-07-22T00:00:00.000Z') });
-    expect(terminalize.mock.calls).toEqual([
-      ['campaign-1', scope],
-      ['campaign-1', scope],
-    ]);
+    // 정리가 처음 돈 시각을 고정해 재호출에도 같은 값을 넘긴다 — 그 뒤에 시도된 발송 중 행은 다른 실행의 것이다.
+    const [[, first], [, second]] = terminalize.mock.calls as [[string, DispatchCleanupScope], [string, DispatchCleanupScope]];
+    expect(first).toMatchObject(scope);
+    expect(first.attemptedBefore).toBeInstanceOf(Date);
+    expect(second).toEqual(first);
   });
 
   it('이벤트 시각이 없으면 종전처럼 회차 전부를 정리한다', () => {

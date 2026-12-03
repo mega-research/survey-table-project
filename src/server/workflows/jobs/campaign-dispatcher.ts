@@ -86,9 +86,13 @@ export async function cleanupAfterDispatchRetryExhaustion(
     data: { campaignId, surveyId },
   });
   await step.sleep('wait-resend-idempotency-window', '23h');
+  // 정리가 처음 도는 시각을 고정한다 — 그 뒤에 시도된 발송 중 행은 다른 실행의 것이다(`DispatchCleanupScope`).
+  // 단계 결과로 남겨야 lease 대기 뒤의 재호출(함수 재실행)에서도 같은 값이다.
+  const startedAt = await step.run('cleanup-started-at', async () => new Date().toISOString());
+  const pinned: DispatchCleanupScope = { ...scope, attemptedBefore: new Date(startedAt) };
   let result = await step.run(
     'terminalize-unresolved-dispatch',
-    () => terminalize(campaignId, scope),
+    () => terminalize(campaignId, pinned),
   );
 
   let leaseWait = 0;
@@ -98,7 +102,7 @@ export async function cleanupAfterDispatchRetryExhaustion(
     await step.sleepUntil(`wait-active-delivery-lease-${leaseWait}`, retryAt);
     result = await step.run(
       `terminalize-after-active-lease-${leaseWait}`,
-      () => terminalize(campaignId, scope),
+      () => terminalize(campaignId, pinned),
     );
   }
   return result;

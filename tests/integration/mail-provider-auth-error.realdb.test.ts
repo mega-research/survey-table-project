@@ -298,6 +298,92 @@ run('메일 서비스 인증 오류 (mail provider auth error)', () => {
     expect(await recipientOf(id)).toMatchObject({ status: 'sending' });
   });
 
+  it('발송 중을 다시 인수한 요청의 인증 거절은 최초 시도 기록을 지우지 않는다 — 앞선 요청이 접수됐을 수 있다', async () => {
+    const campaignId = await seedFallbackCampaign(1);
+    const id = randomUUID();
+    const attemptedAt = new Date(Date.now() - 60 * 60 * 1_000);
+    const payload = {
+      from: 'Survey <survey@mail.example.com>',
+      replyTo: 'reply@example.com',
+      to: `r-${id}@example.com`,
+      subject: '제목',
+      html: '<p>본문</p>',
+      attachments: [],
+    };
+    await db.insert(mailRecipients).values({
+      id,
+      campaignId,
+      contactTargetId: await seedContact(),
+      emailSnapshot: `r-${id}@example.com`,
+      status: 'sending',
+      sendAttemptedAt: attemptedAt,
+      sendLeaseExpiresAt: new Date(Date.now() - 1_000),
+      sendPayloadSnapshot: payload,
+    });
+    sendMock.mockResolvedValue(AUTH_ERROR);
+
+    await expect(dispatchCampaignChunk(campaignId, [id])).rejects.toMatchObject({
+      reason: 'provider_auth',
+    });
+
+    const [row] = await db
+      .select({
+        status: mailRecipients.status,
+        sendAttemptedAt: mailRecipients.sendAttemptedAt,
+        sendPayloadSnapshot: mailRecipients.sendPayloadSnapshot,
+        sendLeaseToken: mailRecipients.sendLeaseToken,
+      })
+      .from(mailRecipients)
+      .where(eq(mailRecipients.id, id));
+    expect(row).toEqual({
+      status: 'sending',
+      sendAttemptedAt: attemptedAt,
+      sendPayloadSnapshot: payload,
+      sendLeaseToken: null,
+    });
+  });
+
+  it('발송 요청 중에 보관된 수신자는 인증 거절 뒤 대기로 돌리지 않는다 — 보관 회차는 다시 잡히지 않는다', async () => {
+    const campaignId = await seedFallbackCampaign(1);
+    const id = await seedQueuedRecipient(campaignId, await seedContact(), new Date());
+    sendMock.mockImplementation(async () => {
+      await db
+        .update(mailRecipients)
+        .set({ archivedAt: new Date() })
+        .where(eq(mailRecipients.id, id));
+      return AUTH_ERROR;
+    });
+
+    await expect(dispatchCampaignChunk(campaignId, [id])).rejects.toMatchObject({
+      reason: 'provider_auth',
+    });
+    expect(await recipientOf(id)).toMatchObject({ status: 'sending' });
+  });
+
+  it('정리가 처음 돈 뒤에 시도된 발송 중 행은 옛 정리가 맡지 않는다 — 기다림에 끝이 있다', async () => {
+    const campaignId = await seedFallbackCampaign(1);
+    const cleanupStartedAt = new Date(Date.now() - 5 * 60 * 1_000);
+    const id = randomUUID();
+    await db.insert(mailRecipients).values({
+      id,
+      campaignId,
+      contactTargetId: await seedContact(),
+      emailSnapshot: `r-${id}@example.com`,
+      status: 'sending',
+      createdAt: new Date(cleanupStartedAt.getTime() - 60 * 60 * 1_000),
+      sendAttemptedAt: new Date(Date.now() - 60_000),
+      sendLeaseExpiresAt: new Date(Date.now() - 1_000),
+    });
+
+    await expect(
+      terminalizeUnresolvedCampaignDispatch(campaignId, new Date(), {
+        createdBefore: cleanupStartedAt,
+        attemptedBefore: cleanupStartedAt,
+      }),
+    ).resolves.toEqual({ terminalized: 0, busyUntil: null });
+    expect(await recipientOf(id)).toMatchObject({ status: 'sending' });
+  });
+
   it('인증 오류로 대기에 돌아간 대체 수신자가 그 사이 응답을 마치면, 재시도가 보내지 않고 사유를 남긴다', async () => {
     const campaignId = await seedFallbackCampaign(1);
     const contactId = await seedContact();
