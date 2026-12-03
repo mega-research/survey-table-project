@@ -64,7 +64,7 @@ interface UseSessionRecoveryArgs {
    */
   onLocalDraftRestored?: (answers: Record<string, unknown>, sentSeqs: readonly number[]) => void;
   /** 사본을 쓸지 정했다(use-response-lifecycle 의 settleLocalDraft) — 그 전에는 화면이 사본을 건드리지 않는다. 안정 참조 필수. */
-  onLocalDraftSettled?: (restored: boolean) => void;
+  onLocalDraftSettled?: (outcome: LocalDraftSettleOutcome) => void;
   /** 설문이 종료됐다 — 서버에 응답이 없는 방문자는 새 응답이라 사본으로 이어 가지 않는다(ADR-0030). */
   surveyClosed?: boolean;
   /** 회복된 응답 row id 를 응답 스토어에 반영 (Zustand 액션). */
@@ -74,6 +74,15 @@ interface UseSessionRecoveryArgs {
   /** 세션 도중 중단 감지 시 재조회한 최신 중단 문구 승격용 (handlePausedMutationError 로 전달). */
   setPausedMessage?: Dispatch<SetStateAction<string | null>>;
 }
+
+/**
+ * 회복이 기기 사본을 어떻게 했는가 — restored: 되살림(사본이 이미 맞다) · synced: 지금 화면으로 이어 쓴다 ·
+ * frozen: 서버 상태를 끝내 못 알아냈다 — 이 화면은 사본을 건드리지 않고 다음 방문에 맡긴다.
+ */
+export type LocalDraftSettleOutcome = 'restored' | 'synced' | 'frozen';
+
+/** 재개 조회가 실패하면 이 간격으로 다시 묻는다 — 서버 답과 사본을 맞추기 전에는 새 응답을 만들지 않는다. */
+const RECOVERY_RETRY_DELAYS_MS = [2_000, 5_000, 10_000] as const;
 
 interface UseSessionRecoveryResult {
   /** recovery effect 가 resumeOrCreateResponse 를 await 하는 동안 true. handleResponse INSERT 가드(I-1)에서 참조. */
@@ -132,6 +141,16 @@ export function useSessionRecovery({
   type ResumeResult = Awaited<ReturnType<typeof client.surveyResponse.lifecycle.resume>>;
   const pendingResumeRequestsRef = useRef(new Map<string, Promise<ResumeResult>>());
   const attemptedRecoveryKeysRef = useRef(new Set<string>());
+  // 재개 조회 실패 뒤 다시 묻기 — 묶음(requestKey)별 실패 횟수와 예약.
+  const [recoveryRetry, setRecoveryRetry] = useState(0);
+  const recoveryFailuresRef = useRef(new Map<string, number>());
+  const recoveryRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (recoveryRetryTimerRef.current !== null) clearTimeout(recoveryRetryTimerRef.current);
+    },
+    [],
+  );
   const requestGenerationRef = useRef(0);
 
   // 운영 현황 콘솔(T6): localStorage 기반 응답 회복.
@@ -153,7 +172,7 @@ export function useSessionRecovery({
     if (!loadedSurvey) return;
     // 이미 응답 행을 쥐었다 — 회복할 것이 없다. 사본은 이 화면이 이어 쓴다(처음 한 번만 뜻이 있다).
     if (currentResponseId !== null) {
-      onLocalDraftSettled?.(false);
+      onLocalDraftSettled?.('synced');
       return;
     }
 
@@ -162,7 +181,7 @@ export function useSessionRecovery({
     const recoverySessionId =
       savedSessionId ?? (isTargetTestSession || inviteToken != null ? sessionId : null);
     if (!recoverySessionId) {
-      onLocalDraftSettled?.(false);
+      onLocalDraftSettled?.('synced');
       return;
     }
 
@@ -202,6 +221,7 @@ export function useSessionRecovery({
       pendingResumeRequestsRef.current.set(requestKey, request);
     }
 
+    let retryScheduled = false;
     // 원본(survey-response-flow) 의 회복 effect 와 동일하게 진입 직후 동기 set.
     // resume RPC await 동안 isRecovering=true 로 handleResponse INSERT 가드(I-1)를 막는다.
     setIsRecovering(true);
@@ -241,11 +261,11 @@ export function useSessionRecovery({
             if (decision.stepId) {
               onRestoreStep?.(decision.stepId, decision.answers, decision.piiPending);
             }
-            onLocalDraftSettled?.(true);
+            onLocalDraftSettled?.('restored');
             return;
           }
           if (draftEnabled && decision.action !== 'ignore') clearLocalDraft(draftKey);
-          onLocalDraftSettled?.(false);
+          onLocalDraftSettled?.('synced');
           // localStorage 키는 있는데 DB에 row 없음 — orphan, 정리
           window.localStorage.removeItem(key);
           if (isTargetTestSession) setResponses?.({});
@@ -255,7 +275,7 @@ export function useSessionRecovery({
         if (result.status !== 'in_progress') {
           window.localStorage.removeItem(key);
           if (draftEnabled) clearLocalDraft(draftKey);
-          onLocalDraftSettled?.(false);
+          onLocalDraftSettled?.('synced');
           if (isTargetTestSession) setResponses?.({});
           return;
         }
@@ -289,7 +309,7 @@ export function useSessionRecovery({
         if (overlayAnswers && draft) {
           onLocalDraftRestored?.(overlayAnswers, [...draft.sentSeqs, localDraftMaxSeq(draft)]);
         }
-        onLocalDraftSettled?.(overlayAnswers !== null);
+        onLocalDraftSettled?.(overlayAnswers !== null ? 'restored' : 'synced');
         // 저장된 기타/상세 기재(__optTexts__)를 입력란 스토어로 되살린다 — 없으면
         // 재진입 화면에서 빈칸으로 보이고, 재제출 시 사이드카가 스토어 내용으로
         // 통째로 교체되며 다른 질문의 텍스트까지 소실된다.
@@ -335,8 +355,6 @@ export function useSessionRecovery({
       })
       .catch(async (err) => {
         if (!isCurrentRequest()) return;
-        // 서버 상태를 모른다 — 사본은 지우지도 되살리지도 않고 그대로 둔다(그 뒤 입력이 사본을 이어 쓴다).
-        onLocalDraftSettled?.(true);
         // 진입 시점에 이미 중단됐다면 resume 이 survey_paused throw → 중단 화면으로 전환.
         // (통상은 control.isPaused 렌더 게이트가 먼저 막지만, 채널을 일치시켜 둔다.)
         if (
@@ -357,13 +375,29 @@ export function useSessionRecovery({
               : {}),
           })
         ) {
+          onLocalDraftSettled?.('frozen');
           return;
         }
         if (!isCurrentRequest()) return;
         console.error('응답 회복 실패:', err);
+        // 연결이 잠깐 끊긴 것일 수 있다 — 몇 번 더 묻는다. 그동안 회복 중으로 두어 새 응답(새 세션의 행)을 만들지 않는다.
+        // 끝내 실패하면 서버 상태를 모르므로 사본은 지우지도 되살리지도 않고 다음 방문에 맡긴다(frozen).
+        const failures = (recoveryFailuresRef.current.get(requestKey) ?? 0) + 1;
+        recoveryFailuresRef.current.set(requestKey, failures);
+        const delay = RECOVERY_RETRY_DELAYS_MS[failures - 1];
+        if (delay !== undefined) {
+          retryScheduled = true;
+          recoveryRetryTimerRef.current = setTimeout(() => {
+            recoveryRetryTimerRef.current = null;
+            attemptedRecoveryKeysRef.current.delete(requestKey);
+            setRecoveryRetry((n) => n + 1);
+          }, delay);
+          return;
+        }
+        onLocalDraftSettled?.('frozen');
       })
       .finally(() => {
-        if (isCurrentRequest()) setIsRecovering(false);
+        if (isCurrentRequest() && !retryScheduled) setIsRecovering(false);
       });
     return () => {
       cancelled = true;
@@ -394,6 +428,7 @@ export function useSessionRecovery({
     onLocalDraftRestored,
     onLocalDraftSettled,
     surveyClosed,
+    recoveryRetry,
   ]);
 
   // 토스트 dismiss 는 <ResumeToast> 가 자체 마운트 시점부터 4초 타이머로 호출한다.

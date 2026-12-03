@@ -578,3 +578,48 @@ describe('로컬 초안 — Codex 리뷰로 고친 것', () => {
     expect(window.localStorage.getItem(DRAFT_KEY) ?? '').not.toContain('010-1111-2222');
   });
 });
+
+describe('재개 조회가 실패할 때', () => {
+  beforeEach(() => {
+    window.localStorage.setItem(SESSION_KEY, 'sess-1');
+    saveDraft.mockResolvedValue({ ok: true, applied: true });
+  });
+
+  it('잠깐 실패하면 2초 뒤 다시 묻고, 그동안 새 응답을 만들지 않으며, 성공하면 사본을 되살린다', async () => {
+    seedDraft();
+    resume.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValue(openRow());
+    createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-new' });
+
+    renderPublic();
+    await waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
+    await type('첫 답변', '기다리는 중 입력');
+    expect(createWithFirstAnswer).not.toHaveBeenCalled();
+    expect(storedDraft()?.['answers']).toEqual({ q1: '기기' });
+
+    await advance(2_100);
+    await waitFor(() => expect(resume).toHaveBeenCalledTimes(2));
+    expect(await screen.findByDisplayValue('기기')).toBeInTheDocument();
+    expect(createWithFirstAnswer).not.toHaveBeenCalled();
+  });
+
+  it('끝내 실패하면 사본을 지우지도 바꾸지도 않고 다음 방문에 맡긴다', async () => {
+    seedDraft();
+    resume.mockRejectedValue(new TypeError('Failed to fetch'));
+    createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-new' });
+
+    renderPublic();
+    await waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
+    await advance(2_100);
+    await waitFor(() => expect(resume).toHaveBeenCalledTimes(2));
+    await advance(5_100);
+    await waitFor(() => expect(resume).toHaveBeenCalledTimes(3));
+    await advance(10_100);
+    await waitFor(() => expect(resume).toHaveBeenCalledTimes(4));
+    await advance(30_000);
+    expect(resume).toHaveBeenCalledTimes(4);
+
+    await type('첫 답변', '포기 뒤 입력');
+    await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
+    expect(storedDraft()).toMatchObject({ sessionId: 'sess-1', answers: { q1: '기기' } });
+  });
+});

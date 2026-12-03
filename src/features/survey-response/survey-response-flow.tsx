@@ -49,7 +49,10 @@ import {
 import { useReadOnlyInputs } from '@/features/survey-response/hooks/use-read-only-inputs';
 import { useResponseLifecycle } from '@/features/survey-response/hooks/use-response-lifecycle';
 import { useResponseTelemetry } from '@/features/survey-response/hooks/use-response-telemetry';
-import { useSessionRecovery } from '@/features/survey-response/hooks/use-session-recovery';
+import {
+  type LocalDraftSettleOutcome,
+  useSessionRecovery,
+} from '@/features/survey-response/hooks/use-session-recovery';
 import { useSurveyLoader } from '@/features/survey-response/hooks/use-survey-loader';
 import { InviteRequiredScreen } from '@/features/survey-response/invite-required-screen';
 import type { SaveAdminEditPayload } from '@/features/survey-response/lib/admin-edit';
@@ -1158,11 +1161,11 @@ function SurveyResponseFlowActive({
     [],
   );
   // 회복할 것이 없으면 회복 effect 가 첫 커밋에서 바로 알린다 — 그때는 아래 연결 effect 가 아직 돌지 않았으므로 받아 두었다가 넘긴다.
-  const settleLocalDraftRef = useRef<((restored: boolean) => void) | null>(null);
-  const earlySettleRef = useRef<boolean | null>(null);
-  const handleLocalDraftSettled = useCallback((restored: boolean) => {
-    if (settleLocalDraftRef.current) settleLocalDraftRef.current(restored);
-    else earlySettleRef.current ??= restored;
+  const settleLocalDraftRef = useRef<((outcome: LocalDraftSettleOutcome) => void) | null>(null);
+  const earlySettleRef = useRef<LocalDraftSettleOutcome | null>(null);
+  const handleLocalDraftSettled = useCallback((outcome: LocalDraftSettleOutcome) => {
+    if (settleLocalDraftRef.current) settleLocalDraftRef.current(outcome);
+    else earlySettleRef.current ??= outcome;
   }, []);
 
   // 운영 현황 콘솔(T6): localStorage 기반 응답 회복 + 회복 토스트 자동 dismiss.

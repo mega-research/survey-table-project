@@ -223,7 +223,7 @@ interface UseResponseLifecycleResult {
    * 회복이 기기 사본을 쓸지 정했다 — 그때까지는 사본을 건드리지 않는다(새로 열린 화면의 미리 채운 값이 지난 방문의 사본을
    * 지우지 않게). `restored` 면 사본이 이미 맞으므로 다시 쓰지 않는다. 여러 번 불려도 처음 한 번만 뜻이 있다.
    */
-  settleLocalDraft: (restored: boolean) => void;
+  settleLocalDraft: (outcome: 'restored' | 'synced' | 'frozen') => void;
   /** 현재 페이지에서 바뀐 답을 저장한다. 첫 응답 생성 중이면 완료까지 기다린다. */
   flushPendingAnswers: () => Promise<boolean>;
   /**
@@ -465,9 +465,13 @@ export function useResponseLifecycle({
   const localDraftSettledRef = useRef(false);
   // 제출이 끝난 화면 — 늦게 온 중간 저장 응답이 지운 사본을 다시 만들지 않게 닫는다.
   const localDraftClosedRef = useRef(false);
+  // 회복이 서버 상태를 끝내 못 알아냈다 — 이 화면은 지난 방문의 사본을 건드리지 않는다(다음 방문이 서버와 맞춰 쓴다).
+  const localDraftFrozenRef = useRef(false);
   const persistLocalDraft = () => {
     if (!localDraftEnabled || !loadedSurvey) return;
-    if (!localDraftSettledRef.current || localDraftClosedRef.current) return;
+    if (!localDraftSettledRef.current || localDraftClosedRef.current || localDraftFrozenRef.current) {
+      return;
+    }
     const pending = pendingAnswerSavesRef.current;
     for (const key of [...respondentKeysRef.current]) {
       if (!pending.has(key)) respondentKeysRef.current.delete(key);
@@ -500,11 +504,15 @@ export function useResponseLifecycle({
     baseSeqRef.current = seq;
     sentSeqsRef.current = sentSeqsRef.current.filter((s) => s > seq);
   };
-  const settleLocalDraft = (restored: boolean) => {
+  const settleLocalDraft = (outcome: 'restored' | 'synced' | 'frozen') => {
     if (localDraftSettledRef.current) return;
     localDraftSettledRef.current = true;
+    if (outcome === 'frozen') {
+      localDraftFrozenRef.current = true;
+      return;
+    }
     // 되살렸으면 사본이 이미 맞다 — 화면의 세션 값·순번·페이지가 아직 갱신 전이라 지금 쓰면 그 값으로 덮는다.
-    if (!restored) persistLocalDraft();
+    if (outcome === 'synced') persistLocalDraft();
   };
   // 이탈 리스너·타이머처럼 옛 렌더의 클로저에서 불려도 최신 값으로 적게 한다.
   const persistLocalDraftRef = useLatestRef(persistLocalDraft);
@@ -1392,7 +1400,7 @@ export function useResponseLifecycle({
           window.localStorage.removeItem(sessionStorageKey(loadedSurvey.id, inviteToken));
           // 로컬 초안 — 이 응답은 끝났다. 늦게 온 중간 저장 응답이 사본을 다시 만들지 않게 닫는다. 테스트 링크는 공개 링크와
           // 사본 키를 같이 쓰므로 테스트 제출이 실응답의 사본을 지우지 않게 한다.
-          if (localDraftEnabled) {
+          if (localDraftEnabled && !localDraftFrozenRef.current) {
             localDraftClosedRef.current = true;
             pendingAnswerSavesRef.current.clear();
             clearLocalDraft(localDraftKey(loadedSurvey.id, inviteToken));
