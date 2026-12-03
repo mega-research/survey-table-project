@@ -7,7 +7,12 @@ import { findContactByInviteToken } from '@/server/read-models/invite-lookup';
 
 import type { RescueContext, RescueJudgeInput, RescueRecord } from '../domain/response-rescue';
 import { checkTrackA } from './check';
-import { loadSurveyGateRow, loadValidatedVersionGateRow, SurveyNotAcceptingResponsesError } from './response-gate';
+import {
+  assertResponseCompletable,
+  loadSurveyGateRow,
+  loadValidatedVersionGateRow,
+  SurveyNotAcceptingResponsesError,
+} from './response-gate';
 
 /**
  * 실패 보관함 복구 — 복구 스크립트(`scripts/response-rescue.ts`)만 부른다. 응답자 경로는 쓰지 않는다.
@@ -20,7 +25,33 @@ import { loadSurveyGateRow, loadValidatedVersionGateRow, SurveyNotAcceptingRespo
 export type RescueTargetState = Omit<RescueJudgeInput, 'records'> & {
   /** 조사 대상 응답이면 그 대상에 관리자 「응답 초기화」 줄이 있는가(미리보기 참고용). */
   contactResetMarker: boolean;
+  /** 판정에 쓴 행의 id — 응답 시작 파일만 있던 묶음은 지난 실행이 만든 행을 세션으로 찾아 이어 간다. */
+  rowId: string | null;
 };
+
+const ROW_COLUMNS = {
+  id: true,
+  surveyId: true,
+  status: true,
+  deletedAt: true,
+  lastActivityAt: true,
+  isTest: true,
+  metadata: true,
+} as const;
+
+type LoadedRow = {
+  id: string;
+  surveyId: string;
+  status: string;
+  deletedAt: Date | null;
+  lastActivityAt: Date;
+  isTest: boolean;
+  metadata: Record<string, unknown> | null;
+};
+
+function isRestoredByRescue(row: LoadedRow): boolean {
+  return typeof row.metadata?.['rescueRestoredAt'] === 'string';
+}
 
 /** 보관 파일 묶음의 진입 정보 — 중간 저장·완료 제출의 복구 재료, 없으면 응답 시작 입력에서. */
 export function entryOfRecords(records: readonly RescueRecord[]): RescueContext | null {
@@ -58,28 +89,29 @@ export async function loadRescueTargetState(args: {
       survey?.piiRetentionUntil != null && survey.piiRetentionUntil.getTime() < args.now.getTime(),
   };
 
-  const row =
+  // 행은 응답 id 로만 찾는다 — 그 행의 실제 설문이 보관 파일의 설문과 다른지는 판정이 본다(sameSurvey).
+  let row: LoadedRow | undefined =
     args.responseId != null
       ? await db.query.surveyResponses.findFirst({
           where: eq(surveyResponses.id, args.responseId),
-          columns: { status: true, deletedAt: true, lastActivityAt: true },
+          columns: ROW_COLUMNS,
         })
       : undefined;
 
   let otherRowForSession = false;
   if (args.sessionId != null) {
-    const other = await db
-      .select({ id: surveyResponses.id })
-      .from(surveyResponses)
-      .where(
-        and(
-          eq(surveyResponses.surveyId, args.surveyId),
-          eq(surveyResponses.sessionId, args.sessionId),
-          ...(args.responseId != null ? [ne(surveyResponses.id, args.responseId)] : []),
-        ),
-      )
-      .limit(1);
-    otherRowForSession = other.length > 0;
+    const [other] = await db.query.surveyResponses.findMany({
+      where: and(
+        eq(surveyResponses.surveyId, args.surveyId),
+        eq(surveyResponses.sessionId, args.sessionId),
+        ...(args.responseId != null ? [ne(surveyResponses.id, args.responseId)] : []),
+      ),
+      columns: ROW_COLUMNS,
+      limit: 1,
+    });
+    // 응답 시작 파일만 있던 묶음 — 지난 실행이 이 세션으로 만든 행이면 그 행을 이어 간다.
+    if (other && args.responseId == null && isRestoredByRescue(other)) row = other;
+    else otherRowForSession = other != null;
   }
 
   let contactResetMarker = false;
@@ -103,10 +135,18 @@ export async function loadRescueTargetState(args: {
   return {
     survey: surveyState,
     row: row
-      ? { status: row.status, deleted: row.deletedAt != null, lastActivityAt: row.lastActivityAt }
+      ? {
+          status: row.status,
+          deleted: row.deletedAt != null,
+          lastActivityAt: row.lastActivityAt,
+          sameSurvey: row.surveyId === args.surveyId,
+          isTest: row.isTest,
+          restoredByRescue: isRestoredByRescue(row),
+        }
       : null,
     otherRowForSession,
     contactResetMarker,
+    rowId: row?.id ?? null,
   };
 }
 
@@ -124,6 +164,8 @@ export async function createRestoredRow(args: {
   context: RescueContext;
   currentStepId: string | null;
   now: Date;
+  /** 마지막 보관 시각 — 행의 활동 시각으로 둔다(지금으로 두면 다음 실행이 「보관 뒤 변경」으로 오판한다). */
+  lastSavedAt: Date;
 }): Promise<RestoreRowResult> {
   const { surveyId, sessionId, versionId, inviteToken, entryParams } = args.context;
   let survey;
@@ -144,7 +186,11 @@ export async function createRestoredRow(args: {
 
   let effectiveVersionId: string | null;
   try {
-    ({ effectiveVersionId } = await loadValidatedVersionGateRow(surveyId, versionId, survey));
+    const gate = await loadValidatedVersionGateRow(surveyId, versionId, survey);
+    effectiveVersionId = gate.effectiveVersionId;
+    // 완료 게이트와 같은 판정(미배포·중단·초대 필수) — 마감은 보지 않는다(진행 중이던 응답이다).
+    // 초대 필수 설문에 대상 없는 행을 만들지 않는다: 보관 파일은 공개 요청으로도 생기므로 파일만으로 진입을 믿지 않는다.
+    assertResponseCompletable(survey, gate.version, { contactTargetId, isTest: false });
   } catch (err) {
     if (err instanceof SurveyNotAcceptingResponsesError) return { ok: false, reason: err.reason };
     throw err;
@@ -169,6 +215,7 @@ export async function createRestoredRow(args: {
       pageVisits: [],
       contactTargetId,
       isTest: false,
+      lastActivityAt: args.lastSavedAt,
       metadata: {
         ...(Object.keys(storedEntryParams).length > 0 ? { entryParams: storedEntryParams } : {}),
         // 실패 보관함에서 되살린 응답 — 나중에 「이 응답은 어디서 왔나」를 물을 때 답한다.

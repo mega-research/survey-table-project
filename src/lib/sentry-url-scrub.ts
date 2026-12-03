@@ -6,8 +6,8 @@ import type { Breadcrumb, Event } from '@sentry/nextjs';
  * 초대 토큰으로 찾는다), 설문 DB 밖(Sentry)에 남기지 않는다.
  *
  * 브라우저 SDK 는 이벤트에 페이지 주소(`request.url`)·Referer·이동 기록(breadcrumbs)을 붙인다. `sendDefaultPii: false` 는
- * IP·쿠키만 막고 주소는 그대로 보낸다. 서버 쪽 바인딩 값 지우기는 `logger/sentry-before-send`(서버 전용)이고 이 파일은
- * 브라우저 전용 짝이다 — `instrumentation-client` 가 부른다.
+ * IP·쿠키만 막고 주소는 그대로 보낸다. 서버 이벤트도 응답 RPC 의 Referer·주소에 같은 값이 실려, 브라우저
+ * (`instrumentation-client`)와 서버(`logger/sentry-before-send`·`sentry.server.config` 의 트랜잭션)가 함께 부른다.
  */
 
 const SECRET_QUERY = /([?&](?:invite|test)=)[^&#]*/gi;

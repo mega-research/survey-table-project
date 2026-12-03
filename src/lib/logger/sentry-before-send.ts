@@ -1,6 +1,7 @@
 import type { ErrorEvent, EventHint } from '@sentry/nextjs';
 
 import { findPostgresError } from '@/lib/pg-error';
+import { scrubAccessTokensInEvent } from '@/lib/sentry-url-scrub';
 
 import { scrubQueryParams, stripParamsInterpolation } from './query-params-scrub';
 
@@ -49,6 +50,8 @@ export function scrubSentryEvent(event: ErrorEvent, hint: EventHint): ErrorEvent
   const source = hint.originalException;
   // 요청 본문은 Sentry 로 보내지 않는다 — 경로를 가리지 않는다.
   if (event.request) delete event.request.data;
+  // 응답 접근 자격값(초대·테스트 토큰, 짧은 초대 링크 코드) — 응답 RPC 의 Referer·주소에 실린다. 브라우저 쪽과 같은 규칙.
+  scrubAccessTokensInEvent(event);
   for (const ex of event.exception?.values ?? []) {
     if (typeof ex.value === 'string') ex.value = stripParamsInterpolation(ex.value, source);
   }

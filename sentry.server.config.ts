@@ -5,6 +5,7 @@
 import * as Sentry from "@sentry/nextjs";
 
 import { scrubSentryEvent } from "./src/lib/logger/sentry-before-send";
+import { scrubAccessTokensInEvent } from "./src/lib/sentry-url-scrub";
 
 Sentry.init({
   ...(process.env['NEXT_PUBLIC_SENTRY_DSN'] !== undefined ? { dsn: process.env['NEXT_PUBLIC_SENTRY_DSN'] } : {}),
@@ -27,6 +28,6 @@ Sentry.init({
   // 성능(트랜잭션) 이벤트는 beforeSend 를 지나지 않는데 같은 요청 정보를 싣는다 — 요청 본문은 여기서도 보내지 않는다.
   beforeSendTransaction(event) {
     if (event.request) delete event.request.data;
-    return event;
+    return scrubAccessTokensInEvent(event);
   },
 });

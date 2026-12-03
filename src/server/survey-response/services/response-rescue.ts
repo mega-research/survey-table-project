@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { ORPCError } from '@orpc/server';
@@ -20,7 +20,10 @@ import {
   type RescueRecord,
 } from '../domain/response-rescue';
 import { SurveyNotAcceptingResponsesError } from './response-gate';
-import { TestResponseVersionPrunedError } from './response-version-snapshot';
+import {
+  QuestionNotInResponseVersionError,
+  TestResponseVersionPrunedError,
+} from './response-version-snapshot';
 
 /**
  * 실패 보관함 쓰기 — 응답 유실 방지 2단계(`.scratch/response-loss-guard/PRD-stage2.md`).
@@ -30,8 +33,16 @@ import { TestResponseVersionPrunedError } from './response-version-snapshot';
  * **절대 던지지 않는다** — 보관이 실패해도 응답자에게는 원래 오류가 그대로 가야 1단계 재시도가 돈다.
  */
 
-/** 보관 쓰기 상한 — 응답자 요청을 이만큼까지만 붙잡는다. */
+/** 보관 상한 — 응답자 요청을 이만큼까지만 붙잡는다(설문 확인 조회 + R2 쓰기 전부). */
 export const RESCUE_WRITE_TIMEOUT_MS = 3_000;
+
+/**
+ * 세션 지문 — 응답 시작 파일의 키·Sentry 지문에 세션 id 원문 대신 쓴다. 공개 이어하기가 세션 id 로 응답을 찾으므로
+ * 원문은 암호문 안에만 둔다. 같은 설문·세션이면 같은 값이라 복구 스크립트가 한 묶음으로 모은다.
+ */
+export function sessionFingerprint(surveyId: string, sessionId: string): string {
+  return createHash('sha256').update(`${surveyId}:${sessionId}`).digest('hex').slice(0, 24);
+}
 
 const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -47,6 +58,8 @@ export function shouldRescue(err: unknown, opts: { testSession: boolean }): bool
   if (opts.testSession) return false;
   if (err instanceof SurveyNotAcceptingResponsesError) return false;
   if (err instanceof TestResponseVersionPrunedError) return false;
+  // 보낸 문항이 그 응답 버전에 없다 — 입력 거부다(다시 보내도 같다).
+  if (err instanceof QuestionNotInResponseVersionError) return false;
   if (err instanceof ORPCError) {
     if (err.code === 'NOT_FOUND' || err.code === 'CONFLICT') return true;
     return err.code === 'INTERNAL_SERVER_ERROR' || err.status >= 500;
@@ -81,7 +94,17 @@ export async function rescueIfNeeded(
   opts: { testSession: boolean },
 ): Promise<void> {
   if (!shouldRescue(req.error, opts)) return;
-  await rescueFailedSubmission(req);
+  // 하나의 마감 — DB 가 막힌 장애에서 설문 확인 조회가 늘어져도 원래 오류는 3초 안에 돌아간다.
+  // 넘기면 보관은 뒤에서 마저 하고(끝나지 못하면 그 답은 잃는다), 기다린 사실만 한 번 남긴다.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => resolve('timeout'), RESCUE_WRITE_TIMEOUT_MS);
+  });
+  const outcome = await Promise.race([rescueFailedSubmission(req).then(() => 'done' as const), deadline]);
+  clearTimeout(timer);
+  if (outcome === 'timeout') {
+    logger.warn({ kind: req.kind, responseId: loggable(req.responseId) }, '실패 보관이 3초를 넘김 — 원래 오류를 먼저 돌려준다');
+  }
 }
 
 export async function rescueFailedSubmission(req: RescueRequest): Promise<void> {
@@ -95,7 +118,11 @@ export async function rescueFailedSubmission(req: RescueRequest): Promise<void> 
       return;
     }
     const failure = describeFailure(req.error);
-    const surveyId = await resolveSurveyId(req);
+    // 응답 id 는 UUID 여야 한다 — 아니면 행이 있을 수 없는 입력 오류다(형변환 실패 500 도 여기로 온다).
+    if (req.responseId != null && !UUID_SHAPE.test(req.responseId)) return;
+    const resolved = await resolveSurveyId(req);
+    if (resolved === 'test') return;
+    const surveyId = resolved;
     if (surveyId == null) {
       logger.warn(
         { kind: req.kind, responseId: loggable(req.responseId), code: failure.code },
@@ -106,10 +133,11 @@ export async function rescueFailedSubmission(req: RescueRequest): Promise<void> 
     // 행 없음은 아무 응답 id 로나 만들 수 있다 — 실제 설문일 때만 남긴다(보관함·알림 채우기 방지).
     if (failure.code === 'NOT_FOUND' && !(await surveyExists(surveyId))) return;
 
+    const sessionMark = req.sessionId != null ? sessionFingerprint(surveyId, req.sessionId) : null;
     const key = rescueObjectKey({
       surveyId,
       responseId: req.responseId,
-      sessionId: req.sessionId,
+      sessionId: sessionMark,
       kind: req.kind,
       seq: req.seq,
       now: new Date(),
@@ -140,11 +168,7 @@ export async function rescueFailedSubmission(req: RescueRequest): Promise<void> 
     // 응답마다 이슈 하나 — 잔디가 보관된 응답마다 한 번 울린다(PRD-stage2 결정 9). 답·초대 토큰은 싣지 않는다.
     Sentry.captureMessage(`response rescued: ${req.kind}`, {
       level: 'error',
-      fingerprint: [
-        'response-rescue',
-        surveyId,
-        req.responseId ?? `session-${req.sessionId ?? 'unknown'}`,
-      ],
+      fingerprint: ['response-rescue', surveyId, req.responseId ?? `session-${sessionMark ?? 'unknown'}`],
       tags: { operation: 'response_rescue', kind: req.kind, code: failure.code, surveyId },
       extra: { responseId: req.responseId, key, status: failure.status },
     });
@@ -177,15 +201,17 @@ async function putRescueObject(target: RescueBucket, key: string, body: string):
  * 설문 id — 응답 시작은 입력에, 나머지는 복구 재료에 있다. 둘 다 없으면(복구 재료를 싣기 전 화면) 응답 행에서
  * 찾아본다. DB 가 내려가 실패한 경우라면 이 조회도 실패하고 건너뛴다.
  */
-async function resolveSurveyId(req: RescueRequest): Promise<string | null> {
+async function resolveSurveyId(req: RescueRequest): Promise<string | null | 'test'> {
   const given = req.surveyId ?? req.context?.surveyId ?? null;
   if (given != null) return UUID_SHAPE.test(given) ? given : null;
-  if (req.responseId == null || !UUID_SHAPE.test(req.responseId)) return null;
+  if (req.responseId == null) return null;
   try {
     const row = await db.query.surveyResponses.findFirst({
       where: eq(surveyResponses.id, req.responseId),
-      columns: { surveyId: true },
+      columns: { surveyId: true, isTest: true },
     });
+    // 복구 재료를 싣지 않는 옛 화면의 테스트 응답(테스트 소유권 거부 CONFLICT 등)은 여기서 거른다.
+    if (row?.isTest) return 'test';
     return row?.surveyId ?? null;
   } catch {
     return null;

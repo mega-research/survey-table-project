@@ -23,12 +23,17 @@ import { decryptPii } from '@/lib/crypto/aes';
 
 import { SurveyNotAcceptingResponsesError } from './response-gate';
 import {
+  RESCUE_WRITE_TIMEOUT_MS,
   rescueFailedSubmission,
   rescueIfNeeded,
+  sessionFingerprint,
   shouldRescue,
   type RescueRequest,
 } from './response-rescue';
-import { TestResponseVersionPrunedError } from './response-version-snapshot';
+import {
+  QuestionNotInResponseVersionError,
+  TestResponseVersionPrunedError,
+} from './response-version-snapshot';
 
 const SURVEY = '11111111-1111-4111-8111-111111111111';
 const RESPONSE = '22222222-2222-4222-8222-222222222222';
@@ -80,6 +85,12 @@ describe('shouldRescue — 서버 오류·행 없음·삭제만 보관', () => {
     ).toBe(false);
     expect(shouldRescue(new SurveyNotAcceptingResponsesError('survey_paused'), real)).toBe(false);
     expect(shouldRescue(new TestResponseVersionPrunedError(), real)).toBe(false);
+    expect(
+      shouldRescue(
+        new QuestionNotInResponseVersionError({ surveyId: SURVEY, versionId: null, missingQuestionIds: ['q'] }),
+        real,
+      ),
+    ).toBe(false);
   });
 
   it('테스트 세션은 무엇이든 보관하지 않는다', () => {
@@ -122,7 +133,7 @@ describe('rescueFailedSubmission — 암호화한 파일 하나 + Sentry 하나'
     expect(serialized).not.toContain(INVITE);
   });
 
-  it('응답 시작은 응답 id 가 없어 세션 id 로 묶는다', async () => {
+  it('응답 시작은 응답 id 가 없어 세션 지문으로 묶는다 — 세션 id 원문은 키·Sentry 에 없다', async () => {
     await rescueFailedSubmission(
       completeRequest(new Error('db down'), {
         kind: 'create',
@@ -132,10 +143,15 @@ describe('rescueFailedSubmission — 암호화한 파일 하나 + Sentry 하나'
         sessionId: 'sess-9',
       }),
     );
-    const [cmd] = send.mock.calls[0] as [{ input: { Key: string } }];
-    expect(cmd.input.Key).toMatch(new RegExp(`^${SURVEY}/session-sess-9/create-`));
+    const mark = sessionFingerprint(SURVEY, 'sess-9');
+    const [cmd] = send.mock.calls[0] as [{ input: { Key: string; Body: string } }];
+    expect(cmd.input.Key).toMatch(new RegExp(`^${SURVEY}/session-${mark}/create-`));
+    expect(cmd.input.Key).not.toContain('sess-9');
     const [, hint] = captureMessage.mock.calls[0] as [string, Record<string, unknown>];
-    expect(hint['fingerprint']).toEqual(['response-rescue', SURVEY, 'session-sess-9']);
+    expect(hint['fingerprint']).toEqual(['response-rescue', SURVEY, `session-${mark}`]);
+    expect(JSON.stringify(captureMessage.mock.calls)).not.toContain('sess-9');
+    // 원문은 암호문 안에 남는다 — 복구가 그 세션으로 행을 만든다.
+    expect(JSON.parse(decryptPii(cmd.input.Body)).sessionId).toBe('sess-9');
   });
 
   it('쓰기가 실패해도 던지지 않고 「보관 실패」 Sentry 를 남긴다', async () => {
@@ -185,5 +201,37 @@ describe('rescueIfNeeded', () => {
     await rescueIfNeeded(completeRequest(new ORPCError('BAD_REQUEST')), { testSession: false });
     await rescueIfNeeded(completeRequest(new Error('db down')), { testSession: true });
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('공개 경로 남용·지연 막기', () => {
+  it('UUID 가 아닌 응답 id(형변환 실패 500 등)는 남기지 않는다', async () => {
+    await rescueFailedSubmission(completeRequest(new Error('22P02'), { responseId: 'not-a-uuid' }));
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('복구 재료 없는 옛 화면의 테스트 응답은 행에서 보고 거른다', async () => {
+    responsesFindFirst.mockResolvedValue({ surveyId: SURVEY, isTest: true });
+    await rescueFailedSubmission(completeRequest(new ORPCError('CONFLICT'), { context: null }));
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('설문 확인 조회가 막혀도 3초 안에 돌아온다(원래 오류를 붙잡지 않는다)', async () => {
+    vi.useFakeTimers();
+    try {
+      surveysFindFirst.mockReturnValue(new Promise(() => {}));
+      let settled = false;
+      const pending = rescueIfNeeded(completeRequest(new ORPCError('NOT_FOUND')), {
+        testSession: false,
+      }).then(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(RESCUE_WRITE_TIMEOUT_MS + 1);
+      await pending;
+      expect(settled).toBe(true);
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

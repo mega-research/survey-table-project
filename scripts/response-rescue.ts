@@ -86,17 +86,31 @@ async function main() {
   } while (token);
 
   console.log(`보관된 응답 묶음 ${groups.size}개\n`);
+
+  // --skip 은 미리보기에 찍힌 묶음 이름(응답 id 또는 session-…)을 그대로 받는다. 하나라도 맞는 묶음이 없으면
+  // 적어 둔 제외가 실제로는 빠지지 않은 것이라, 적용하지 않고 멈춘다.
+  const ownerIds = new Set([...groups.keys()].map((owner) => owner.split('/')[1]));
+  const unmatched = [...args.skip].filter((id) => !ownerIds.has(id));
+  if (unmatched.length > 0) {
+    console.error(`--skip 에 맞는 묶음이 없습니다: ${unmatched.join(', ')}`);
+    if (!dryRun) process.exit(2);
+  }
+  if (args.skip.size > 0) console.log(`제외: ${[...args.skip].join(', ')}\n`);
+
   const totals = new Map<string, number>();
   const now = new Date();
 
   for (const [owner, keys] of [...groups].sort()) {
     const [surveyId, ownerId] = owner.split('/') as [string, string];
     const responseId = ownerId.startsWith('session-') ? null : ownerId;
+    const skipped = args.skip.has(ownerId);
     let line: string;
     try {
       const records = await Promise.all(keys.map((key) => readRescueObject(target, key)));
       const entry = restore.entryOfRecords(records);
       const sessionId = entry?.sessionId ?? records.find((r) => r.sessionId)?.sessionId ?? null;
+      const lastSavedAt = new Date(Math.max(...records.map((r) => Date.parse(r.savedAt))));
+      // 판정은 적용 바로 앞에서 한다 — 미리보기와 적용 사이에 응답자가 다시 저장했으면 적용 때 다르게 나온다.
       const state = await restore.loadRescueTargetState({
         surveyId,
         responseId,
@@ -112,19 +126,18 @@ async function main() {
       const answerCount = complete?.data?.questionResponses
         ? Object.keys(complete.data.questionResponses).length
         : Object.keys(answers).length;
-      const skipped = responseId != null && args.skip.has(responseId);
       const note = [
         `파일 ${records.length}`,
         `문항 ${answerCount}`,
-        ...(verdict.action === 'discard' ? [`사유 ${verdict.reason}`] : []),
+        ...('reason' in verdict ? [`사유 ${verdict.reason}`] : []),
         ...(state.contactResetMarker ? ['대상에 응답 초기화 기록 있음'] : []),
         ...(skipped ? ['--skip'] : []),
       ].join(' · ');
-      line = `${RESCUE_VERDICT_LABEL[verdict.action]} — ${owner} (${note})`;
+      line = `${RESCUE_VERDICT_LABEL[verdict.action]} — ${ownerId} [설문 ${surveyId}] (${note})`;
       totals.set(verdict.action, (totals.get(verdict.action) ?? 0) + 1);
 
       const apply = async (): Promise<string> => {
-        let id = responseId;
+        let id = state.rowId ?? responseId;
         if (verdict.action === 'create_and_complete' || verdict.action === 'create_in_progress') {
           if (!entry) return '실패(진입 정보 없음)';
           id ??= crypto.randomUUID();
@@ -136,36 +149,38 @@ async function main() {
             context: entry,
             currentStepId: createInput?.currentStepId ?? null,
             now,
+            lastSavedAt,
           });
           if (!made.ok) return `실패(${made.reason})`;
         }
         if (id == null) return '건너뜀';
-        if (
-          verdict.action === 'create_and_complete' ||
-          verdict.action === 'complete_existing'
-        ) {
+        const writes: string[] = [];
+        // 중간 저장 답을 먼저 순서대로 넣는다 — 완료 제출이 답 없이 왔으면(저장분으로 확정) 이 답으로 확정되고,
+        // 답 전체를 실은 완료 제출이면 그 스냅샷이 마지막에 덮는다.
+        if (Object.keys(answers).length > 0) {
+          const saved = await saveDraftResponse({ responseId: id, answers });
+          writes.push(saved.applied ? '답 씀' : '답 못 씀(종결·stale)');
+        }
+        if (verdict.action === 'create_and_complete' || verdict.action === 'complete_existing') {
           const result = await completeResponse({
             responseId: id,
             ...(complete?.data ? { data: complete.data } : {}),
           });
-          return `완료 처리(${JSON.stringify(result ?? null).slice(0, 80)})`;
+          // 결과의 응답 행에는 답이 들어 있다 — 상태만 찍는다.
+          writes.push(
+            'kind' in result
+              ? `완료 안 됨(${result.kind}${'reason' in result ? ` ${result.reason}` : ''})`
+              : `완료 처리(${result.status}${result.alreadyCompleted ? ', 이미 완료' : ''})`,
+          );
         }
-        if (
-          verdict.action === 'create_in_progress' ||
-          verdict.action === 'write_answers_existing'
-        ) {
-          if (Object.keys(answers).length === 0) return '답 없음';
-          const saved = await saveDraftResponse({ responseId: id, answers });
-          return saved.applied ? '답 씀' : '답 못 씀(종결·stale)';
-        }
-        return '적용 안 함';
+        return writes.length > 0 ? writes.join(', ') : '답 없음';
       };
 
-      if (!dryRun && !skipped) {
+      if (!dryRun && !skipped && verdict.action !== 'discard' && verdict.action !== 'review') {
         line += ` → ${await apply()}`;
       }
     } catch (err) {
-      line = `실패 — ${owner} (${err instanceof Error ? `${err.name}: ${err.message}` : String(err)})`;
+      line = `실패 — ${ownerId} [설문 ${surveyId}] (${safeErrorLabel(err)})`;
       totals.set('error', (totals.get('error') ?? 0) + 1);
     }
     console.log(line);
@@ -180,6 +195,17 @@ async function main() {
     console.log(`  ${label}: ${count}`);
   }
   process.exit(0);
+}
+
+/**
+ * 오류는 이름과 SQLSTATE 만 찍는다 — DB 오류 메시지에는 바인딩 값(초대 토큰·답 JSON)이 들어갈 수 있고, 터미널 출력은
+ * 로그 정제기를 거치지 않는다.
+ */
+function safeErrorLabel(err: unknown): string {
+  if (!(err instanceof Error)) return 'unknown';
+  const cause = (err as { cause?: unknown }).cause as { code?: unknown } | undefined;
+  const pgCode = typeof cause?.code === 'string' ? ` ${cause.code}` : '';
+  return `${err.name}${pgCode}`;
 }
 
 void main();

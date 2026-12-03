@@ -1,6 +1,7 @@
 import * as z from 'zod';
 
 import { MAX_ENTRY_PARAM_VALUE_LENGTH, MAX_PASS_PARAMS } from '@/lib/survey/end-redirect';
+import { isConcludedResponseStatus, isOpenResponseStatus } from '@/shared/contracts/survey-response';
 import type { RescueContextPayload } from '@/shared/types/rescue-context';
 
 /**
@@ -66,7 +67,9 @@ const SAFE_SEGMENT = /^[A-Za-z0-9_-]{1,128}$/;
 /**
  * 보관 객체 키. 같은 응답의 파일은 한 접두어 아래 모인다 — 복구 스크립트가 응답 단위로 모아 판정한다.
  *
- * `<surveyId>/<responseId>/<kind>-<seq>-<시각>-<꼬리>.bin`, 응답 id 가 없으면(응답 시작) `<surveyId>/session-<sessionId>/…`.
+ * `<surveyId>/<responseId>/<kind>-<seq>-<시각>-<꼬리>.bin`, 응답 id 가 없으면(응답 시작) `<surveyId>/session-<세션 지문>/…`.
+ * 세션 id 원문은 키에 넣지 않는다 — 공개 이어하기가 그 값으로 응답을 찾으므로(키는 로그·Sentry 에 남는다).
+ * 지문은 `sessionFingerprint` 로 만든 값을 호출측이 `sessionId` 자리에 넘긴다.
  * seq·시각·무작위 꼬리를 모두 넣어 같은 요청의 재시도도 서로 덮지 않는다 — 지워지는 것보다 남는 것이 낫다.
  * 세그먼트는 키 문자로 쓸 수 있는 것만 받는다(무인증 입력이 키 경로를 꾸미지 못하게). 못 쓰면 null.
  */
@@ -103,6 +106,11 @@ export type RescueRowState = {
   deleted: boolean;
   /** 응답자·저장이 마지막으로 이 행을 만진 시각. */
   lastActivityAt: Date;
+  /** 행의 실제 설문이 보관 파일의 설문과 같은가 — 다르면 다른 설문의 행을 건드리게 된다. */
+  sameSurvey: boolean;
+  isTest: boolean;
+  /** 복구 스크립트가 만든 행(`metadata.rescueRestoredAt`) — 지난 실행이 중간에 멈춘 것을 이어 간다. */
+  restoredByRescue: boolean;
 };
 
 export type RescueJudgeInput = {
@@ -118,7 +126,7 @@ export type RescueJudgeInput = {
 
 export type RescueVerdict =
   | { action: 'discard'; reason: RescueDiscardReason }
-  | { action: 'review'; reason: 'changed_after_rescue' }
+  | { action: 'review'; reason: 'changed_after_rescue' | 'unknown_status' }
   | { action: 'complete_existing' }
   | { action: 'write_answers_existing' }
   | { action: 'create_and_complete'; rowMissing: true }
@@ -129,7 +137,9 @@ export type RescueDiscardReason =
   | 'retention_expired'
   | 'already_concluded'
   | 'deleted'
-  | 'session_restarted';
+  | 'session_restarted'
+  | 'survey_mismatch'
+  | 'test_response';
 
 /** 판정을 미리보기 한 줄에 쓰는 말. */
 export const RESCUE_VERDICT_LABEL: Record<RescueVerdict['action'], string> = {
@@ -149,11 +159,16 @@ export function judgeRescue(input: RescueJudgeInput): RescueVerdict {
   const { row } = input;
 
   if (row) {
+    if (!row.sameSurvey) return { action: 'discard', reason: 'survey_mismatch' };
+    if (row.isTest) return { action: 'discard', reason: 'test_response' };
     if (row.deleted) return { action: 'discard', reason: 'deleted' };
-    if (row.status !== 'in_progress') return { action: 'discard', reason: 'already_concluded' };
+    if (isConcludedResponseStatus(row.status)) return { action: 'discard', reason: 'already_concluded' };
+    // 열린 상태(진행 중·3시간 유휴로 drop)만 넣는다 — 정상 저장 서비스와 같은 술어. 모르는 상태는 사람이 본다.
+    if (!isOpenResponseStatus(row.status)) return { action: 'review', reason: 'unknown_status' };
     // 마지막 보관 뒤에 행이 움직였다 — 응답자가 이어서 답했거나 그 뒤 저장이 성공했다. 옛 답으로 덮지 않는다.
+    // 복구 스크립트가 만든 행은 지난 실행이 쓴 흔적이라 이 검사를 건너뛰고 이어 간다.
     const lastSaved = Math.max(...input.records.map((r) => Date.parse(r.savedAt)));
-    if (row.lastActivityAt.getTime() > lastSaved) {
+    if (!row.restoredByRescue && row.lastActivityAt.getTime() > lastSaved) {
       return { action: 'review', reason: 'changed_after_rescue' };
     }
     return hasComplete ? { action: 'complete_existing' } : { action: 'write_answers_existing' };

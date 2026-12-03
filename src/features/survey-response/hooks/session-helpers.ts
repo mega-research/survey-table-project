@@ -82,14 +82,13 @@ export function sendDraftBeacon(
   identity: TestAttemptIdentity | null = null,
   rescueContext: RescueContextPayload | null = null,
 ): DraftBeaconAttempt {
+  const base = { responseId, answers, seq, ...(identity ?? {}) };
   // 복구 재료 — 서버가 이 답을 저장하지 못하면 실패 보관함에 남길 때 쓴다(응답 유실 방지 2단계).
-  const payload = JSON.stringify({
-    responseId,
-    answers,
-    seq,
-    ...(identity ?? {}),
-    ...(rescueContext ? { rescueContext } : {}),
-  });
+  // 이것 때문에 beacon 예산을 넘으면 빼고 보낸다 — 답이 탭 종료에도 살아남는 것이 먼저다.
+  const withContext = rescueContext ? JSON.stringify({ ...base, rescueContext }) : null;
+  const bare = JSON.stringify(base);
+  const payload =
+    withContext != null && new Blob([withContext]).size <= BEACON_MAX_BYTES ? withContext : bare;
   const byteSize = new Blob([payload]).size;
 
   if (byteSize > BEACON_MAX_BYTES) {

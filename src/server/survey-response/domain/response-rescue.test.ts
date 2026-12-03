@@ -73,7 +73,14 @@ describe('judgeRescue — 복구 판정표', () => {
   const okSurvey = { exists: true, retentionExpired: false };
   const complete = [{ kind: 'draft' as const, savedAt: saved }, { kind: 'complete' as const, savedAt: saved }];
   const draftsOnly = [{ kind: 'draft' as const, savedAt: saved }];
-  const open = { status: 'in_progress', deleted: false, lastActivityAt: before };
+  const open = {
+    status: 'in_progress',
+    deleted: false,
+    lastActivityAt: before,
+    sameSurvey: true,
+    isTest: false,
+    restoredByRescue: false,
+  };
 
   it.each([
     ['설문 없음', { survey: { exists: false, retentionExpired: false }, row: null }, complete, { action: 'discard', reason: 'survey_missing' }],
@@ -83,6 +90,11 @@ describe('judgeRescue — 복구 판정표', () => {
     ['휴지통', { survey: okSurvey, row: { ...open, deleted: true } }, complete, { action: 'discard', reason: 'deleted' }],
     ['진행 중 + 보관 뒤 변경', { survey: okSurvey, row: { ...open, lastActivityAt: after } }, complete, { action: 'review', reason: 'changed_after_rescue' }],
     ['진행 중 + 완료 파일', { survey: okSurvey, row: open }, complete, { action: 'complete_existing' }],
+    ['3시간 유휴로 drop 이 된 열린 행 + 완료 파일', { survey: okSurvey, row: { ...open, status: 'drop' } }, complete, { action: 'complete_existing' }],
+    ['모르는 상태는 사람이 본다', { survey: okSurvey, row: { ...open, status: 'weird' } }, complete, { action: 'review', reason: 'unknown_status' }],
+    ['행의 실제 설문이 다르다', { survey: okSurvey, row: { ...open, sameSurvey: false } }, complete, { action: 'discard', reason: 'survey_mismatch' }],
+    ['테스트 응답 행', { survey: okSurvey, row: { ...open, isTest: true } }, complete, { action: 'discard', reason: 'test_response' }],
+    ['지난 실행이 만든 행은 그 뒤 활동이 있어도 이어 간다', { survey: okSurvey, row: { ...open, lastActivityAt: after, restoredByRescue: true } }, complete, { action: 'complete_existing' }],
     ['진행 중 + 중간 저장만', { survey: okSurvey, row: open }, draftsOnly, { action: 'write_answers_existing' }],
     ['행 없음 + 같은 세션 다른 행', { survey: okSurvey, row: null, otherRowForSession: true }, complete, { action: 'discard', reason: 'session_restarted' }],
     ['행 없음 + 완료 파일', { survey: okSurvey, row: null }, complete, { action: 'create_and_complete', rowMissing: true }],

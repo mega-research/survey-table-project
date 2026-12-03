@@ -144,3 +144,20 @@ describe('scrubSentryEvent — 요청 본문', () => {
     expect(scrubSentryEvent(structuredClone(event), { originalException: new Error('boom') })).toEqual(event);
   });
 });
+
+describe('scrubSentryEvent — 응답 접근 자격값', () => {
+  it('응답 RPC 이벤트의 Referer·주소에 실린 초대 토큰을 지운다(실패 보관함 알림 포함)', () => {
+    const event = {
+      message: 'response rescued: complete',
+      request: {
+        url: 'https://survey.example/api/rpc/surveyResponse/response/complete',
+        headers: { referer: 'https://survey.example/survey/abc?invite=SECRET-TOKEN&lang=ko' },
+      },
+    } as unknown as ErrorEvent;
+
+    const out = scrubSentryEvent(event, {} as EventHint);
+
+    expect(JSON.stringify(out)).not.toContain('SECRET-TOKEN');
+    expect(out.request?.headers?.['referer']).toContain('lang=ko');
+  });
+});
