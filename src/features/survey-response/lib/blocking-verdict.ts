@@ -53,21 +53,34 @@ export interface VerdictMaterials {
   traversedQuestionIds: ReadonlySet<string>;
 }
 
+/** 검증 컨텍스트에 싣는 재료 — 화면 조각(보기 표 필수 안내 · 경고 제약)은 판정 재료 전부가 없어 이만큼만 넘긴다. */
+export type ValidationCtxMaterials = Pick<
+  VerdictMaterials,
+  'questions' | 'responses' | 'contactAttrs' | 'answerQuotes' | 'lookups'
+> &
+  Partial<Pick<VerdictMaterials, 'optionTextsByQuestion' | 'priorAnswers' | 'traversedQuestionIds'>>;
+
 /**
- * 검증 컨텍스트 — 차단형 검증 · 경고 제약 · 보기 표의 보이는 칸이 받는 재료를 여기서만 만든다.
+ * 검증 컨텍스트 — 차단형 검증 · 충족 판정 · 경고 제약 · 보기 표의 보이는 칸이 받는 재료를 여기서만 만든다.
+ *
+ * 재료를 둘로 나눠 싣는다(Q8). 조건 평가는 명단 값 위에 응답 인용값(인용 우선 — 화면의 `useBranchEvalCtx` ·
+ * 흐름의 `evalCtx` · 서버의 `createAnswerEvalCtx` 와 같은 규칙), 수식 · 프리필 잠금 · 품질 검사 면제는 명단 값만
+ * (화면의 수식 컨텍스트 · 입력 칸 잠금 판정과 같다). 조건에 넘기는 응답은 원본 그대로다 — 화면의 칸 단위
+ * 조건도 계산 칸 값을 얹지 않는다.
  */
 export function buildValidationCtx(
-  m: VerdictMaterials,
+  m: ValidationCtxMaterials,
   questionId: string,
 ): NumericValidationCtx {
   return {
     allResponses: m.responses,
     allQuestions: m.questions,
-    optionTexts: m.optionTextsByQuestion[questionId],
+    optionTexts: m.optionTextsByQuestion?.[questionId],
     lookups: m.lookups,
     contactAttrs: m.contactAttrs,
-    priorAnswers: m.priorAnswers,
-    traversedQuestionIds: m.traversedQuestionIds,
+    conditionAttrs: { ...m.contactAttrs, ...m.answerQuotes },
+    ...(m.priorAnswers !== undefined ? { priorAnswers: m.priorAnswers } : {}),
+    ...(m.traversedQuestionIds ? { traversedQuestionIds: m.traversedQuestionIds } : {}),
   };
 }
 
@@ -87,13 +100,7 @@ export function isQuestionRequired(question: Question, quotaGate: QuotaGate | nu
  */
 export function isQuestionAnswered(question: Question, m: VerdictMaterials): boolean {
   const response = m.responses[question.id];
-  // 조건 평가 재료는 렌더러(useBranchEvalCtx)·흐름의 evalCtx 와 같게 — 인용값을 명단 값에 얹는다.
-  const visibilityCtx: NumericValidationCtx = {
-    allResponses: m.responses,
-    allQuestions: m.questions,
-    lookups: m.lookups,
-    contactAttrs: { ...m.contactAttrs, ...m.answerQuotes },
-  };
+  const visibilityCtx = buildValidationCtx(m, question.id);
   // 보기를 표로 그리는 문항의 보이는 칸 — 숨은 칸(행·열 조건, 고르지 않은 동적 행)의 필수 그룹은
   // 빼고, 숨은 칸을 가리키는 선택은 답으로 치지 않는다.
   const choiceVisibleCellIds = resolveChoiceTableVisibleCellIds(question, response, visibilityCtx);

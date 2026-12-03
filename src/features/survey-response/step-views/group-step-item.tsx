@@ -22,6 +22,7 @@ import {
   type NumericIssue,
   resolveChoiceTableVisibleCellIds,
 } from '@/features/survey-response/lib/numeric-validation';
+import { buildValidationCtx } from '@/features/survey-response/lib/blocking-verdict';
 import { QuestionInput } from '@/features/survey-response/question-input';
 import { RichDescription } from '@/features/survey-response/step-views/rich-description';
 import { useMobileView } from '@/hooks/use-media-query';
@@ -104,12 +105,21 @@ export function GroupStepItem({
   // 숨은 칸의 그룹이 붉은 외곽선·안내 배너에 뜨지 않고, 숨은 칸의 선택이 그룹을 채운 것으로 보이지 않는다.
   const choiceGroupVisibility = useMemo(
     () => ({
-      visibleCellIds: resolveChoiceTableVisibleCellIds(q, responses[q.id], {
-        allResponses: responses,
-        allQuestions: questions,
-        lookups: evalCtx?.lookups ?? [],
-        contactAttrs: evalCtx?.contactAttrs ?? {},
-      }),
+      // evalCtx.contactAttrs 는 흐름이 이미 명단 값 위에 인용값을 얹은 것이다 — 보이는 칸은 조건만 읽는다.
+      visibleCellIds: resolveChoiceTableVisibleCellIds(
+        q,
+        responses[q.id],
+        buildValidationCtx(
+          {
+            responses,
+            questions,
+            contactAttrs: evalCtx?.contactAttrs ?? {},
+            answerQuotes: {},
+            lookups: evalCtx?.lookups ?? [],
+          },
+          q.id,
+        ),
+      ),
     }),
     [q, responses, questions, evalCtx],
   );

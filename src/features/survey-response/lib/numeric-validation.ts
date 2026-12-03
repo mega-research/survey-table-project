@@ -121,7 +121,14 @@ export interface NumericValidationCtx {
   optionTexts?: Record<string, string> | undefined;
   /** 수식 검증(evaluateCellFormula)용 — 미주입 시 수식 검증만 스킵 */
   lookups?: SurveyLookup[];
+  /** 명단 값 — 수식(계산 칸 · 수식 검증 · 합계 제약의 수식) · 토큰 프리필 잠금 · 품질 검사 면제가 쓴다 */
   contactAttrs?: Record<string, string | undefined>;
+  /**
+   * 조건 평가용 재료 — 명단 값 위에 응답 인용값을 얹은 것(인용 우선, 화면의 `useBranchEvalCtx` 와 같은 규칙).
+   * 행 · 열 · 반복 블록 · 동적 행 그룹 조건, 보기 표의 보이는 칸, 제약의 `when` · `whenQuestion` 이 읽는다.
+   * 조립은 차단 판정(`blocking-verdict` 의 `buildValidationCtx`)이 한다. 없으면 `contactAttrs` 로 푼다.
+   */
+  conditionAttrs?: Record<string, string | undefined>;
   /**
    * 이월 응답 한 벌(원본). 입력 형식 검사의 면제 판정에만 쓴다 — 값이 이월 원본과
    * 글자 그대로 같으면 응답자가 손대지 않은 것이므로 검사하지 않는다. 미전달 시 전부 검사.
@@ -375,7 +382,7 @@ const EMPTY_IDS: ReadonlySet<string> = new Set();
 function toBranchEvalCtx(ctx: NumericValidationCtx): BranchEvalCtx {
   return {
     responses: responsesToLookupShape(ctx.allResponses),
-    contactAttrs: ctx.contactAttrs ?? {},
+    contactAttrs: ctx.conditionAttrs ?? ctx.contactAttrs ?? {},
     lookups: ctx.lookups ?? [],
   };
 }
