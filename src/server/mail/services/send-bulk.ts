@@ -107,11 +107,22 @@ const RETRYABLE_RESEND_ERROR_NAMES = new Set([
   'rate_limit_exceeded',
 ]);
 
+/**
+ * 발송 계정·도메인의 문제인가 — 401(키 없음·제한된 키)·403(잘못된 키·인증 안 된 발송 도메인. 이름이
+ * `validation_error` 로 오기도 해 이름이 아니라 상태로 가른다). 받는 주소와 무관하므로 영구 실패로 확정하면
+ * 안 된다 — 그러면 수신자마다 다음 순위 주소로 대체 발송이 줄줄이 나간다(2026-12-03 아키텍처 리뷰 D5).
+ * 묶음 단계 재시도로 보내고, 다 쓰면 23시간 뒤 정리가 실패로만 바꾼다(대체 발송 표식 없음).
+ */
+function isProviderAuthError(error: { statusCode: number | null }): boolean {
+  return error.statusCode === 401 || error.statusCode === 403;
+}
+
 function isPermanentResendError(error: {
   name: string;
   statusCode: number | null;
 }): boolean {
   if (error.statusCode === 429) return false;
+  if (isProviderAuthError(error)) return false;
   if (RETRYABLE_RESEND_ERROR_NAMES.has(error.name)) return false;
   return error.statusCode !== null && error.statusCode >= 400 && error.statusCode < 500;
 }
@@ -152,6 +163,15 @@ export async function sendCampaignRecipient(
   if (error) {
     if (isPermanentResendError(error)) {
       return { kind: 'permanent_failure', errorReason: error.message };
+    }
+    if (isProviderAuthError(error)) {
+      // 키·도메인 설정을 고칠 때까지 모든 발송이 같은 오류를 낸다 — 재시도 동안 회차는 「발송 중」으로만 보이므로
+      // 운영자가 바로 알게 남긴다. 오류 문구는 도메인·주소를 담을 수 있어 싣지 않는다.
+      Sentry.captureMessage('메일 서비스 인증·권한 오류 — 발송을 다시 시도합니다', {
+        level: 'error',
+        tags: { operation: 'campaign_send_auth_error', statusCode: String(error.statusCode) },
+        extra: { errorName: error.name, campaignId: input.campaignId },
+      });
     }
     throw new RetryableCampaignSendError(error.message, isProviderRateLimit(error) ? 'rate_limited' : 'other');
   }
