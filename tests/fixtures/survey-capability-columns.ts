@@ -22,6 +22,7 @@ export const LINK_CAPABILITIES: readonly SurveyCapability[] = [
   'contacts.view',
   'contacts.editInfo',
   'contacts.append',
+  'contacts.export',
   'contacts.writeAttempts',
   'mail.sendSingle',
 ];
@@ -47,6 +48,7 @@ export const FULL_PARTICIPANT_CAPABILITIES: readonly SurveyCapability[] = [
   'contacts.manage',
   'contacts.editInfo',
   'contacts.append',
+  'contacts.export',
   'contacts.writeAttempts',
   'mail.view',
   'mail.send',

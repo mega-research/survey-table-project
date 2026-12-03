@@ -212,6 +212,13 @@ export function AccessLinkPanel({ surveyId, kind }: AccessLinkPanelProps) {
     );
   }
 
+  // 참여자도 카드를 본다(목록은 survey.invite) — 버튼이 잠긴 이유를 공개 범위 블록처럼 한 줄로 적는다.
+  const readOnlyNotice = data.canManage ? null : (
+    <p className={HELP_TEXT}>
+      링크 발급·비밀번호 보기·변경·종료는 소유자·팀장·슈퍼어드민만 할 수 있습니다.
+    </p>
+  );
+
   const onIssued = (linkId: string, password: string) => {
     setIssuedPasswords((prev) => ({ ...prev, [linkId]: password }));
     setAdding(false);
@@ -232,10 +239,18 @@ export function AccessLinkPanel({ surveyId, kind }: AccessLinkPanelProps) {
   // 클라이언트 링크는 설문당 하나다 — 있으면 그 카드, 없으면 발급 칸.
   if (kind === 'client') {
     const link = data.links[0];
-    if (!link) return <div className="pt-1">{issueSection}</div>;
+    if (!link) {
+      return (
+        <div className="flex flex-col gap-2 pt-1">
+          {issueSection}
+          {readOnlyNotice}
+        </div>
+      );
+    }
     return (
       <div className="flex flex-col gap-2.5">
         <SurveyBlockNotice kind={kind} block={data.surveyBlock} />
+        {readOnlyNotice}
         <AccessLinkCard
           key={link.id}
           surveyId={surveyId}
@@ -251,6 +266,7 @@ export function AccessLinkPanel({ surveyId, kind }: AccessLinkPanelProps) {
     <div className="flex flex-col gap-2.5 pt-1">
       {/* 닫혔다고 말할 링크가 있을 때만 — 발급 전에는 「지금 못 들어온다」가 가리킬 것이 없다. */}
       {data.links.length > 0 && <SurveyBlockNotice kind={kind} block={data.surveyBlock} />}
+      {readOnlyNotice}
       {data.links.map((link) => (
         <AccessLinkCard
           key={link.id}

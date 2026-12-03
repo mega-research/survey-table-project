@@ -16,7 +16,8 @@ import {
 import type { DownloadColumnCandidate } from '@/lib/operations/contacts-export-format';
 
 interface Props {
-  surveyId: string;
+  /** 다운로드 Route Handler 주소 — 트리마다 다르다(내부 `/api/...` · 외주 링크 `/fw/<token>/...`). */
+  exportPath: string;
   candidates: DownloadColumnCandidate[];
 }
 
@@ -25,7 +26,7 @@ interface Props {
  * 컬럼 체크박스 선택 후 REST export 라우트로 앵커 다운로드.
  * 선택 상태는 다이얼로그 로컬 state — 저장하지 않는다.
  */
-export function ContactsDownloadDialog({ surveyId, candidates }: Props) {
+export function ContactsDownloadDialog({ exportPath, candidates }: Props) {
   const [open, setOpen] = useState(false);
   const [checked, setChecked] = useState<Set<string>>(
     () => new Set(candidates.filter((c) => c.defaultChecked).map((c) => c.source)),
@@ -36,8 +37,8 @@ export function ContactsDownloadDialog({ surveyId, candidates }: Props) {
       .filter((c) => checked.has(c.source))
       .map((c) => `cols=${encodeURIComponent(c.source)}`);
     if (cols.length === 0) return null;
-    return `/api/surveys/${surveyId}/contacts/export?${cols.join('&')}`;
-  }, [candidates, checked, surveyId]);
+    return `${exportPath}?${cols.join('&')}`;
+  }, [candidates, checked, exportPath]);
 
   const toggle = (source: string) => {
     setChecked((prev) => {

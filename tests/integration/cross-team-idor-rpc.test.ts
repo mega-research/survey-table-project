@@ -883,9 +883,10 @@ const SURFACES: Record<string, SurfaceSpec> = {
   // 남의 하위 행 id(`C`)를 함께 넣는다: 관문은 설문만 보므로, 여기서 확인되는 것은 「남의 설문
   // id 면 링크 id 가 무엇이든 서비스에 닿지 않는다」이고, 「내 설문 + 남의 설문 링크 id」는
   // 관문을 통과한 뒤의 축이라 `fieldwork-link.realdb` 의 「링크 id 로 지목」이 실 행으로 본다.
+  // 목록만 읽기 관문이다 — 참여자도 카드를 본다(평문 비밀번호는 revealPassword 에만 있다).
   'workspace.accessLinks.list': {
     gate: 'rpc',
-    capability: 'survey.manageAccess',
+    capability: 'survey.invite',
     input: { surveyId: S, kind: 'fieldwork' },
   },
   'workspace.accessLinks.issue': {

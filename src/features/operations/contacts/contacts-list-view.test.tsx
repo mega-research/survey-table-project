@@ -8,6 +8,7 @@ vi.mock('next/navigation', () => ({
 }));
 
 import { ContactsListView } from '@/features/operations/contacts/contacts-list-view';
+import { INTERNAL_DOWNLOAD_OPTIONS } from '@/lib/operations/contacts-export-format';
 import type { ContactsListPageData } from '@/shared/contracts/contacts-io';
 import { surveyCapabilityValues, type SurveyCapability } from '@/shared/contracts/workspace';
 import { LINK_CAPABILITIES } from '@tests/fixtures/survey-capability-columns';
@@ -55,15 +56,19 @@ function renderView(capabilities: readonly SurveyCapability[], pageData = data()
       capabilities={new Set(capabilities)}
       canOpenDetail
       data={pageData}
+      download={{ path: '/api/surveys/sv-1/contacts/export', options: INTERNAL_DOWNLOAD_OPTIONS }}
     />,
   );
 }
 
-/** 명단 **구조를 바꾸거나 통째로 가져가는** 액션 — 링크에게 하나도 그려지면 안 되는 것들. */
-const MANAGE_ACTIONS = [/이월 응답 임포트/, /다운로드|내보내기/, /컬럼 설정/];
+/** 명단 **구조를 바꾸는** 액션 — 링크에게 하나도 그려지면 안 되는 것들. */
+const MANAGE_ACTIONS = [/이월 응답 임포트/, /컬럼 설정/];
 
-/** 명단을 **넓히기만** 하는 액션 — 외주 링크도 갖는다(contacts.append, 2026-12-02). */
-const APPEND_ACTIONS = [/업로드/, /조사 대상 추가/];
+/**
+ * 외주 링크도 갖는 액션 — 명단을 넓히기만 하는 업로드·대상 추가(contacts.append, 2026-12-02)와
+ * 자기 담당 범위의 명단 다운로드(contacts.export, 2026-12-03).
+ */
+const APPEND_ACTIONS = [/업로드/, /조사 대상 추가/, /다운로드/];
 
 describe('ContactsListView — capability 가 액션을 정한다', () => {
   it('전권 주체는 관리 액션을 전부 본다', () => {
@@ -80,7 +85,7 @@ describe('ContactsListView — capability 가 액션을 정한다', () => {
     }
   });
 
-  it('외주 링크는 업로드(추가만)·조사 대상 추가를 본다', () => {
+  it('외주 링크는 업로드(추가만)·조사 대상 추가·다운로드를 본다', () => {
     renderView(LINK_CAPABILITIES);
     for (const action of APPEND_ACTIONS) {
       expect(screen.queryAllByText(action).length, `${action} 가 외주에게 없다`).toBeGreaterThan(0);
@@ -102,10 +107,15 @@ describe('ContactsListView — capability 가 액션을 정한다', () => {
     expect(screen.getByText(/담당 연구원이 명단을 올리면/)).toBeTruthy();
   });
 
-  it('내보내기는 contacts.manage 가 아니라 export.download 가 정한다', () => {
+  it('다운로드는 contacts.manage 가 아니라 contacts.export 가 정한다', () => {
     // 둘을 한 값으로 묶으면 「명단은 못 고치는데 통째로 받아갈 수는 있는」 주체에서 갈린다.
-    renderView(['contacts.view', 'export.download']);
-    expect(screen.queryAllByText(/다운로드|내보내기/).length).toBeGreaterThan(0);
+    renderView(['contacts.view', 'contacts.export']);
+    expect(screen.queryAllByText(/다운로드/).length).toBeGreaterThan(0);
     expect(screen.queryAllByText(/조사 대상 추가/)).toEqual([]);
+  });
+
+  it('응답 내보내기 권한(export.download)만으로는 명단 다운로드가 없다', () => {
+    renderView(['contacts.view', 'export.download']);
+    expect(screen.queryAllByText(/다운로드/)).toEqual([]);
   });
 });

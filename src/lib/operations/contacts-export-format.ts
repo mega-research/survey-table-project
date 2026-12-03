@@ -1,6 +1,7 @@
 import type { ContactColumnScheme } from '@/shared/contracts/contacts';
 import type { MailRecipientStatus } from '@/shared/contracts/mail';
 import type { LinkClickState } from '@/shared/contracts/mail-io';
+import type { SurveyCapability } from '@/shared/contracts/workspace';
 import { LINK_CLICK_COLUMN_LABEL, linkClickLabel } from '@/lib/operations/filter-shared';
 import { recipientStatusMeta } from '@/lib/operations/recipient-status';
 import { formatExportStatusLabel } from '@/lib/operations/profiles-format';
@@ -37,6 +38,37 @@ export interface ExportColumn {
   label: string;
 }
 
+/** 메일 축 열 — 메일 탭을 못 보는 주체(외주 실사 링크)에게는 후보로 올리지 않는다. */
+const MAIL_SOURCES = new Set(['system.email_count', 'system.link_click']);
+
+/**
+ * 누가 받는가에 따라 줄어드는 후보 — 다이얼로그(화면)와 라우트(서버)가 **같은 값**을 넘겨야 화면에 없는
+ * 열을 주소로 받아 가지 못한다.
+ *
+ * - `canViewMail` — `mail.view`. 거짓이면 「메일 상태」·「링크 클릭」을 뺀다(목록에서도 빠진 열이다).
+ * - `visibleOnly` — 컬럼 설정에서 숨긴 열을 뺀다. 외주 링크는 목록에 보이는 열만 받는다(2026-12-03).
+ */
+export interface DownloadCandidateOptions {
+  canViewMail: boolean;
+  visibleOnly: boolean;
+}
+
+/** 내부 계정 — 숨긴 열까지 고를 수 있고 메일 열도 받는다(종전 그대로). */
+export const INTERNAL_DOWNLOAD_OPTIONS: DownloadCandidateOptions = {
+  canViewMail: true,
+  visibleOnly: false,
+};
+
+/**
+ * 외주 실사 링크 — 목록 화면에 보이는 열만(숨긴 열 없음), 메일 축은 `mail.view` 가 있을 때만.
+ * 다이얼로그(`ContactsListView`)와 링크 다운로드 라우트가 같은 capability 집합으로 이 함수를 부른다.
+ */
+export function fieldworkLinkDownloadOptions(
+  capabilities: ReadonlySet<SurveyCapability>,
+): DownloadCandidateOptions {
+  return { canViewMail: capabilities.has('mail.view'), visibleOnly: true };
+}
+
 /**
  * 다운로드 다이얼로그 컬럼 후보.
  * 스킴 전체(hidden 포함, order 순) + 스킴에 없는 특수 컬럼(회차결과·메일·진행율·초대링크)을
@@ -44,15 +76,19 @@ export interface ExportColumn {
  */
 export function buildDownloadCandidates(
   scheme: ContactColumnScheme,
+  options: DownloadCandidateOptions = INTERNAL_DOWNLOAD_OPTIONS,
 ): DownloadColumnCandidate[] {
+  const allowed = (source: string) =>
+    !EXCLUDED_SOURCES.has(source) && (options.canViewMail || !MAIL_SOURCES.has(source));
   const candidates: DownloadColumnCandidate[] = [...(scheme.columns ?? [])]
-    .filter((c) => !EXCLUDED_SOURCES.has(c.source))
+    .filter((c) => allowed(c.source) && !(options.visibleOnly && c.hidden))
     .sort((a, b) => a.order - b.order)
     .map((c) => ({ source: c.source, label: c.label, defaultChecked: !c.hidden }));
 
-  const present = new Set(candidates.map((c) => c.source));
+  // 스킴에 있는 열은 숨겼어도 「있다」로 센다 — 숨긴 시스템 열이 폴백 라벨로 되살아나지 않게.
+  const present = new Set<string>((scheme.columns ?? []).map((c) => c.source));
   for (const [source, label] of Object.entries(EXTRA_SOURCE_LABELS)) {
-    if (!present.has(source)) {
+    if (!present.has(source) && allowed(source)) {
       candidates.push({ source, label, defaultChecked: false });
     }
   }
@@ -66,9 +102,10 @@ export function buildDownloadCandidates(
 export function resolveExportColumns(
   colsParams: string[],
   scheme: ContactColumnScheme,
+  options: DownloadCandidateOptions = INTERNAL_DOWNLOAD_OPTIONS,
 ): ExportColumn[] {
   const allowed = new Map(
-    buildDownloadCandidates(scheme).map((c) => [c.source, c.label]),
+    buildDownloadCandidates(scheme, options).map((c) => [c.source, c.label]),
   );
   const seen = new Set<string>();
   const out: ExportColumn[] = [];

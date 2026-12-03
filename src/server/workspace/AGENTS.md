@@ -327,13 +327,13 @@
     갈리지 않으면 거부는 같아도 게스트 계정 하나가 조사 목록의 존재 확인 창구가 된다.
 - **외주 실사 링크는 계정이 아닌 두 번째 주체다**(ADR-0026·0035). 연구원이 설문마다 **업체당 하나씩**
   전용 URL + 공유 비밀번호를 발급하고(`survey_access_links` 의 `kind='fieldwork'`, 0126·0134·0159 —
-  발급·목록·이름표·비밀번호 열람·변경·종료 전부 `survey.manageAccess`, 표면은 `workspace.accessLinks`)
+  목록만 `survey.invite`(참여자도 본다) · 나머지는 `survey.manageAccess`, 표면은 `workspace.accessLinks`)
   외주는 계정 없이 그 설문의 운영 콘솔에 들어온다. **링크의 종류는 둘이다** — 이 절은 외주 쪽이고
   클라이언트 링크는 위 절이다.
-  capability 는 **정확히 여덟** — 실사 초대 열 넷(`survey.view`·`operations.view`·`contacts.view`·
+  capability 는 **정확히 아홉** — 실사 초대 열 넷(`survey.view`·`operations.view`·`contacts.view`·
   `contacts.writeAttempts`)에 ADR-0027 이 `responses.view`·`mail.sendSingle` 을, 12/02 덧붙임이
-  `contacts.editInfo`(정보 수정)·`contacts.append`(한 명 추가·추가 업로드)를 더했다. 옛 칸을 그대로 주면 딸려 오는 것이 있어 **칸을 쪼갰다** — 응답 삭제·복원·초기화·재응답 허용은
-  `responses.manage`, 메일 탭은 `mail.send`/`mail.view`, 명단 관리(교체·병합·삭제·컬럼)는
+  `contacts.editInfo`(정보 수정)·`contacts.append`(대상 추가)를, 12/03 이 `contacts.export`(명단 받기)를 더했다. 옛 칸을 그대로 주면 딸려 오는 것이 있어 **칸을 쪼갰다** — 응답 삭제·복원·초기화·재응답 허용은
+  `responses.manage`, 응답 내보내기는 `export.download`, 메일 탭은 `mail.send`/`mail.view`, 명단 관리(교체·병합·삭제·컬럼)는
   `contacts.manage` 로 남아 링크에게 닫혀 있다. 내부 열은 쪼갠 칸을 함께 얻는다.
   - **외주 링크는 설문당 여럿이다** — 활성 링크 유일 제약(과 `AccessLinkAlreadyIssuedError`)은 클라이언트에만
     남았다. 관리 표면은 종류가 아니라 **링크 id** 로 대상을 집고(`{ surveyId, linkId }`, 서비스 WHERE 는

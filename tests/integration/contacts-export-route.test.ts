@@ -95,7 +95,7 @@ describe('GET /api/surveys/[surveyId]/contacts/export', () => {
     expect(assertSurveyCapability).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'u1' }),
       's1',
-      'export.download',
+      'contacts.export',
     );
     expect(loadOperationsDataScope).not.toHaveBeenCalled();
     expect(listContactsForExport).not.toHaveBeenCalled();

@@ -86,7 +86,7 @@ POST   /api/upload/notice-attachment           # 공지 첨부 업로드 (삭제
 POST   /api/upload/survey-document             # 조사표 PDF 업로드 (tmp 로 받고 쪽 수 판독, promote 는 attach RPC)
 GET    /api/surveys/[surveyId]/export          # SPSS(.sav)/엑셀 export (인증 + export.download 관문, 파일 스트림). raw/raw-split 은 `includeNonRespondents=1` 로 미응답 조사 대상 행 포함 (sav/sps 는 무시, 꺼도 컨택결과코드 1 은 포함). `includePriorAnswers=1` 은 이번 회차에 키가 없는 문항을 이월 응답으로 채운다 — 숨은 문항 strip 뒤에 병합하고 조건 판정은 하지 않되, 「이월값 불러오기」를 끈 문항(`priorAnswerDisabled`)은 현재 빌더 설정 기준으로 비워 둔다. 조사 대상 명단 열은 파라미터 없이 응답 내역 컬럼 설정(`profileColumns`)의 표시 attrs·pii 열을 항상 붙인다 (pii 열이 있으면 PII 평문 → no-store). — Raw 행 조립은 라우트 폴더 로컬 raw-export-load.ts (contacts·operations 를 함께 읽어 한 도메인에 못 둔다. 순수 조각은 lib/analytics/raw-export-rows.ts)
 GET    /api/surveys/[surveyId]/export/split-preview  # 분할 export 미리보기 (basis 없으면 `hasContacts` — 다이얼로그가 Raw Data 옵션 영역을 그릴지 판단. basis + `includeNonRespondents=1` 이면 `totalRows`·`nonRespondentRows` 를 더해 반환)
-GET    /api/surveys/[surveyId]/contacts/export # 조사 대상 목록 엑셀 다운로드
+GET    /api/surveys/[surveyId]/contacts/export # 조사 대상 목록 엑셀 다운로드 (contacts.export — 외주 링크 짝은 /fw/[token]/operations/contacts/export, 본문 buildContactsExportFile 공유)
 GET    /api/surveys/[surveyId]/demand-summary  # 문항 수요 집계표 엑셀 (화면의 정렬·필터를 쿼리로 받음)
 GET    /api/billing/mail-cost/export           # 메일 비용 정산 엑셀 `?cycle=<cycleKey>` (내부 계정 — 아니면 404, 확정 주기는 스냅샷, no-store)
 POST   /api/response/segment                   # 구간 응답 저장 (sendBeacon — REST 유지)
@@ -164,7 +164,8 @@ GET    /api/legacy-guest-link/[surveyId]/[[...rest]]  # 옛 게스트 주소 다
                                   # 미리보기 링크 복사는 없다 — previewToken 주소는 링크를 닫아도 열리는 pub 경로다
 /fw/[token]/operations            # 탭 없는 주소 — 조사 대상으로 리다이렉트
 /fw/[token]/operations/contacts   # 조사 대상 목록 — **내부 콘솔과 같은 화면 정의**(ContactsListView)
-                                  # 다운로드·업로드·이월 임포트·대상 추가·컬럼 설정은 그려지지 않고
+                                  # 이월 임포트·컬럼 설정은 그려지지 않고, 다운로드는 링크 전용 주소 contacts/export(Route
+                                  # Handler, contacts.export — 자기 담당 범위·보이는 열·실데이터, 2026-12-03)
                                   # 메일 열은 열·필터 후보·정렬 셋이 로더에서 함께 닫힌다
 /fw/[token]/operations/contacts/new  # 조사 대상 한 명 추가(contacts.append) — 내부 추가 화면과 같은 본문, 컬럼 설정에 있는 열만 저장
 /fw/[token]/operations/contacts/upload/new  # 엑셀 업로드 — 같은 마법사를 appendOnly 로(교체·병합 없음, 없는 열은 「저장 안 됨」)

@@ -1377,10 +1377,9 @@ export type AccessLinkListItem = z.infer<typeof AccessLinkListItem>;
  * 링크 블록의 상태 — 그 종류의 **열린** 링크 목록(발급 순). 클라이언트 링크는 0~1개, 외주 링크는
  * 업체 수만큼이다(fieldwork-multi-company 티켓 02).
  *
- * `canManage` 를 함께 싣는 이유는 화면이 판정을 다시 하지 않기 위해서다. 다만 이 블록의 읽기
- * 자체가 이미 `survey.manageAccess` 를 요구하므로 여기서 false 가 오는 일은 없다 —
- * 그럼에도 싣는 것은 참여자·게스트 블록과 모양을 맞춰 두려는 것이고, 요구가 나중에 느슨해지면
- * 화면이 저절로 따라오게 하려는 것이다.
+ * `canManage` 를 함께 싣는 이유는 화면이 판정을 다시 하지 않기 위해서다. 읽기는 `survey.invite`
+ * (참여자도 본다), 관리(발급·비밀번호 보기·변경·종료·이름표·탭)는 `survey.manageAccess` 라 이 값이
+ * false 인 사람은 카드를 보되 버튼이 잠긴다.
  */
 export const SurveyAccessLinksOutput = z.object({
   links: z.array(AccessLinkListItem),

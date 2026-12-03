@@ -346,6 +346,11 @@ export interface ContactExportSourceRow {
 export async function listContactsForExport(
   surveyId: string,
   scope: OperationsDataScope,
+  /**
+   * 담당 범위 — **필수다**(빠뜨리면 열리는 쪽이라 tsc 가 잡게 한다). 외주 링크 다운로드는
+   * `resolveFieldworkShare(actor, surveyId)`, 내부 계정 다운로드는 `FIELDWORK_SHARE_ALL`.
+   */
+  share: FieldworkShare,
 ): Promise<ContactExportSourceRow[]> {
   const rows = await db
     .select({
@@ -361,7 +366,13 @@ export async function listContactsForExport(
       linkClick: linkClickStateExpr.as('link_click'),
     })
     .from(contactTargets)
-    .where(and(eq(contactTargets.surveyId, surveyId), targetScopeCondition(scope)))
+    .where(
+      and(
+        eq(contactTargets.surveyId, surveyId),
+        targetScopeCondition(scope),
+        shareTargetCondition(share),
+      ),
+    )
     .orderBy(asc(contactTargets.resid))
     .limit(MAX_CONTACT_EXPORT_ROWS + 1);
 

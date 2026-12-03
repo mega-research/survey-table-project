@@ -555,6 +555,12 @@ export const surveyCapabilityValues = [
    * 외주가 넣은 대상은 `added_by_link_id` 로 남아 골라 지울 수 있다(0178).
    */
   'contacts.append',
+  /**
+   * 조사 대상 **명단 다운로드**(조사 대상 목록의 「다운로드」 — 엑셀). `export.download`(응답 Raw·분할·
+   * SPSS)와 가른 이유는 외주 링크가 화면에서 이미 보는 명단은 받되 응답 데이터는 못 받아야 해서다
+   * (2026-12-03 사용자 지시). 외주가 받는 것은 자기 담당 범위·목록에 보이는 열뿐이다.
+   */
+  'contacts.export',
   /** 결과코드·메모 쓰기 — 실사원도 갖는 유일한 쓰기라 contacts.manage 와 가른다. */
   'contacts.writeAttempts',
   'mail.view',

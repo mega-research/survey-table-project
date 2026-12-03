@@ -2,7 +2,10 @@ import Link from 'next/link';
 
 import { buttonVariants } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { buildDownloadCandidates } from '@/lib/operations/contacts-export-format';
+import {
+  buildDownloadCandidates,
+  type DownloadCandidateOptions,
+} from '@/lib/operations/contacts-export-format';
 import type { ContactsListPageData } from '@/shared/contracts/contacts-io';
 import type { SurveyCapability } from '@/shared/contracts/workspace';
 
@@ -24,8 +27,9 @@ import { ContactsPageClient } from './contacts-page-client';
  *  - `data`          — 조회 결과(read-model 이 조립).
  *
  * **버튼 노출은 근사가 아니라 서버 판정 그대로다.** 이월 임포트·컬럼 설정은 `contacts.manage`,
- * 내보내기는 `export.download`, 업로드·대상 추가는 `contacts.append` 를 요구한다. 외주 링크는 앞의 둘이
- * 없고 마지막 하나를 가져(2026-12-02) 업로드(추가만)·대상 추가만 그려진다. 화면이 감추는 것과 서버가 막는 것이 같은 값을 보는
+ * 다운로드는 `contacts.export`, 업로드·대상 추가는 `contacts.append` 를 요구한다. 외주 링크는 첫째가
+ * 없고 뒤의 둘을 가져(2026-12-02·12-03) 다운로드·업로드(추가만)·대상 추가가 그려진다. 다운로드 주소와
+ * 열 후보는 트리마다 달라 `download` 로 들어온다. 화면이 감추는 것과 서버가 막는 것이 같은 값을 보는
  * 것이 요점이다 — 갈리면 「보이는데 누르면 거부」가 된다.
  *
  * 네 번째로 갈리는 것이 하나 더 있는데 **capability 축이 아니다** — 행 클릭
@@ -48,6 +52,12 @@ interface Props {
   canOpenDetail: boolean;
   data: ContactsListPageData;
   /**
+   * 다운로드 — 주소와 열 후보 규칙. 내부 콘솔은 `/api/surveys/<id>/contacts/export`, 외주 링크는
+   * `/fw/<token>/operations/contacts/export`(관문이 다르다). 열 후보 규칙은 그 주소의 라우트가 서버에서
+   * 다시 거르는 것과 같은 값이어야 한다 — 다이얼로그에 있는데 서버가 버리는 열이 생기지 않게.
+   */
+  download: { path: string; options: DownloadCandidateOptions };
+  /**
    * 지금 목록 주소의 쿼리(`listQueryFromSearchParams`) — 「+ 조사 대상 추가」가 실어 가 저장 뒤
    * 이 목록의 페이지·필터로 돌아온다. 행 클릭은 클라이언트가 주소에서 직접 읽는다.
    */
@@ -60,13 +70,14 @@ export function ContactsListView({
   capabilities,
   canOpenDetail,
   data,
+  download,
   listQuery = '',
 }: Props) {
   const paths = operationsPaths(basePath);
   const canManage = capabilities.has('contacts.manage');
   // 업로드(추가만 하는 콘솔은 추가 업로드)·한 명 추가 — 외주 링크도 갖는다.
   const canAppend = capabilities.has('contacts.append');
-  const canDownload = capabilities.has('export.download');
+  const canDownload = capabilities.has('contacts.export');
 
   if (!data.scheme) {
     return (
@@ -109,8 +120,8 @@ export function ContactsListView({
         <div className="flex items-center gap-2">
           {canDownload && (
             <ContactsDownloadDialog
-              surveyId={surveyId}
-              candidates={buildDownloadCandidates(data.scheme)}
+              exportPath={download.path}
+              candidates={buildDownloadCandidates(data.scheme, download.options)}
             />
           )}
           {canAppend && (

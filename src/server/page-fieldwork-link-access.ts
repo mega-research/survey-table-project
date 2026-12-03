@@ -41,14 +41,27 @@ export interface FieldworkLinkPageViewer {
   capabilities: ReadonlySet<SurveyCapability>;
 }
 
-export async function assertFieldworkLinkPageAccess(
+/**
+ * 판정만 뗀 짝 — 화면 이동(redirect·notFound) 대신 결과를 돌려준다. 다운로드 Route Handler
+ * (`/fw/<token>/operations/contacts/export`)가 페이지와 **같은 판정**을 쓰려고 뗐다(클라이언트 링크의
+ * `checkClientLinkAccess` 와 같은 모양).
+ */
+export type FieldworkLinkAccessCheck =
+  | { kind: 'ok'; viewer: FieldworkLinkPageViewer }
+  /** 접속 전·끊김·닫힘 — 입구 화면이 사유를 갈라 그린다. */
+  | { kind: 'entrance' }
+  /** 유효한 세션인데 그 capability 가 없다(또는 설문이 사라졌다) — 사유를 갈라 말하지 않는다. */
+  | { kind: 'denied' };
+
+export async function checkFieldworkLinkAccess(
   token: string,
+  requestHeaders: Headers,
   capability: SurveyCapability,
-): Promise<FieldworkLinkPageViewer> {
-  const session = await resolveLinkActor(token, await headers());
+): Promise<FieldworkLinkAccessCheck> {
+  const session = await resolveLinkActor(token, requestHeaders);
   // 사유 셋(unknown·closed·unauthenticated)이 모두 입구 화면으로 모인다 — 그 화면이 이미
   // 「닫힘」과 「비밀번호를 다시」를 갈라 그린다.
-  if (!session.ok) redirect(`/fw/${encodeURIComponent(token)}`);
+  if (!session.ok) return { kind: 'entrance' };
 
   let access;
   try {
@@ -56,14 +69,27 @@ export async function assertFieldworkLinkPageAccess(
   } catch (error) {
     // 없는 설문·삭제된 설문은 코어가 not_found 로 던진다. 그 밖의 예외(DB 장애)는 404 로
     // 접지 않는다 — 조용한 404 는 장애를 「권한 없음」으로 오독하게 만든다.
-    if (error instanceof SurveyAccessError) notFound();
+    if (error instanceof SurveyAccessError) return { kind: 'denied' };
     throw error;
   }
-  if (!access.capabilities.has(capability)) notFound();
+  if (!access.capabilities.has(capability)) return { kind: 'denied' };
 
   return {
-    actor: session.actor,
-    surveyId: session.actor.surveyId,
-    capabilities: access.capabilities,
+    kind: 'ok',
+    viewer: {
+      actor: session.actor,
+      surveyId: session.actor.surveyId,
+      capabilities: access.capabilities,
+    },
   };
+}
+
+export async function assertFieldworkLinkPageAccess(
+  token: string,
+  capability: SurveyCapability,
+): Promise<FieldworkLinkPageViewer> {
+  const check = await checkFieldworkLinkAccess(token, await headers(), capability);
+  if (check.kind === 'entrance') redirect(`/fw/${encodeURIComponent(token)}`);
+  if (check.kind === 'denied') notFound();
+  return check.viewer;
 }
