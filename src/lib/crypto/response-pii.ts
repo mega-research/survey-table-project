@@ -18,6 +18,17 @@ import { decryptPii, encryptPii } from './aes';
 // encryptPii 출력의 키 버전 접두사 (v1:, v2: ...)
 const CIPHERTEXT_PREFIX = /^v\d+:/;
 
+/**
+ * encryptPii 출력의 **전체 모양** — 키 버전 + base64(IV 12 + 태그 16 + 본문 ≥1 바이트 ⇒ 40자 이상).
+ * 기타·상세 기재 사이드카는 응답자가 마음대로 적는 글이라 「v2: 기존 포장」처럼 접두사만 같은 평문이 흔하다 — 그 자리에서는
+ * 접두사가 아니라 이 모양으로 암호문을 가른다(암호화 건너뛰기·이력 표식·복호화, 파기 스윕 0179 와 같은 규칙. Codex 리뷰 12/03).
+ */
+const CIPHERTEXT_FULL = /^v\d+:[A-Za-z0-9+/]{38,}={0,2}$/;
+
+export function isServerCiphertext(value: unknown): value is string {
+  return typeof value === 'string' && CIPHERTEXT_FULL.test(value);
+}
+
 export function isEncryptedAnswerValue(value: unknown): value is string {
   return typeof value === 'string' && CIPHERTEXT_PREFIX.test(value);
 }
@@ -47,13 +58,13 @@ export function withoutEncryptedAnswers(
       out[key] = Object.fromEntries(
         Object.entries(value).map(([questionId, texts]) => [
           questionId,
-          isEncryptedAnswerValue(texts)
+          isServerCiphertext(texts)
             ? MIGRATION_HISTORY_PII_MARKER
             : isPlainObject(texts)
               ? Object.fromEntries(
                   Object.entries(texts).map(([cellId, text]) => [
                     cellId,
-                    isEncryptedAnswerValue(text) ? MIGRATION_HISTORY_PII_MARKER : text,
+                    isServerCiphertext(text) ? MIGRATION_HISTORY_PII_MARKER : text,
                   ]),
                 )
               : texts,
@@ -206,7 +217,19 @@ export function encryptOptTextsSidecar(
   const out: Record<string, unknown> = {};
   for (const [questionId, texts] of Object.entries(value)) {
     const cells = cellIds.get(questionId);
-    out[questionId] = cells && cells.size > 0 ? encryptTableCellValues(texts, cells) : texts;
+    if (!cells || cells.size === 0 || !isPlainObject(texts)) {
+      out[questionId] = texts;
+      continue;
+    }
+    const encrypted: Record<string, unknown> = {};
+    for (const [cellId, text] of Object.entries(texts)) {
+      // 접두사가 아니라 전체 모양으로 「이미 암호문」을 가른다 — 「v1: 010…」처럼 적은 평문이 그대로 남지 않게.
+      encrypted[cellId] =
+        cells.has(cellId) && typeof text === 'string' && text !== '' && !isServerCiphertext(text)
+          ? encryptPii(text)
+          : text;
+    }
+    out[questionId] = encrypted;
   }
   return out;
 }
@@ -222,9 +245,26 @@ export function decryptOptTextsSidecar(
   for (const [questionId, texts] of Object.entries(value)) {
     const decryptCtx: { responseId?: string; questionId?: string } = { questionId };
     if (ctx?.responseId) decryptCtx.responseId = ctx.responseId;
-    const plain = decryptAnswerValue(texts, decryptCtx);
-    if (plain !== texts) changed = true;
-    out[questionId] = plain;
+    // 전체 모양이 암호문인 글만 푼다 — 「v2: 기존 포장」 같은 평문 기재를 풀려다 실패 경고를 내지 않게.
+    if (isServerCiphertext(texts)) {
+      out[questionId] = decryptAnswerValue(texts, decryptCtx);
+      changed = true;
+      continue;
+    }
+    if (!isPlainObject(texts)) {
+      out[questionId] = texts;
+      continue;
+    }
+    const inner: Record<string, unknown> = {};
+    for (const [cellId, text] of Object.entries(texts)) {
+      if (isServerCiphertext(text)) {
+        inner[cellId] = decryptAnswerValue(text, decryptCtx);
+        changed = true;
+      } else {
+        inner[cellId] = text;
+      }
+    }
+    out[questionId] = inner;
   }
   return changed ? out : value;
 }

@@ -171,6 +171,8 @@ async function touchOrReviveResponse(
   responseId: string,
   opts: { revive: boolean; now: Date },
 ): Promise<void> {
+  // 되살리기는 그 행이 지금도 이탈(drop)·미완료·미삭제일 때만 — 화면이 시간 제한으로 끊고 다시 보낸 재개의 **늦게 도착한
+  // 원래 요청**이 그사이 완료된 행을 진행 중으로 되돌리지 않게(Codex 리뷰 12/03). 0행이면 그 행은 이미 다른 상태다.
   await db
     .update(surveyResponses)
     .set(
@@ -178,7 +180,16 @@ async function touchOrReviveResponse(
         ? { status: 'in_progress', lastActivityAt: opts.now }
         : { lastActivityAt: opts.now },
     )
-    .where(eq(surveyResponses.id, responseId));
+    .where(
+      opts.revive
+        ? and(
+            eq(surveyResponses.id, responseId),
+            eq(surveyResponses.status, 'drop'),
+            eq(surveyResponses.isCompleted, false),
+            isNull(surveyResponses.deletedAt),
+          )
+        : eq(surveyResponses.id, responseId),
+    );
 }
 
 /**

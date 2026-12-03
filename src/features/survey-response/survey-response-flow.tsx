@@ -118,6 +118,7 @@ import {
   readChangeConfirmations,
 } from '@/lib/survey/change-confirmation';
 import { isChoiceGroupTableQuestion } from '@/lib/survey/choice-selection';
+import { CHOICE_TABLE_CONTROL_CELL_TYPES } from '@/lib/survey/choice-table-cell-value';
 import {
   type EndRedirectOutcome,
   normalizePassParamNames,
@@ -256,8 +257,11 @@ function getDisplayableItemsOfStep(
  *
  * admin-edit 경로와 public 제출 경로 양쪽에서 공유한다.
  */
-/** 보기형 표의 입력 칸(칸 id) 글자 — 빈 글자는 뺀다. */
-function choiceTableInputCellTexts(
+/**
+ * 보기형 표의 독립 칸 답(칸 id) — 입력 칸과 선택형 칸(`CHOICE_TABLE_CONTROL_CELL_TYPES` — 칸 자체의 radio·checkbox·select)은
+ * 렌더러가 같은 사이드카에 칸 id 로 쓴다(`choice-table-cell-control`). 보기 선택에 딸린 상세 기재가 아니라 칸 답이다. 빈 글자는 뺀다.
+ */
+function choiceTableCellAnswers(
   question: Question,
   texts: Record<string, string>,
 ): Record<string, string> {
@@ -265,7 +269,8 @@ function choiceTableInputCellTexts(
   for (const row of question.tableRowsData ?? []) {
     for (const cell of row.cells ?? []) {
       const text = texts[cell.id];
-      if (cell.type === 'input' && typeof text === 'string' && text.trim().length > 0) out[cell.id] = text;
+      const isCellAnswer = cell.type === 'input' || CHOICE_TABLE_CONTROL_CELL_TYPES.has(cell.type);
+      if (isCellAnswer && typeof text === 'string' && text.trim().length > 0) out[cell.id] = text;
     }
   }
   return out;
@@ -293,7 +298,7 @@ export function buildOptTextsPayload(
     // 보기형 표(표를 그린 radio·checkbox)의 입력 칸 값도 이 사이드카에 칸 id 로 산다 — 「선택한 보기의 상세 기재」가 아니라
     // 칸 답이라 선택과 무관하게 남긴다. 빠지면 다른 보기의 상세 기재가 하나라도 있을 때 사이드카가 걸러진 것으로 통째 바뀌어
     // 입력 칸 답이 완료에서 사라진다(`choice-table-cell-control`).
-    const inputCellTexts = q.type === 'table' ? {} : choiceTableInputCellTexts(q, qOptTexts);
+    const inputCellTexts = q.type === 'table' ? {} : choiceTableCellAnswers(q, qOptTexts);
     const kept = { ...inputCellTexts, ...(filtered ?? {}) };
     if (Object.keys(kept).length > 0) {
       filteredOptTexts[q.id] = kept;
@@ -1192,7 +1197,7 @@ function SurveyResponseFlowActive({
   // 회복 effect + dismiss effect 와 isRecovering/showResumeNotice state 를
   // useSessionRecovery 로 추출 (두 effect 등록 순서·deps 동일, 세터 전용이라 훅이 소유).
   // isRecovering 은 handleResponse 의 INSERT 가드(I-1)에서 참조한다.
-  const { isRecovering, showResumeNotice, dismissResume, reeditNotice, recoveryRetrying } = useSessionRecovery({
+  const { isRecovering, showResumeNotice, dismissResume, reeditNotice, recoveryPending } = useSessionRecovery({
     // 이월 응답 프리필 판정이 끝나기 전에 회복이 응답값을 세팅하면, 뒤늦은 프리필이
     // 저장된 답을 지난 회차 값으로 되돌린다 — 프리필이 정착한 뒤에만 회복을 연다.
     enabled: !isCompleted && prefillSettled,
@@ -2156,15 +2161,6 @@ function SurveyResponseFlowActive({
     );
   }
 
-  // 이어 할 응답을 불러오다 실패해 다시 묻는 중 — 문항을 보이면 적은 답이 불러온 답에 덮이거나 맞추기 전 답으로 제출된다.
-  if (recoveryRetrying) {
-    return (
-      <div className="text-muted-foreground mx-auto flex min-h-screen items-center justify-center text-sm">
-        <SystemText k="screen.loading.title" locale={systemLocale} />
-      </div>
-    );
-  }
-
   // 중복 응답 차단 화면
   if (duplicateStatus.kind === 'blocked') {
     if (duplicateStatus.reason === 'invalid_test_token') {
@@ -2195,6 +2191,16 @@ function SurveyResponseFlowActive({
         }
         footer={endRedirectFooter}
       />
+    );
+  }
+
+  // 이어 할 응답을 불러오는 중(첫 조회부터, 실패 뒤 다시 묻는 동안 포함) — 문항을 보이면 그 사이 적은 답이 불러온 답에 덮이거나
+  // 맞추기 전 답으로 제출된다(Codex 리뷰 12/03). 차단(중단·완료 등) 안내가 먼저다.
+  if (recoveryPending && !isCompleted) {
+    return (
+      <div className="text-muted-foreground mx-auto flex min-h-screen items-center justify-center text-sm">
+        <SystemText k="screen.loading.title" locale={systemLocale} />
+      </div>
     );
   }
 

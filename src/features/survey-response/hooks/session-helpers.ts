@@ -20,6 +20,34 @@ export function sessionStorageKey(surveyId: string, inviteToken?: string | null)
 }
 
 /**
+ * 세션 키 읽기·쓰기·지우기 — 저장소가 막힌 브라우저(시크릿·용량·인앱 브라우저의 접근 거부)에서도 던지지 않는다.
+ * 던지면 응답 시작 성공 처리 같은 RPC 뒤의 코드가 실패로 흘러 연결 실패로 오인되고 같은 요청을 다시 보낸다(Codex 리뷰 12/03).
+ */
+export function readSessionKey(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export function writeSessionKey(key: string, sessionId: string): void {
+  try {
+    window.localStorage.setItem(key, sessionId);
+  } catch {
+    // 기억하지 못하면 다시 들어왔을 때 이어 가지 못할 뿐이다.
+  }
+}
+
+export function removeSessionKey(key: string): void {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // 무시
+  }
+}
+
+/**
  * Page Visibility 세그먼트 신호를 /api/response/segment로 전송한다(fire-and-forget).
  * 탭 닫힘에도 살아남아야 하는 hide는 sendBeacon, 그 외는 keepalive fetch를 쓴다.
  */

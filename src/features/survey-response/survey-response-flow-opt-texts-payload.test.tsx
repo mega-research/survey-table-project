@@ -23,7 +23,10 @@ const question = {
     {
       id: 'r1',
       label: '연락',
-      cells: [{ id: 'cc-note', content: '', type: 'input' }],
+      cells: [
+        { id: 'cc-note', content: '', type: 'input' },
+        { id: 'cc-job', content: '', type: 'select' },
+      ],
     },
   ],
 } as unknown as Question;
@@ -45,5 +48,13 @@ describe('buildOptTextsPayload', () => {
     useSurveyResponseStore.getState().seedOptionTexts({ 'q-choice': { 'cc-note': '저녁에' } }, { replace: true });
     const payload = buildOptTextsPayload([question], { 'q-choice': '2' });
     expect(payload['__optTexts__']).toEqual({ 'q-choice': { 'cc-note': '저녁에' } });
+  });
+
+  it('같은 표의 칸 선택(select 칸)도 입력 칸과 함께 남는다 — 입력 칸 때문에 사이드카가 걸러질 때 빠지지 않게', () => {
+    useSurveyResponseStore
+      .getState()
+      .seedOptionTexts({ 'q-choice': { 'cc-note': '저녁에', 'cc-job': 'job-3' } }, { replace: true });
+    const payload = buildOptTextsPayload([question], { 'q-choice': '2' });
+    expect(payload['__optTexts__']).toEqual({ 'q-choice': { 'cc-note': '저녁에', 'cc-job': 'job-3' } });
   });
 });

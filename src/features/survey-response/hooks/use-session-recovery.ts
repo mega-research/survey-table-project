@@ -15,7 +15,14 @@ import {
   readLocalDraft,
 } from '../lib/local-draft';
 import { withRequestTimeout } from '../lib/request-timeout';
-import { sendVisibilitySegment, sessionStorageKey } from './session-helpers';
+import { isConnectionFailure } from '../lib/save-retry-schedule';
+import {
+  readSessionKey,
+  removeSessionKey,
+  sendVisibilitySegment,
+  sessionStorageKey,
+  writeSessionKey,
+} from './session-helpers';
 import { type DuplicateStatus, handlePausedMutationError } from './use-duplicate-guard';
 
 interface UseSessionRecoveryArgs {
@@ -82,8 +89,13 @@ interface UseSessionRecoveryArgs {
  */
 export type LocalDraftSettleOutcome = 'restored' | 'synced' | 'frozen';
 
-/** 재개 조회가 실패하면 이 간격으로 다시 묻는다 — 서버 답과 사본을 맞추기 전에는 새 응답을 만들지 않는다. */
-const RECOVERY_RETRY_DELAYS_MS = [2_000, 5_000, 10_000] as const;
+/**
+ * 재개 조회가 실패하면 이 간격으로 다시 묻는다 — 서버 답과 사본을 맞추기 전에는 문항을 열지 않는다(새 응답을 만들거나
+ * 서버 답 없이 제출하면 서버에 있던 답이 지워진다 — Codex 리뷰 12/03).
+ * 연결 실패는 끝까지(마지막 간격을 되풀이), 서버가 오류로 답한 실패는 앞의 세 번까지만 다시 묻는다.
+ */
+const RECOVERY_RETRY_DELAYS_MS = [2_000, 5_000, 10_000, 30_000, 60_000] as const;
+const RECOVERY_SERVER_ERROR_RETRIES = 3;
 
 interface UseSessionRecoveryResult {
   /** recovery effect 가 resumeOrCreateResponse 를 await 하는 동안 true. handleResponse INSERT 가드(I-1)에서 참조. */
@@ -96,10 +108,10 @@ interface UseSessionRecoveryResult {
   /** 재응답 허용 세션 — 상단에 "끝까지 제출해야 완료 반영" 배너를 상시 표시. */
   reeditNotice: boolean;
   /**
-   * 재개 조회가 실패해 다시 묻기를 기다리는 중 — 화면은 문항 대신 불러오는 중을 보인다. 그 사이 적은 답은 조회가 성공하면
-   * 서버 답으로 갈아끼워져 사라지고, 제출하면 서버 답·기기 사본을 맞추기 전의 답으로 완료된다(Codex 리뷰).
+   * 이어 할 응답을 불러오는 중(첫 조회부터, 실패 뒤 다시 묻는 동안 포함) — 화면은 문항 대신 불러오는 중을 보인다.
+   * 문항을 보이면 그 사이 적은 답은 불러온 답에 덮여 사라지고, 제출하면 서버 답을 맞추기 전의 답으로 완료된다(Codex 리뷰).
    */
-  recoveryRetrying: boolean;
+  recoveryPending: boolean;
 }
 
 /**
@@ -152,12 +164,22 @@ export function useSessionRecovery({
   const [recoveryRetrying, setRecoveryRetrying] = useState(false);
   const recoveryFailuresRef = useRef(new Map<string, number>());
   const recoveryRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
+  // 예약된 다시 묻기를 당겨 실행하는 함수 — 연결이 돌아오거나(online) 화면으로 돌아오면(visible) 기다리지 않는다.
+  // 휴대폰은 백그라운드에서 타이머를 멈추므로 화면 복귀 때 당기지 않으면 예약이 늦게 돈다.
+  const pullRecoveryRetryRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const pull = () => pullRecoveryRetryRef.current?.();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') pull();
+    };
+    window.addEventListener('online', pull);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('online', pull);
+      document.removeEventListener('visibilitychange', onVisibility);
       if (recoveryRetryTimerRef.current !== null) clearTimeout(recoveryRetryTimerRef.current);
-    },
-    [],
-  );
+    };
+  }, []);
   const requestGenerationRef = useRef(0);
 
   // 운영 현황 콘솔(T6): localStorage 기반 응답 회복.
@@ -184,9 +206,17 @@ export function useSessionRecovery({
     }
 
     const key = sessionStorageKey(loadedSurvey.id, inviteToken);
-    const savedSessionId = window.localStorage.getItem(key);
+    const savedSessionId = readSessionKey(key);
+    // 세션 키가 없어도(테스트 링크가 공유 키를 지웠거나 저장이 막혔다) 공개 링크의 기기 사본이 있으면 그 세션으로 서버를 묻는다 —
+    // 묻지 않으면 사본을 쓸지 정하지 못한 채 지운다(Codex 리뷰 12/03).
+    const draftSessionId =
+      savedSessionId == null && inviteToken == null && !isTestSession && testToken == null && !isTargetTestSession
+        ? (readLocalDraft(localDraftKey(loadedSurvey.id, null), Date.now())?.sessionId ?? null)
+        : null;
     const recoverySessionId =
-      savedSessionId ?? (isTargetTestSession || inviteToken != null ? sessionId : null);
+      savedSessionId ??
+      draftSessionId ??
+      (isTargetTestSession || inviteToken != null ? sessionId : null);
     if (!recoverySessionId) {
       onLocalDraftSettled?.('synced');
       return;
@@ -264,7 +294,7 @@ export function useSessionRecovery({
           // 종료된 설문의 서버에 없는 응답은 새 응답이다 — 사본으로 열지 않고 아래 정리로 종료 안내에 맡긴다(ADR-0030).
           if (decision.action === 'continue_without_row' && !surveyClosed && draft) {
             setSessionId(decision.sessionId);
-            window.localStorage.setItem(key, decision.sessionId);
+            writeSessionKey(key, decision.sessionId);
             setResponses?.((prev) => ({ ...prev, ...decision.answers }));
             onLocalDraftRestored?.(decision.answers, [...draft.sentSeqs, localDraftMaxSeq(draft)]);
             // 사본의 기타·상세 기재는 그 기기의 스토어 전체를 적은 것이다 — 로더가 먼저 깐 지난 회차 글자가 이기지 않게 바꿔 넣는다.
@@ -281,13 +311,13 @@ export function useSessionRecovery({
           if (draftEnabled && decision.action !== 'ignore') clearLocalDraft(draftKey);
           onLocalDraftSettled?.('synced');
           // localStorage 키는 있는데 DB에 row 없음 — orphan, 정리
-          window.localStorage.removeItem(key);
+          removeSessionKey(key);
           if (isTargetTestSession) setResponses?.({});
           return;
         }
         // 종결 상태(completed/screened/quotaful/bad)면 회복 안 시키고 새 응답 흐름 둔다
         if (result.status !== 'in_progress') {
-          window.localStorage.removeItem(key);
+          removeSessionKey(key);
           if (draftEnabled) clearLocalDraft(draftKey);
           onLocalDraftSettled?.('synced');
           if (isTargetTestSession) setResponses?.({});
@@ -312,7 +342,7 @@ export function useSessionRecovery({
           // invite 크로스 기기 회복(saved 키 없이 진입)도 이후 이 브라우저 재진입이
           // saved-session 경로를 타도록 키를 저장한다. saved 키가 있던 경우는 같은 값
           // 재기록이라 무해하다.
-          window.localStorage.setItem(key, recoverySessionId);
+          writeSessionKey(key, recoverySessionId);
         }
         // 이월 값은 responses 에 깔지 않는다(로더 주석 참조) — 저장된 답이 곧 전부다.
         const restored = { ...(result.questionResponses ?? {}), ...(overlayAnswers ?? {}) };
@@ -389,6 +419,11 @@ export function useSessionRecovery({
               : {}),
           })
         ) {
+          // 중단 — 다시 묻지 않는다(차단 화면이 이어받는다). 불러오는 중이 차단 안내를 가리지 않게 내린다.
+          if (recoveryRetryTimerRef.current !== null) clearTimeout(recoveryRetryTimerRef.current);
+          recoveryRetryTimerRef.current = null;
+          pullRecoveryRetryRef.current = null;
+          setRecoveryRetrying(false);
           onLocalDraftSettled?.('frozen');
           return;
         }
@@ -398,25 +433,33 @@ export function useSessionRecovery({
         // 끝내 실패하면 서버 상태를 모르므로 사본은 지우지도 되살리지도 않고 다음 방문에 맡긴다(frozen).
         const failures = (recoveryFailuresRef.current.get(requestKey) ?? 0) + 1;
         recoveryFailuresRef.current.set(requestKey, failures);
-        const delay = RECOVERY_RETRY_DELAYS_MS[failures - 1];
-        if (delay !== undefined) {
+        // 연결 실패는 서버 상태를 알 때까지 다시 묻는다(문항을 열지 않는다). 서버가 오류로 답한 실패는 세 번까지.
+        const connection = isConnectionFailure(err);
+        if (connection || failures <= RECOVERY_SERVER_ERROR_RETRIES) {
+          const delay =
+            RECOVERY_RETRY_DELAYS_MS[Math.min(failures, RECOVERY_RETRY_DELAYS_MS.length) - 1] ?? 60_000;
           retryScheduled = true;
           setRecoveryRetrying(true);
-          recoveryRetryTimerRef.current = setTimeout(() => {
+          const retryNow = () => {
+            if (recoveryRetryTimerRef.current !== null) clearTimeout(recoveryRetryTimerRef.current);
             recoveryRetryTimerRef.current = null;
+            pullRecoveryRetryRef.current = null;
             attemptedRecoveryKeysRef.current.delete(requestKey);
             setRecoveryRetry((n) => n + 1);
-          }, delay);
+          };
+          pullRecoveryRetryRef.current = retryNow;
+          recoveryRetryTimerRef.current = setTimeout(retryNow, delay);
           return;
         }
-        // 끝내 실패 — 이 화면은 지난 방문과 **같은 세션**으로 이어 간다. 새 세션으로 행을 만들면 다음 방문에 세션 키가 바뀌어
-        // 사본을 찾지 못하고, 같은 사람의 행이 둘이 된다(같은 세션이면 응답 시작이 그 행을 돌려준다).
-        // 사본이 있으면 그것은 다음 방문에 맡기고(frozen), 없으면 지금 입력을 평소처럼 사본에 적는다.
+        // 서버가 거듭 오류로 답한다 — 이 방문은 **따로 된 새 세션**으로 연다(종전 동작). 지난 세션의 키와 기기 사본은 건드리지
+        // 않고 다음 방문에 맡긴다(frozen). 지난 세션으로 이어 가면 서버 답을 모른 채 제출해 그 행의 답을 지운다(Codex 리뷰).
+        // 지난 방문의 사본이 없으면 지킬 것이 없다 — 이번 입력을 평소처럼 사본에 적는다.
         setRecoveryRetrying(false);
-        if (!isTargetTestSession) setSessionId(recoverySessionId);
-        const draftEnabled = !isTestSession && testToken == null && !isTargetTestSession;
         const hasDraft =
-          draftEnabled && readLocalDraft(localDraftKey(loadedSurvey.id, inviteToken), Date.now()) != null;
+          !isTestSession &&
+          testToken == null &&
+          !isTargetTestSession &&
+          readLocalDraft(localDraftKey(loadedSurvey.id, inviteToken), Date.now()) != null;
         onLocalDraftSettled?.(hasDraft ? 'frozen' : 'synced');
       })
       .finally(() => {
@@ -458,5 +501,11 @@ export function useSessionRecovery({
   // 안정 참조라 ResumeToast 의 마운트 전용 effect deps 에서 안전하게 제외된다.
   const dismissResume = useCallback(() => setShowResumeNotice(false), []);
 
-  return { isRecovering, showResumeNotice, dismissResume, reeditNotice, recoveryRetrying };
+  return {
+    isRecovering,
+    showResumeNotice,
+    dismissResume,
+    reeditNotice,
+    recoveryPending: isRecovering || recoveryRetrying,
+  };
 }

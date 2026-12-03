@@ -117,6 +117,8 @@ run('보기형 표 개인정보 입력 칸 — 사이드카 암호화·파기', 
         __optTexts__: {
           'q-choice': { 'c-phone': encryptAnswerValue('010-1234-5678'), 'c-note': '메모' },
           'q-odd': encryptAnswerValue('문항 자리 암호문'),
+          // 접두사만 같은 평문 기재 — 암호문이 아니라 파기하지 않는다.
+          'q-plain': { 'opt-1': 'v2: 기존 포장을 유지' },
         },
       },
     });
@@ -127,7 +129,11 @@ run('보기형 표 개인정보 입력 칸 — 사이드카 암호화·파기', 
       .from(contactPriorAnswers)
       .where(eq(contactPriorAnswers.contactTargetId, target.id));
     expect(row?.answers).toEqual({
-      __optTexts__: { 'q-choice': { 'c-phone': MARKER, 'c-note': '메모' }, 'q-odd': MARKER },
+      __optTexts__: {
+        'q-choice': { 'c-phone': MARKER, 'c-note': '메모' },
+        'q-odd': MARKER,
+        'q-plain': { 'opt-1': 'v2: 기존 포장을 유지' },
+      },
     });
     // 두 번째 스윕은 행을 건드리지 않는다(표식은 암호문이 아니다).
     await db.execute(sql`SELECT sweep_expired_pii()`);
@@ -137,6 +143,8 @@ run('보기형 표 개인정보 입력 칸 — 사이드카 암호화·파기', 
       .where(eq(contactPriorAnswers.contactTargetId, target.id));
     expect(again?.updatedAt.getTime()).toBe(row?.updatedAt.getTime());
 
-    expect(readPriorAnswerRow(row?.answers)).toEqual({ __optTexts__: { 'q-choice': { 'c-note': '메모' } } });
+    expect(readPriorAnswerRow(row?.answers)).toEqual({
+      __optTexts__: { 'q-choice': { 'c-note': '메모' }, 'q-plain': { 'opt-1': 'v2: 기존 포장을 유지' } },
+    });
   });
 });

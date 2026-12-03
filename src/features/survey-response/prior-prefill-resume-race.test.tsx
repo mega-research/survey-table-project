@@ -190,8 +190,9 @@ describe('이월 값 깔기와 이어하기 회복', () => {
     resume.mockReturnValue(new Promise((r) => (resolveResume = r)));
 
     renderFlow();
-    await screen.findByText('지난 회차에 답한 질문');
-    // 회복이 아직 도는 동안
+    // 회복이 아직 도는 동안은 문항 대신 불러오는 중이다(응답 유실 방지 3단계 — 그 사이 입력이 불러온 답에 덮이지 않게).
+    await waitFor(() => expect(resume).toHaveBeenCalled());
+    expect(screen.getByText('설문을 불러오는 중...')).toBeInTheDocument();
     await new Promise((r) => setTimeout(r, 50));
     expect(createWithFirstAnswer).not.toHaveBeenCalled();
 

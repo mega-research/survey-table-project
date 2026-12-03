@@ -13,6 +13,8 @@ import {
   decryptAnswerValue,
   decryptOptTextsSidecar,
   decryptQuestionResponses,
+  encryptOptTextsSidecar,
+  isServerCiphertext,
   encryptAnswerForQuestion,
   encryptAnswerValue,
   encryptResponsesForStorage,
@@ -208,5 +210,28 @@ describe('이관 이력 — 사이드카 문항 자리에 바로 암호문이 �
     expect(withoutEncryptedAnswers({ __optTexts__: { q: cipher, r: { a: '평문' } } })).toEqual({
       __optTexts__: { q: MIGRATION_HISTORY_PII_MARKER, r: { a: '평문' } },
     });
+  });
+});
+
+describe('사이드카의 암호문은 접두사가 아니라 전체 모양으로 가른다 (Codex 리뷰)', () => {
+  const cells = new Map([['q', new Set(['c-phone'])]]);
+
+  it('「v1: …」로 시작하는 평문 개인정보 칸도 암호화하고, 진짜 암호문은 두 번 싸지 않는다', () => {
+    const cipher = encryptAnswerValue('010-1111-2222') as string;
+    expect(isServerCiphertext(cipher)).toBe(true);
+    expect(isServerCiphertext('v1: 010-1234-5678')).toBe(false);
+    const out = encryptOptTextsSidecar({ q: { 'c-phone': 'v1: 010-1234-5678' } }, cells) as Record<
+      string,
+      Record<string, string>
+    >;
+    expect(isServerCiphertext(out['q']!['c-phone'])).toBe(true);
+    expect(decryptOptTextsSidecar(out)).toEqual({ q: { 'c-phone': 'v1: 010-1234-5678' } });
+    expect(encryptOptTextsSidecar({ q: { 'c-phone': cipher } }, cells)).toEqual({ q: { 'c-phone': cipher } });
+  });
+
+  it('「v2: 기존 포장」 같은 평문 기재는 이력 표식·복호화가 건드리지 않는다', () => {
+    const plain = { q: { 'opt-1': 'v2: 기존 포장을 유지' }, r: 'v1: 메모' };
+    expect(withoutEncryptedAnswers({ __optTexts__: plain })).toEqual({ __optTexts__: plain });
+    expect(decryptOptTextsSidecar(plain)).toBe(plain);
   });
 });

@@ -479,13 +479,15 @@ describe('로컬 초안 — Codex 리뷰로 고친 것', () => {
     saveDraft.mockResolvedValue({ ok: true, applied: true });
   });
 
-  it('회복이 끝나기 전의 입력은 지난 방문의 사본을 덮지 않는다', async () => {
+  it('회복이 끝나기 전에는 문항 대신 불러오는 중이고, 지난 방문의 사본은 그대로다', async () => {
     seedDraft();
     let release: (value: unknown) => void = () => {};
     resume.mockReturnValue(new Promise((resolve) => (release = resolve)));
 
     renderPublic();
-    await type('첫 답변', '회복 중 입력');
+    await waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
+    expect(screen.getByText('설문을 불러오는 중...')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('첫 답변')).toBeNull();
     expect(storedDraft()?.['answers']).toEqual({ q1: '기기' });
 
     await act(async () => release(openRow()));
@@ -602,31 +604,49 @@ describe('재개 조회가 실패할 때', () => {
     expect(createWithFirstAnswer).not.toHaveBeenCalled();
   });
 
-  it('끝내 실패하면 지난 방문과 같은 세션으로 이어 가고 사본은 다음 방문에 맡긴다', async () => {
+  it('연결 실패는 서버 상태를 알 때까지 계속 다시 묻고(문항을 열지 않는다), 연결이 돌아오면 기다리지 않고 묻는다', async () => {
     seedDraft();
     resume.mockRejectedValue(new TypeError('Failed to fetch'));
-    createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-1' });
+
+    renderPublic();
+    await waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
+    for (const [wait, calls] of [[2_100, 2], [5_100, 3], [10_100, 4], [30_100, 5], [60_100, 6]] as const) {
+      await advance(wait);
+      await waitFor(() => expect(resume).toHaveBeenCalledTimes(calls));
+    }
+    expect(screen.getByText('설문을 불러오는 중...')).toBeInTheDocument();
+    expect(createWithFirstAnswer).not.toHaveBeenCalled();
+    expect(storedDraft()).toMatchObject({ sessionId: 'sess-1', answers: { q1: '기기' } });
+
+    resume.mockResolvedValue(openRow());
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    await waitFor(() => expect(resume).toHaveBeenCalledTimes(7));
+    expect(await screen.findByDisplayValue('기기')).toBeInTheDocument();
+  });
+
+  it('서버가 거듭 오류로 답하면 이 방문은 따로 된 새 세션으로 열고, 지난 세션의 키와 사본은 그대로 둔다', async () => {
+    seedDraft();
+    resume.mockRejectedValue(new ORPCError('INTERNAL_SERVER_ERROR', { status: 500 }));
+    createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-new' });
 
     renderPublic();
     await waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
     await advance(2_100);
-    await waitFor(() => expect(resume).toHaveBeenCalledTimes(2));
     await advance(5_100);
-    await waitFor(() => expect(resume).toHaveBeenCalledTimes(3));
     await advance(10_100);
     await waitFor(() => expect(resume).toHaveBeenCalledTimes(4));
-    await advance(30_000);
-    expect(resume).toHaveBeenCalledTimes(4);
 
-    await type('첫 답변', '포기 뒤 입력');
+    await type('첫 답변', '새 세션 입력');
     await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
-    expect(createWithFirstAnswer.mock.calls[0]![0]).toMatchObject({ sessionId: 'sess-1' });
+    expect(createWithFirstAnswer.mock.calls[0]![0].sessionId).not.toBe('sess-1');
     expect(window.localStorage.getItem(SESSION_KEY)).toBe('sess-1');
     expect(storedDraft()).toMatchObject({ sessionId: 'sess-1', answers: { q1: '기기' } });
   });
 
-  it('사본이 없는데 끝내 실패하면 이번 입력을 평소처럼 사본에 적는다', async () => {
-    resume.mockRejectedValue(new TypeError('Failed to fetch'));
+  it('지난 사본이 없는데 서버가 거듭 오류로 답하면 이번 입력을 평소처럼 사본에 적는다', async () => {
+    resume.mockRejectedValue(new ORPCError('INTERNAL_SERVER_ERROR', { status: 500 }));
     createWithFirstAnswer.mockRejectedValue(new TypeError('Failed to fetch'));
 
     renderPublic();
@@ -638,6 +658,54 @@ describe('재개 조회가 실패할 때', () => {
 
     await type('첫 답변', '새 입력');
     await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
-    expect(storedDraft()).toMatchObject({ sessionId: 'sess-1', answers: { q1: '새 입력' } });
+    expect(storedDraft()).toMatchObject({ answers: { q1: '새 입력' } });
   });
 });
+
+describe('로컬 초안 — Codex 최종 리뷰로 고친 것', () => {
+  it('세션 키가 지워졌어도(테스트 링크가 공유 키를 지움) 공개 링크의 사본이 있으면 그 세션으로 서버를 묻고 되살린다', async () => {
+    seedDraft({ sessionId: 'sess-draft' });
+    resume.mockResolvedValue(openRow());
+    saveDraft.mockResolvedValue({ ok: true, applied: true });
+
+    renderPublic();
+    await waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
+    expect(resume.mock.calls[0]![0]).toMatchObject({ sessionId: 'sess-draft' });
+    expect(await screen.findByDisplayValue('기기')).toBeInTheDocument();
+  });
+
+  it('서버가 거절한 순번(stale)은 「이 기기가 보낸 순번」에서 빠진다 — 다시 열었을 때 남의 저장을 내 것으로 오인하지 않게', async () => {
+    createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-1' });
+    saveDraft.mockResolvedValue({ ok: true, applied: false });
+
+    renderPublic();
+    await type('첫 답변', '가');
+    await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
+    await advance(5_100);
+    await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(1));
+    const rejected = saveDraft.mock.calls[0]![0].seq as number;
+    await waitFor(() => expect(storedDraft()?.['sentSeqs']).not.toContain(rejected));
+    expect(storedDraft()).toMatchObject({ answers: { q1: '가' } });
+  });
+
+  it('저장소가 막혀 세션 값을 못 적어도 성공한 응답 시작을 다시 보내지 않고 끊김 띠도 띄우지 않는다', async () => {
+    createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-1' });
+    saveDraft.mockResolvedValue({ ok: true, applied: true });
+    const realSetItem = Storage.prototype.setItem;
+    const spy = vi.spyOn(window.localStorage, 'setItem').mockImplementation(function (this: Storage, k, v) {
+      if (k.startsWith('survey-session:')) throw new DOMException('full', 'QuotaExceededError');
+      return realSetItem.call(this, k, v);
+    });
+
+    renderPublic();
+    await type('첫 답변', '가');
+    await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
+    await advance(12_000);
+    expect(createWithFirstAnswer).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('연결이 끊겼습니다. 답은 이 화면에 그대로 있고, 연결되면 저장됩니다.')).toBeNull();
+    // 저장소 실패가 실제로 일어났다(세션 키가 없다).
+    expect(window.localStorage.getItem(SESSION_KEY)).toBeNull();
+    spy.mockRestore();
+  });
+});
+

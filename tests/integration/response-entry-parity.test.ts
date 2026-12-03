@@ -415,6 +415,14 @@ describe('T6 draftSeq 반환 (A-2f-1 — 두 경로 대칭)', () => {
     expect(result.draftSeq).toBe(7);
   });
 
+  it('중간 저장이 이미 들어간 행(draftSeq > 0)에는 첫 답을 순번 없이 덮어 쓰지 않는다 — 늦게 도착한 응답 시작이 고친 답을 되돌리지 않게', async () => {
+    const result = await callCreate('first', { versionId: VERSION_ID });
+    expect(result).toMatchObject({ kind: 'created', draftSeq: 7 });
+    // updateQuestionResponse(행 재조회·멤버십 재검증·UPDATE)를 지나지 않는다 — 화면이 이 답을 더 큰 순번으로 다시 싣는다.
+    expect(H.order).not.toContain('responseRow');
+    expect(H.order).not.toContain('update');
+  });
+
   it('물려받을 draftSeq 가 없으면 두 경로 모두 키를 싣지 않는다', async () => {
     H.insertReturningMock.mockResolvedValue([insertedRow({ metadata: null })]);
     for (const kind of ['first', 'blank'] as const) {

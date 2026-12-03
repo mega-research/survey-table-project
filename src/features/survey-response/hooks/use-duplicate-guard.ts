@@ -9,7 +9,7 @@ import type { Survey } from '@/types/survey';
 
 import { withRequestTimeout } from '../lib/request-timeout';
 import { isConnectionFailure } from '../lib/save-retry-schedule';
-import { sessionStorageKey } from './session-helpers';
+import { readSessionKey, sessionStorageKey } from './session-helpers';
 
 /** 저장 실패 뒤 설문 중단 여부 재조회의 시간 제한 — 이 조회가 실패 집계를 붙잡지 않게 짧게 둔다. */
 const PAUSE_RECHECK_TIMEOUT_MS = 5_000;
@@ -95,7 +95,7 @@ export function useDuplicateGuard({
     () =>
       surveyId === null
         ? null
-        : window.localStorage.getItem(sessionStorageKey(surveyId, inviteToken)) !== null,
+        : readSessionKey(sessionStorageKey(surveyId, inviteToken)) !== null,
     () => null,
   );
   const closedWithNothingToResume =

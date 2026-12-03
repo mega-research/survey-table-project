@@ -5,6 +5,9 @@
 -- 저장한다(같은 날 앱 변경 — 전에는 평문이었다). 이 스윕은 최상위 값과 한 단계(표 칸)까지만 보므로
 -- 사이드카 안(두 단계 아래)의 암호문을 남겼다 — 그 깊이 하나를 더한다. 나머지 본문은 0143 그대로.
 --
+-- 사이드카 안에서는 암호문을 접두사(v1:)가 아니라 전체 모양(키 버전 + base64 40자 이상)으로 가른다 — 기타 기재는 응답자가 적는 글이라
+-- 「v2: 기존 포장」 같은 평문이 흔하다(앱의 isServerCiphertext 와 같은 규칙).
+--
 -- 배포 전후: 무관하다. 함수 교체뿐이고 앱이 이 함수를 부르지 않는다(pg_cron). 2026-12-03 운영 실측으로
 -- 그런 칸을 가진 문항은 0건(현재 문항·모든 발행 버전)이라 이미 저장된 평문을 옮길 일도 없다.
 
@@ -28,7 +31,7 @@ CREATE OR REPLACE FUNCTION sweep_expired_pii() RETURNS void AS $$
                 o.key,
                 CASE
                   WHEN jsonb_typeof(o.value) = 'string'
-                   AND (o.value #>> '{}') ~ '^v[0-9]+:'
+                   AND (o.value #>> '{}') ~ '^v[0-9]+:[A-Za-z0-9+/]{38,}={0,2}$'
                   THEN to_jsonb('[개인정보 파기됨]'::text)
                   WHEN jsonb_typeof(o.value) = 'object'
                   THEN (
@@ -37,7 +40,7 @@ CREATE OR REPLACE FUNCTION sweep_expired_pii() RETURNS void AS $$
                         c.key,
                         CASE
                           WHEN jsonb_typeof(c.value) = 'string'
-                           AND (c.value #>> '{}') ~ '^v[0-9]+:'
+                           AND (c.value #>> '{}') ~ '^v[0-9]+:[A-Za-z0-9+/]{38,}={0,2}$'
                           THEN to_jsonb('[개인정보 파기됨]'::text)
                           ELSE c.value
                         END
@@ -86,7 +89,7 @@ CREATE OR REPLACE FUNCTION sweep_expired_pii() RETURNS void AS $$
       SELECT 1
       FROM jsonb_each(sr.question_responses) AS e2(key, value)
       WHERE (jsonb_typeof(e2.value) = 'string' AND (e2.value #>> '{}') ~ '^v[0-9]+:')
-         OR (jsonb_typeof(e2.value) = 'object' AND EXISTS (
+         OR (e2.key <> '__optTexts__' AND jsonb_typeof(e2.value) = 'object' AND EXISTS (
               SELECT 1
               FROM jsonb_each(e2.value) AS c2(key, value)
               WHERE jsonb_typeof(c2.value) = 'string'
@@ -94,11 +97,17 @@ CREATE OR REPLACE FUNCTION sweep_expired_pii() RETURNS void AS $$
             ))
          OR (e2.key = '__optTexts__' AND jsonb_typeof(e2.value) = 'object' AND EXISTS (
               SELECT 1
+              FROM jsonb_each(e2.value) AS o4(key, value)
+              WHERE jsonb_typeof(o4.value) = 'string'
+                AND (o4.value #>> '{}') ~ '^v[0-9]+:[A-Za-z0-9+/]{38,}={0,2}$'
+            ))
+         OR (e2.key = '__optTexts__' AND jsonb_typeof(e2.value) = 'object' AND EXISTS (
+              SELECT 1
               FROM jsonb_each(e2.value) AS o2(key, value),
                    jsonb_each(CASE WHEN jsonb_typeof(o2.value) = 'object' THEN o2.value ELSE '{}'::jsonb END)
                      AS c3(key, value)
               WHERE jsonb_typeof(c3.value) = 'string'
-                AND (c3.value #>> '{}') ~ '^v[0-9]+:'
+                AND (c3.value #>> '{}') ~ '^v[0-9]+:[A-Za-z0-9+/]{38,}={0,2}$'
             ))
     );
 
@@ -120,7 +129,7 @@ CREATE OR REPLACE FUNCTION sweep_expired_pii() RETURNS void AS $$
                 o.key,
                 CASE
                   WHEN jsonb_typeof(o.value) = 'string'
-                   AND (o.value #>> '{}') ~ '^v[0-9]+:'
+                   AND (o.value #>> '{}') ~ '^v[0-9]+:[A-Za-z0-9+/]{38,}={0,2}$'
                   THEN to_jsonb('[개인정보 파기됨]'::text)
                   WHEN jsonb_typeof(o.value) = 'object'
                   THEN (
@@ -129,7 +138,7 @@ CREATE OR REPLACE FUNCTION sweep_expired_pii() RETURNS void AS $$
                         c.key,
                         CASE
                           WHEN jsonb_typeof(c.value) = 'string'
-                           AND (c.value #>> '{}') ~ '^v[0-9]+:'
+                           AND (c.value #>> '{}') ~ '^v[0-9]+:[A-Za-z0-9+/]{38,}={0,2}$'
                           THEN to_jsonb('[개인정보 파기됨]'::text)
                           ELSE c.value
                         END
@@ -180,7 +189,7 @@ CREATE OR REPLACE FUNCTION sweep_expired_pii() RETURNS void AS $$
       SELECT 1
       FROM jsonb_each(cpa.answers) AS e2(key, value)
       WHERE (jsonb_typeof(e2.value) = 'string' AND (e2.value #>> '{}') ~ '^v[0-9]+:')
-         OR (jsonb_typeof(e2.value) = 'object' AND EXISTS (
+         OR (e2.key <> '__optTexts__' AND jsonb_typeof(e2.value) = 'object' AND EXISTS (
               SELECT 1
               FROM jsonb_each(e2.value) AS c2(key, value)
               WHERE jsonb_typeof(c2.value) = 'string'
@@ -188,11 +197,17 @@ CREATE OR REPLACE FUNCTION sweep_expired_pii() RETURNS void AS $$
             ))
          OR (e2.key = '__optTexts__' AND jsonb_typeof(e2.value) = 'object' AND EXISTS (
               SELECT 1
+              FROM jsonb_each(e2.value) AS o4(key, value)
+              WHERE jsonb_typeof(o4.value) = 'string'
+                AND (o4.value #>> '{}') ~ '^v[0-9]+:[A-Za-z0-9+/]{38,}={0,2}$'
+            ))
+         OR (e2.key = '__optTexts__' AND jsonb_typeof(e2.value) = 'object' AND EXISTS (
+              SELECT 1
               FROM jsonb_each(e2.value) AS o2(key, value),
                    jsonb_each(CASE WHEN jsonb_typeof(o2.value) = 'object' THEN o2.value ELSE '{}'::jsonb END)
                      AS c3(key, value)
               WHERE jsonb_typeof(c3.value) = 'string'
-                AND (c3.value #>> '{}') ~ '^v[0-9]+:'
+                AND (c3.value #>> '{}') ~ '^v[0-9]+:[A-Za-z0-9+/]{38,}={0,2}$'
             ))
     );
 $$ LANGUAGE sql;

@@ -47,7 +47,12 @@ import {
   isRejectedBeforeHandling,
 } from '../lib/save-retry-schedule';
 import type { SaveBandState } from '../save-guard-notices';
-import { sendDraftBeacon, sessionStorageKey } from './session-helpers';
+import {
+  removeSessionKey,
+  sendDraftBeacon,
+  sessionStorageKey,
+  writeSessionKey,
+} from './session-helpers';
 import { type SaveRetryChannel, useOnlineStatus, useSaveRetry } from './use-save-retry';
 import {
   type DuplicateStatus,
@@ -529,27 +534,26 @@ export function useResponseLifecycle({
   }, []);
   function rememberSessionBeforeCreate() {
     if (!localDraftEnabled || !loadedSurvey) return;
-    try {
-      window.localStorage.setItem(sessionStorageKey(loadedSurvey.id, inviteToken), sessionId);
-    } catch {
-      // 저장소를 못 쓰면 지금처럼 성공 뒤 기억에 맡긴다.
-    }
+    // 따로 된 새 세션(frozen)이면 지난 세션의 키를 덮지 않는다 — 다음 방문이 그 키로 지난 응답과 사본을 찾는다.
+    if (localDraftFrozenRef.current) return;
+    writeSessionKey(sessionStorageKey(loadedSurvey.id, inviteToken), sessionId);
   }
+  // 성공 뒤 세션 값 기억(종전 동작) — 따로 된 새 세션이면 지난 세션의 키를 덮지 않는다.
+  const rememberSessionAfterCreate = () => {
+    if (!loadedSurvey || localDraftFrozenRef.current) return;
+    writeSessionKey(sessionStorageKey(loadedSurvey.id, inviteToken), sessionId);
+  };
   // 응답 시작이 서버의 일부러 막음으로 끝났다 — 이어 갈 응답이 없으므로 세션 값과 사본을 지운다.
   const forgetSessionAfterBlocked = () => {
-    if (!localDraftEnabled || !loadedSurvey) return;
-    try {
-      window.localStorage.removeItem(sessionStorageKey(loadedSurvey.id, inviteToken));
-    } catch {
-      // 무시
-    }
+    if (!localDraftEnabled || !loadedSurvey || localDraftFrozenRef.current) return;
+    removeSessionKey(sessionStorageKey(loadedSurvey.id, inviteToken));
     clearLocalDraft(localDraftKey(loadedSurvey.id, inviteToken));
   };
 
   const clearInvalidTargetTestSession = () => {
     if (!testIdentity) return;
     if (typeof window !== 'undefined' && loadedSurvey) {
-      window.localStorage.removeItem(sessionStorageKey(loadedSurvey.id, inviteToken));
+      removeSessionKey(sessionStorageKey(loadedSurvey.id, inviteToken));
     }
     activeResponseIdRef.current = null;
     pendingAnswerSavesRef.current.clear();
@@ -618,6 +622,10 @@ export function useResponseLifecycle({
         return false;
       }
       if (!result.applied) {
+        // 서버가 거절한 순번은 이 기기의 저장이 아니다 — 다른 기기·탭이 같은 숫자를 먼저 썼을 수 있으니 「이 기기가 보낸 순번」에서
+        // 뺀다(다시 들어왔을 때 남의 저장을 내 것으로 오인하지 않게 — Codex 리뷰 12/03).
+        sentSeqsRef.current = sentSeqsRef.current.filter((s) => s !== seq);
+        persistLocalDraft();
         // 서버가 stale seq 로 판정해 답변을 쓰지 않았다. pending 을 비우면 서버에 반영되지
         // 않은 값을 "저장됨" 으로 착각해 유실하므로, 삭제 루프와 지문 초기화를 모두 건너뛴다.
         // 다음 재시도는 더 큰 seq 로 나가 통과한다.
@@ -876,12 +884,7 @@ export function useResponseLifecycle({
           setInviteIsInvalid(true);
         }
         // 회복용 sessionId localStorage 저장 — 같은 브라우저에서 재진입 시 resumeOrCreate가 이 키로 row 조회
-        if (typeof window !== 'undefined' && loadedSurvey) {
-          window.localStorage.setItem(
-            sessionStorageKey(loadedSurvey.id, inviteToken),
-            sessionId,
-          );
-        }
+        if (typeof window !== 'undefined') rememberSessionAfterCreate();
         // 응답 유실 방지 1단계 — 생성이 성공했으니 채널을 비운다. 재시도로 만든 것이면 그 사이 쌓인 답을 이어 보낸다
         // (첫 실패 뒤의 디바운스 저장은 응답 id 가 없어 아무것도 못 보냈다).
         failedCreationRef.current = null;
@@ -1287,12 +1290,7 @@ export function useResponseLifecycle({
             if (inviteToken && !created.contactTargetId) {
               setInviteIsInvalid(true);
             }
-            if (typeof window !== 'undefined') {
-              window.localStorage.setItem(
-                sessionStorageKey(loadedSurvey.id, inviteToken),
-                sessionId,
-              );
-            }
+            if (typeof window !== 'undefined') rememberSessionAfterCreate();
           }
         } catch (err) {
           console.error('빈 응답 생성 오류:', err);
@@ -1406,7 +1404,8 @@ export function useResponseLifecycle({
 
         // 제출 성공 — 회복용 localStorage 키 정리 (재진입 시 새 응답 흐름)
         if (typeof window !== 'undefined' && loadedSurvey) {
-          window.localStorage.removeItem(sessionStorageKey(loadedSurvey.id, inviteToken));
+          // 따로 된 새 세션(frozen)이면 지난 세션의 키는 그 응답의 것이라 남긴다.
+          if (!localDraftFrozenRef.current) removeSessionKey(sessionStorageKey(loadedSurvey.id, inviteToken));
           // 로컬 초안 — 이 응답은 끝났다. 늦게 온 중간 저장 응답이 사본을 다시 만들지 않게 닫는다. 테스트 링크는 공개 링크와
           // 사본 키를 같이 쓰므로 테스트 제출이 실응답의 사본을 지우지 않게 한다.
           if (localDraftEnabled && !localDraftFrozenRef.current) {
