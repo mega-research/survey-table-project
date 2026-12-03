@@ -255,12 +255,14 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
     placeholderData: (previous) => previous ?? baseSummary.data,
   });
   const summary = recount ? optionSummary : baseSummary;
+  const planPrior = baseSummary.data?.varsDependOnRows === true && includePriorAnswers;
   const overLimit = !!summary.data && summary.data.totalVars > summary.data.softLimit;
 
   const planQuery = useQuery({
-    queryKey: ['split-plan', surveyId, basis, includeNonRespondents, includePriorAnswers],
+    // 이월 응답은 변수 수를 바꿀 수 있는 설문에서만 싣는다 — 아니면 같은 계획을 다시 읽지 않는다(미응답자는 행 수를 바꿔 늘 싣는다).
+    queryKey: ['split-plan', surveyId, basis, includeNonRespondents, planPrior],
     queryFn: () =>
-      fetchSplitPlan(surveyId, { basis: basis!, includeNonRespondents, includePriorAnswers }),
+      fetchSplitPlan(surveyId, { basis: basis!, includeNonRespondents, includePriorAnswers: planPrior }),
     enabled: isOpen && !!basis && (step === 'preview' || step === 'downloading' || step === 'done'),
   });
 

@@ -116,7 +116,7 @@ vi.mock('@/lib/spss/sav-builder', async (importOriginal) => ({
 
 import { GET as exportGet } from '@/app/api/surveys/[surveyId]/export/route';
 import { GET as splitPreviewGet } from '@/app/api/surveys/[surveyId]/export/split-preview/route';
-import { buildRawExportContext } from './raw-export-load';
+import { buildRawExportContext, loadExportVariableFacts } from './raw-export-load';
 import { normalizeContactColumnScheme } from '@/lib/operations/contacts-format';
 import { checkScopedSurveyCapabilityRest } from '@/server/rest-survey-access';
 import { expandRepeatRows } from '@/lib/question/row-repeat';
@@ -312,6 +312,16 @@ describe('GET /export — includeNonRespondents 파라미터', () => {
     const body = (await res.json()) as { error: string };
     expect(body.error).toContain(`응답 ${(9999).toLocaleString()}건`);
     expect(body.error).toContain('미응답 조사 대상 5명');
+  });
+
+  it('행 수가 한도를 넘으면 변수 계획의 사실(변동 확인 대상 집계)을 읽기 전에 413 이다', async () => {
+    vi.mocked(loadExportVariableFacts).mockClear();
+    loadRawExportRowsMock.mockResolvedValue({ kind: 'too_many', responseCount: 10001, nonRespondentCount: 0 });
+    for (const type of ['raw', 'raw-split&basis=basis', 'sps']) {
+      const res = await exportGet(exportRequest(`type=${type}`), params);
+      expect(res.status).toBe(413);
+    }
+    expect(loadExportVariableFacts).not.toHaveBeenCalled();
   });
 
   it('꺼진 경로의 too_many 메시지는 기존 문구 그대로다', async () => {

@@ -173,6 +173,46 @@ describe('detectSplitCandidates', () => {
     const b1 = q({ id: 'B1', type: 'text', displayCondition: vm('Q2', ['opt1']) });
     expect(detectSplitCandidates([basis, b1])).toHaveLength(0);
   });
+  // 후보가 되는가는 구조가 정한다 — 응답으로 한 보기의 열이 모두 빠져도(그 시트가 비어도) 공통 + 다른 보기로 나누는 효과는 그대로다.
+  it('응답 사실로 한 보기 시트가 비어도 구조상 두 보기면 후보로 남고, 숫자는 줄인 집합으로 센다', () => {
+    const basis = q({
+      id: 'Q2', type: 'radio', questionCode: 'Q2',
+      options: [
+        { id: 'o1', value: 'opt1', label: 'A' },
+        { id: 'o2', value: 'opt2', label: 'B' },
+      ],
+    } as Partial<Question>);
+    const b1 = q({ id: 'B1', type: 'text', displayCondition: vm('Q2', ['opt1']) });
+    const b2 = q({
+      id: 'B2', type: 'table', displayCondition: vm('Q2', ['opt2']),
+      tableColumns: [{ id: 'col', label: '열', columnCode: 'c1', exportOmitIfUnused: true }],
+      tableRowsData: [{ id: 'row', label: '행', rowCode: 'r1', cells: [{ id: 'cell', type: 'input', content: '' }] }],
+    } as unknown as Partial<Question>);
+    const cands = detectSplitCandidates([basis, b1, b2], { unusedColumnIds: new Map([['B2', new Set(['col'])]]) });
+    expect(cands.map((c) => c.questionId)).toEqual(['Q2']);
+    expect(cands[0]!.buckets).toBe(1);
+  });
+
+  it('후보 안내는 메타 열까지 더한 시트 폭으로 한계를 본다', () => {
+    const basis = q({
+      id: 'Q2', type: 'radio', questionCode: 'Q2',
+      options: [
+        { id: 'o1', value: 'opt1', label: 'A' },
+        { id: 'o2', value: 'opt2', label: 'B' },
+      ],
+    } as Partial<Question>);
+    const wide = q({
+      id: 'W', type: 'table', questionCode: 'W', displayCondition: vm('Q2', ['opt1']),
+      tableColumns: Array.from({ length: SPLIT_EXCEL_LIMIT - 4 }, (_, i) => ({ id: `c${i}`, label: `${i}`, columnCode: `c${i + 1}` })),
+      tableRowsData: [{
+        id: 'row', label: '행', rowCode: 'r1',
+        cells: Array.from({ length: SPLIT_EXCEL_LIMIT - 4 }, (_, i) => ({ id: `x${i}`, type: 'input', content: '' })),
+      }],
+    } as unknown as Partial<Question>);
+    const b2 = q({ id: 'B2', type: 'text', displayCondition: vm('Q2', ['opt2']) });
+    expect(detectSplitCandidates([basis, wide, b2])[0]!.note).toBe('일부 시트가 한계에 근접');
+    expect(detectSplitCandidates([basis, wide, b2], undefined, META_COUNT)[0]!.note).toBe('일부 시트가 Excel 한계를 초과');
+  });
 });
 
 describe('buildSplitWorkbook ↔ planSplit 일관성', () => {

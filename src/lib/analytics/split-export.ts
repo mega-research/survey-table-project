@@ -213,7 +213,17 @@ export interface SplitCandidate {
 export function detectSplitCandidates(
   questions: Question[],
   options?: SpssColumnOptions,
+  /** 시트마다 붙는 메타 열 수 — 후보 안내의 「한계 초과」 판정에만 쓴다(planSplit 과 같다) */
+  metaColumnCount = 1,
 ): SplitCandidate[] {
+  // 후보가 되는가(분할 효과)는 구조가 정한다 — 응답 사실로 한 보기 시트가 비어도 공통 + 다른 보기로 나누는 효과는 그대로다.
+  // 숫자(시트 수 · 최대 변수 수)는 사실로 줄인 집합으로 센다.
+  const structuralOptions: SpssColumnOptions | undefined =
+    options && (options.usedRepeatCounts || options.unusedColumnIds)
+      ? Object.fromEntries(
+          Object.entries(options).filter(([k]) => k !== 'usedRepeatCounts' && k !== 'unusedColumnIds'),
+        )
+      : options;
   // 1) value-match sourceQuestionId 빈도 집계 (질문 + 테이블 행)
   const refCount = new Map<string, number>();
   const bump = (dc: QuestionConditionGroup | undefined) => {
@@ -245,8 +255,10 @@ export function detectSplitCandidates(
   for (const [qid, refs] of refCount) {
     const basis = qmap.get(qid);
     if (!basis || !SPLIT_BASIS_TYPES.includes(basis.type)) continue;
-    const plan = planSplit(questions, qid, {}, options);
-    if (plan.sheets.length < 2) continue; // 분할 효과 없음
+    const plan = planSplit(questions, qid, {}, options, metaColumnCount);
+    const structural =
+      structuralOptions === options ? plan : planSplit(questions, qid, {}, structuralOptions);
+    if (structural.sheets.length < 2) continue; // 분할 효과 없음
     candidates.push({
       questionId: qid,
       code: basis.questionCode ?? '',
@@ -271,7 +283,7 @@ export function detectSplitCandidates(
         c.buckets >= 10
           ? `시트가 ${c.buckets}개로 많지만 시트당 변수는 가장 적음`
           : '분기 경계가 깔끔해 시트 변수가 고르게 작아짐';
-    } else if (c.maxVars <= SPLIT_EXCEL_LIMIT) {
+    } else if (!splitPlanExceedsExcelLimit(c.maxVars, metaColumnCount)) {
       c.note = '일부 시트가 한계에 근접';
     } else {
       c.note = '일부 시트가 Excel 한계를 초과';

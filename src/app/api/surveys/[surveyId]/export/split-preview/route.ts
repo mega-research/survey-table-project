@@ -46,22 +46,23 @@ const NOTHING_TO_REDUCE: ColumnUsageFacts = {
 };
 
 /**
- * 분할 시트마다 붙는 메타 열 수 — 내려받기 라우트와 같은 재료(명단 열 = 응답 내역 컬럼 설정의 표시 열 · 이어 넘길 값 ·
- * 조사 대상 유무)로 워크북과 같은 활성 메타 열(`buildRawMetaHeaders`)을 센다. 「분할 불가」 판정에만 쓴다.
+ * 조사 대상 유무와 분할 시트마다 붙는 메타 열 수 — 내려받기 라우트와 같은 재료(명단 열 = 응답 내역 컬럼 설정의 표시 열 ·
+ * 이어 넘길 값 · 조사 대상 유무)로 워크북과 같은 활성 메타 열(`buildRawMetaHeaders`)을 센다. 「분할 불가」 · 후보 안내에만 쓴다.
+ * 컬럼 설정이 없으면 명단 열이 없어 스킴을 읽지 않는다.
  */
-async function loadSheetMetaColumnCount(
+async function loadSheetMeta(
   surveyId: string,
   scope: OperationsDataScope,
   survey: {
     profileColumns: Parameters<typeof selectRawExportContactColumns>[1] | null;
     endRedirects: { passParams?: unknown } | null;
   },
-): Promise<number> {
+): Promise<{ hasContacts: boolean; metaColumnCount: number }> {
   const [{ hasContacts }, scheme] = await Promise.all([
     getSurveyContactStats(surveyId, scope),
-    getContactColumnScheme(surveyId, scope),
+    survey.profileColumns ? getContactColumnScheme(surveyId, scope) : Promise.resolve(null),
   ]);
-  return buildRawMetaHeaders({
+  const metaColumnCount = buildRawMetaHeaders({
     appUrl: '',
     stepLabels: new Map(),
     questionMeta: new Map(),
@@ -69,6 +70,7 @@ async function loadSheetMetaColumnCount(
     contactColumns: selectRawExportContactColumns(scheme, survey.profileColumns ?? null),
     entryParamNames: normalizePassParamNames(survey.endRedirects?.passParams),
   }).length;
+  return { hasContacts, metaColumnCount };
 }
 
 /**
@@ -160,12 +162,12 @@ async function handleSplitPreview(
     if (!basis) {
       // 다이얼로그가 「조사 대상 중 미응답자 포함」 영역을 그릴지 정하는 근거 —
       // 조사 대상이 없는 설문(hasContacts=false)에서는 영역 자체가 없다.
-      const { hasContacts } = await getSurveyContactStats(surveyId, scope);
+      const { hasContacts, metaColumnCount } = await loadSheetMeta(surveyId, scope, surveyData);
       return NextResponse.json({
         totalVars: variablePlan.columns.length,
         softLimit: SPLIT_SOFT_LIMIT,
         excelLimit: SPLIT_EXCEL_LIMIT,
-        candidates: detectSplitCandidates(variablePlan.questions, variablePlan.options),
+        candidates: detectSplitCandidates(variablePlan.questions, variablePlan.options, metaColumnCount),
         hasContacts,
         // 내려받기 옵션(미응답자 · 이월 응답)이 변수 수를 바꿀 수 있는가 — 줄일 열이 없는 설문은 옵션을 바꿔도 다시 세지 않는다.
         varsDependOnRows: columnUsage !== NOTHING_TO_REDUCE,
@@ -198,7 +200,7 @@ async function handleSplitPreview(
       basis,
       respCounts,
       variablePlan.options,
-      await loadSheetMetaColumnCount(surveyId, scope, surveyData),
+      (await loadSheetMeta(surveyId, scope, surveyData)).metaColumnCount,
     );
     if (!includeNonRespondents) return NextResponse.json({ plan });
 

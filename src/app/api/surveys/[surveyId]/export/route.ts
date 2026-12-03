@@ -206,13 +206,16 @@ async function handleExport(
         : rows;
 
     // 변수 계획의 사실 — 문항 그룹(언어 묶음 · 공유 변수명 ADR 0034)과 변동 확인 대상(모수와 같은 스코프 파티션).
-    const variableFacts = await loadExportVariableFacts(surveyId, scope);
+    // 형식마다 행 수 검사를 통과한 **뒤에** 한 번 읽는다 — 변동 확인 집계는 이월 응답을 펼쳐 세므로 413 으로 끝날 요청에 쓰지 않는다.
+    let variableFactsLoad: ReturnType<typeof loadExportVariableFacts> | null = null;
     // 이 쓰임의 변수 계획 — 사용 벌 · 안 쓴 열은 그 형식이 파일에 싣는 행으로 판정한다(형식마다 모수가 다르다).
-    const planVariables = (
+    const planVariables = async (
       use: 'raw' | 'rawSplit' | 'sps' | 'sav',
       rows: ReadonlyArray<{ questionResponses: Record<string, unknown> }>,
-    ) =>
-      planExportVariables({
+    ) => {
+      variableFactsLoad ??= loadExportVariableFacts(surveyId, scope);
+      const variableFacts = await variableFactsLoad;
+      return planExportVariables({
         use,
         prepared: hydratedQuestions,
         groups: variableFacts.groups,
@@ -221,6 +224,7 @@ async function handleExport(
           columnUsage: { kind: 'rows', rows },
         },
       });
+    };
 
     // 패널 회원 ID 등 이어 넘길 값 열 — 현재 설정 기준(설정에서 지우면 열도 빠진다, 값은 DB 에 남는다).
     // 설정이 없는 설문은 키 자체를 싣지 않아 옵션 모양이 도입 전과 같다.
@@ -311,7 +315,7 @@ async function handleExport(
       // 진행 중·이월 값으로만 채워진 벌·열이 Raw 에는 있고 사전에는 없다.
       const loaded = await loadRawExportRows(surveyId, scope, rawOptions);
       if (loaded.kind === 'too_many') return tooManyRowsResponse(loaded, includeNonRespondents);
-      const variablePlan = planVariables('sps', maskRawRows(loaded.rows));
+      const variablePlan = await planVariables('sps', maskRawRows(loaded.rows));
       const syntax = generateSpssSyntax(variablePlan.columns, variablePlan.questions);
       if (syntax === null) {
         return NextResponse.json(
@@ -342,7 +346,7 @@ async function handleExport(
         surveyData.questions,
         rawOptions,
       );
-      const workbook = generateRawDataWorkbook(planVariables('raw', rows), rows, exportCtx);
+      const workbook = generateRawDataWorkbook(await planVariables('raw', rows), rows, exportCtx);
       // exceljs 워크북 — 셀 스타일(헤더 색상/병합) 지원을 위해 XLSX 대신 사용.
       const buffer = await workbook.xlsx.writeBuffer();
       const filename = `${safeTitle}_RawData_${dateSlice}.xlsx`;
@@ -380,7 +384,7 @@ async function handleExport(
       );
       // 한계 판정과 워크북이 같은 변수 계획(워크북에 싣는 행으로 판정한 사용 벌 · 안 쓴 열)을 쓴다 — 실제로는
       // 들어가는 분할이 413 으로 막히지 않는다(Q12).
-      const variablePlan = planVariables('rawSplit', rows);
+      const variablePlan = await planVariables('rawSplit', rows);
       // 시트 폭은 메타 열까지 — 워크북과 같은 활성 메타 열 수로 판정한다(메타 열을 1개로 세면 생성에서 깨진다).
       const plan = planSplit(
         variablePlan.questions,
@@ -417,7 +421,7 @@ async function handleExport(
       const { generateSavBuffer } = await import('@/lib/spss/sav-builder');
       // 사용 벌 · 안 쓴 열은 .sav 가 담는 완료 응답으로 판정한다(쓰임 sav — Raw 와 범위가 다르다).
       const submissions = responses as unknown as SurveySubmission[];
-      const savBuffer = await generateSavBuffer(planVariables('sav', submissions), submissions);
+      const savBuffer = await generateSavBuffer(await planVariables('sav', submissions), submissions);
       return new NextResponse(new Uint8Array(savBuffer), {
         headers: {
           'Content-Disposition': `attachment; filename="${safeTitle}_SPSS_${dateSlice}.sav"`,
