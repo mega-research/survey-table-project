@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 
+import { listQueryFromSearchParams } from '@/features/operations/contacts/contacts-list-return';
 import { ContactsListView } from '@/features/operations/contacts/contacts-list-view';
 import { fieldworkLinkDownloadOptions } from '@/lib/operations/contacts-export-format';
 import { fieldworkLinkOperationsBase } from '@/utils/operations-paths';
@@ -49,6 +50,7 @@ export default async function FieldworkLinkContactsPage({ params, searchParams }
   );
   const scope = await getOperationsDataScope(surveyId, actor);
   const share = resolveFieldworkShare(actor, surveyId);
+  const sp = await searchParams;
   const data = await loadContactsListPage({
     surveyId,
     scope,
@@ -60,7 +62,7 @@ export default async function FieldworkLinkContactsPage({ params, searchParams }
     // 자기 담당 범위만 — 나눈 적 없는 링크는 설문 전체, 나눈 링크는 범위 대상만(0명이어도 0명).
     // 해석 컨텍스트의 강제 절이라 주소의 조건으로 지울 수 없다(fieldwork-multi-company 티켓 03).
     share,
-    searchParams: await searchParams,
+    searchParams: sp,
   });
 
   return (
@@ -70,6 +72,8 @@ export default async function FieldworkLinkContactsPage({ params, searchParams }
       capabilities={capabilities}
       // 단건 상세가 이 트리에 있다(티켓 08) — 목록의 주된 동작이 행 클릭이다.
       canOpenDetail
+      // 지금 목록 주소 — 「+ 조사 대상 추가」가 실어 가 저장 뒤 같은 필터 · 쪽으로 돌아온다(내부 목록과 같다)
+      listQuery={listQueryFromSearchParams(sp)}
       data={data}
       // 다운로드(contacts.export, 2026-12-03) — 내부 /api 주소는 계정 전용이라 링크 전용 주소로 받는다.
       // 같은 담당 범위·실데이터·보이는 열(메일 축 제외)이 라우트에서 다시 걸린다.
