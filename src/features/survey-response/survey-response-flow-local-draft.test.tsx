@@ -780,6 +780,47 @@ describe('로컬 초안 — 테스트 대상자 세션은 사본을 쓰지도 �
     expect(storedDraft(INVITE_DRAFT_KEY)).toMatchObject({ sessionId: 'sess-1', answers: { q1: '기기' } });
   });
 
+  // Codex 리뷰(C5) — 위 사례는 모두 유효 테스트 세션이라 isTestSession 하나로 꺼진다. 일반 초대 링크에서 쓰기·읽기가 함께 켜지는지,
+  // 같은 화면이 테스트 대상자로 바뀌었다 돌아와도 실응답 사본이 그대로인지 따로 본다.
+  it('일반 초대 링크는 사본을 쓰고, 테스트 대상자 링크로 갔다 돌아와도 그 사본으로 되살린다', async () => {
+    const REAL_KEY = 'survey-draft:survey-1:invite:invite-a';
+    let releaseTarget: () => void = () => {};
+    forResponse.mockImplementation(({ inviteToken }: { inviteToken?: string }) =>
+      inviteToken === 'invite-t'
+        ? new Promise((resolve) => {
+            releaseTarget = () => resolve({ survey: twoPageSurvey, versionId: 'version-1', control: TARGET_CONTROL });
+          })
+        : Promise.resolve({ survey: twoPageSurvey, versionId: 'version-1', control: NORMAL_CONTROL }),
+    );
+    createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-1' });
+    saveDraft.mockRejectedValue(new ORPCError('SERVICE_UNAVAILABLE', { status: 503 }));
+
+    const { rerender } = render(
+      <SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken="invite-a" testToken={null} />,
+    );
+    await type('첫 답변', '가');
+    await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
+    await advance(5_100);
+    await waitFor(() => expect(saveDraft).toHaveBeenCalled());
+    expect(storedDraft(REAL_KEY)).toMatchObject({ answers: { q1: '가' } });
+    const realDraft = window.localStorage.getItem(REAL_KEY);
+
+    // 같은 화면이 테스트 대상자 링크로 — 로더가 늦게 끝난다.
+    rerender(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken="invite-t" testToken={null} />);
+    await advance(500);
+    await act(async () => releaseTarget());
+    expect(await screen.findByPlaceholderText('첫 답변')).toHaveValue('');
+    await type('첫 답변', '테스트');
+    await advance(6_000);
+    expect(window.localStorage.getItem(REAL_KEY)).toBe(realDraft);
+    expect(storedDraft(INVITE_DRAFT_KEY)).toBeNull();
+
+    // 실응답 링크로 돌아오면 서버에 없던 답이 사본에서 되살아난다.
+    resume.mockResolvedValue(null);
+    rerender(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken="invite-a" testToken={null} />);
+    expect(await screen.findByDisplayValue('가')).toBeInTheDocument();
+  });
+
   it('재개가 종결을 돌려줘도 사본을 지우지 않는다', async () => {
     seedDraft({ sessionId: 'sess-1' }, INVITE_DRAFT_KEY);
     resume.mockResolvedValue(openRow({ status: 'completed' }));
