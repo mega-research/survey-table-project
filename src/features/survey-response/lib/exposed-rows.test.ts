@@ -77,6 +77,21 @@ describe('노출된 행 — 분석 분모', () => {
     ).toEqual(['r0']);
   });
 
+  it('닫힌 차례 행에서 시작해 아래 행까지 세로 병합된 칸이 보이면 그 칸이 작성된 행도 노출이다 — 칸 통계 분모가 그 행을 본다', () => {
+    // 분석은 칸을 작성된 행(s2)의 id 로 분모를 고른다. 화면은 X 를 r3 에 올려 그리므로 고르지 않은 응답자도 X 를 봤다.
+    const question = table({
+      tableRowsData: [
+        row('r0'),
+        row('s1'),
+        { id: 's2', label: 's2', cells: [text('s2-item'), { id: 'X', type: 'checkbox', content: '', rowspan: 2 }] },
+        { id: 'r3', label: 'r3', cells: [text('r3-item'), { id: 'X2', type: 'checkbox', content: '', isHidden: true }] },
+      ],
+      stagedRowsConfig: { enabled: true, rowIds: ['s1', 's2'], initialVisibleCount: 1 },
+    });
+    expect(exposed(question, {})).toEqual(['r0', 's1', 's2', 'r3']);
+    expect(exposed(question, { X: true })).toEqual(['r0', 's1', 's2', 'r3']);
+  });
+
   it('표 문항만 센다', () => {
     expect(collectExposedRowIds([q0], { q0: '1' }, [q0], emptyBranchEvalCtx())).toEqual([]);
   });

@@ -2,7 +2,7 @@ import type { Question } from '@/types/survey';
 import type { BranchEvalCtx } from '@/utils/branch-eval';
 
 import { CHOICE_GROUPS_KEY } from './choice-selection';
-import { resolveVisibleCells } from './visible-cells';
+import { resolveStructuralCellVisibility } from './visible-cells';
 
 /**
  * 보기를 표로 그리는 문항에서 **지금 응답자에게 보이지 않는 칸** — 저장 경계 strip 이 읽는 창.
@@ -17,7 +17,7 @@ import { resolveVisibleCells } from './visible-cells';
  */
 
 export interface TableCellVisibility {
-  /** 그려지는 칸 id — 값 파생 숨김까지 뺀 보이는 칸(보기 소스 표는 값 파생 숨김이 없어 구조 판정과 같다) */
+  /** 구조 숨김만 본 그려지는 칸 id — 값 파생 숨김은 보지 않는다(보기 소스 표는 그 숨김이 없어 보이는 칸 전체와 같다) */
   visibleCellIds: ReadonlySet<string>;
   /** 작성된(병합으로 덮이지 않은) 칸 중 구조로 숨은 칸 id — strip 이 지우는 칸 */
   hiddenCellIds: ReadonlySet<string>;
@@ -38,15 +38,13 @@ export function resolveTableCellVisibility(
   allQuestions: Question[],
   evalCtx?: BranchEvalCtx,
 ): TableCellVisibility | null {
-  const verdict = resolveVisibleCells({
+  return resolveStructuralCellVisibility({
     question,
     response: allResponses[question.id],
     allResponses,
     allQuestions,
     evalCtx,
   });
-  if (!verdict || !verdict.canHide) return null;
-  return { visibleCellIds: verdict.visibleCellIds, hiddenCellIds: verdict.structuralHiddenCellIds };
 }
 
 /** 그룹 선택 맵에서 숨은 칸을 뺀다. 그룹이 비면 키째 뺀다. 뺄 것이 없으면 null. */

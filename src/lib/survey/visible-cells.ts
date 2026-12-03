@@ -28,8 +28,10 @@ import { deriveOpenStagedCount, hiddenStagedRowIds, resolveStagedRows } from './
  *
  * 문항 구조 · 그 문항의 응답 · 조건 재료를 받아, 응답자 화면에 그려지는 칸의 집합과 빠진 칸이 **왜** 빠졌는지를 낸다.
  * 안에서 두 걸음이다 — ① 응답에서 닫힌 범위를 파생한다(값 파생 숨김 등록부) ② 구조 · 조건 · 동적 행 선택 · 닫힌
- * 범위로 공용 투영(`projectResponseTableLayout`)을 부른다. 닫힌 열 · 행도 조건과 같은 자리에서 빼고 병합을 다시
- * 투영하므로, 병합 시작 칸이 닫히거나 숨으면 덮여 있던 칸이 승격돼 보이는 칸이 된다(화면과 같다 — 11/23 Q10).
+ * 행으로 공용 투영(`projectResponseTableLayout`)을 부르고 닫힌 열의 칸을 뺀다. 가로 병합의 시작 열이 **조건으로** 숨으면
+ * 덮여 있던 칸이 승격돼 보이는 칸이 된다(화면과 같다 — 11/23 Q10). 시작 열이 **열 단계로** 닫힌 경우는 승격하지 않는다 —
+ * 「+」로 연 빈 단계(화면 상태)가 시작 칸을 되돌려 그 칸을 다시 덮기 때문이다(화면은 닫힌 동안 그 칸을 그리지만 검사하지
+ * 않는다 — 막지 않는 쪽의 차이, 스펙 티켓 04 가 화면 쪽에서 정리한다).
  *
  * 읽는 쪽
  * - 차단 검증(`collectVisibleTableCells`): `visibleCellIds` · `rows` 전부 — 구조 숨김과 값 파생 숨김을 함께 뺀 것.
@@ -199,6 +201,65 @@ function deriveClosedRanges(
   return { rowIds, columnIds };
 }
 
+function projectionBase(input: VisibleCellsInput, rows: TableRow[]) {
+  const { question } = input;
+  return {
+    columns: question.tableColumns ?? [],
+    rows,
+    ...(question.tableHeaderGrid ? { headerGrid: question.tableHeaderGrid } : {}),
+    dynamicRowConfigs: question.dynamicRowConfigs,
+    selectedDynamicRowIds: readSelectedDynamicRowIds(input),
+    allResponses: input.allResponses,
+    allQuestions: input.allQuestions,
+    evalCtx: input.evalCtx,
+  };
+}
+
+/** 구조 숨김만 본 투영의 보이는 칸 · 숨은 칸(작성 단계에서 덮인 칸 제외) — strip 의 지금 결과 */
+function resolveStructuralHidden(
+  input: VisibleCellsInput,
+  rows: TableRow[],
+): { visibleCellIds: ReadonlySet<string>; hiddenCellIds: ReadonlySet<string> } {
+  const visibleCellIds = collectProjectedCellIds(projectResponseTableLayout(projectionBase(input, rows)).rows);
+  const hiddenCellIds = new Set<string>();
+  for (const row of rows) {
+    for (const cell of row.cells) {
+      if (!cell.isHidden && !visibleCellIds.has(cell.id)) hiddenCellIds.add(cell.id);
+    }
+  }
+  return { visibleCellIds, hiddenCellIds };
+}
+
+/**
+ * strip 이 읽는 갈래만 — 구조로 숨은 칸. 구조로 숨김이 생길 수 없는 표는 칸을 훑지 않고 null(응답이 바뀔 때마다 설문
+ * 전체에 도는 화면의 숨는 순간 지우기가 정적인 표에서 비용을 내지 않게). 값 파생 숨김은 보지 않는다.
+ */
+export function resolveStructuralCellVisibility(
+  input: VisibleCellsInput,
+): { visibleCellIds: ReadonlySet<string>; hiddenCellIds: ReadonlySet<string> } | null {
+  const { question } = input;
+  if (!isVisibleCellsQuestion(question) || !canHideStructurally(question)) return null;
+  return resolveStructuralHidden(
+    input,
+    applyRepeatBlockCondition(question.tableRowsData ?? [], question.rowRepeatConfig),
+  );
+}
+
+/** 닫힌 열을 격자에서 뺀다 — 열과 칸의 위치를 맞춰 함께 뺀다(병합 폭은 다시 계산하지 않는다) */
+function dropClosedColumns<T extends { columns: TableColumn[]; rows: TableRow[] }>(
+  layout: T,
+  closedColumnIds: ReadonlySet<string>,
+): T {
+  if (closedColumnIds.size === 0) return layout;
+  const keep = layout.columns.map((column) => !closedColumnIds.has(column.id));
+  if (keep.every(Boolean)) return layout;
+  return {
+    ...layout,
+    columns: layout.columns.filter((_, index) => keep[index]),
+    rows: layout.rows.map((row) => ({ ...row, cells: row.cells.filter((_, index) => keep[index] !== false) })),
+  };
+}
+
 /**
  * 표의 보이는 칸. 표로 그리지 않는 문항이면 null.
  *
@@ -228,33 +289,23 @@ export function resolveVisibleCells(input: VisibleCellsInput): VisibleCells | nu
     };
   }
 
-  const base = {
-    columns,
-    rows,
-    ...(question.tableHeaderGrid ? { headerGrid: question.tableHeaderGrid } : {}),
-    dynamicRowConfigs: question.dynamicRowConfigs,
-    selectedDynamicRowIds: readSelectedDynamicRowIds(input),
-    allResponses: input.allResponses,
-    allQuestions: input.allQuestions,
-    evalCtx: input.evalCtx,
-  };
-  // ② 보이는 격자 — 구조 · 조건 · 동적 행 선택 · 닫힌 범위. 소계 행은 화면 규칙(행 조건으로 숨은 고른 행도 센다).
-  const layout = projectResponseTableLayout({
-    ...base,
+  // ② 보이는 격자 — 구조 · 조건 · 동적 행 선택 · 닫힌 행. 소계 행은 각 렌더러의 규칙(표 문항은 행 조건으로 숨은 고른
+  // 행도 센다, 보기 소스 표는 세지 않는다 — `choice-table-response` 의 투영).
+  const projected = projectResponseTableLayout({
+    ...projectionBase(input, rows),
     closedRowIds: closed.rowIds,
-    closedColumnIds: closed.columnIds,
-    subtotalCountsConditionHiddenSelections: true,
+    subtotalCountsConditionHiddenSelections: question.type === 'table',
   });
+  // 닫힌 열 단계는 병합을 다시 투영하지 않고 그 열의 칸만 뺀다 — 응답자가 「+」로 빈 단계를 열면(판정이 모르는 화면
+  // 상태) 시작 칸이 돌아와 덮인 칸을 다시 덮는다. 승격 칸을 보이는 칸으로 치면 「+」 뒤 화면에 없는 칸이 「다음」을
+  // 막는다(Codex 1차 high). 닫힌 행은 다시 투영해도 된다 — 세로 병합은 시작 칸 자신이 올라와 「+」 전후로 그대로 보인다.
+  const layout = dropClosedColumns(projected, closed.columnIds);
   const visibleCellIds = collectProjectedCellIds(layout.rows);
 
   // strip 이 지우는 칸 — 닫힌 범위 없이 구조만 본 투영(지금 strip 결과 그대로 · 소계 행은 위 머리 주석의 갈림).
-  const structuralHiddenCellIds = new Set<string>();
-  if (structural) {
-    const structuralVisible = collectProjectedCellIds(projectResponseTableLayout(base).rows);
-    for (const cell of authored) {
-      if (!cell.isHidden && !structuralVisible.has(cell.id)) structuralHiddenCellIds.add(cell.id);
-    }
-  }
+  const structuralHiddenCellIds = structural
+    ? resolveStructuralHidden(input, rows).hiddenCellIds
+    : EMPTY_IDS;
 
   const closedCellIds = new Set<string>();
   const closedColumnIndexes = new Set(

@@ -4,6 +4,7 @@ import {
   collectNumericIssues,
   collectVisibleTableCells,
 } from '@/features/survey-response/lib/numeric-validation';
+import { collectVisibleTableCells as collectOptionTextVisibleCells } from '@/features/survey-response/lib/required-option-text-validation';
 import type { Question, TableCell, TableColumn, TableRow } from '@/types/survey';
 
 import { q0, whenQ0Is1 } from '../../../../tests/helpers/hidden-cell-scenarios';
@@ -46,6 +47,14 @@ const blocksOnB = (q: Question, values: Record<string, unknown>, allResponses: R
     allQuestions: [q0, q],
   }).some((issue) => issue.kind === 'required-cells' && issue.cellIds?.includes('B'));
 
+describe('상세 기재 검사의 보이는 칸 — 호출자가 넘긴 집합', () => {
+  it('넘긴 보이는 칸에 승격된 B 가 있으면 B 를 검사 대상에 넣는다 — 조건 재료 없이 다시 투영해 빼지 않는다', () => {
+    const q = question({ displayCondition: whenQ0Is1 });
+    const visible = new Set(['r0c1', 'r0c2', 'rm0', 'B']);
+    expect(collectOptionTextVisibleCells(q, {}, { visibleCellIds: visible }).map((cell) => cell.id)).toContain('B');
+  });
+});
+
 describe('숨은 열에서 시작한 가로 병합의 승격 칸', () => {
   it('열 조건이 거짓이면 승격된 필수 칸 B 가 검증 대상이고 비면 막는다', () => {
     const q = question({ displayCondition: whenQ0Is1 });
@@ -60,7 +69,13 @@ describe('숨은 열에서 시작한 가로 병합의 승격 칸', () => {
     expect(blocksOnB(question({ displayCondition: whenQ0Is1 }), { r0c2: 'x' }, { q0: '1' })).toBe(false);
   });
 
-  it('열 차례로 열기로 시작 열이 닫혀도 B 가 검증 대상이다', () => {
-    expect(blocksOnB(question({ revealStep: 2 }), { r0c2: 'x' }, {})).toBe(true);
+  it('열 차례로 열기로 닫힌 시작 열은 승격하지 않는다 — 「+」로 빈 단계를 열면 화면이 B 를 다시 덮어 고칠 자리가 없다', () => {
+    // 열린 단계는 화면 상태(「+」)로 넓어질 수 있고 판정은 그것을 모른다. 승격 칸을 요구하면 「+」 뒤 화면에 없는 B 가
+    // 「다음」을 막는다(Codex 1차 high). 열 조건(구조 숨김)은 화면 상태와 무관해 승격한다.
+    const q = question({ revealStep: 2 });
+    const values = { r0c2: 'x' };
+    expect(blocksOnB(q, values, {})).toBe(false);
+    const ctx = { allResponses: { [q.id]: values }, allQuestions: [q0, q] };
+    expect(collectVisibleTableCells(q, values, ctx).map((cell) => cell.id)).not.toContain('A');
   });
 });

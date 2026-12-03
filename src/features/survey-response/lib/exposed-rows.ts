@@ -21,14 +21,24 @@ export function collectExposedRowIds(
 ): string[] {
   return visibleQuestions
     .filter((question) => question.type === 'table' && question.tableRowsData)
-    .flatMap(
-      (question) =>
-        resolveVisibleCells({
-          question,
-          response: responses[question.id],
-          allResponses: responses,
-          allQuestions,
-          evalCtx,
-        })?.rows.map((row) => row.id) ?? [],
-    );
+    .flatMap((question) => {
+      const verdict = resolveVisibleCells({
+        question,
+        response: responses[question.id],
+        allResponses: responses,
+        allQuestions,
+        evalCtx,
+      });
+      if (!verdict) return [];
+      const gridRowIds = new Set(verdict.rows.map((row) => row.id));
+      // 숨거나 닫힌 행에서 시작해 아래 행으로 올라와 그려진 세로 병합 칸 — 분석은 칸을 **작성된 행**의 id 로 분모를 고르므로
+      // 그 행도 노출로 센다(빼면 그 칸을 고른 응답자만 분모에 남아 선택률이 부푼다 — Codex 1차 high). 그 행의 다른 칸까지
+      // 분모에 드는 것은 감수한다(칸 단위 노출은 분석 쪽 변경이다).
+      return (question.tableRowsData ?? [])
+        .filter(
+          (row) =>
+            gridRowIds.has(row.id) || row.cells.some((cell) => verdict.visibleCellIds.has(cell.id)),
+        )
+        .map((row) => row.id);
+    });
 }

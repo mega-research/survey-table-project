@@ -133,14 +133,16 @@ describe('Q10 — 병합 시작 칸이 숨거나 닫히면 덮여 있던 칸이 
     expect(verdict.hiddenReasons.get('B')).toBe('merge-covered');
   });
 
-  it('열 차례로 열기로 시작 열이 닫혀도 같다 — A 는 값 파생으로 닫히고 B 가 보인다', () => {
+  it('열 차례로 열기로 닫힌 시작 열은 승격하지 않는다 — A 는 값 파생으로 닫히고 B 는 덮인 채다', () => {
     const scenario: Scenario = {
       question: table({ tableColumns: columns({ revealStep: 2 }), tableRowsData: rows }),
       values: { r0c2: 'x' },
       allResponses: {},
     };
     const verdict = verdictOf(scenario);
-    expect(verdict.visibleCellIds.has('B')).toBe(true);
+    // 닫힌 열 단계는 「+」(화면 상태)로 언제든 다시 열려 B 를 덮는다 — 판정은 닫힌 열의 칸만 빼고 병합을 다시 투영하지 않는다
+    expect(verdict.visibleCellIds.has('B')).toBe(false);
+    expect(verdict.hiddenReasons.get('B')).toBe('merge-covered');
     expect(verdict.hiddenReasons.get('A')).toBe('value-derived');
     expect(verdict.hiddenReasons.get('r0c1')).toBe('value-derived');
     expect(verdict.structuralHiddenCellIds.size).toBe(0);
@@ -268,6 +270,38 @@ describe('재료 · 문항 종류', () => {
       allQuestions: [question],
     });
     expect(on?.visibleCellIds.has('o1')).toBe(true);
+  });
+
+  it('보기 소스 표의 소계 행은 렌더러(choice-table-response)처럼 행 조건을 통과한 고른 행만 센다', () => {
+    const question = {
+      id: 'q2',
+      type: 'radio',
+      title: '보기 표',
+      required: false,
+      order: 2,
+      optionsSource: 'table',
+      tableColumns: twoColumns,
+      tableRowsData: [
+        { id: 'r0', label: '앞', cells: [text('r0c0'), { id: 'o0', type: 'choice_opt', content: '' }] },
+        {
+          id: 'd1',
+          label: '동적',
+          dynamicGroupId: 'g',
+          displayCondition: whenQ0Is1,
+          cells: [text('d1c0'), { id: 'o1', type: 'choice_opt', content: '' }],
+        },
+        { id: 's', label: '소계', showWhenDynamicGroupId: 'g', cells: [text('sc0'), input('SUB')] },
+      ],
+      dynamicRowConfigs: [{ groupId: 'g', enabled: true }],
+    } as unknown as Question;
+    const verdict = resolveVisibleCells({
+      question,
+      response: undefined,
+      allResponses: { __dynamicRowSelections__: { q2: ['d1'] } },
+      allQuestions: [q0, question],
+    });
+    expect(verdict?.visibleCellIds.has('SUB')).toBe(false);
+    expect(verdict?.hiddenReasons.get('SUB')).toBe('structural');
   });
 
   it('표로 그리지 않는 문항은 판정이 없다', () => {

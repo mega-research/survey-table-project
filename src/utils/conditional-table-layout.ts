@@ -35,10 +35,10 @@ interface ProjectConditionalTableLayoutInput {
   /** 조건 평가 컨텍스트. 빠뜨리면 attr/lookup 피연산자가 undefined 로 평가된다. */
   evalCtx?: BranchEvalCtx | undefined;
   /**
-   * 값에서 파생해 닫힌 열 · 행(열 차례로 열기 · 행 차례로 열기 · 열지 않은 반복 벌) — 조건과 같은 자리에서 빼고
-   * 병합을 다시 투영한다. 조건 재료가 없어도 뺀다. 정하는 곳은 「보이는 칸」 판정(`lib/survey/visible-cells`)이다.
+   * 값에서 파생해 닫힌 행(행 차례로 열기 · 열지 않은 반복 벌) — 조건과 같은 자리에서 빼고 세로 병합을 다시 투영한다.
+   * 조건 재료가 없어도 뺀다. 정하는 곳은 「보이는 칸」 판정(`lib/survey/visible-cells`)이다. 닫힌 열 단계는 여기서
+   * 빼지 않는다 — 판정이 병합을 다시 투영하지 않고 칸만 뺀다(그 주석).
    */
-  closedColumnIds?: ReadonlySet<string> | undefined;
   closedRowIds?: ReadonlySet<string> | undefined;
 }
 
@@ -54,10 +54,9 @@ export function projectConditionalTableLayout(
   input: ProjectConditionalTableLayoutInput,
 ): ConditionalTableLayout {
   const { allResponses, allQuestions, evalCtx } = input;
-  const closedColumnIds = input.closedColumnIds ?? EMPTY_IDS;
   const closedRowIds = input.closedRowIds ?? EMPTY_IDS;
   const evaluates = !!allResponses && !!allQuestions;
-  if (!evaluates && closedColumnIds.size === 0 && closedRowIds.size === 0) {
+  if (!evaluates && closedRowIds.size === 0) {
     return {
       columns: input.columns,
       rows: input.rows,
@@ -81,9 +80,7 @@ export function projectConditionalTableLayout(
   const visibleColumnIds = new Set(
     input.columns
       .filter(
-        (column) =>
-          !closedColumnIds.has(column.id) &&
-          (!evaluates || shouldDisplayColumn(column, allResponses!, allQuestions!, evalCtx)),
+        (column) => !evaluates || shouldDisplayColumn(column, allResponses!, allQuestions!, evalCtx),
       )
       .map((column) => column.id),
   );
