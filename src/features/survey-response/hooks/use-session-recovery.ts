@@ -13,6 +13,7 @@ import {
   localDraftMaxSeq,
   overlayLocalDraftAnswers,
   readLocalDraft,
+  usesLocalDraft,
 } from '../lib/local-draft';
 import { withRequestTimeout } from '../lib/request-timeout';
 import { isConnectionFailure } from '../lib/save-retry-schedule';
@@ -207,10 +208,13 @@ export function useSessionRecovery({
 
     const key = sessionStorageKey(loadedSurvey.id, inviteToken);
     const savedSessionId = readSessionKey(key);
+    // 로컬 초안을 쓰는 세션인가 — 쓰기 쪽(useResponseLifecycle)과 같은 판정 하나. 테스트 세션은 사본을 읽지도 지우지도 않는다
+    // (테스트 링크는 공개 링크와 사본 키를 같이 쓴다).
+    const draftEnabled = usesLocalDraft({ isAdminEdit, isPreview, isTestSession, isTargetTestSession, testToken });
     // 세션 키가 없어도(테스트 링크가 공유 키를 지웠거나 저장이 막혔다) 공개 링크의 기기 사본이 있으면 그 세션으로 서버를 묻는다 —
     // 묻지 않으면 사본을 쓸지 정하지 못한 채 지운다(Codex 리뷰 12/03).
     const draftSessionId =
-      savedSessionId == null && inviteToken == null && !isTestSession && testToken == null && !isTargetTestSession
+      savedSessionId == null && inviteToken == null && draftEnabled
         ? (readLocalDraft(localDraftKey(loadedSurvey.id, null), Date.now())?.sessionId ?? null)
         : null;
     const recoverySessionId =
@@ -274,10 +278,8 @@ export function useSessionRecovery({
         if (!isCurrentRequest()) return;
         setRecoveryRetrying(false);
         // 로컬 초안(응답 유실 방지 3단계, PRD-stage3 「다시 들어왔을 때」) — 서버가 받지 못한 답의 기기 사본.
-        // 회복이 미저장 답을 버리기 **전에** 읽는다. 테스트 세션은 사본을 쓰지 않는다(쓰기 쪽과 같은 범위).
+        // 회복이 미저장 답을 버리기 **전에** 읽는다. 테스트 세션은 사본을 쓰지 않는다(쓰기 쪽과 같은 판정 — draftEnabled).
         const draftKey = localDraftKey(loadedSurvey.id, inviteToken);
-        // 테스트 링크는 공개 링크와 사본 키를 같이 쓴다 — 테스트 세션은 사본을 읽지도 지우지도 않는다.
-        const draftEnabled = !isTestSession && testToken == null && !isTargetTestSession;
         const draft = draftEnabled ? readLocalDraft(draftKey, Date.now()) : null;
         // 초대 링크는 대상으로 찾으므로 세션을 비교하지 않는다. 공개 링크는 이 세션의 사본만 쓴다.
         const expectedSessionId = inviteToken != null ? null : recoverySessionId;
@@ -456,9 +458,7 @@ export function useSessionRecovery({
         // 지난 방문의 사본이 없으면 지킬 것이 없다 — 이번 입력을 평소처럼 사본에 적는다.
         setRecoveryRetrying(false);
         const hasDraft =
-          !isTestSession &&
-          testToken == null &&
-          !isTargetTestSession &&
+          draftEnabled &&
           readLocalDraft(localDraftKey(loadedSurvey.id, inviteToken), Date.now()) != null;
         onLocalDraftSettled?.(hasDraft ? 'frozen' : 'synced');
       })

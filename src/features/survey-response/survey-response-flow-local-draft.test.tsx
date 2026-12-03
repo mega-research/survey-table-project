@@ -709,3 +709,84 @@ describe('로컬 초안 — Codex 최종 리뷰로 고친 것', () => {
   });
 });
 
+
+/**
+ * C5(아키텍처 리뷰 12/03) — 쓰기 쪽은 `testIdentity`, 읽기 쪽은 `isTargetTestSession` 으로 테스트 대상자를 가르던 자리.
+ * 두 값은 같은 control 에서 같은 렌더에 나오므로 갈리지 않는다 — 이 묶음은 그것을 화면 단위로 못박는다:
+ * 테스트 대상자(초대 링크 + 테스트 세션)는 사본을 쓰지도, 읽어 되살리지도, 지우지도 않는다.
+ */
+describe('로컬 초안 — 테스트 대상자 세션은 사본을 쓰지도 읽지도 지우지도 않는다 (C5)', () => {
+  const TARGET_CONTROL = { ...NORMAL_CONTROL, testSession: 'valid', testSessionKind: 'target' };
+  const INVITE_DRAFT_KEY = 'survey-draft:survey-1:invite:invite-t';
+  const INVITE_SESSION_KEY = 'survey-session:survey-1:invite:invite-t';
+
+  beforeEach(() => {
+    forResponse.mockResolvedValue({ survey: twoPageSurvey, versionId: 'version-1', control: TARGET_CONTROL });
+  });
+
+  function renderTarget() {
+    return render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken="invite-t" testToken={null} />);
+  }
+
+  function draftKeys() {
+    return Array.from({ length: window.localStorage.length }, (_, i) => window.localStorage.key(i)).filter((k) =>
+      k?.startsWith('survey-draft:'),
+    );
+  }
+
+  it('응답 시작이 실패해도 사본도 세션 값도 남기지 않는다', async () => {
+    createWithFirstAnswer.mockRejectedValue(new TypeError('Failed to fetch'));
+
+    renderTarget();
+    await type('첫 답변', '가');
+    await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
+    expect(draftKeys()).toEqual([]);
+    expect(window.localStorage.getItem(INVITE_SESSION_KEY)).toBeNull();
+  });
+
+  it('중간 저장이 실패하는 동안에도 사본을 만들지 않는다', async () => {
+    createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-1', contactTargetId: 'target-1' });
+    saveDraft.mockRejectedValue(new ORPCError('SERVICE_UNAVAILABLE', { status: 503 }));
+
+    renderTarget();
+    await type('첫 답변', '가');
+    await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
+    await type('첫 답변', '가나');
+    await advance(5_100);
+    await waitFor(() => expect(saveDraft).toHaveBeenCalled());
+    expect(draftKeys()).toEqual([]);
+  });
+
+  it('같은 키에 사본이 있어도 서버에 응답이 없으면 되살리지 않고 사본도 그대로 둔다', async () => {
+    seedDraft({ sessionId: 'sess-1' }, INVITE_DRAFT_KEY);
+    resume.mockResolvedValue(null);
+
+    renderTarget();
+    expect(await screen.findByPlaceholderText('첫 답변')).toHaveValue('');
+    await waitFor(() => expect(resume).toHaveBeenCalled());
+    await advance(1_000);
+    expect(screen.queryByDisplayValue('기기')).toBeNull();
+    expect(storedDraft(INVITE_DRAFT_KEY)).toMatchObject({ sessionId: 'sess-1', answers: { q1: '기기' } });
+  });
+
+  it('열린 응답을 이어 가도 사본을 얹지 않고 지우지도 않는다', async () => {
+    seedDraft({ sessionId: 'sess-1' }, INVITE_DRAFT_KEY);
+    resume.mockResolvedValue(openRow());
+
+    renderTarget();
+    expect(await screen.findByDisplayValue('서버')).toBeInTheDocument();
+    await advance(1_000);
+    expect(screen.queryByDisplayValue('기기')).toBeNull();
+    expect(storedDraft(INVITE_DRAFT_KEY)).toMatchObject({ sessionId: 'sess-1', answers: { q1: '기기' } });
+  });
+
+  it('재개가 종결을 돌려줘도 사본을 지우지 않는다', async () => {
+    seedDraft({ sessionId: 'sess-1' }, INVITE_DRAFT_KEY);
+    resume.mockResolvedValue(openRow({ status: 'completed' }));
+
+    renderTarget();
+    await waitFor(() => expect(resume).toHaveBeenCalled());
+    await advance(1_000);
+    expect(storedDraft(INVITE_DRAFT_KEY)).toMatchObject({ sessionId: 'sess-1', answers: { q1: '기기' } });
+  });
+});

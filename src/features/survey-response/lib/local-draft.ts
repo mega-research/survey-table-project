@@ -41,6 +41,30 @@ export function appendSentSeq(sent: readonly number[], seq: number): number[] {
   return next.length > MAX_SENT_SEQS ? next.slice(next.length - MAX_SENT_SEQS) : next;
 }
 
+/**
+ * 이 세션이 로컬 초안을 쓰는가 — 쓰기(`useResponseLifecycle`)와 읽기·지우기(`useSessionRecovery`)가 함께 묻는 판정 하나.
+ *
+ * 실응답만 쓴다. 관리자 수정·미리보기·테스트 링크·테스트 대상자는 사본을 쓰지도, 읽어 되살리지도, 지우지도 않는다 —
+ * 테스트 링크는 공개 링크와 세션 키·사본 키를 같이 써 실응답의 사본과 섞인다.
+ * 화면에서는 테스트 대상자가 늘 유효 테스트 세션이기도 하지만(같은 control 에서 같은 렌더에 나온다), 두 훅이 값을 따로 받으므로
+ * 둘 다 본다. 쓰기와 읽기가 다른 변수로 가르면 한쪽만 고쳐질 때 테스트 세션이 실응답 사본을 읽거나 지운다(아키텍처 리뷰 C5).
+ */
+export function usesLocalDraft(session: {
+  isAdminEdit: boolean;
+  isPreview: boolean;
+  isTestSession: boolean;
+  isTargetTestSession: boolean;
+  testToken: string | null | undefined;
+}): boolean {
+  return (
+    !session.isAdminEdit &&
+    !session.isPreview &&
+    !session.isTestSession &&
+    !session.isTargetTestSession &&
+    session.testToken == null
+  );
+}
+
 /** 세션 키(`sessionStorageKey`)와 같은 범위 — 공개 링크는 설문당 하나, 초대 링크는 토큰마다(실사 PC 의 대상자끼리 섞이지 않게). */
 export function localDraftKey(surveyId: string, inviteToken?: string | null): string {
   return inviteToken ? `${KEY_PREFIX}${surveyId}:invite:${inviteToken}` : `${KEY_PREFIX}${surveyId}`;

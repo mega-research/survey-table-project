@@ -10,6 +10,7 @@ import {
   LOCAL_DRAFT_TTL_MS,
   type LocalDraft,
   localDraftKey,
+  usesLocalDraft,
   nextDraftSeq,
   overlayLocalDraftAnswers,
   readLocalDraft,
@@ -406,5 +407,32 @@ describe('보기형 표(radio)의 개인정보 입력 칸 (Codex 재리뷰)', ()
         QUESTIONS,
       ),
     ).toEqual({ __optTexts__: { 'q-choice': { 'cc-note': '저녁에', 'cc-phone': '010-1111-2222' } } });
+  });
+});
+
+describe('usesLocalDraft — 사본을 쓰는 세션인가 (쓰기·읽기 공용 판정, C5)', () => {
+  const REAL = {
+    isAdminEdit: false,
+    isPreview: false,
+    isTestSession: false,
+    isTargetTestSession: false,
+    testToken: null,
+  } as const;
+
+  it('실응답(공개 링크·초대 링크)만 쓴다', () => {
+    expect(usesLocalDraft(REAL)).toBe(true);
+    expect(usesLocalDraft({ ...REAL, testToken: undefined })).toBe(true);
+  });
+
+  it.each([
+    ['관리자 수정', { isAdminEdit: true }],
+    ['미리보기', { isPreview: true }],
+    ['유효 테스트 세션', { isTestSession: true }],
+    ['테스트 대상자', { isTestSession: true, isTargetTestSession: true }],
+    // 화면에서는 생기지 않는 조합이지만 훅이 값을 따로 받으므로 어느 하나만 켜져도 쓰지 않는다.
+    ['테스트 대상자 표시만', { isTargetTestSession: true }],
+    ['테스트 링크 토큰만', { testToken: 'test-tok' }],
+  ])('%s 은 쓰지 않는다', (_label, patch) => {
+    expect(usesLocalDraft({ ...REAL, ...patch })).toBe(false);
   });
 });

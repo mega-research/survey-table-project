@@ -36,6 +36,7 @@ import {
   localDraftKey,
   nextDraftSeq,
   sweepLocalDrafts,
+  usesLocalDraft,
   writeLocalDraft,
 } from '../lib/local-draft';
 import { reportSaveFailure } from '../lib/report-save-failure';
@@ -460,9 +461,14 @@ export function useResponseLifecycle({
 
   // 로컬 초안(응답 유실 방지 3단계, `.scratch/response-loss-guard/PRD-stage3.md`) — 미저장 답 대기열의 기기 사본.
   // 대기열을 바꾸는 자리마다 persistLocalDraft 를 부른다(넣기·적용된 값 빼기·비우기·거르기, 순번을 올릴 때, 쪽을 옮길 때).
-  // 테스트 링크·테스트 대상자·미리보기·관리자 수정은 쓰지 않는다 — 테스트 링크는 공개 링크와 세션 키를 같이 써 사본이 섞인다.
-  const localDraftEnabled =
-    !isAdminEdit && !isPreview && !isTestSession && testToken == null && testIdentity === null;
+  // 쓰는 세션인지는 회복(useSessionRecovery)과 같은 판정 하나로 묻는다 — 테스트 링크·테스트 대상자·미리보기·관리자 수정은 쓰지 않는다.
+  const localDraftEnabled = usesLocalDraft({
+    isAdminEdit,
+    isPreview,
+    isTestSession,
+    isTargetTestSession: testIdentity !== null,
+    testToken,
+  });
   // 응답자가 직접 적은 키 — 미리 채운 값만 든 대기열은 사본으로 두지 않는다(그것만으로는 응답이 시작되지 않는다).
   const respondentKeysRef = useRef(new Set<string>());
   // 서버와 마지막으로 맞춘 순번과 그 뒤 보낸 순번 — 다시 들어왔을 때 서버의 마지막 순번이 이 기기의 것인지 가른다.
