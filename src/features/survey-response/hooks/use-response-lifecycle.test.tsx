@@ -1580,6 +1580,50 @@ describe('디바운스 백그라운드 자동 저장', () => {
     }, expect.anything());
   });
 
+  it('예약 재시도가 순번 밀림(stale)으로 거절되면 다시 보내기를 거두고 끊김 띠를 걷는다 — 다음 입력은 다시 보낸다', async () => {
+    // 연결이 끊겨 첫 중간 저장이 실패한다 → 다시 보내기 채널이 예약되고 끊김 띠가 선다.
+    saveDraft.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    // 예약 재시도는 다른 기기·탭이 더 큰 순번으로 먼저 써서 거절된다 — 서버가 이기므로 다시 보내도 소용없다.
+    // 전에는 채널에 아무것도 알리지 않아 「보내는 중」 표식이 남고 띠가 걷히지 않은 채 멈췄다(아키텍처 리뷰 D4).
+    saveDraft.mockResolvedValueOnce({ ok: true, applied: false });
+    const { result } = renderHook(() =>
+      useResponseLifecycle(baseArgs({ currentResponseId: 'resp-1' })),
+    );
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+    expect(result.current.saveBand).toBe('offline');
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    expect(saveDraft).toHaveBeenCalledTimes(2);
+    expect(result.current.saveBand).toBe('hidden');
+
+    // 거둔 뒤에는 저절로 다시 보내지 않는다
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(saveDraft).toHaveBeenCalledTimes(2);
+
+    // 미저장 답은 남아 다음 입력의 중간 저장에 실린다
+    act(() => {
+      result.current.handleResponse('q2', '다음 답');
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(saveDraft).toHaveBeenCalledTimes(3);
+    expect((saveDraft.mock.calls[2]?.[0] as { answers: Record<string, unknown> }).answers).toEqual({
+      q1: '답',
+      q2: '다음 답',
+    });
+  });
+
   it('연속 입력은 타이머를 리셋해 마지막 입력 후 5초에 최신 값으로 1회만 발사한다', async () => {
     const { result } = renderHook(() =>
       useResponseLifecycle(baseArgs({ currentResponseId: 'resp-1' })),
