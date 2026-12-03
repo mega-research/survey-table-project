@@ -208,13 +208,15 @@ const LINK_COLUMN: SurveyCapability[] = [
   // 2026-12-02 — 조사 대상 한 명의 정보 수정과 추가(한 명·추가 업로드). 명단 관리(`contacts.manage`)는 없다.
   'contacts.editInfo',
   'contacts.append',
+  // 2026-12-03 — 조사 대상 명단 다운로드(자기 담당 범위). 응답 내보내기(`export.download`)는 없다.
+  'contacts.export',
 ];
 
 const BLOCKED_CAPABILITIES = surveyCapabilityValues.filter(
   (capability) => !LINK_COLUMN.includes(capability),
 );
 
-describe('자기 설문에서 열리는 capability 가 정확히 여덟이다', () => {
+describe('자기 설문에서 열리는 capability 가 정확히 아홉이다', () => {
   it('판정 결과가 링크 열과 정확히 같다', async () => {
     const { capabilities } = await loadSurveyAccess(linkActor, SURVEY_ID);
     expect([...capabilities].sort()).toEqual([...LINK_COLUMN].sort());

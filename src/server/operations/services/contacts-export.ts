@@ -10,9 +10,18 @@ import { decryptPii } from '@/lib/crypto/aes';
 
 import {
   formatExportCell,
+  resolveExportColumns,
   type ContactExportRowData,
+  type DownloadCandidateOptions,
   type ExportColumn,
 } from '@/lib/operations/contacts-export-format';
+import type { OperationsDataScope } from '@/server/data-scope';
+import { type FieldworkShare, withoutShareColumn } from '@/server/fieldwork-share-scope';
+import {
+  getContactColumnScheme,
+  listContactsForExport,
+  MAX_CONTACT_EXPORT_ROWS,
+} from '@/server/read-models/contacts';
 
 /** inArray 파라미터 폭주 방지용 청크 크기 */
 const PII_QUERY_CHUNK = 5000;
@@ -82,4 +91,78 @@ export function buildContactsExportWorkbook(
     ws.addRow(columns.map((c) => formatExportCell(c.source, row, inviteBaseUrl)));
   }
   return workbook;
+}
+
+/** 다운로드 한 번의 결과 — 파일이거나, 사용자가 고칠 수 있는 거부(400) 하나. */
+export type ContactsExportFile =
+  | { kind: 'file'; buffer: ArrayBuffer; filename: string; columnCount: number; rowCount: number }
+  | { kind: 'rejected'; message: string };
+
+/**
+ * 조사 대상 명단 엑셀 — 내부 콘솔(`/api/surveys/[id]/contacts/export`)과 외주 실사 링크 콘솔
+ * (`/fw/<token>/operations/contacts/export`)이 함께 쓰는 본문 (2026-12-03).
+ *
+ * 두 주소가 갈리는 것은 **관문과 주체**뿐이고, 무엇을 받는가는 여기 넘기는 세 값이 정한다 —
+ * 파티션(`scope`, 외부 주체는 언제나 real), 담당 범위(`share`, 나눈 외주 링크는 자기 대상만),
+ * 열 후보(`candidateOptions`, 외주는 메일 열·숨긴 열 없음). 열 후보는 화면 다이얼로그가 넘긴 것과
+ * 같은 규칙으로 서버가 다시 거른다 — 주소의 `cols` 로 화면에 없는 열을 받아 가지 못한다.
+ */
+export async function buildContactsExportFile(args: {
+  surveyId: string;
+  scope: OperationsDataScope;
+  share: FieldworkShare;
+  requestedColumns: string[];
+  candidateOptions: DownloadCandidateOptions;
+}): Promise<ContactsExportFile> {
+  const { surveyId, scope, share, requestedColumns, candidateOptions } = args;
+  const scheme = withoutShareColumn(await getContactColumnScheme(surveyId, scope), share);
+  if (!scheme) {
+    return { kind: 'rejected', message: '컬럼 스킴이 없습니다. 명단을 먼저 업로드하세요.' };
+  }
+
+  const columns = resolveExportColumns(requestedColumns, scheme, candidateOptions);
+  if (columns.length === 0) return { kind: 'rejected', message: '선택된 컬럼이 없습니다.' };
+
+  const sourceRows = await listContactsForExport(surveyId, scope, share);
+  if (sourceRows.length > MAX_CONTACT_EXPORT_ROWS) {
+    return {
+      kind: 'rejected',
+      message: `다운로드 상한(${MAX_CONTACT_EXPORT_ROWS.toLocaleString('ko-KR')}건)을 초과했습니다.`,
+    };
+  }
+
+  // 선택된 PII 컬럼만 일괄 복호화
+  const piiColumnKeys = columns
+    .filter((c) => c.source.startsWith('pii.'))
+    .map((c) => c.source.slice('pii.'.length));
+  const piiMap = await decryptPiiForExport(
+    sourceRows.map((r) => r.id),
+    piiColumnKeys,
+  );
+
+  const inviteBaseUrl = (process.env['NEXT_PUBLIC_APP_URL'] ?? '').replace(/\/+$/, '');
+  const rows = sourceRows.map((r) => ({
+    resid: r.resid,
+    attrs: r.attrs,
+    piiPlain: piiMap.get(r.id) ?? {},
+    latestResultCode: r.latestResultCode,
+    latestAttemptNo: r.latestAttemptNo,
+    latestMailStatus: r.latestMailStatus,
+    linkClick: r.linkClick,
+    progressPct: r.progressPct,
+    responseStatus: r.responseStatus,
+    inviteCode: r.inviteCode,
+  }));
+
+  const workbook = buildContactsExportWorkbook(columns, rows, inviteBaseUrl);
+  const buffer = await workbook.xlsx.writeBuffer();
+  // Content-Disposition 은 ByteString 만 허용 — 한글은 퍼센트 인코딩 (기존 export 라우트 관행)
+  const dateSlice = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  return {
+    kind: 'file',
+    buffer: buffer as ArrayBuffer,
+    filename: `${encodeURIComponent('조사대상')}_${dateSlice}.xlsx`,
+    columnCount: columns.length,
+    rowCount: sourceRows.length,
+  };
 }

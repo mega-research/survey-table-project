@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ContactColumnScheme } from '@/shared/contracts/contacts';
 import {
   buildDownloadCandidates,
+  fieldworkLinkDownloadOptions,
   INVITE_URL_SOURCE,
   resolveExportColumns,
   formatExportCell,
@@ -69,6 +70,47 @@ describe('buildDownloadCandidates', () => {
     const invite = candidates.find((c) => c.source === INVITE_URL_SOURCE);
     expect(invite?.label).toBe('초대링크');
     expect(invite?.defaultChecked).toBe(false);
+  });
+});
+
+/**
+ * 외주 실사 링크의 후보 (2026-12-03) — 목록에 보이는 열만, 메일 축(메일 상태·링크 클릭)은 `mail.view` 가
+ * 있을 때만. 다이얼로그와 라우트가 같은 규칙을 지나므로 주소의 cols 로 숨긴 열·메일 열을 받아 가지 못한다.
+ */
+describe('외주 실사 링크의 다운로드 후보', () => {
+  const linkOptions = fieldworkLinkDownloadOptions(new Set(['contacts.view', 'contacts.export']));
+
+  it('숨긴 열·메일 열·링크 클릭이 후보에 없다', () => {
+    const sources = buildDownloadCandidates(makeScheme(), linkOptions).map((c) => c.source);
+    expect(sources).not.toContain('attrs.비고');
+    expect(sources).not.toContain('system.email_count');
+    expect(sources).not.toContain('system.link_click');
+    expect(sources).not.toContain('system.contact_owner');
+    expect(sources).toEqual(
+      expect.arrayContaining(['system.resid', 'attrs.회사명', 'pii.이메일', INVITE_URL_SOURCE]),
+    );
+  });
+
+  it('주소의 cols 로 숨긴 열·메일 열을 요청해도 서버가 버린다', () => {
+    const cols = resolveExportColumns(
+      ['attrs.회사명', 'attrs.비고', 'system.email_count', 'system.link_click'],
+      makeScheme(),
+      linkOptions,
+    );
+    expect(cols.map((c) => c.source)).toEqual(['attrs.회사명']);
+  });
+
+  it('mail.view 가 있으면 메일 축은 돌아온다 — 숨긴 열은 그대로 빠진다', () => {
+    const options = fieldworkLinkDownloadOptions(new Set(['contacts.export', 'mail.view']));
+    const sources = buildDownloadCandidates(makeScheme(), options).map((c) => c.source);
+    expect(sources).toContain('system.email_count');
+    expect(sources).not.toContain('attrs.비고');
+  });
+
+  it('내부 계정 기본값은 종전 그대로 — 숨긴 열도 고를 수 있다', () => {
+    const sources = buildDownloadCandidates(makeScheme()).map((c) => c.source);
+    expect(sources).toContain('attrs.비고');
+    expect(sources).toContain('system.email_count');
   });
 });
 

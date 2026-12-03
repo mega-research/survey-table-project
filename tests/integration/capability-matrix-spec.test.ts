@@ -252,6 +252,9 @@ const SPEC_ROWS: readonly Row[] = [
   // 기존 대상을 바꾸지 않는 쓰기라 외주 링크에 연 행이다(2026-12-02) — 한 명 추가·추가 업로드.
   { label: 'contacts.append (한 명 추가·추가 업로드)', capabilities: ['contacts.append'],
     cells: cells(O, O, O, O, X, X, X, X, X, O, X) },
+  // 응답 내보내기(export.download)와 가른 행이다(2026-12-03) — 외주 링크가 자기 담당 범위의 명단을 받는다.
+  { label: 'contacts.export (조사 대상 명단 다운로드)', capabilities: ['contacts.export'],
+    cells: cells(O, O, O, O, X, X, X, X, X, O, X) },
   { label: '결과코드·메모 쓰기', capabilities: ['contacts.writeAttempts'],
     cells: cells(O, O, O, O, X, X, X, O, X, O, X) },
   { label: 'mail.view / mail.send', capabilities: ['mail.view', 'mail.send'],

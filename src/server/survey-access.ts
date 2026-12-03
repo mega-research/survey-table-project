@@ -209,6 +209,7 @@ const PARTICIPANT_CAPS: readonly SurveyCapability[] = [
   'contacts.manage',
   'contacts.editInfo',
   'contacts.append',
+  'contacts.export',
   'contacts.writeAttempts',
   'mail.view',
   'mail.send',
@@ -323,8 +324,11 @@ const FIELDWORK_ORG_VIEW_CAPS: readonly SurveyCapability[] = FIELDWORK_INVITED_C
  * 옮기며 막혔다). 명단 **관리**(`contacts.manage` — 교체·병합 업로드·삭제·컬럼 설정·컨택원)는
  * 여전히 없다 — 병합은 기존 값을 덮는데 되돌릴 기록이 남지 않는다.
  *
+ * 2026-12-03 에 **조사 대상 명단 다운로드**(`contacts.export`)를 더 열었다 — 화면에서 이미 보는 명단을
+ * 엑셀로 받는 일이라 담당 범위·보이는 열 그대로 받는다(`/fw/<token>/operations/contacts/export`).
+ *
  * 여기 없는 것이 곧 「항상 차단」의 정본이다: 설문 편집·응답 삭제/초기화/재응답 허용
- * (`responses.manage`)·메일 탭(`mail.view`·`mail.send`)·분석·내보내기·명단 관리.
+ * (`responses.manage`)·메일 탭(`mail.view`·`mail.send`)·분석·응답 내보내기(`export.download`)·명단 관리.
  * 칸을 새로 가른 것도 그래서다 — 옛 `responses.view`·`mail.send`·`contacts.manage` 를 그대로
  * 주면 초기화·단체 메일·명단 업로드가 함께 열린다.
  *
@@ -338,6 +342,7 @@ const LINK_CAPS: readonly SurveyCapability[] = [
   'contacts.view',
   'contacts.editInfo',
   'contacts.append',
+  'contacts.export',
   'contacts.writeAttempts',
   'mail.sendSingle',
 ];

@@ -578,7 +578,7 @@ run('링크 클릭 (mail link click)', () => {
       await seedRecipient(campaignId, quiet);
       await click(messageId, SURVEY_LINK);
 
-      const rows = await listContactsForExport(surveyId, 'real');
+      const rows = await listContactsForExport(surveyId, 'real', FIELDWORK_SHARE_ALL);
 
       expect(rows.find((r) => r.id === clicker)?.linkClick).toBe('clicked');
       expect(rows.find((r) => r.id === quiet)?.linkClick).toBe('not_clicked');

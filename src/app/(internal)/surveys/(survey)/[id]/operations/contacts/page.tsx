@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 
 import { listQueryFromSearchParams } from '@/features/operations/contacts/contacts-list-return';
+import { INTERNAL_DOWNLOAD_OPTIONS } from '@/lib/operations/contacts-export-format';
 import { ContactsListView } from '@/features/operations/contacts/contacts-list-view';
 import { internalOperationsBase } from '@/utils/operations-paths';
 import { getOperationsDataScope } from '@/server/data-scope';
@@ -59,6 +60,10 @@ export default async function ContactsPage({ params, searchParams }: PageProps) 
       capabilities={capabilities}
       canOpenDetail
       data={data}
+      download={{
+        path: `/api/surveys/${surveyId}/contacts/export`,
+        options: INTERNAL_DOWNLOAD_OPTIONS,
+      }}
       listQuery={listQueryFromSearchParams(sp)}
     />
   );

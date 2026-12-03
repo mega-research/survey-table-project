@@ -35,6 +35,7 @@ import type { ORPCContext } from '@/server/context';
 import { loadOperationsDataScope } from '@/server/data-scope';
 import { resolveFieldworkShare } from '@/server/fieldwork-share-scope';
 import { loadSurveyAccess } from '@/server/survey-access';
+import { listContactsForExport } from '@/server/read-models/contacts';
 import { loadContactsListPage } from '@/server/read-models/contacts-list-page';
 import { router } from '@/server/router';
 import type { ContactColumnScheme } from '@/shared/contracts/contacts';
@@ -403,6 +404,24 @@ run('담당 범위 첫 줄기 (real DB)', () => {
       expect(b.total).toBe(100);
       expect(b.resids[0]).toBe(101);
       expect(c.total).toBe(200);
+    });
+
+    it('조사 대상 다운로드가 각자 자기 범위만 담고, 나누지 않은 링크 C 는 전체를 받는다', async () => {
+      // `/fw/<token>/operations/contacts/export` 의 조회 — 라우트가 하는 그대로(관문 대신 세션 판정을 직접).
+      await splitAB();
+      const exportedResids = async (link: SignedLink) => {
+        const session = await resolveLinkActor(link.token, cookieHeaders(link.cookie));
+        if (!session.ok) throw new Error(`세션 실패: ${session.reason}`);
+        const rows = await listContactsForExport(
+          surveyId,
+          await loadOperationsDataScope(surveyId, session.actor),
+          resolveFieldworkShare(session.actor, surveyId),
+        );
+        return rows.map((r) => r.resid);
+      };
+      expect(await exportedResids(A)).toEqual(range(1, 100));
+      expect(await exportedResids(B)).toEqual(range(101, 200));
+      expect(await exportedResids(C)).toEqual(range(1, 200));
     });
 
     it('검색바 범위 검색과 ID 목록 검색이 자기 범위 안에서만 걸린다', async () => {
