@@ -83,6 +83,39 @@ describe('publishSurvey — SPSS 변수명 게이트', () => {
     expect(db.transaction).toHaveBeenCalled();
   });
 
+  describe('일회성 행 제외 (Q11 — 내보내기 변수 계획)', () => {
+    // 내보내기에서 빼는 행은 발행 검사도 보지 않는다 — 그 행의 칸이 깨진 이름이어도 내보내기에는 나가지 않는다.
+    const EXCLUDED_SURVEY_ID = '6d9adc1c-d559-44d0-a51e-ce2662fd131f';
+    const tableWithBrokenExcludedRow = (): Partial<Question> => ({
+      type: 'table',
+      questionCode: 'Q3_2',
+      tableColumns: [{ id: 'col1', label: '값', columnCode: 'c1' }],
+      tableRowsData: [
+        { id: 'row10', label: '남는 행', rowCode: 'r10', cells: [{ id: 'cell10', type: 'input', content: '' }] },
+        {
+          id: 'row11',
+          label: '빼는 행',
+          rowCode: 'r11',
+          cells: [{ id: 'cell11', type: 'input', content: '', cellCode: 'bad-name', isCustomCellCode: true }],
+        },
+      ],
+    } as unknown as Partial<Question>);
+
+    it('등재 설문은 제외 행의 칸을 검사하지 않는다', async () => {
+      vi.mocked(getSurveyWithDetails).mockResolvedValue(
+        { ...makeSurvey([tableWithBrokenExcludedRow()]), id: EXCLUDED_SURVEY_ID } as Survey,
+      );
+      const { db } = await import('@/db');
+      vi.mocked(db.transaction).mockRejectedValue(new Error('db-stub'));
+      await expect(publishSurvey({ surveyId: EXCLUDED_SURVEY_ID })).rejects.toThrow('db-stub');
+    });
+
+    it('등재되지 않은 설문은 같은 행을 그대로 검사한다', async () => {
+      vi.mocked(getSurveyWithDetails).mockResolvedValue(makeSurvey([tableWithBrokenExcludedRow()]));
+      await expect(publishSurvey({ surveyId: SURVEY_ID })).rejects.toSatisfy(isSpssVarNameError);
+    });
+  });
+
   describe('공유 변수명 (CONTEXT.md 「공유 변수명」, ADR 0034)', () => {
     const LANG: Partial<Question> = {
       id: 'lang',

@@ -5,8 +5,7 @@ import 'server-only';
 import { db } from '@/db';
 import { contactPriorAnswers, contactTargets } from '@/db/schema/contacts';
 import { questions as questionsTable, surveys } from '@/db/schema/surveys';
-import { applyExportRowExclusions } from '@/lib/analytics/export-exclusions';
-import { generateSPSSColumns } from '@/lib/analytics/spss-excel-export';
+import { planExportVariables } from '@/lib/analytics/export-variable-plan';
 import type { PriorAnswerImportConfig } from '@/shared/contracts/contacts';
 import { previewExcelGrid } from './excel-parser';
 import { assertUploadRowLimit } from './upload-row-limit';
@@ -33,7 +32,6 @@ import { encryptAnswerForQuestion, encryptOptTextsSidecar } from '@/lib/crypto/r
 import { OPT_TEXTS_KEY } from '@/lib/option-text-read';
 import { attrsKeyOf, normalizeContactColumnScheme } from '@/lib/operations/contacts-format';
 import { normalizeQuestions } from '@/lib/question';
-import { hydrateQuestionsForSpss } from '@/lib/spss/hydrate-questions';
 import { collectPiiCellIds } from '@/lib/survey/pii-cells';
 import { loadOperationsDataScope } from '@/server/data-scope';
 import type { Question } from '@/types/survey';
@@ -131,17 +129,12 @@ async function loadQuestions(surveyId: string): Promise<Question[]> {
  * `hydrateQuestionsForSpss` 를 빠뜨리면 파생 필드(셀 코드·보기 코드)가 복원되지 않아
  * 변수명이 갈린다. 실데이터로 확인한 실제 증상: 내보내기는 `DQ5_2_01` 을 내는데 되읽기는
  * `DQ5_2_1` 을 만들어, 복수선택 열 열여덟 개가 통째로 "모르는 변수명" 이 됐다.
- * 행 제외도 같이 태운다 — 제외된 표 행이 뒤 행의 번호를 밀어 이름이 어긋난다.
- *
- * 변동 확인 변수는 문항 전부를 대상으로 만들어 둔다 — 이 열들은 되읽지 않지만, 정의에
- * 없으면 파일의 `_CHG` 열이 "모르는 변수명"으로 보고돼 화면이 잡음으로 덮인다.
- * 내보내기 경로와 달리 여기서는 이 집합이 출력에 영향을 주지 않는다.
+ * 그래서 준비 사슬(코드 채우기 · 일회성 행 제외)과 변수 집합은 내보내기 변수 계획의 쓰임 priorImport 가 정한다 —
+ * 변동 확인 변수는 문항 전부(되읽지 않지만 파일의 `_CHG` 열을 「모르는 변수명」으로 보고하지 않게), 언어 묶음은
+ * 합치지 않는다(합친 열은 어느 언어판 값인지 몰라 되읽지 않고 보고한다). 이유는 쓰임 표의 `why`.
  */
 export function buildImportColumns(surveyId: string, questions: Question[]) {
-  const prepared = applyExportRowExclusions(surveyId, hydrateQuestionsForSpss(questions));
-  return generateSPSSColumns(prepared, {
-    changeConfirmQuestionIds: new Set(prepared.map((q) => q.id)),
-  });
+  return planExportVariables({ use: 'priorImport', surveyId, questions }).columns;
 }
 
 /** 값 이어주기 드롭다운에 쓸 이 문항의 선택지. 표 문항은 칸마다 달라 여기서 내지 않는다. */

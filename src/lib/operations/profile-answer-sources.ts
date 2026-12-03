@@ -1,4 +1,4 @@
-import { generateSPSSColumns } from '@/lib/analytics/spss-excel-export';
+import type { ExportVariablePlan } from '@/lib/analytics/export-variable-plan';
 import type { AnswerChoice } from '@/lib/operations/profile-answer-choices';
 import { answerColumnKey } from '@/lib/operations/profile-columns-format';
 import { collectPiiCellIds } from '@/lib/survey/pii-cells';
@@ -28,12 +28,13 @@ function cellChoices(cell: TableCell): AnswerChoice[] {
  *   체크박스 칸: 보기 글자로 보인다 — `choices` 에 그 열의 보기 목록을 싣는다. 복수 선택은 보기마다
  *   열을 나누지 않고 문항(칸) 하나에 열 하나다.
  *
- * 순서·변수명은 Raw 내보내기(generateSPSSColumns)를 따른다. 저장 키는 문항·칸 id(answerColumnKey).
+ * 순서·변수명은 내보내기 변수 계획의 쓰임 responseHistory(언어판을 합치지 않는 Raw 변수)를 따른다. 저장 키는 문항·칸 id(answerColumnKey).
  */
 export function buildProfileAnswerModel(
-  prepared: Question[],
+  plan: Pick<ExportVariablePlan, 'questions' | 'columns'>,
   encryptedQuestionIds: ReadonlySet<string>,
 ): { sources: ProfileAnswerSource[]; choices: Map<string, AnswerChoice[]> } {
+  const prepared = plan.questions as unknown as Question[];
   const byId = new Map(prepared.map((q) => [q.id, q]));
   // 표 칸 이름 — 양식형 표는 행 이름이 비어 있어 내보내기 라벨(「 - 년도1」)로는 칸을 알아볼 수
   // 없다. 같은 행 앞 글자 칸(「(1) 기업명」)으로 부른다. 입력 칸과 선택 칸은 따로 센다.
@@ -61,7 +62,7 @@ export function buildProfileAnswerModel(
     if (list) choices.set(source.key, list);
   };
 
-  for (const col of generateSPSSColumns(prepared)) {
+  for (const col of plan.columns) {
     const q = byId.get(col.questionId);
     if (!q) continue;
     if (col.type === 'text') {
