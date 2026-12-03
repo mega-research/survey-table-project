@@ -45,6 +45,12 @@ process.env['DATABASE_URL'] ??= 'postgres://test:test@localhost:5432/test';
 // 출력이 아니라 logger 메서드를 spy 하므로 수준과 무관하다.
 process.env['LOG_LEVEL'] ??= 'silent';
 
+// 실패 보관함 버킷(응답 유실 방지 2단계) — 셸이나 env 파일에서 실제 키가 들어와도 테스트는 진짜 버킷에 쓰지 않는다.
+// 보관을 확인하는 테스트는 S3 클라이언트를 모킹하고 이 변수를 직접 채운다.
+delete process.env['CLOUDFLARE_R2_RESCUE_BUCKET'];
+delete process.env['CLOUDFLARE_R2_RESCUE_ACCESS_KEY'];
+delete process.env['CLOUDFLARE_R2_RESCUE_SECRET_KEY'];
+
 // signals.ts 가 module-level 에서 salt 부재 시 throw 하므로 dummy 부여.
 process.env['DUPLICATE_DETECTION_SALT'] ??= 'test-salt-do-not-use-in-prod';
 

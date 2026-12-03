@@ -38,6 +38,46 @@ export async function permanentObjectExists(dstKey: string): Promise<boolean> {
   }
 }
 
+/**
+ * 실패 보관함 버킷(응답 유실 방지 2단계) — 이미지 버킷과 **다른 토큰**으로 만든 두 번째 클라이언트.
+ *
+ * 보관함에는 응답 원문(암호문)이 들어가 공개 주소가 없는 별도 버킷·별도 토큰을 쓴다 — 이미지 버킷 키가
+ * 새도 보관함은 열리지 않게. 세 변수 중 하나라도 없으면(로컬·테스트) null — 호출측은 보관을 건너뛴다.
+ * 처음 부를 때 만든다(변수가 없는 환경에서 import 만으로 클라이언트가 생기지 않게).
+ */
+export interface RescueBucket {
+  client: S3Client;
+  bucket: string;
+}
+
+let rescueBucket: RescueBucket | null | undefined;
+
+export function getRescueBucket(): RescueBucket | null {
+  if (rescueBucket !== undefined) return rescueBucket;
+  const bucket = process.env['CLOUDFLARE_R2_RESCUE_BUCKET'];
+  const accessKeyId = process.env['CLOUDFLARE_R2_RESCUE_ACCESS_KEY'];
+  const secretAccessKey = process.env['CLOUDFLARE_R2_RESCUE_SECRET_KEY'];
+  const accountId = process.env['CLOUDFLARE_ACCOUNT_ID'];
+  if (!bucket || !accessKeyId || !secretAccessKey || !accountId) {
+    rescueBucket = null;
+    return null;
+  }
+  rescueBucket = {
+    client: new S3Client({
+      region: 'auto',
+      endpoint: `https://${accountId}.r2.cloudflarestorage.com`,
+      credentials: { accessKeyId, secretAccessKey },
+    }),
+    bucket,
+  };
+  return rescueBucket;
+}
+
+/** 테스트 전용 — 변수를 바꾼 뒤 다시 읽게 한다. */
+export function resetRescueBucketForTest(): void {
+  rescueBucket = undefined;
+}
+
 /** 공개 URL 의 pathname 을 R2 object key 로 바꾼다. 파싱 불가면 null. */
 export function urlToR2Key(url: string): string | null {
   try {
