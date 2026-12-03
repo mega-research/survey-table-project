@@ -327,7 +327,7 @@
     갈리지 않으면 거부는 같아도 게스트 계정 하나가 조사 목록의 존재 확인 창구가 된다.
 - **외주 실사 링크는 계정이 아닌 두 번째 주체다**(ADR-0026·0035). 연구원이 설문마다 **업체당 하나씩**
   전용 URL + 공유 비밀번호를 발급하고(`survey_access_links` 의 `kind='fieldwork'`, 0126·0134·0159 —
-  발급·목록·이름표·비밀번호 열람·변경·종료 전부 `survey.manageAccess`, 표면은 `workspace.accessLinks`)
+  발급·이름표·비밀번호 열람·변경·종료는 `survey.manageAccess`, **목록만 `survey.invite`** — 참여자도 카드(주소·이름표)를 보고 버튼은 `canManage` 로 잠긴다, 평문 비밀번호는 열람 표면에만 있다. 표면은 `workspace.accessLinks`)
   외주는 계정 없이 그 설문의 운영 콘솔에 들어온다. **링크의 종류는 둘이다** — 이 절은 외주 쪽이고
   클라이언트 링크는 위 절이다.
   capability 는 **정확히 여덟** — 실사 초대 열 넷(`survey.view`·`operations.view`·`contacts.view`·

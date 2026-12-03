@@ -1,9 +1,9 @@
 /**
  * 외주 실사 링크 procedure (ADR-0026, .pen FLOW 10-2 실사 블록의 「외주」 세그먼트).
  *
- * **관문이 모든 표면에서 `survey.manageAccess` 다** — 소유자·소유 팀 팀장·슈퍼어드민.
+ * **관문이 목록을 뺀 모든 표면에서 `survey.manageAccess` 다** — 소유자·소유 팀 팀장·슈퍼어드민.
  * 참여자·게스트 블록이 「추가는 `survey.invite`, 해제는 `survey.manageAccess`」로 갈린 것과
- * **일부러 다르다.**
+ * **일부러 다르다.** 목록(`list`)만 `survey.invite` 다 — 아래 `list` 주석.
  *
  * 저쪽이 `survey.invite` 인 이유는 그것이 **계정 있는 사람**을 지목하는 일이라서다 — 되돌리기
  * 쉽고 누가 누구를 초대했는지 행으로 남는다. 반면 공유 비밀번호는 한 번 읽히면 회수 수단이
@@ -18,6 +18,7 @@ import { ORPCError } from '@orpc/server';
 
 import { authed } from '@/server/orpc';
 import { assertSurveyCapabilityRpc } from '@/server/rpc-survey-access';
+import { loadSurveyCapabilities } from '@/server/survey-access';
 import {
   AccessLinkView,
   ClientResponseColumnsOutput,
@@ -70,18 +71,24 @@ function rethrowLinkError(err: unknown): never {
 /**
  * 이 설문의 그 종류 열린 링크 목록 — 발급 순, 순번 포함. 평문 비밀번호는 실리지 않는다.
  * 외주 링크는 업체 수만큼, 클라이언트 링크는 0~1개다(fieldwork-multi-company 티켓 02).
+ *
+ * **읽기는 `survey.invite` 다**(2026-12-03 사용자 지시) — 참여자 목록과 같은 관문이라, 공유 설정
+ * 모달을 여는 내부인(참여자 — 사내 실사원 포함)이 클라이언트·외주 블록에서 「불러오지 못했다」에
+ * 막히지 않는다. 여기 실리는 것은 주소·이름표·담당 범위 인원뿐이고 주소만으로는 비밀번호 화면까지만
+ * 열린다. 열쇠가 되는 평문 비밀번호는 `revealPassword`(manageAccess)에만 있다 — 그래서 목록을
+ * 넓혀도 외부로 나가는 열쇠를 만들 수 있는 사람은 그대로다. `canManage` 가 화면의 버튼을 잠근다.
  */
 const list = authed
   .input(SurveyAccessLinkInput)
   .output(SurveyAccessLinksOutput)
   .handler(async ({ input, context }) => {
-    await assertSurveyCapabilityRpc(context.user, input.surveyId, 'survey.manageAccess');
-    const [links, surveyBlock] = await Promise.all([
+    await assertSurveyCapabilityRpc(context.user, input.surveyId, 'survey.invite');
+    const [links, surveyBlock, capabilities] = await Promise.all([
       svc.listAccessLinks(input.surveyId, input.kind),
       svc.getAccessLinkSurveyBlock(input.surveyId, input.kind),
+      loadSurveyCapabilities(context.user, input.surveyId),
     ]);
-    // 이 표면 자체가 manageAccess 를 요구하므로 여기까지 온 주체는 언제나 관리자다.
-    return { links, canManage: true, surveyBlock };
+    return { links, canManage: capabilities.has('survey.manageAccess'), surveyBlock };
   });
 
 /** 발급 — 자동 생성 비밀번호를 **이때 한 번** 평문으로 함께 돌려준다. */
