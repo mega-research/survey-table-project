@@ -205,6 +205,7 @@ describe('useResponseLifecycle - handleResponse INSERT 가드', () => {
       responseId: 'resp-1',
       answers: { q1: 'v1', q2: 'v2' },
       seq: expect.any(Number),
+      rescueContext: expect.any(Object),
     });
   });
 
@@ -330,6 +331,7 @@ describe('useResponseLifecycle - handleResponse INSERT 가드', () => {
       responseId: 'existing',
       answers: { q2: '두 번째 답' },
       seq: expect.any(Number),
+      rescueContext: expect.any(Object),
     });
   });
 
@@ -361,6 +363,7 @@ describe('useResponseLifecycle - handleResponse INSERT 가드', () => {
       responseId: 'restored',
       answers: { sq1: { name: '(주)비락', haccp: '2011.02.02' } },
       seq: expect.any(Number),
+      rescueContext: expect.any(Object),
     });
   });
 
@@ -401,6 +404,7 @@ describe('useResponseLifecycle - handleResponse INSERT 가드', () => {
         q2: '두 번째 답',
       },
       seq: expect.any(Number),
+      rescueContext: expect.any(Object),
     });
   });
 
@@ -1026,6 +1030,24 @@ describe('이탈 시점 draft beacon', () => {
       responseId: 'r1',
       answers: { q1: 'a' },
       seq: expect.any(Number),
+      rescueContext: expect.any(Object),
+    });
+  });
+
+  it('beacon 본문에 복구 재료(설문·세션·버전 id·초대 토큰)를 싣는다 — 응답 유실 방지 2단계', async () => {
+    const { result } = renderHook(() =>
+      useResponseLifecycle(
+        baseArgs({ currentResponseId: 'r1', inviteToken: 'tok-1', versionId: 'v-1' }),
+      ),
+    );
+    act(() => result.current.handleResponse('q1', 'a'));
+    fireHidden();
+
+    expect((await beaconBody(0))['rescueContext']).toEqual({
+      surveyId: 'survey-1',
+      sessionId: 'session-abc',
+      versionId: 'v-1',
+      inviteToken: 'tok-1',
     });
   });
 
@@ -1099,6 +1121,7 @@ describe('이탈 시점 draft beacon', () => {
       responseId: 'r1',
       answers: { q1: 'a' },
       seq: expect.any(Number),
+      rescueContext: expect.any(Object),
     });
   });
 
@@ -1218,6 +1241,7 @@ describe('이탈 시점 draft beacon', () => {
       responseId: 'r1',
       answers: { q1: 'b' },
       seq: expect.any(Number),
+      rescueContext: expect.any(Object),
     });
   });
 
@@ -1259,6 +1283,7 @@ describe('이탈 시점 draft beacon', () => {
       seq: expect.any(Number),
       attemptId: 'a1',
       sessionId: 's1',
+      rescueContext: expect.any(Object),
     });
   });
 
@@ -1551,6 +1576,7 @@ describe('디바운스 백그라운드 자동 저장', () => {
       responseId: 'resp-1',
       answers: { q1: '답' },
       seq: expect.any(Number),
+      rescueContext: expect.any(Object),
     });
   });
 
@@ -1737,5 +1763,64 @@ describe('디바운스 백그라운드 자동 저장', () => {
     expect((saveDraft.mock.calls[1]?.[0] as { answers: Record<string, unknown> }).answers).toEqual({
       q2: 'b',
     });
+  });
+});
+
+describe('복구 재료 — 응답 유실 방지 2단계', () => {
+  beforeEach(() => {
+    saveDraft.mockReset().mockResolvedValue({ ok: true, applied: true });
+    complete.mockReset().mockResolvedValue(undefined);
+    forResponse.mockReset().mockResolvedValue({ control: { isPaused: false, pausedMessage: null } });
+    window.localStorage.clear();
+  });
+
+  afterEach(() => vi.clearAllMocks());
+
+  it('중간 저장에 응답 시작과 같은 진입 정보를 싣는다', async () => {
+    const { result } = renderHook(() =>
+      useResponseLifecycle(
+        baseArgs({
+          currentResponseId: 'r1',
+          inviteToken: 'tok-1',
+          versionId: 'v-1',
+          entryParams: { mid: 'm-9' },
+        }),
+      ),
+    );
+    act(() => result.current.handleResponse('q1', 'a'));
+    await act(async () => {
+      await result.current.flushPendingAnswers();
+    });
+
+    expect(saveDraft.mock.calls[0]?.[0]).toMatchObject({
+      rescueContext: {
+        surveyId: 'survey-1',
+        sessionId: 'session-abc',
+        versionId: 'v-1',
+        inviteToken: 'tok-1',
+        entryParams: { mid: 'm-9' },
+      },
+    });
+  });
+
+  it('완료 제출에도 싣는다 — 테스트 링크 세션이면 테스트 토큰까지(서버가 보관에서 거른다)', async () => {
+    const { result } = renderHook(() =>
+      useResponseLifecycle(
+        baseArgs({ currentResponseId: 'r1', isTestSession: true, testToken: 'test-tok' }),
+      ),
+    );
+    await act(async () => {
+      await result.current.handleSubmit();
+    });
+
+    expect(complete.mock.calls[0]?.[0]).toMatchObject({
+      rescueContext: {
+        surveyId: 'survey-1',
+        sessionId: 'session-abc',
+        versionId: null,
+        testToken: 'test-tok',
+      },
+    });
+    expect(complete.mock.calls[0]?.[0].rescueContext).not.toHaveProperty('inviteToken');
   });
 });

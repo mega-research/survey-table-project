@@ -1,6 +1,7 @@
 import * as z from 'zod';
 
 import { MAX_ENTRY_PARAM_VALUE_LENGTH, MAX_PASS_PARAMS } from '@/lib/survey/end-redirect';
+import type { RescueContextPayload } from '@/shared/types/rescue-context';
 
 /**
  * 실패 보관함 — 응답 유실 방지 2단계(`.scratch/response-loss-guard/PRD-stage2.md`).
@@ -35,6 +36,12 @@ export const RescueContextSchema = z.object({
     .optional(),
 });
 export type RescueContext = z.infer<typeof RescueContextSchema>;
+
+// 화면이 쓰는 정적 모양(shared)과 zod 스키마의 드리프트를 컴파일 단계에서 막는다 — 양방향.
+const _rescueContextFromShared: RescueContext = {} as RescueContextPayload;
+const _rescueContextToShared: RescueContextPayload = {} as RescueContext;
+void _rescueContextFromShared;
+void _rescueContextToShared;
 
 /** 저장 요청 입력에 붙이는 형태 — 없거나 모양이 틀리면 undefined 로 접는다(저장은 그대로 진행). */
 export const OptionalRescueContextField = RescueContextSchema.optional().catch(undefined);

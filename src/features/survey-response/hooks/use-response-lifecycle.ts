@@ -16,7 +16,9 @@ import { applyStructuralSurvival } from '@/lib/survey-response/structural-surviv
 import { type FormulaEvalCtx, withCalcValues } from '@/lib/survey/cell-formula';
 import type { PriorAnswers } from '@/lib/survey/prior-answers';
 import { type RenderStep, findStepIndexOfQuestion, stepIdOf } from '@/utils/group-ordering';
+import { useLatestRef } from '@/hooks/use-latest-ref';
 import { client } from '@/shared/lib/rpc';
+import type { RescueContextPayload } from '@/shared/types/rescue-context';
 import type { TestAttemptIdentity } from '@/shared/types/test-attempt';
 import type { Question, QuestionGroup, Survey } from '@/types/survey';
 import { type SurveyLocale, toInlineLocale } from '@/types/survey-locale';
@@ -409,6 +411,22 @@ export function useResponseLifecycle({
   // (isAdminEdit 등) 몇 개 값에만 묶어두려는 기존 설계를 유지하려면 questions/responses/
   // contactAttrs 변화마다 effect 를 재실행할 수 없다 — ref 로 최신 injectCalc 를 따라가게 한다.
   const injectCalcRef = useRef(injectCalc);
+
+  // 복구 재료(응답 유실 방지 2단계) — 중간 저장·이탈 beacon·완료 제출에 함께 싣는다. 서버는 저장에 쓰지 않고,
+  // 저장이 실패했을 때 실패 보관함에만 남긴다(행이 없으면 서버는 어느 설문의 누구인지 모른다).
+  // 응답 시작과 같은 값을 같은 규칙으로 싣는다. 콜백·이탈 이벤트가 최신 값을 읽도록 ref 로 둔다.
+  const rescueContextRef = useLatestRef<RescueContextPayload | null>(
+    loadedSurvey
+      ? {
+          surveyId: loadedSurvey.id,
+          sessionId: testIdentity?.sessionId ?? sessionId,
+          versionId: versionId ?? null,
+          ...(inviteToken != null ? { inviteToken } : {}),
+          ...(isTestSession && testToken != null ? { testToken } : {}),
+          ...(Object.keys(entryParams).length > 0 ? { entryParams: { ...entryParams } } : {}),
+        }
+      : null,
+  );
   useEffect(() => {
     injectCalcRef.current = injectCalc;
   }, [injectCalc]);
@@ -461,6 +479,7 @@ export function useResponseLifecycle({
         answers: pendingSnapshot,
         seq: ++draftSeqRef.current,
         ...(testIdentity ?? {}),
+        ...(rescueContextRef.current ? { rescueContext: rescueContextRef.current } : {}),
       });
       if (result.concluded) {
         // 이 응답은 이미 (다른 화면에서) 완료됐다 — 조용한 실패로 끝까지 진행시키는 대신
@@ -903,6 +922,7 @@ export function useResponseLifecycle({
         injectCalcRef.current(answers),
         ++draftSeqRef.current,
         testIdentity,
+        rescueContextRef.current,
       );
       // 낙관적으로 확정한다. 브라우저가 인수했으면 그대로 두고,
       // fetch 폴백이 실패로 확인되면 되돌려 다음 이탈 시점에 재시도되게 한다.
@@ -927,7 +947,15 @@ export function useResponseLifecycle({
     };
     // activeResponseIdRef / pendingAnswerSavesRef / lastBeaconSnapshotRef 는 이벤트 발생
     // 시점에 .current 를 읽으므로 deps 에 넣지 않는다 (리스너 재등록 불필요).
-  }, [isAdminEdit, isPreview, isCompleted, terminalBlocked, testIdentity, hasTestAttemptOwnership]);
+  }, [
+    isAdminEdit,
+    isPreview,
+    isCompleted,
+    terminalBlocked,
+    testIdentity,
+    hasTestAttemptOwnership,
+    rescueContextRef,
+  ]);
 
   const handleSubmit = useCallback(async () => {
     if (submitInFlightRef.current) return;
@@ -1188,6 +1216,7 @@ export function useResponseLifecycle({
             exposedRowIds,
           },
           ...(testIdentity ?? {}),
+          ...(rescueContextRef.current ? { rescueContext: rescueContextRef.current } : {}),
         });
 
         // 완료 게이트 차단 — 제출이 성립하지 않았다. 아래 어떤 처리보다 먼저 갈라야 한다:

@@ -1,3 +1,4 @@
+import type { RescueContextPayload } from '@/shared/types/rescue-context';
 import type { TestAttemptIdentity } from '@/shared/types/test-attempt';
 
 /**
@@ -79,8 +80,16 @@ export function sendDraftBeacon(
   answers: Record<string, unknown>,
   seq: number,
   identity: TestAttemptIdentity | null = null,
+  rescueContext: RescueContextPayload | null = null,
 ): DraftBeaconAttempt {
-  const payload = JSON.stringify({ responseId, answers, seq, ...(identity ?? {}) });
+  // 복구 재료 — 서버가 이 답을 저장하지 못하면 실패 보관함에 남길 때 쓴다(응답 유실 방지 2단계).
+  const payload = JSON.stringify({
+    responseId,
+    answers,
+    seq,
+    ...(identity ?? {}),
+    ...(rescueContext ? { rescueContext } : {}),
+  });
   const byteSize = new Blob([payload]).size;
 
   if (byteSize > BEACON_MAX_BYTES) {
