@@ -8,8 +8,8 @@ import { resolveRebasedVersionId } from '@/features/survey-response/lib/version-
 import { consumeSeedWrite } from '@/features/survey-response/stores/live-response-sources';
 import type { ClientSignals } from '@/lib/duplicate-detection/types';
 import { type CompletionOutcome, outcomeFromStatus } from '@/features/survey-response/lib/completion-screen';
+import { collectExposedRowIds } from '@/features/survey-response/lib/exposed-rows';
 import { midSurveyClosedBody } from '@/lib/quota/closed-message';
-import { applyRepeatBlockCondition } from '@/lib/question/row-repeat';
 import { applyStructuralSurvival } from '@/lib/survey-response/structural-survival';
 import { type FormulaEvalCtx, withCalcValues } from '@/lib/survey/cell-formula';
 import { type RenderStep, stepIdOf } from '@/utils/group-ordering';
@@ -21,10 +21,6 @@ import type { Question, Survey } from '@/types/survey';
 import { type SurveyLocale, toInlineLocale } from '@/types/survey-locale';
 import { systemText } from '@/utils/system-strings';
 import type { BranchEvalCtx } from '@/utils/branch-logic';
-import {
-  shouldDisplayDynamicGroup,
-  shouldDisplayRow,
-} from '@/utils/branch-logic';
 
 import {
   appendSentSeq,
@@ -256,7 +252,7 @@ interface UseResponseLifecycleResult {
  *   && loadedSurvey && currentStep && !isAdminEdit) 와 .then/.catch/.finally 순서, 멱등 키(surveyId, sessionId)
  *   를 유지한다. 페이지 이동 전 flushPendingAnswers가 생성 완료를 기다린 뒤 변경 답을 저장한다.
  * - handleSubmit 의 미응답 필수 하이라이트 분기, admin-edit 위임 분기(6/8), currentResponseId === null
- *   blank fallback INSERT 분기, exposedRowIds 동적 행 계산, complete() 페이로드, try/catch/finally,
+ *   blank fallback INSERT 분기, exposedRowIds(노출 행 — collectExposedRowIds), complete() 페이로드, try/catch/finally,
  *   localStorage set/remove 타이밍을 라인 단위 그대로 둔다. deps 배열도 원본과 1:1 동일.
  */
 const NO_ENTRY_PARAMS: Readonly<Record<string, string>> = {};
@@ -1204,66 +1200,13 @@ export function useResponseLifecycle({
       if (effectiveResponseId) {
         const exposedQuestionIds = visibleQuestions.map((q) => q.id);
 
-        const exposedRowIds = visibleQuestions
-          .filter((q) => q.type === 'table' && q.tableRowsData)
-          .flatMap((q) => {
-            // 테이블 응답은 셀 id 키의 동적 객체 — 객체 여부를 좁힌 뒤 선택 행 id 를 꺼낸다
-            const qResponseRaw = responses[q.id];
-            const qResponse =
-              typeof qResponseRaw === 'object' && qResponseRaw !== null
-                ? (qResponseRaw as Record<string, unknown>)
-                : undefined;
-            const selectedDynamicIds = new Set<string>(
-              (qResponse?.['__selectedRowIds'] as string[] | undefined) ?? [],
-            );
-            const enabledGroupIds = new Set(
-              (q.dynamicRowConfigs ?? [])
-                .filter(
-                  (g) =>
-                    g.enabled &&
-                    shouldDisplayDynamicGroup(
-                      g,
-                      responses as Record<string, unknown>,
-                      questions,
-                      evalCtx,
-                    ),
-                )
-                .map((g) => g.groupId),
-            );
-            const hasDynamic =
-              enabledGroupIds.size > 0 && q.tableRowsData!.some((r) => r.dynamicGroupId);
-
-            const groupsWithSelections = new Set<string>();
-            if (hasDynamic) {
-              for (const row of q.tableRowsData!) {
-                if (row.dynamicGroupId && selectedDynamicIds.has(row.id)) {
-                  groupsWithSelections.add(row.dynamicGroupId);
-                }
-              }
-            }
-
-            // 행 반복 블록 표시 조건은 블록 행의 행 조건으로 얹어 같은 판정을 탄다
-            return applyRepeatBlockCondition(q.tableRowsData!, q.rowRepeatConfig)
-              .filter((row) => {
-                if (
-                  !shouldDisplayRow(row, responses as Record<string, unknown>, questions, evalCtx)
-                )
-                  return false;
-                if (hasDynamic) {
-                  if (row.dynamicGroupId && enabledGroupIds.has(row.dynamicGroupId)) {
-                    return selectedDynamicIds.has(row.id);
-                  }
-                  if (
-                    row.showWhenDynamicGroupId &&
-                    enabledGroupIds.has(row.showWhenDynamicGroupId)
-                  ) {
-                    return groupsWithSelections.has(row.showWhenDynamicGroupId);
-                  }
-                }
-                return true;
-              })
-              .map((row) => row.id);
-          });
+        // 분석 분모 — 「보이는 칸」 판정의 격자 행(닫힌 차례 행 · 열지 않은 벌은 빠진다, D7)
+        const exposedRowIds = collectExposedRowIds(
+          visibleQuestions,
+          responses as Record<string, unknown>,
+          questions,
+          evalCtx,
+        );
 
         // 제출 직전 — 미선택 옵션의 텍스트 drop 후 questionResponses에 병합. calc 셀 값도 함께 주입.
         const questionResponsesWithTexts = injectCalc(
