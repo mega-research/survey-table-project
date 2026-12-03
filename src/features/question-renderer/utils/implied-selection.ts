@@ -12,6 +12,12 @@
  * 넣으면 넘을 때는 누른 보기도 받지 않고 안내한다(`choice.impliedOverMax`). 그룹 최대 선택 수
  * (`ChoiceGroup.maxSelections`)는 아직 어디서도 읽지 않는다. 살릴 때는 같은 규칙을 그룹마다 건다
  * (2026-11-12 결정, `.scratch/implied-selection/PRD.md`).
+ *
+ * 화면과 데이터의 가장자리:
+ * - 모바일 표시 방식을 가리지 않는다 — 지금 화면 밖에 있는 카드의 보기도 따라 골라진다.
+ * - 대상 칸이 지워졌거나 보기 칸이 아니게 된 짝은 없는 것으로 본다.
+ * - 단독 선택 보기가 비우는 것은 제 범위뿐이다 — 따라 골라졌던 다른 그룹의 보기는 남는다.
+ * - 따라 골라질 때 응답자에게 알리지 않는다.
  */
 import type { ChoiceGroup, TableCell } from '@/types/survey';
 import { resolveChoiceCellGroup } from '@/utils/choice-group-helpers';

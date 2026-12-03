@@ -9,6 +9,8 @@ import { isUnsubscribeResultCode } from '@/lib/operations/filter-shared';
  * 끝난 대상(온라인 응답완료 또는 조사완료 코드)은 파란 음영, 빠지는 대상(수신거부·조사대상아님)은 붉은 음영.
  * 화면 표시만 정하는 순수 모듈이다 — 응답률·단체 메일 제외(결과코드 `status`·수신거부 축)는 건드리지 않는다.
  * 결과코드 설정 화면(선택 상자의 지금 값)과 목록 표가 같은 함수를 쓴다.
+ * 설정 값은 `ContactResultCode.rowMark`(JSONB — 마이그레이션 없음). 컨택원 칩은 파란 행에 묻히지 않게
+ * 흰 바탕 + 파란 테두리다. 시안 `pencil/조사대상목록_행강조_시안.pen` C안(초록 음영 D안은 초록 알약과 겹쳐 버렸다).
  */
 
 export const RESULT_CODE_ROW_MARKS: readonly ResultCodeRowMark[] = ['none', 'done', 'out'];

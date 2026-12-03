@@ -78,6 +78,24 @@ pii 는 암호문이라 대조하려면 blind index 경로를 타야 한다.
 
 **대상 정보 수정 현황** (2026-11-03, 0152 — CONTEXT.md 「조사 대상 수정 기록」이 정본): 표 `contact_target_edit_logs`(`action` = `info_edit | attempt_edit | attempt_delete | assignment_change`, `changes` 어휘는 `shared/contracts/contacts` 의 `ContactTargetEditChange`). 쓰기는 `services/contact-target-edit-log` 의 `recordContactTargetEdit` 하나를 각 쓰기 경로가 **같은 트랜잭션 · 대상 행 `FOR UPDATE` 아래**에서 부른다 — 상세 저장 `updateContactTarget` · 메모·연락 방법만 쓰는 `setContactTargetMemo`(외주 링크도 지나는 좁은 표면) · 컨택원 한 명 바꾸기 `setTargetAssignment`(잠금 순서는 설문 스코프 → 컨택원 → 대상) · 회차 `updateAttempt`·`deleteAttempt`. 판정은 `domain/contact-target-edit` 의 순수 함수(`diffContactTargetInfo` · `diffContactTargetPii` · `attemptEditChange`)이고, 개인정보 열의 지금 값은 잠금 아래에서 복호화해 메모리에서만 비교한다(`lib/crypto/contact-pii-repo` 의 `readStoredPiiPlain` · `piiPlainToStore`). `created_at` 은 `clock_timestamp()` 다 — 잠금 뒤 줄을 선 저장은 늦게 쓴 쪽이 먼저 시작했을 수 있어 `now()` 로는 최신순이 뒤집힌다. **편집자는 주체에서 파생한다** — procedure 가 `procedures/contact-editor` 의 `contactEditorOfContext` 로 만든다: 계정이면 세션의 id·이메일, 외주 실사 링크면 `link:<링크 id>` · 「외주」(`LINK_CONTACT_EDITOR_LABEL`). 회차는 귀속(`created_by` 계정 칸 · `fieldwork_link_id` 링크 칸, 0127 배타)과 별개로 기록자 글자 `created_by_email` 을 채운다. 외주 링크 화면(`hideStaffEmails`)은 기록과 회차의 내부 담당자 이메일을 걷고 「외주」 글자만 남긴다(ADR-0027 과 같은 규칙). 읽기는 `read-models/contact-target-edit-logs` 의 `getContactTargetEditLogs`(운영 데이터 스코프, 최신순 최대 200줄, 컨택원을 내리지 않는 화면이면 `visibleContactTargetEditChanges` 로 컨택원 변경을 뺀다), 화면 문구는 `features/operations/contacts/contact-target-edit-format`, 카드는 `contact-target-edit-history-card`. **조사 대상을 한 명씩 바꾸는 쓰기 경로를 새로 만들면** 대상 행 잠금 아래에서 지금 값을 읽고 같은 트랜잭션에서 `recordContactTargetEdit` 를 부를 것 — 일괄 쓰기(업로드·교체 적용·이월 임포트)는 남기지 않는 것이 정해진 범위다. Raw 내보내기의 노란 칸(CONTEXT.md 「조사 대상 명단 열」)이 이 기록을 읽는다(`read-models/contact-export-marks`). 기존 「수정 / 편집 현황」 칸은 「응답 수정 / 편집 현황」으로 이름만 바뀌었다.
 
+쓰기마다 남는 것(CONTEXT.md 에서 옮긴 표):
+
+| 쓰기                                                                                                                         | 남는가                                                                                           |
+| ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| 상세 저장 — 명단 값(숨김 열 포함) · 메모 · 컨택 방법                                                                         | 이전 값 → 새 값                                                                                  |
+| 상세 저장 — 개인정보 열                                                                                                      | **값 없이** 「입력 · 변경 · 삭제」만. 지금 값을 확인할 수 없는(복호화 실패) 열을 덮으면 「변경」 |
+| 상세의 컨택원 한 명 바꾸기                                                                                                   | 이전 컨택원 → 새 컨택원(배정 없음 포함)                                                          |
+| 회차 결과코드·비고 고치기                                                                                                    | 고치기 전 → 고친 뒤                                                                              |
+| 회차 지우기                                                                                                                  | 지운 회차째(결과코드 · 비고 · 기록자 · 기록 시각)                                                |
+| 회차 추가                                                                                                                    | **안 남는다** — 회차 목록이 곧 기록이고, 회차마다 기록자(이메일, 기능 전 회차는 「-」)가 붙는다  |
+| 조사 대상 수동 추가 · 명단 업로드(교체·병합) · 교체 적용 · 이월 응답 임포트 · 응답자 수신거부 · 열 스킴 변경 · 운영 스크립트 | **안 남는다** — 칸 아래 안내 한 줄이 이를 알린다                                                 |
+
+- 바뀐 것이 없는 저장은 줄을 남기지 않는다. 한 번 저장에서 여러 칸이 바뀌면 한 줄에 담는다.
+- 값 하나(명단 값 · 메모 · 회차 비고)는 1,000자에서 잘라 담고 잘렸다는 표식을 단다.
+- 명단 값은 개인정보 정제 **뒤**의 값으로 비교한다 — 저장할 값뿐 아니라 저장 직전 값도 정제하므로, 그 열이 개인정보로 바뀌기 전에 올라온 옛 행의 평문이 이전 값으로 새지 않는다. 개인정보 값은 기록 어디에도 없어 파기 스윕이 이 표를 돌 필요가 없다.
+- 열 이름·컨택원 이름은 그때 이름이라 나중에 바뀌거나 지워져도 읽힌다. 게스트 화면에는 컨택원 변경이 실리지 않는다(그것만 담긴 줄은 줄째). 테스트 파티션 대상의 기록은 테스트 데이터를 보는 콘솔에서만 보인다.
+- Raw 내보내기의 노란 칸은 일반 열이면 처음 고치기 전 값과 지금 값이 다를 때만(되돌린 칸은 칠하지 않는다), 개인정보 열이면 입력·변경·삭제가 한 번이라도 있으면 칠한다. 기록 기능(0152) 전에 고친 칸은 칠해지지 않는다.
+
 ---
 
 ## 외주 담당 범위
