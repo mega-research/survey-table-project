@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { TableCell } from '@/types/survey';
 
-import { resolveBodyCellPresentation } from './table-body-cell';
+import { resolveBodyCellPresentation, withInvalidRingShadow } from './table-body-cell';
 
 const cell = (over: Partial<TableCell> = {}): TableCell => ({ id: 'c1', type: 'input', content: '', ...over });
 
@@ -66,6 +66,26 @@ describe('resolveBodyCellPresentation — 원본 표 본문 칸의 자리와 모
     const plain = resolveBodyCellPresentation({ ...base, cell: cell(), invalid: true });
     expect(plain.style.boxShadow).toBeUndefined();
     expect(plain.className).toContain('ring-red-300');
+  });
+
+  it('보기 그룹 한가운데 칸(바깥 변 없음)은 위반이어도 단독 링을 두르지 않는다 — 그룹 외곽선이 대신한다', () => {
+    const interior = resolveBodyCellPresentation({
+      ...base,
+      cell: cell(),
+      invalid: true,
+      outlineEdges: { top: false, right: false, bottom: false, left: false },
+    });
+    expect(interior.className).not.toContain('ring-red-300');
+    expect(interior.style.boxShadow).toBeUndefined();
+  });
+
+  it('withInvalidRingShadow — 인라인 그림자가 있을 때만 링을 잇는다(머리글 입력칸 공용)', () => {
+    const plain = { position: 'sticky' as const };
+    expect(withInvalidRingShadow(plain)).toBe(plain);
+    const boundary = withInvalidRingShadow({ position: 'sticky', boxShadow: '2px 0 4px rgba(0,0,0,0.06)' });
+    expect(String(boundary.boxShadow)).toBe(
+      '2px 0 4px rgba(0,0,0,0.06), inset 0 0 0 2px var(--color-red-300, #fca5a5)',
+    );
   });
 
   it('행 완료 초록 배경을 칠하지 않는다 — 배경은 늘 흰색이다(2026-08-06 피드백)', () => {

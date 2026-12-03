@@ -51,7 +51,10 @@ import {
   buildRadioGroupBuckets,
   resolveRadioGroupProps,
 } from '@/features/question-renderer/utils/table-radio-groups';
-import { resolveBodyCellPresentation } from '@/features/question-renderer/utils/table-body-cell';
+import {
+  resolveBodyCellPresentation,
+  withInvalidRingShadow,
+} from '@/features/question-renderer/utils/table-body-cell';
 import {
   SoftWarningNotice,
   ValidationIssueBanner,
@@ -414,6 +417,7 @@ function HeaderCells({
         // 머리글 입력칸 — 본문 칸을 이 자리에 그린다. data-cell-id 로 오류 「위치로 이동」·링이 본문 칸과 같다.
         const inputCell = headerInputCells?.get(cell.id);
         if (inputCell && renderHeaderInput) {
+          const inputInvalid = errorCellIds?.has(inputCell.id) === true;
           return (
             <div
               key={cell.id}
@@ -421,10 +425,11 @@ function HeaderCells({
                 HEADER_CELL_BASE_CLASS,
                 'px-2',
                 rightBorderClass,
-                errorCellIds?.has(inputCell.id) && 'ring-2 ring-red-300 ring-inset',
+                inputInvalid && 'ring-2 ring-red-300 ring-inset',
                 scaleSideClass,
               )}
-              style={style}
+              // 마지막 고정 열의 경계 그림자(인라인)가 링 클래스를 덮지 않게 같은 값에 잇는다 — 본문 칸과 같은 함수
+              style={inputInvalid ? withInvalidRingShadow(style) : style}
               data-cell-id={inputCell.id}
               data-scale-side={scaleSide}
               {...getGridCellAria('columnheader', colSpan, rowSpan)}

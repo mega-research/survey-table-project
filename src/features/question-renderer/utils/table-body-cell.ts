@@ -18,6 +18,16 @@ import {
  */
 const INVALID_RING_SHADOW = 'inset 0 0 0 2px var(--color-red-300, #fca5a5)';
 
+/**
+ * 위반 칸의 링을 인라인 그림자에 잇는다 — 인라인 box-shadow(마지막 고정 열의 경계 그림자 등)가 있으면 링 클래스의
+ * box-shadow 가 그 값에 덮여 링이 보이지 않는다. 인라인 그림자가 없으면 그대로 돌려준다(링 클래스로 충분하다).
+ * 본문 칸과 머리글로 올린 입력칸이 함께 쓴다.
+ */
+export function withInvalidRingShadow(style: CSSProperties): CSSProperties {
+  if (!style.boxShadow) return style;
+  return { ...style, boxShadow: `${String(style.boxShadow)}, ${INVALID_RING_SHADOW}` };
+}
+
 export interface BodyCellPresentation {
   style: CSSProperties;
   className: string;
@@ -47,7 +57,7 @@ export function resolveBodyCellPresentation({
   gridRow: number | undefined;
   stickyInfo: StickyLeftInfo | undefined;
   applyCellBackground: boolean;
-  /** 미충족 필수 보기 그룹의 덩어리 외곽선 — 있으면 칸 링 대신 변 표시선을 그린다 */
+  /** 미충족 필수 보기 그룹의 덩어리 외곽선 — 그룹에 든 칸이면(바깥 변이 없어도) 칸 링 대신 변 표시선을 그린다 */
   outlineEdges: CellOutlineEdges | undefined;
   /** 차단형 검증 위반 칸인가 — 외곽선이 없을 때만 칸 링을 두른다 */
   invalid: boolean;
@@ -82,14 +92,12 @@ export function resolveBodyCellPresentation({
   if (outline) {
     style.boxShadow = style.boxShadow ? `${style.boxShadow}, ${outline}` : outline;
   }
-  const ring = invalid && !outline;
-  if (ring && style.boxShadow) {
-    // 마지막 고정 열 — 경계 그림자(인라인)가 링 클래스를 덮지 않게 같은 값에 잇는다
-    style.boxShadow = `${style.boxShadow}, ${INVALID_RING_SHADOW}`;
-  }
+  // 단독 링은 보기 그룹 밖의 위반 칸에만 — 그룹에 든 칸은 바깥 변이 없는 한가운데 칸이어도 그룹 외곽선이 대신한다
+  // (그림자 글자로 판정하면 한가운데 칸만 따로 링을 둘러 그 칸을 따로 채워야 하는 것처럼 보인다)
+  const ring = invalid && !outlineEdges;
 
   return {
-    style,
+    style: ring ? withInvalidRingShadow(style) : style,
     className: cn(
       'min-w-0 p-2 [overflow-wrap:anywhere] transition-colors duration-200',
       getCellBorderClasses(cell),

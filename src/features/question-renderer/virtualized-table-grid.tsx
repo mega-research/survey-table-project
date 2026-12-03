@@ -333,6 +333,16 @@ export const VirtualizedTableGrid = React.memo(function VirtualizedTableGrid({
   const estimatedHeights = useRowHeights({ displayRows, columnWidths });
   const heightCache = useCellHeightCache(displayRows, columnWidths);
   const { isVisible, sentinelRef } = useRowVisibility(displayRows, scrollRootRef);
+  // 행마다 접은 오류 · 외곽선 키 — 행 · 오류 · 외곽선이 바뀔 때만 다시 센다. 스크롤로 가시 행만 바뀌는 렌더에서
+  // 칸 전부를 다시 훑지 않는다.
+  const invalidKeyByRow = useMemo(
+    () => new Map(displayRows.map((row) => [row.id, rowInvalidCellKeys(row, errorCellIds)])),
+    [displayRows, errorCellIds],
+  );
+  const outlineKeyByRow = useMemo(
+    () => new Map(displayRows.map((row) => [row.id, rowOutlineKey(row, cellOutlineEdges)])),
+    [displayRows, cellOutlineEdges],
+  );
 
   return (
     <div
@@ -373,8 +383,8 @@ export const VirtualizedTableGrid = React.memo(function VirtualizedTableGrid({
                     .join(INVALID_KEY_SEPARATOR)
                 : ''
             }
-            invalidCellKeys={rowInvalidCellKeys(row, errorCellIds)}
-            outlineKey={rowOutlineKey(row, cellOutlineEdges)}
+            invalidCellKeys={invalidKeyByRow.get(row.id) ?? ''}
+            outlineKey={outlineKeyByRow.get(row.id) ?? ''}
           />
         );
       })}

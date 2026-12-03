@@ -205,3 +205,33 @@ describe('경고만 하는 제약의 안내', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 });
+
+describe('머리글 입력칸 — 좌측 고정 열', () => {
+  function StickyHarness({ errorCellIds }: { errorCellIds?: Set<string> }) {
+    const [value, setValue] = useState<Record<string, unknown>>({});
+    return (
+      <InteractiveTableResponse
+        questionId="q1"
+        columns={headerInputColumns}
+        rows={headerInputRows}
+        tableHeaderGrid={headerInputGrid(true)}
+        value={value}
+        onChange={setValue}
+        stickyColumnCount={3}
+        errorCellIds={errorCellIds}
+      />
+    );
+  }
+
+  it('마지막 고정 열의 머리글 입력칸이 위반이면 경계 그림자에 링을 잇는다 — 인라인 그림자가 링 클래스를 덮지 않게', async () => {
+    const user = userEvent.setup();
+    render(<StickyHarness errorCellIds={new Set(['name1'])} />);
+    // 기타2 열을 열어 고정 열(구분 · 원유 · 기타1) 뒤에 스크롤할 열을 남긴다
+    await user.click(screen.getByRole('button', { name: /기타 원료 추가/ }));
+    const header = screen.getAllByRole('columnheader').find((el) => el.getAttribute('data-cell-id') === 'name1')!;
+    expect(header.style.position).toBe('sticky');
+    expect(header.style.boxShadow).toContain('2px 0 4px');
+    expect(header.style.boxShadow).toContain('inset 0 0 0 2px');
+    expect(header.className).toContain('ring-red-300');
+  });
+});
