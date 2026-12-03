@@ -1,17 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
-import { generateSavBuffer } from '@/lib/spss/sav-builder';
+import { savBufferFor } from '@tests/helpers/export-variable-plan';
+
 import { isSpssVarNameError } from '@/lib/spss/variable-name-guard';
-import type { Question, SurveySubmission } from '@/types/survey';
-import type { SurveyLocale } from '@/types/survey-locale';
+import type { Question, QuestionGroup, SurveySubmission } from '@/types/survey';
 
 /**
  * .sav 의 공유 변수명 (CONTEXT.md 「공유 변수명」, ADR 0034) — 언어 묶음 정보가 있으면 같은 변수명이
  * 한 변수가 되어 변수명 가드를 통과하고, 없으면 지금처럼 중복으로 막힌다.
  */
 
-const text = (id: string, order: number): Question => ({
+const text = (id: string, order: number, groupId: string): Question => ({
   id,
+  groupId,
   type: 'text',
   title: id,
   required: false,
@@ -20,11 +21,31 @@ const text = (id: string, order: number): Question => ({
   isCustomSpssVarName: true,
 });
 
-const QUESTIONS = [text('ko-q1', 1), text('zh-q1', 11)];
-const LOCALES = new Map<string, SurveyLocale>([
-  ['ko-q1', 'ko'],
-  ['zh-q1', 'zh'],
-]);
+/** 언어 문항 — 내보내기 변수 계획이 이 문항과 그룹으로 언어 묶음을 푼다 */
+const LANG = {
+  id: 'lang',
+  type: 'radio',
+  title: '언어',
+  required: false,
+  order: 30,
+  questionCode: 'LANG',
+  options: [
+    { id: 'l1', label: '한국어', value: '1', locale: 'ko' },
+    { id: 'l2', label: '中文', value: '2', locale: 'zh' },
+  ],
+} as Question;
+const QUESTIONS = [text('ko-q1', 1, 'g-ko'), text('zh-q1', 11, 'g-zh'), LANG];
+const langMatch = (value: string) => ({
+  id: `c-${value}`,
+  sourceQuestionId: 'lang',
+  conditionType: 'value-match',
+  requiredValues: [value],
+  logicType: 'AND',
+});
+const GROUPS = [
+  { id: 'g-ko', surveyId: 's', name: 'ko', order: 1, displayCondition: { conditions: [langMatch('1')], logicType: 'AND' } },
+  { id: 'g-zh', surveyId: 's', name: 'zh', order: 2, displayCondition: { conditions: [langMatch('2')], logicType: 'AND' } },
+] as QuestionGroup[];
 
 const SUBMISSIONS = [
   { id: 'r-ko', questionResponses: { 'ko-q1': '가' } },
@@ -42,12 +63,12 @@ const SUBMISSIONS = [
 
 describe('generateSavBuffer — 공유 변수명', () => {
   it('언어 묶음 정보가 있으면 같은 변수명이 한 변수로 만들어진다', async () => {
-    const buffer = await generateSavBuffer(QUESTIONS, SUBMISSIONS, { languageSetLocales: LOCALES });
+    const buffer = await savBufferFor(QUESTIONS, SUBMISSIONS, { groups: GROUPS });
     expect(buffer.length).toBeGreaterThan(0);
   });
 
   it('언어 묶음 정보가 없으면 중복 변수명으로 막힌다', async () => {
-    const error = await generateSavBuffer(QUESTIONS, SUBMISSIONS).catch((e: unknown) => e);
+    const error = await savBufferFor(QUESTIONS, SUBMISSIONS).catch((e: unknown) => e);
     expect(isSpssVarNameError(error)).toBe(true);
   });
 });

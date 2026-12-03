@@ -4,7 +4,7 @@
  * scripts/ 는 tsc 대상이 아니라서 앱 함수 이름이 바뀌면 조용히 썩는다. 이 테스트가 그 모듈을 import 해
  * 깨진 import 를 먼저 드러낸다. 실DB 패치 왕복은 tests/integration/survey-ops-patch.realdb.test.ts.
  */
-import { existsSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -19,6 +19,8 @@ import {
   resolveOpsEnv,
 } from '../../scripts/survey-ops/env';
 import { formatFound, likePattern } from '../../scripts/survey-ops/find';
+import { planExportVariables } from '@/lib/analytics/export-variable-plan';
+
 import { diffVariables, structureVariables } from '../../scripts/survey-ops/variables';
 
 describe('parseOpsArgs', () => {
@@ -195,25 +197,47 @@ describe('structureVariables — 내보내기와 같은 계산', () => {
   });
 });
 
-describe('내보내기 라우트와 같은 사슬인가 — 라우트가 바뀌면 scripts/survey-ops/variables.ts 도 맞출 것', () => {
-  const route = readFileSync(
-    path.join(process.cwd(), 'src/app/api/surveys/[surveyId]/export/route.ts'),
-    'utf8',
-  );
-  const tool = readFileSync(path.join(process.cwd(), 'scripts/survey-ops/variables.ts'), 'utf8');
-
-  it('문항 준비: normalize → hydrate → 행 제외', () => {
-    const chain =
-      /applyExportRowExclusions\(\s*surveyId,\s*hydrateQuestionsForSpss\(normalizeQuestions\(/;
-    expect(route).toMatch(chain);
-    expect(tool).toMatch(chain);
-  });
-
-  it('언어 묶음을 넘긴다', () => {
-    expect(route).toMatch(/loadLanguageSetLocales\(surveyId, hydratedQuestions\)/);
-    expect(tool).toMatch(
-      /resolveLanguageSetLocales\(prepared, rows\.groupRows\.map\(mapGroupRow\)\)/,
-    );
+describe('survey:vars 는 내보내기와 같은 이름을 낸다 — 결과로 대조', () => {
+  it('구조 변수 = 응답 사실로 줄이지 않고 변동 확인 열이 없는 Raw 내보내기의 변수 (일회성 행 제외 포함)', () => {
+    // 일회성 행 제외에 등재된 설문 — 사슬을 빠뜨리면 r11 칸 변수가 남아 갈린다
+    const surveyId = '6d9adc1c-d559-44d0-a51e-ce2662fd131f';
+    const cell = (id: string) => ({ id, type: 'input', content: '' });
+    const rows = {
+      questionRows: [
+        questionRow({
+          id: 'q1',
+          type: 'radio',
+          title: '만족도',
+          questionCode: 'Q1',
+          order: 1,
+          options: [{ id: 'o1', label: '예', value: '1' }],
+        } as Partial<QuestionRow> & Pick<QuestionRow, 'id' | 'type' | 'title' | 'order'>),
+        questionRow({
+          id: 'q2',
+          type: 'table',
+          title: '지표',
+          questionCode: 'Q3_2',
+          order: 2,
+          tableColumns: [{ id: 'c1', label: '값', columnCode: 'c1' }],
+          tableRowsData: [
+            { id: 'r10', label: '10', rowCode: 'r10', cells: [cell('r10c')] },
+            { id: 'r11', label: '11', rowCode: 'r11', cells: [cell('r11c')] },
+          ],
+        } as Partial<QuestionRow> & Pick<QuestionRow, 'id' | 'type' | 'title' | 'order'>),
+      ],
+      groupRows: [] as GroupRow[],
+    };
+    const raw = planExportVariables({
+      use: 'raw',
+      surveyId,
+      questions: rows.questionRows,
+      groups: [],
+      facts: { changeConfirmQuestionIds: new Set<string>(), columnUsage: { kind: 'gaveUp' } },
+    }).columns.map((c) => c.spssVarName);
+    const vars = structureVariables(surveyId, rows).map((v) => v.name);
+    expect(vars).toEqual(raw);
+    expect(vars.some((n) => n.includes('r11'))).toBe(false);
+    expect(vars.some((n) => n.includes('r10'))).toBe(true);
   });
 });
 

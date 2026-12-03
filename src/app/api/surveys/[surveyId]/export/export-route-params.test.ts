@@ -80,7 +80,7 @@ vi.mock('./raw-export-load', () => ({
   rawResponseWhere: vi.fn(() => undefined),
   // 모듈에 있는 export 를 빠뜨리면 그 경로를 건드리는 순간 "mock 에 없는 export" 로 엉뚱하게 깨진다.
   loadLanguageSetLocales: vi.fn(async () => new Map()),
-  loadExportQuestionGroups: vi.fn(async () => []),
+  loadExportVariableFacts: vi.fn(async () => ({ groups: [], changeConfirmQuestionIds: new Set<string>() })),
   loadFieldCompletedCodes: loadFieldCompletedCodesMock,
   buildRawExportContext: vi.fn(async () => ({
     appUrl: '',
@@ -248,7 +248,7 @@ describe('GET /export — includeNonRespondents 파라미터', () => {
       contactColumns: [],
       questions: expect.any(Array),
     });
-    expect(vi.mocked(buildRawExportContext)).toHaveBeenCalled();
+    // 열은 같은 행으로 세운 변수 계획(쓰임 sps = raw)이 낸다 — 메타 열 컨텍스트는 .sps 에 필요 없다.
   });
 
   it('파라미터가 없으면 false 다', async () => {

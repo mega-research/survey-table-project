@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 
+import { splitWorkbookFor } from '@tests/helpers/export-variable-plan';
+
 import { valueMatchSet, bucketQuestions, optionTokensForBasis, planSplit, detectSplitCandidates, assignSplitSheetNames, SPLIT_RESERVED_SHEET_NAMES, splitPlanExceedsExcelLimit, SPLIT_EXCEL_LIMIT } from '@/lib/analytics/split-export';
-import { buildSplitWorkbook } from '@/lib/analytics/split-workbook';
 import { buildRawMetaHeaders, type RawExportContext, type RawExportResponseRow } from '@/lib/analytics/raw-workbook';
 import type { Question, QuestionConditionGroup } from '@/types/survey';
 
@@ -196,7 +197,7 @@ describe('buildSplitWorkbook ↔ planSplit 일관성', () => {
 
   it('시트 구성과 각 시트 변수 수가 planSplit과 일치한다', () => {
     const plan = planSplit(questions, 'Q2');
-    const wb = buildSplitWorkbook(questions, rows, 'Q2', CTX);
+    const wb = splitWorkbookFor(questions, rows, 'Q2', CTX);
     const names = wb.worksheets.map((w) => w.name);
     expect(names[0]).toBe('응답 내역');
     expect(names[1]).toBe('공통');
@@ -308,7 +309,7 @@ describe('buildSplitWorkbook ↔ planSplit 일관성 (금지문자/장이름/중
 
   it('금지문자/장이름/중복 라벨에서도 planSplit 시트명과 워크북 시트명이 일치한다', () => {
     const plan = planSplit(edgeQuestions, 'QE');
-    const wb = buildSplitWorkbook(edgeQuestions, edgeRows, 'QE', CTX);
+    const wb = splitWorkbookFor(edgeQuestions, edgeRows, 'QE', CTX);
 
     const allNames = wb.worksheets.map((w) => w.name);
     expect(allNames[0]).toBe('응답 내역');
@@ -375,9 +376,9 @@ describe('buildSplitWorkbook 예약 시트명 충돌 방지', () => {
 
   it('예약 시트명과 충돌하는 옵션 라벨이 있어도 워크북 생성이 throw하지 않고, 시트명 중복이 없다', () => {
     const plan = planSplit(collideQuestions, 'QC');
-    let wb: ReturnType<typeof buildSplitWorkbook>;
+    let wb: ReturnType<typeof splitWorkbookFor>;
     expect(() => {
-      wb = buildSplitWorkbook(collideQuestions, collideRows, 'QC', CTX);
+      wb = splitWorkbookFor(collideQuestions, collideRows, 'QC', CTX);
     }).not.toThrow();
 
     const names = wb!.worksheets.map((w) => w.name);

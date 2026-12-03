@@ -212,13 +212,31 @@ type GroupsField<U extends ExportVariableUse> = Uses[U]['mergeLanguages'] extend
   ? { readonly groups: readonly QuestionGroup[] }
   : { readonly groups?: readonly QuestionGroup[] };
 
+declare const preparedBrand: unique symbol;
+/**
+ * 준비 사슬을 이미 지난 문항(`prepareExportQuestions` 가 낸다). 내보내기 라우트는 행을 읽기 **전에** 준비된 문항이
+ * 필요하고(이월값 판정 · 개인정보 가리기 재료) 계획은 행을 읽은 **뒤에** 세우므로, 사슬을 두 번 돌리지 않게 받는다.
+ */
+export type PreparedExportQuestions = readonly QuestionVariant[] & { readonly [preparedBrand]: true };
+
+type QuestionsField =
+  | {
+      /** 설문 id — 없으면(조립 산출물 점검) 일회성 행 제외는 걸 것이 없다 */
+      readonly surveyId: string | null;
+      /** 문항 행(DB 행 · 정규화된 문항 어느 쪽이든 — 정규화는 멱등이다) */
+      readonly questions: readonly unknown[];
+      readonly prepared?: undefined;
+    }
+  | {
+      readonly prepared: PreparedExportQuestions;
+      readonly surveyId?: undefined;
+      readonly questions?: undefined;
+    };
+
 export type ExportVariablePlanInput<U extends ExportVariableUse> = {
   readonly use: U;
-  /** 설문 id — 없으면(조립 산출물 점검) 일회성 행 제외는 걸 것이 없다 */
-  readonly surveyId: string | null;
-  /** 문항 행(DB 행 · 정규화된 문항 어느 쪽이든 — 정규화는 멱등이다) */
-  readonly questions: readonly unknown[];
-} & GroupsField<U> &
+} & QuestionsField &
+  GroupsField<U> &
   FactsField<U>;
 
 export interface ExportVariablePlan {
@@ -233,17 +251,26 @@ export interface ExportVariablePlan {
   columnsFor(subset: readonly QuestionVariant[]): SPSSExportColumn[];
 }
 
-function prepareQuestions(
+/** 변수 순서를 문항 순서에 고정한다(안정 정렬 — order 가 같으면 받은 순서). */
+function sortByOrder(questions: readonly QuestionVariant[]): QuestionVariant[] {
+  return [...questions].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+}
+
+/**
+ * 준비 사슬 — 정규화 → 보기·칸 코드 채우기 → 일회성 행 제외(그 쓰임이 거는 경우), 그리고 order 정렬.
+ * 순서가 계약이다: 코드 채우기 → 행 제외. 반대로 하면 제외된 행이 뒤 행의 폴백 번호를 민다.
+ */
+export function prepareExportQuestions(
+  use: ExportVariableUse,
   surveyId: string | null,
   rows: readonly unknown[],
-  rowExclusions: boolean,
-): QuestionVariant[] {
-  // 순서가 계약이다: 코드 채우기 → 행 제외. 반대로 하면 제외된 행이 뒤 행의 폴백 번호를 민다.
+): PreparedExportQuestions {
   const hydrated = hydrateQuestionsForSpss(normalizeQuestions([...rows]));
-  const prepared =
-    rowExclusions && surveyId ? applyExportRowExclusions(surveyId, hydrated) : hydrated;
-  // 변수 순서를 문항 순서에 고정한다(안정 정렬 — order 가 같으면 받은 순서).
-  return [...prepared].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const excluded =
+    EXPORT_VARIABLE_USES[use].rowExclusions && surveyId
+      ? applyExportRowExclusions(surveyId, hydrated)
+      : hydrated;
+  return sortByOrder(excluded) as unknown as PreparedExportQuestions;
 }
 
 function changeConfirmIds(
@@ -291,7 +318,9 @@ export function planExportVariables<U extends ExportVariableUse>(
   input: ExportVariablePlanInput<U>,
 ): ExportVariablePlan {
   const spec: ExportUseSpec = EXPORT_VARIABLE_USES[input.use];
-  const questions = prepareQuestions(input.surveyId, input.questions, spec.rowExclusions);
+  const questions = sortByOrder(
+    input.prepared ?? prepareExportQuestions(input.use, input.surveyId ?? null, input.questions ?? []),
+  );
   const facts = input.facts as
     | { changeConfirmQuestionIds?: ReadonlySet<string>; columnUsage?: ColumnUsageFacts }
     | undefined;

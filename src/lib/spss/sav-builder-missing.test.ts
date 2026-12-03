@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { generateSavBuffer } from '@/lib/spss/sav-builder';
+import { savBufferFor } from '@tests/helpers/export-variable-plan';
+
 import type { Question, SurveySubmission } from '@/types/survey';
 
 // ADR 0046 — 「평균에서 제외」 보기의 값이 .sav 변수 레코드의 사용자 결측으로 들어간다.
@@ -91,7 +92,7 @@ const memo = {
 
 describe('generateSavBuffer — 사용자 결측', () => {
   it('평균에서 제외한 보기의 값을 변수 레코드의 결측값으로 쓴다', async () => {
-    const buf = await generateSavBuffer(
+    const buf = await savBufferFor(
       [scale, otherAs99, memo],
       [submission('r1', { q1: '4', q2: '99', q3: '좋음' }), submission('r2', { q1: '98' })],
     );
@@ -129,7 +130,7 @@ describe('generateSavBuffer — 사용자 결측', () => {
         })),
       ],
     } as unknown as Question;
-    const buf = await generateSavBuffer([wide, memo], [submission('r1', { q4: '2' })]);
+    const buf = await savBufferFor([wide, memo], [submission('r1', { q4: '2' })]);
     const { vars, nextRecType } = readVariableRecords(buf);
     expect(vars[0]).toMatchObject({ nMissing: -3, missing: [97, 99, 1] });
     expect(vars[1]).toMatchObject({ nMissing: 0, missing: [] });

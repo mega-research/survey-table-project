@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import { savBufferFor } from '@tests/helpers/export-variable-plan';
+
 import type { SPSSExportColumn } from '@/lib/analytics/spss-excel-export';
-import { generateSavBuffer } from '@/lib/spss/sav-builder';
 import { assertValidSpssVarNames, isSpssVarNameError, SpssVarNameError } from '@/lib/spss/variable-name-guard';
 import { validateSpssVarName } from '@/lib/spss/variable-validator';
 import type { Question } from '@/types/survey';
@@ -86,7 +87,7 @@ describe('generateSavBuffer 가드 연결', () => {
       isCustomSpssVarName: true,
     } as unknown as Question;
 
-    await expect(generateSavBuffer([question], [])).rejects.toThrow(SpssVarNameError);
+    await expect(savBufferFor([question], [])).rejects.toThrow(SpssVarNameError);
   });
 });
 

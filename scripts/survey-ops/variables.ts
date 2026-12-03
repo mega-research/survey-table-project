@@ -1,11 +1,10 @@
 /**
- * 설문 구조의 SPSS 변수명 — 내보내기 라우트(`src/app/api/surveys/[surveyId]/export/route.ts`)와 같은 함수 사슬.
- *
- *   normalizeQuestions → hydrateQuestionsForSpss → applyExportRowExclusions → 언어 묶음 → generateSPSSColumns
+ * 설문 구조의 SPSS 변수명 — 내보내기 변수 계획(`src/lib/analytics/export-variable-plan.ts`)의 쓰임
+ * `structureVariables`. 준비 사슬 · 언어 묶음이 내보내기와 같다.
  *
  * 응답에 따라 빠지는 열(안 쓴 벌·안 쓴 열)과 이월 응답에 따라 붙는 변동 확인 열은 넣지 않는다 —
  * 이 목록은 「구조가 만드는 변수 전체」이고, 패치 전후를 비교해 이름이 없어지는지 보는 데 쓴다.
- * 라우트가 사슬을 바꾸면 `tests/repo/survey-ops.test.ts` 의 소스 단언이 먼저 깨진다 — 그때 여기도 맞출 것.
+ * 내보내기와 같은 이름인지는 `tests/repo/survey-ops.test.ts` 가 결과로 대조한다.
  *
  * `@/server/read-models/survey-structure` 가 import 시점에 DB 접속을 만들므로 이 파일은
  * `loadOpsEnv` 뒤에 동적 import 한다.
@@ -14,12 +13,8 @@ import { asc, eq } from 'drizzle-orm';
 
 import type { DbOrTx } from '@/db';
 import { questionGroups, questions, surveys } from '@/db/schema';
-import { applyExportRowExclusions } from '@/lib/analytics/export-exclusions';
-import { generateSPSSColumns } from '@/lib/analytics/spss-excel-export';
-import { normalizeQuestions } from '@/lib/question';
-import { hydrateQuestionsForSpss } from '@/lib/spss/hydrate-questions';
+import { planExportVariables } from '@/lib/analytics/export-variable-plan';
 import { mapGroupRow } from '@/server/read-models/survey-structure';
-import { resolveLanguageSetLocales } from '@/utils/survey-language';
 
 export interface StructureVariable {
   name: string;
@@ -57,15 +52,12 @@ export function structureVariables(
   surveyId: string,
   rows: SurveyStructureRows,
 ): StructureVariable[] {
-  const prepared = applyExportRowExclusions(
+  const { columns } = planExportVariables({
+    use: 'structureVariables',
     surveyId,
-    hydrateQuestionsForSpss(normalizeQuestions(rows.questionRows)),
-  );
-  const languageSetLocales = resolveLanguageSetLocales(prepared, rows.groupRows.map(mapGroupRow));
-  const columns = generateSPSSColumns(
-    prepared,
-    languageSetLocales.size > 0 ? { languageSetLocales } : undefined,
-  );
+    questions: rows.questionRows,
+    groups: rows.groupRows.map(mapGroupRow),
+  });
   return columns.map((c) => ({
     name: c.spssVarName,
     questionId: c.questionId,

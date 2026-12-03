@@ -4,14 +4,8 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { SavVariable, VariableAlignment, VariableType, saveToFile } from 'sav-writer';
 
-import { collectUsedRepeatCounts } from '@/lib/analytics/row-repeat-usage';
-import { collectUnusedColumnIds } from '@/lib/analytics/unused-column-usage';
-import {
-  SPSSExportColumn,
-  SpssColumnOptions,
-  buildDataRows,
-  generateSPSSColumns,
-} from '@/lib/analytics/spss-excel-export';
+import type { ExportVariablePlan } from '@/lib/analytics/export-variable-plan';
+import { SPSSExportColumn, buildDataRows } from '@/lib/analytics/spss-excel-export';
 import { CHANGE_CONFIRM_VALUE_LABELS } from '@/lib/spss/change-confirm-variable';
 import { resolveSavNumericFormat } from '@/lib/spss/export-metadata';
 import { type QuestionLookup, resolveSpssUserMissing } from '@/lib/spss/mean-excluded-codes';
@@ -276,22 +270,16 @@ function buildSavRecords(
 /**
  * SPSS .sav 파일을 Buffer로 생성한다.
  * saveToFile 로 임시 파일에 동기 직렬화한 뒤 읽어 Buffer로 반환한다.
+ *
+ * 변수 열(쓰인 벌 · 안 쓴 열 · 변동 확인 · 언어 합치기)은 내보내기 변수 계획이 정한다 — 계획은 여기 싣는
+ * `submissions`(완료 응답)로 세워야 한다(쓰임 `sav`).
  */
 export async function generateSavBuffer(
-  questions: Question[],
+  plan: ExportVariablePlan,
   submissions: SurveySubmission[],
-  options?: SpssColumnOptions,
 ): Promise<Buffer> {
-  // 반복 블록의 뒤쪽 미사용 벌은 빈 열이다 — 모수 전체를 1회 스캔해 잘라낸다.
-  // 호출부가 이미 판정을 넘겼으면 그것을 존중한다(설문 전체 기준 판정 보존).
-  const usedRepeatCounts = options?.usedRepeatCounts ?? collectUsedRepeatCounts(questions, submissions);
-  // 안 쓴 열 빼기도 같은 규칙 — 모수 전체 스캔, 호출부 판정 우선
-  const unusedColumnIds = options?.unusedColumnIds ?? collectUnusedColumnIds(questions, submissions);
-  const columns = generateSPSSColumns(questions, {
-    ...options,
-    ...(usedRepeatCounts.size > 0 ? { usedRepeatCounts } : {}),
-    ...(unusedColumnIds.size > 0 ? { unusedColumnIds } : {}),
-  });
+  const questions: Question[] = plan.questions;
+  const columns = plan.columns;
   // 변수명 가드: invalid/중복이면 명시적 에러 (silent 치환 금지 — C1 차단)
   assertValidSpssVarNames(columns);
   const dataRows = buildDataRows(columns, questions, submissions);
