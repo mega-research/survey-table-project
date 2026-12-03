@@ -96,6 +96,12 @@ export class RetryableCampaignSendError extends Error {
   constructor(
     message: string,
     readonly reason: 'rate_limited' | 'provider_auth' | 'other' = 'other',
+    /**
+     * 메일 서비스가 이 요청을 **받지 않은 것이 확실한** 거절인가 — 401·403(인증)·429(속도·사용량 초과). 처음 인수한
+     * 수신자라면 「보냈는지 모르는」 발송 중으로 두지 않고 대기로 되돌린다(`campaign-dispatch`). 5xx·409(같은 키의
+     * 요청이 처리 중)·네트워크 오류는 접수됐을 수 있어 false 다.
+     */
+    readonly providerRejected = false,
   ) {
     super(message);
   }
@@ -172,6 +178,7 @@ export async function sendCampaignRecipient(
       isProviderRateLimit(error)
         ? 'rate_limited'
         : isProviderAuthError(error) ? 'provider_auth' : 'other',
+      isProviderAuthError(error) || error.statusCode === 429,
     );
   }
   if (!data?.id) throw new RetryableCampaignSendError('Resend 응답 id 누락');

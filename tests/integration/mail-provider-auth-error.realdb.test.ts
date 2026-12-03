@@ -343,21 +343,95 @@ run('메일 서비스 인증 오류 (mail provider auth error)', () => {
     });
   });
 
-  it('발송 요청 중에 보관된 수신자는 인증 거절 뒤 대기로 돌리지 않는다 — 보관 회차는 다시 잡히지 않는다', async () => {
+  it('발송 요청 중에 보관된 수신자는 인증 거절 뒤 그 행만 종결한다 — 회차의 다음 수신자는 키를 고친 뒤 나간다', async () => {
+    // 테스트 대상 삭제 보관은 수신자의 연락처를 끊고(contactTargetId null) 회차는 활성으로 둔다. 발송 중으로 남기면 다음
+    // 묶음 재시도가 recovery_blocked 로 던져 뒤 수신자까지 막는다.
     const campaignId = await seedFallbackCampaign(1);
-    const id = await seedQueuedRecipient(campaignId, await seedContact(), new Date());
-    sendMock.mockImplementation(async () => {
+    const archived = await seedQueuedRecipient(campaignId, await seedContact(), new Date());
+    const next = await seedQueuedRecipient(campaignId, await seedContact(), new Date());
+    sendMock.mockImplementationOnce(async () => {
       await db
         .update(mailRecipients)
-        .set({ archivedAt: new Date() })
-        .where(eq(mailRecipients.id, id));
+        .set({ archivedAt: new Date(), contactTargetId: null })
+        .where(eq(mailRecipients.id, archived));
       return AUTH_ERROR;
     });
+    sendMock.mockResolvedValue(AUTH_ERROR);
 
-    await expect(dispatchCampaignChunk(campaignId, [id])).rejects.toMatchObject({
+    await expect(dispatchCampaignChunk(campaignId, [archived])).rejects.toMatchObject({
       reason: 'provider_auth',
     });
-    expect(await recipientOf(id)).toMatchObject({ status: 'sending' });
+    expect(await recipientOf(archived)).toMatchObject({
+      status: 'failed',
+      errorReason: null,
+      fallbackPendingAt: null,
+      sendPayloadSnapshot: null,
+    });
+    // 보관이 활성 카운터를 다시 센다 — 이 종결은 카운터를 건드리지 않는다.
+    expect(await campaignOf(campaignId)).toMatchObject({ queuedCount: 1, failedCount: 0 });
+
+    sendMock.mockReset();
+    sendMock.mockResolvedValue({ data: { id: `msg-${next}` }, error: null });
+    await expect(dispatchCampaignChunk(campaignId, [archived, next])).resolves.toEqual({
+      sent: 1,
+      failed: 0,
+    });
+  });
+
+  it('429 뒤 403 을 받아도 대기로 돌아가 응답 완료 확인을 다시 탄다', async () => {
+    const campaignId = await seedFallbackCampaign(1);
+    const contactId = await seedContact();
+    const a = await seedQueuedRecipient(campaignId, contactId, new Date());
+    sendMock
+      .mockResolvedValueOnce({
+        data: null,
+        error: { name: 'rate_limit_exceeded', message: 'slow down', statusCode: 429 },
+      })
+      .mockResolvedValue(AUTH_ERROR);
+
+    await expect(dispatchCampaignChunk(campaignId, [a])).rejects.toMatchObject({
+      reason: 'provider_auth',
+    });
+    expect(sendMock).toHaveBeenCalledTimes(2);
+    expect(await recipientOf(a)).toMatchObject({ status: 'queued', sendPayloadSnapshot: null });
+
+    await db
+      .update(contactTargets)
+      .set({ respondedAt: new Date() })
+      .where(eq(contactTargets.id, contactId));
+    sendMock.mockReset();
+    sendMock.mockResolvedValue({ data: { id: `msg-${a}` }, error: null });
+    await expect(dispatchCampaignChunk(campaignId, [a])).resolves.toEqual({ sent: 0, failed: 0 });
+    expect(sendMock).not.toHaveBeenCalled();
+    expect(await recipientOf(a)).toMatchObject({
+      status: 'skipped_unsubscribed',
+      errorReason: '응답 완료로 대체 발송 생략',
+    });
+  });
+
+  it('단체 회차의 정리는 이벤트 시각 범위를 쓰지 않는다 — 시계가 어긋나도 제 수신자를 남기지 않는다', async () => {
+    runNumber += 1;
+    const campaignId = randomUUID();
+    await db.insert(mailCampaigns).values({
+      id: campaignId,
+      surveyId,
+      runNumber,
+      title: `${runNumber}차 안내`,
+      subjectSnapshot: '제목',
+      bodyHtmlSnapshot: '<p>본문</p>',
+      fromLocalSnapshot: 'survey',
+      fromNameSnapshot: '조사',
+      status: 'sending',
+      recipientCount: 1,
+      queuedCount: 1,
+    });
+    const eventTs = new Date(Date.now() - 60_000);
+    const a = await seedQueuedRecipient(campaignId, await seedContact(), new Date());
+
+    await expect(
+      terminalizeUnresolvedCampaignDispatch(campaignId, new Date(), { createdBefore: eventTs }),
+    ).resolves.toEqual({ terminalized: 1, busyUntil: null });
+    expect(await recipientOf(a)).toMatchObject({ status: 'failed' });
   });
 
   it('정리가 처음 돈 뒤에 시도된 발송 중 행은 옛 정리가 맡지 않는다 — 기다림에 끝이 있다', async () => {

@@ -119,7 +119,7 @@ describe('sendCampaignRecipient', () => {
 
   // 401·403 은 받는 주소가 아니라 발송 계정·도메인의 문제다(2026-12-03 아키텍처 리뷰 D5) — 영구 실패로 확정하면
   // 수신자마다 다음 순위 주소로 대체 발송이 줄줄이 나간다. 묶음 단계 재시도로 보내고 사유를 provider_auth 로 단다
-  // (묶음이 회차당 한 번 Sentry 로 알린다). 발송 도메인 인증 문제는 이름이 validation_error 인 403 으로 온다 —
+  // (묶음 시도마다 한 번 Sentry 로 알린다). 발송 도메인 인증 문제는 이름이 validation_error 인 403 으로 온다 —
   // 이름이 아니라 상태로 가른다.
   it.each([
     { name: 'missing_api_key', statusCode: 401 },
@@ -166,5 +166,20 @@ describe('sendCampaignRecipient', () => {
     expect(message).not.toContain('mail.example.com');
     expect(message).toContain(String(statusCode));
     expect(message).toContain(name);
+  });
+
+  // 받지 않은 것이 확실한 거절(401·403·429)만 표시한다 — 처음 인수한 수신자를 발송 중이 아니라 대기로 되돌리는 근거다.
+  // 5xx·409(같은 키의 요청 처리 중)는 접수됐을 수 있다.
+  it.each([
+    { name: 'invalid_api_key', statusCode: 403, rejected: true },
+    { name: 'missing_api_key', statusCode: 401, rejected: true },
+    { name: 'rate_limit_exceeded', statusCode: 429, rejected: true },
+    { name: 'daily_quota_exceeded', statusCode: 429, rejected: true },
+    { name: 'internal_server_error', statusCode: 500, rejected: false },
+    { name: 'concurrent_idempotent_requests', statusCode: 409, rejected: false },
+  ])('$name($statusCode) 의 providerRejected 는 $rejected', async ({ name, statusCode, rejected }) => {
+    sendMock.mockResolvedValue({ data: null, error: { name, message: 'x', statusCode } });
+
+    await expect(sendCampaignRecipient(input)).rejects.toMatchObject({ providerRejected: rejected });
   });
 });
