@@ -436,8 +436,12 @@ async function releaseRecipientLease(
 }
 
 /**
- * 메일 서비스 인증 오류 경보 — 회차의 첫 인증 오류에서 한 번(`settleClaimedRecipient` 의 `firstAuthFailure`).
- * fingerprint 가 회차별이라 Sentry 이슈도 회차마다 하나다. 오류 원문·주소는 싣지 않는다(상태 코드·오류 이름만).
+ * 메일 서비스 인증 오류 경보 — 회차의 첫 인증 오류에서 한 번. fingerprint 가 회차별이라 Sentry 이슈도 회차마다 하나다.
+ * 오류 원문·주소는 싣지 않는다(상태 코드·오류 이름만).
+ * **실패 확정을 커밋하기 전에 부른다**(`settleClaimedRecipient` 트랜잭션 안) — 커밋 뒤에 부르면 그 사이 워커가 죽었을 때
+ * 다음 실행은 앞선 실패 행을 보고 「첫 오류가 아니다」로 넘어가 회차 경보가 영영 빠진다. 커밋 전이면 커밋이 실패해도
+ * 다시 시도한 실행이 한 번 더 낼 뿐이다(같은 이슈로 묶인다). 경보가 말하는 사실은 「메일 서비스가 인증 오류를 돌려줬다」라
+ * 커밋 여부와 무관하다.
  */
 function alertProviderAuthFailure(
   campaignId: string,
@@ -455,30 +459,22 @@ function alertProviderAuthFailure(
   );
 }
 
-/**
- * `applied` = 이 호출이 수신자를 확정했다. `firstAuthFailure` = 메일 서비스 인증 오류이고, 이 회차에 앞서 같은 오류로
- * 끝난 수신자가 없었다 — 회차 경보를 한 번만 내는 재료다(회차 행을 잠근 뒤 보므로 묶음·실행이 겹쳐도 하나만 참).
- */
-interface SettleOutcome {
-  applied: boolean;
-  firstAuthFailure: boolean;
-}
-
 async function settleClaimedRecipient(
   campaignId: string,
   recipientId: string,
   leaseToken: string,
   result: CampaignRecipientSendResult,
-): Promise<SettleOutcome> {
+): Promise<boolean> {
   const now = new Date();
-  return db.transaction(async (tx): Promise<SettleOutcome> => {
+  return db.transaction(async (tx) => {
     const [campaign] = await tx
       .select({ id: mailCampaigns.id })
       .from(mailCampaigns)
       .where(eq(mailCampaigns.id, campaignId))
       .for('update');
-    if (!campaign) return { applied: false, firstAuthFailure: false };
+    if (!campaign) return false;
 
+    // 회차의 첫 인증 오류인가 — 회차 행을 잠근 뒤 보므로 같은 회차의 묶음·실행이 겹쳐도 하나만 참이다.
     let firstAuthFailure = false;
     if (result.kind === 'provider_auth_failure') {
       const [earlier] = await tx
@@ -540,7 +536,10 @@ async function settleClaimedRecipient(
       )
       .returning({ id: mailRecipients.id, archivedAt: mailRecipients.archivedAt });
     const settled = updated[0];
-    if (!settled) return { applied: false, firstAuthFailure: false };
+    if (!settled) return false;
+    if (firstAuthFailure && result.kind === 'provider_auth_failure') {
+      alertProviderAuthFailure(campaignId, result);
+    }
 
     if (settled.archivedAt === null) {
       await tx
@@ -558,7 +557,7 @@ async function settleClaimedRecipient(
             })
         .where(eq(mailCampaigns.id, campaignId));
     }
-    return { applied: true, firstAuthFailure };
+    return true;
   });
 }
 
@@ -1138,19 +1137,17 @@ export async function dispatchCampaignChunk(
       throw error;
     }
 
-    const settled = await settleClaimedRecipient(
+    const applied = await settleClaimedRecipient(
       campaignId,
       proposed.recipientId,
       claim.leaseToken,
       result,
     );
-    if (!settled.applied) return 'none';
+    if (!applied) return 'none';
     if (result.kind === 'accepted') return 'sent';
-    if (result.kind === 'provider_auth_failure') {
-      // 키·발신 도메인 문제 — 대체 발송을 걸지 않는다(다음 순위 주소도 같은 이유로 거절된다). 다시 보내기는 운영자 몫.
-      if (settled.firstAuthFailure) alertProviderAuthFailure(campaignId, result);
-      return 'failed';
-    }
+    // 키·발신 도메인 문제 — 대체 발송을 걸지 않는다(다음 순위 주소도 같은 이유로 거절된다). 경보는 settle 이 냈다.
+    // 다시 보내기는 운영자 몫.
+    if (result.kind === 'provider_auth_failure') return 'failed';
     // 메일 서비스가 주소를 거부한 실패 — 다음 순위 주소로 대체 발송을 건다. 청크 뒤로 모으지 않고
     // 바로 거는 것은 이후 수신자에서 재시도 오류가 나 청크가 끊겨도 이미 확정된 실패를 놓치지 않기 위해서다.
     await requestRecipientFallbacks([proposed.recipientId]);

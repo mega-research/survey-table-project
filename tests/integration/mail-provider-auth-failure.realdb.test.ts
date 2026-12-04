@@ -3,8 +3,11 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { db } from '@/db';
-import { contactTargets, mailCampaigns, mailRecipients, surveys } from '@/db/schema';
+import { contactPii, contactTargets, mailCampaigns, mailRecipients, surveys } from '@/db/schema';
+import { encryptPii } from '@/lib/crypto/aes';
+import { blindIndex } from '@/lib/crypto/blind';
 import { dispatchCampaignChunk } from '@/server/mail/services/campaign-dispatch';
+import type { ContactColumnScheme } from '@/shared/contracts/contacts';
 
 const { sendMock, sentryMessageMock, inngestSend } = vi.hoisted(() => ({
   sendMock: vi.fn(),
@@ -33,6 +36,11 @@ const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe
 process.env['NEXT_PUBLIC_APP_URL'] = 'https://example.com';
 process.env['RESEND_FROM_DOMAIN'] = 'mail.example.com';
 
+const ADDRESS_REJECTED = {
+  data: null,
+  error: { name: 'validation_error', message: 'invalid email', statusCode: 422 },
+};
+
 const AUTH_ERROR = {
   data: null,
   error: {
@@ -50,11 +58,21 @@ const AUTH_ERROR = {
  */
 run('메일 서비스 인증 오류 (mail provider auth failure)', () => {
   const surveyId = randomUUID();
+  // 다음 순위 주소가 실제로 있어야 「대체 발송을 걸지 않는다」가 「걸 곳이 없었다」와 갈린다.
+  const scheme: ContactColumnScheme = {
+    version: 1,
+    headerRow: 1,
+    columns: [
+      { key: 'ceo', label: '대표자 e-mail', source: 'pii.ceo', piiType: 'email', order: 1, mailOrder: 1 },
+      { key: 'staff', label: '실무자 e-mail', source: 'pii.staff', piiType: 'email', order: 2, mailOrder: 2 },
+      { key: 'staff2', label: '실무자 e-mail 2', source: 'pii.staff2', piiType: 'email', order: 3, mailOrder: 3 },
+    ],
+  };
   let resid = 0;
   let runNumber = 0;
 
   beforeAll(async () => {
-    await db.insert(surveys).values({ id: surveyId, title: '메일 인증 오류 실DB 테스트' });
+    await db.insert(surveys).values({ id: surveyId, title: '메일 인증 오류 실DB 테스트', contactColumns: scheme });
   });
 
   afterAll(async () => {
@@ -67,7 +85,8 @@ run('메일 서비스 인증 오류 (mail provider auth failure)', () => {
     inngestSend.mockClear();
   });
 
-  async function seedContact(): Promise<string> {
+  /** 세 순위 이메일 열에 모두 주소가 있는 조사 대상. */
+  async function seedContact(): Promise<{ id: string; emails: Record<'ceo' | 'staff' | 'staff2', string> }> {
     const id = randomUUID();
     resid += 1;
     await db.insert(contactTargets).values({
@@ -78,16 +97,39 @@ run('메일 서비스 인증 오류 (mail provider auth failure)', () => {
       unsubscribeToken: randomUUID(),
       attrs: {},
     });
-    return id;
+    const emails = {
+      ceo: `ceo-${id}@example.com`,
+      staff: `staff-${id}@example.com`,
+      staff2: `staff2-${id}@example.com`,
+    };
+    for (const [columnKey, email] of Object.entries(emails)) {
+      await db.insert(contactPii).values({
+        contactTargetId: id,
+        fieldType: 'email',
+        columnKey,
+        cipher: encryptPii(email),
+        blindIndex: blindIndex('email', email),
+      });
+    }
+    return { id, emails };
   }
 
-  async function seedBulkCampaign(recipientCount: number): Promise<{ campaignId: string; recipientIds: string[] }> {
+  /**
+   * 대기 수신자가 있는 회차. `fallbackOf` 를 주면 그 회차 아래 대체 회차로 만들고 수신자는 2순위 주소(staff)로,
+   * 아니면 단체 회차에 1순위 주소(ceo)로 넣는다.
+   */
+  async function seedBulkCampaign(
+    recipientCount: number,
+    opts: { fallbackOf?: string } = {},
+  ): Promise<{ campaignId: string; recipientIds: string[] }> {
     const campaignId = randomUUID();
     runNumber += 1;
+    const column = opts.fallbackOf ? 'staff' : 'ceo';
     await db.insert(mailCampaigns).values({
       id: campaignId,
       surveyId,
-      runNumber,
+      runNumber: opts.fallbackOf ? 2_000_000 + runNumber : runNumber,
+      ...(opts.fallbackOf ? { kind: 'fallback' as const, parentCampaignId: opts.fallbackOf } : {}),
       title: `${runNumber}차 안내`,
       subjectSnapshot: '제목',
       bodyHtmlSnapshot: '<p>본문</p>',
@@ -101,16 +143,25 @@ run('메일 서비스 인증 오류 (mail provider auth failure)', () => {
     const recipientIds: string[] = [];
     for (let i = 0; i < recipientCount; i += 1) {
       const id = randomUUID();
+      const contact = await seedContact();
       await db.insert(mailRecipients).values({
         id,
         campaignId,
-        contactTargetId: await seedContact(),
-        emailSnapshot: `r-${id}@example.com`,
+        contactTargetId: contact.id,
+        emailSnapshot: contact.emails[column],
+        emailColumnKey: column,
         status: 'queued',
       });
       recipientIds.push(id);
     }
     return { campaignId, recipientIds };
+  }
+
+  async function childCampaignsOf(campaignId: string) {
+    return db
+      .select({ id: mailCampaigns.id })
+      .from(mailCampaigns)
+      .where(eq(mailCampaigns.parentCampaignId, campaignId));
   }
 
   async function recipientOf(id: string) {
@@ -158,15 +209,10 @@ run('메일 서비스 인증 오류 (mail provider auth failure)', () => {
       })
       .from(mailCampaigns)
       .where(eq(mailCampaigns.id, campaignId));
-    expect(campaign).toMatchObject({ queuedCount: 0, failedCount: 3 });
-    expect(campaign?.status).not.toBe('sending');
+    expect(campaign).toMatchObject({ status: 'partial', queuedCount: 0, failedCount: 3 });
 
-    // 대체 회차가 생기지 않았다 — 키 문제로 다음 순위 주소에 줄줄이 보내지 않는다.
-    const children = await db
-      .select({ id: mailCampaigns.id })
-      .from(mailCampaigns)
-      .where(eq(mailCampaigns.parentCampaignId, campaignId));
-    expect(children).toHaveLength(0);
+    // 다음 순위 주소가 있는데도 대체 회차가 생기지 않았다 — 키 문제로 다음 순위 주소에 줄줄이 보내지 않는다.
+    expect(await childCampaignsOf(campaignId)).toHaveLength(0);
     expect(inngestSend).not.toHaveBeenCalled();
 
     expect(sentryMessageMock).toHaveBeenCalledTimes(1);
@@ -197,20 +243,58 @@ run('메일 서비스 인증 오류 (mail provider auth failure)', () => {
     ]);
   });
 
-  it('주소 거부(422)는 종전대로 실패 + 대체 발송 경로이고 인증 경보를 내지 않는다', async () => {
+  it('주소 거부(422)는 종전대로 다음 순위 주소로 대체 회차를 만들고 인증 경보를 내지 않는다', async () => {
     const { campaignId, recipientIds } = await seedBulkCampaign(1);
-    sendMock.mockResolvedValue({
-      data: null,
-      error: { name: 'validation_error', message: 'invalid email', statusCode: 422 },
-    });
+    sendMock.mockResolvedValue(ADDRESS_REJECTED);
 
     await dispatchCampaignChunk(campaignId, recipientIds);
 
-    const row = await recipientOf(recipientIds[0]!);
-    expect(row?.status).toBe('failed');
+    expect((await recipientOf(recipientIds[0]!))?.status).toBe('failed');
+    expect(await childCampaignsOf(campaignId)).toHaveLength(1);
+    expect(inngestSend).toHaveBeenCalledTimes(1);
     expect(sentryMessageMock).not.toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ tags: expect.objectContaining({ operation: 'campaign_send_auth_error' }) }),
     );
+  });
+
+  it('대체 회차의 인증 오류도 3순위 주소로 넘어가지 않는다 — 422 라면 넘어간다', async () => {
+    const parent = await seedBulkCampaign(0);
+    const authFallback = await seedBulkCampaign(1, { fallbackOf: parent.campaignId });
+    sendMock.mockResolvedValue(AUTH_ERROR);
+    await dispatchCampaignChunk(authFallback.campaignId, authFallback.recipientIds);
+
+    expect(await childCampaignsOf(authFallback.campaignId)).toHaveLength(0);
+    expect(inngestSend).not.toHaveBeenCalled();
+    const [authCampaign] = await db
+      .select({ status: mailCampaigns.status, failedCount: mailCampaigns.failedCount })
+      .from(mailCampaigns)
+      .where(eq(mailCampaigns.id, authFallback.campaignId));
+    expect(authCampaign).toMatchObject({ status: 'partial', failedCount: 1 });
+
+    // 부모 회차당 대체 회차는 하나(부분 유일 인덱스)라 부모를 따로 둔다.
+    const otherParent = await seedBulkCampaign(0);
+    const rejectedFallback = await seedBulkCampaign(1, { fallbackOf: otherParent.campaignId });
+    sendMock.mockResolvedValue(ADDRESS_REJECTED);
+    await dispatchCampaignChunk(rejectedFallback.campaignId, rejectedFallback.recipientIds);
+    expect(await childCampaignsOf(rejectedFallback.campaignId)).toHaveLength(1);
+    expect(inngestSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('경보는 실패 확정을 커밋하기 전에 낸다 — 커밋 뒤 워커가 죽어도 회차 경보가 빠지지 않는다', async () => {
+    const { campaignId, recipientIds } = await seedBulkCampaign(1);
+    sendMock.mockResolvedValue(AUTH_ERROR);
+    // 경보 시점에 트랜잭션 밖(다른 연결)에서 본 수신자 상태 — 커밋 전이면 아직 발송 중이다.
+    const seenAtAlert: string[] = [];
+    sentryMessageMock.mockImplementation(async () => {
+      const row = await recipientOf(recipientIds[0]!);
+      seenAtAlert.push(row?.status ?? 'missing');
+    });
+
+    await dispatchCampaignChunk(campaignId, recipientIds);
+    await vi.waitFor(() => expect(seenAtAlert).toHaveLength(1));
+
+    expect(seenAtAlert).toEqual(['sending']);
+    expect((await recipientOf(recipientIds[0]!))?.status).toBe('failed');
   });
 });
