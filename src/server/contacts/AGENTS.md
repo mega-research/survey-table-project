@@ -58,6 +58,18 @@ pii 는 암호문이라 대조하려면 blind index 경로를 타야 한다.
 
 ---
 
+## 조사 대상 열 정의 표
+
+조사 대상 목록의 열 하나가 어떻게 걸러지고 늘어놓이는지는 **열 종류 키의 표 셋**이 정한다(2026-12-04, PRD `.scratch/list-columns`). 열 이름의 정본은 계약 `shared/contracts/contacts` 의 `CONTACT_SYSTEM_COLUMN` 이고 `FILTER_SOURCE` · `ContactColumnDef.source` · 업로드의 운영 열 자리가 거기서 파생한다.
+
+- **열 정의 표(순수)** — `lib/operations/filter-shared` 의 `CONTACT_COLUMN_DEFINITIONS`: 필터 모드 · 열 머리 깔때기 · 고정 선택지 출처 · 빈 값 선택지 · 고른 직후 값 · 정렬 키 · 켜는 조건(메일 축 · 내부 전용 · 컨택원 수정 화면 · 게스트/실사 콘솔 숨김). 표의 깔때기·정렬 버튼, popover 종류, 조건 줄 선택 상자·칩 글자, 위저드 깔때기, 후보(`buildColumnCandidates`), 외부 주체·메일 축 열 빼기, 콘솔 숨김, 내려받기 메일 열이 이것을 읽는다. 선택지는 `contactColumnChoices` 하나다.
+- **서버 adapter** — `lib/operations/contacts-filter-sql.server` 의 `CONTACT_COLUMN_SQL`(술어 · 값 목록 식). `buildClauseSql` 은 페이지 훅 → 전체 검색 → 이 표 순서다.
+- **파서** — `read-models/contacts-filter-parse` 의 `COLUMN_PARSERS`(조건 줄 · 열 머리).
+
+**열 종류를 더하면** 세 표의 빈 칸을 tsc 가 호명한다. 대조 표 테스트 셋(`read-models/contacts-filter-columns.test` · `features/operations/contacts/contacts-columns-ui-matrix.test` · `tests/integration/contacts-filter-columns.realdb.test`)에 그 열의 줄을 더할 것 — 기대는 손으로 적는다. 값 목록 셋(열 머리 · 회차 수신자 깔때기 · 컨택원 수정)은 후처리 `shapeColumnValues` 를 함께 쓰고 상한에서 접는 법만 다르다. 응답 내역 필터(`profiles-filters`)와 회차 수신자 표의 축(`recipient.*`)은 이 표 밖이다 — 응답 행·발송 스냅샷 위라 adapter 가 따로다. 열 라벨은 자리마다 기본값이 달라(스킴 「메일」· 위저드 「수신 상황」· 엑셀 「메일 상태」) 표에 넣지 않았다.
+
+---
+
 ## ID 목록 검색
 
 조사 대상·단체 메일 위저드의 시스템ID/attrs 컬럼 검색은 **엑셀 열 붙여넣기 ID 목록**을 받는다 (`lib/operations/range-list.ts` — 공백·개행·탭·콤마 구분, 중복 제거). 단일 컬럼 인라인 상한 2,000개(URL 헤더 한계), 초과분은 `contacts.idLists.create` 로 `contact_id_lists` 에 저장하고 `q=list:<uuid>:<count>` 토큰으로 검색한다. 토큰은 조사 대상 필터 해석이 읽는다(`loadIdListsForValues`, `server/read-models/contact-id-lists.ts`) — 호출자가 따로 읽을 일이 없다. 「전체」 컬럼 검색의 200개 상한은 컬럼 곱연산 SQL 보호용으로 별개다.
