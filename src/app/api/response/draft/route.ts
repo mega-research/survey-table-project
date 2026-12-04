@@ -1,4 +1,3 @@
-import { ORPCError } from '@orpc/server';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { SaveDraftResponseInput } from '@/server/survey-response/domain/response';
@@ -100,9 +99,8 @@ async function handleDraft(req: NextRequest, ctx: RouteLogContext) {
     throw error;
   });
   if (!result.saved) {
-    // 행 없음·삭제는 저장할 곳이 없는 답이다 — 보관한다. 종결(concluded)·stale·테스트 버전 정리는 정상 skip.
-    if (result.skipped === 'not_found') await rescue(new ORPCError('NOT_FOUND'));
-    else if (result.skipped === 'deleted') await rescue(new ORPCError('CONFLICT'));
+    // 행 없음·삭제는 운영자가 지운 응답이다(휴지통·초기화) — 보관하지 않는다. 보관했다가 복원 뒤 되살리면 최신 답을 덮는다
+    // (12/04 사용자 결정, 아키텍처 리뷰 D4). 종결(concluded)·stale·테스트 버전 정리와 같은 정상 skip 이다.
     // 제출 직후 탭 닫기 등 정상 시나리오. 에러율을 오염시키지 않도록 info 로만 남긴다.
     ctx.log.info({ skipped: result.skipped }, '임시 저장 skip');
     return NextResponse.json({ ok: true, skipped: result.skipped });

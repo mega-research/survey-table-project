@@ -4,6 +4,7 @@ import type { Dispatch, SetStateAction } from 'react';
 
 import type { NoticeReason } from '@/features/survey-response/already-responded-view';
 import type { ClientSignals } from '@/lib/duplicate-detection/types';
+import { RESPONSE_RESET_ERROR_CODE } from '@/shared/contracts/survey-response';
 import { client } from '@/shared/lib/rpc';
 import type { Survey } from '@/types/survey';
 
@@ -228,6 +229,33 @@ export function handleTestVersionRepublishedError(args: {
   onRepublished?.();
   setDuplicateStatus({ kind: 'blocked', reason: 'test_version_republished' });
   return true;
+}
+
+/**
+ * mutation 실패가 「쓰던 응답이 지워졌다」(서버 `RESPONSE_RESET` — 휴지통 삭제 · 초기화 물리 삭제)인지 판정하고, 맞으면
+ * `onReset`(세션 키 · 기기 사본 · 미저장 대기열 · 화면 답 지우기) 뒤 응답 초기화 안내로 전환한다(12/04 사용자 결정).
+ *
+ * 다른 갈래(재발행 · 테스트 링크 · 중단 · 저장 실패)보다 **먼저** 부른다 — 지운 응답은 어떤 재시도로도 저장되지 않고,
+ * 중단과 겹쳐도 이어 갈 응답이 없다. 코드는 `instanceof` 가 아니라 모양으로 본다(번들이 갈리면 ORPCError 생성자가 둘일 수 있다).
+ */
+export function handleResponseResetError(args: {
+  err: unknown;
+  setDuplicateStatus: Dispatch<SetStateAction<DuplicateStatus>>;
+  onReset: () => void;
+}): boolean {
+  const { err, setDuplicateStatus, onReset } = args;
+  if (!isResponseResetError(err)) return false;
+  onReset();
+  setDuplicateStatus({ kind: 'blocked', reason: 'response_reset' });
+  return true;
+}
+
+export function isResponseResetError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    (err as { code?: unknown }).code === RESPONSE_RESET_ERROR_CODE
+  );
 }
 
 /**

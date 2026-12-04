@@ -95,6 +95,11 @@ const KO = {
   'notice.responseConcluded.title': '이미 완료된 설문입니다',
   'notice.responseConcluded.body':
     '이 응답은 이미 제출이 완료되었습니다. 참여해 주셔서 감사합니다.',
+  // 응답 초기화 안내(운영자가 응답을 지웠다) — 한국어 · 영어만 쓴다(12/04 사용자 결정). 중국어 · 베트남어 칸은 영어 문구.
+  'notice.responseReset.title': '응답이 초기화되었습니다',
+  'notice.responseReset.body':
+    '이 응답은 초기화되어 더 이어서 작성할 수 없습니다. 확인을 누르면 처음 화면으로 돌아갑니다.',
+  'notice.responseReset.confirm': '확인',
   'notice.invalidToken.title': '잘못된 초대 링크입니다',
   'notice.invalidToken.body': '이 링크는 유효하지 않거나 만료되었습니다. 운영자에게 문의해 주세요.',
   'notice.alreadyResponded.title': '이미 응답하신 설문입니다',
@@ -398,6 +403,11 @@ const ZH: Dictionary = {
   'notice.testVersionRepublished.body': '刷新页面后，将从修改处继续。',
   'notice.responseConcluded.title': '问卷已完成',
   'notice.responseConcluded.body': '此作答已提交完成。感谢您的参与。',
+  // 응답 초기화 안내는 한국어 · 영어만 — 영어 문구(12/04 사용자 결정).
+  'notice.responseReset.title': 'Your response has been reset',
+  'notice.responseReset.body':
+    'This response was reset and can no longer be continued. Press OK to return to the start.',
+  'notice.responseReset.confirm': 'OK',
   'notice.invalidToken.title': '邀请链接有误',
   'notice.invalidToken.body': '此链接无效或已过期。请联系问卷负责人。',
   'notice.alreadyResponded.title': '您已作答过本问卷',
@@ -683,6 +693,10 @@ const EN: Dictionary = {
   'notice.responseConcluded.title': 'This survey is already completed',
   'notice.responseConcluded.body':
     'This response has already been submitted. Thank you for taking part.',
+  'notice.responseReset.title': 'Your response has been reset',
+  'notice.responseReset.body':
+    'This response was reset and can no longer be continued. Press OK to return to the start.',
+  'notice.responseReset.confirm': 'OK',
   'notice.invalidToken.title': 'Incorrect invitation link',
   'notice.invalidToken.body':
     'This link is invalid or has expired. Please contact the survey administrator.',
@@ -991,6 +1005,11 @@ const VI: Dictionary = {
   'notice.testVersionRepublished.body': 'Tải lại trang để tiếp tục từ phần đã thay đổi.',
   'notice.responseConcluded.title': 'Khảo sát này đã được hoàn thành',
   'notice.responseConcluded.body': 'Câu trả lời này đã được gửi. Cảm ơn bạn đã tham gia.',
+  // 응답 초기화 안내는 한국어 · 영어만 — 영어 문구(12/04 사용자 결정).
+  'notice.responseReset.title': 'Your response has been reset',
+  'notice.responseReset.body':
+    'This response was reset and can no longer be continued. Press OK to return to the start.',
+  'notice.responseReset.confirm': 'OK',
   'notice.invalidToken.title': 'Liên kết mời không đúng',
   'notice.invalidToken.body':
     'Liên kết này không hợp lệ hoặc đã hết hạn. Vui lòng liên hệ người phụ trách khảo sát.',

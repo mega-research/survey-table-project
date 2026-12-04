@@ -113,13 +113,13 @@ describe('updateQuestionResponse — progress_pct SET', () => {
     expect(setArg).toHaveProperty('questionResponses');
   });
 
-  it('응답 행 없음 → throw (응답을 찾을 수 없습니다.)', async () => {
-    // 변조 가드(#5): 응답 행 조회가 비면 곧장 거부.
+  it('응답 행 없음 → 응답 초기화 신호로 거부(지운 응답 — 12/04 사용자 결정)', async () => {
+    // 변조 가드(#5): 응답 행 조회가 비면 곧장 거부. 응답자가 가진 id 는 서버가 준 것이라 없으면 지워진 것이다.
     findFirstMock.mockResolvedValue(undefined);
     const { updateQuestionResponse } = await import('@/server/survey-response/services/response-answer-write');
     await expect(
       updateQuestionResponse({ responseId: 'missing', questionId: 'q1', value: 'v' }),
-    ).rejects.toThrow('응답을 찾을 수 없습니다.');
+    ).rejects.toMatchObject({ code: 'RESPONSE_RESET', status: 410 });
   });
 });
 

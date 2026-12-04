@@ -30,6 +30,7 @@ import {
   shouldRescue,
   type RescueRequest,
 } from './response-rescue';
+import { responseResetError } from './response-answer-write';
 import {
   QuestionNotInResponseVersionError,
   TestResponseVersionPrunedError,
@@ -85,6 +86,8 @@ describe('shouldRescue — 서버 오류·행 없음·삭제만 보관', () => {
     ).toBe(false);
     expect(shouldRescue(new SurveyNotAcceptingResponsesError('survey_paused'), real)).toBe(false);
     expect(shouldRescue(new TestResponseVersionPrunedError(), real)).toBe(false);
+    // 지운 응답(휴지통 · 초기화) — 보관했다가 복원 뒤 되살리면 최신 답을 덮는다(12/04 사용자 결정).
+    expect(shouldRescue(responseResetError(), real)).toBe(false);
     expect(
       shouldRescue(
         new QuestionNotInResponseVersionError({ surveyId: SURVEY, versionId: null, missingQuestionIds: ['q'] }),

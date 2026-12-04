@@ -11,6 +11,7 @@ import { extractDraftSeq } from '../domain/draft-seq';
 import { decideResponseReuse } from '../domain/lifecycle';
 import type { SurveyResponse } from '../domain/response';
 import { reopenQuotaClosedResponse } from './quota-reopen';
+import { responseResetError } from './response-answer-write';
 import {
   type TestResponseResetFields,
   resetTestResponseRow,
@@ -266,11 +267,10 @@ export async function insertResponseWithContactReuse(params: {
     )
     .limit(1);
 
-  if (!existing) {
-    throw new InternalFailure(
-      `insertResponseWithContactReuse: 충돌 후 기존 행 조회 실패 (surveyId=${surveyId}, sessionId=${sessionId})`,
-    );
-  }
+  // 충돌했는데 지워지지 않은 행이 없다 — 이 세션의 응답이 휴지통에 있다(또는 그 사이 초기화로 지워졌다). 되살리지 않고
+  // 응답 초기화 신호로 돌려 응답 화면이 세션을 버리고 처음 화면으로 가게 한다(12/04 사용자 결정). 전에는 500 이라 응답 화면이
+  // 같은 세션으로 계속 다시 보냈다.
+  if (!existing) throw responseResetError();
 
   return takeover(existing);
 }

@@ -16,6 +16,7 @@ import { logger } from '@/lib/logger';
 import { bindRequestLog } from '@/lib/logger/request-log-scope';
 import { collectPiiCellIds } from '@/lib/survey/pii-cells';
 import { getSurveyControlFlags } from '@/server/read-models/survey-control';
+import { RESPONSE_RESET_ERROR_CODE } from '@/shared/contracts/survey-response';
 import {
   lockAndAssertResponseMutation,
 } from './test-target-attempt';
@@ -265,7 +266,20 @@ type ResponseMutationRow = {
 };
 
 
-/** #5 변조 가드 2: 응답 행 조회. 미존재면 기존 에러 메시지를 그대로 던진다. */
+/**
+ * 응답 초기화 신호 — 응답자가 쓰던 응답 행이 지워졌다(휴지통 삭제 · 초기화 물리 삭제). 코드 있는 거부라 실패 보관함에 들어가지
+ * 않고(`shouldRescue`) Sentry 로도 가지 않는다. 응답 화면은 이 코드를 받으면 처음 화면으로 간다(`RESPONSE_RESET_ERROR_CODE` 주석).
+ * 행이 없는 것도 같은 신호다 — 응답자가 가진 응답 id 는 서버가 만들어 준 것이라, 없으면 지워진 것이다(아무 id 로 부르는 요청도
+ * 받는 것은 「지워졌다」는 안내뿐이다).
+ */
+export function responseResetError(): ORPCError<typeof RESPONSE_RESET_ERROR_CODE, undefined> {
+  return new ORPCError(RESPONSE_RESET_ERROR_CODE, { status: 410, message: '응답이 초기화되었습니다.' });
+}
+
+/**
+ * #5 변조 가드 2: 응답 행 조회. 없거나 지운 행이면 응답 초기화 신호를 던진다 — 소속 검증 · 설문 중단 판정보다 먼저다
+ * (지운 응답은 저장할 곳이 없다 — 중단 안내보다 「초기화」가 맞는 안내다, 12/04 사용자 결정).
+ */
 export async function loadResponseRowForMutation(responseId: string): Promise<ResponseMutationRow> {
   const row = await db.query.surveyResponses.findFirst({
     where: eq(surveyResponses.id, responseId),
@@ -275,14 +289,14 @@ export async function loadResponseRowForMutation(responseId: string): Promise<Re
       versionId: true,
       isTest: true,
       contactTargetId: true,
+      deletedAt: true,
     },
   });
-  if (!row) {
-    throw new ORPCError('NOT_FOUND', { message: '응답을 찾을 수 없습니다.' });
-  }
+  if (!row || row.deletedAt != null) throw responseResetError();
   // 저장 요청 입력에는 responseId 만 있다 — 요청 로그 한 줄이 어느 설문의 저장인지 여기서 싣는다.
   bindRequestLog({ surveyId: row.surveyId });
-  return row;
+  const { deletedAt: _deletedAt, ...mutationRow } = row;
+  return mutationRow;
 }
 
 /**
