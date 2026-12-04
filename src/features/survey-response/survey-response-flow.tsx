@@ -2023,9 +2023,10 @@ function SurveyResponseFlowActive({
         return;
       }
       if (deferredAdvance) {
-        // 기다리는 사이 「언어 변경」으로 가서 언어를 골랐다 — 그 넘김을 지금 답으로 한다(방문 기록 정리 포함).
+        // 기다리는 사이 「언어 변경」으로 가서 언어를 골랐다 — 그 넘김을 언어 훅에 다시 요청한다. 훅이 지금 답으로
+        // 다시 계산하고(같은 언어면 떠났던 쪽으로, 다른 언어면 방문 기록 정리), 언어 페이지를 떠났으면 하지 않는다.
         quotaCheckedRef.current = false;
-        void runNextRef.current(deferredAdvance);
+        deferredAdvance.retry();
         return;
       }
       const latest = nextInputsRef.current;
