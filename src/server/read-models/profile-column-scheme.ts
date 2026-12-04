@@ -8,8 +8,7 @@ import { questions } from '@/db/schema';
 import { surveys } from '@/db/schema/surveys';
 import type { AnswerChoiceMap } from '@/lib/operations/profile-answer-choices';
 import { buildProfileAnswerModel } from '@/lib/operations/profile-answer-sources';
-import { normalizeQuestions } from '@/lib/question';
-import { hydrateQuestionsForSpss } from '@/lib/spss/hydrate-questions';
+import { planExportVariables } from '@/lib/analytics/export-variable-plan';
 import { normalizePassParamNames } from '@/lib/survey/end-redirect';
 import type { ProfileColumnScheme } from '@/shared/contracts/operations';
 import type { ProfileAnswerSource } from '@/shared/contracts/operations-io';
@@ -53,9 +52,10 @@ const loadProfileAnswerModel = cache(async (surveyId: string) => {
     .from(questions)
     .where(eq(questions.surveyId, surveyId))
     .orderBy(asc(questions.order), asc(questions.id));
-  const prepared = hydrateQuestionsForSpss(normalizeQuestions(rows));
+  // 준비 사슬 · 변수 집합은 내보내기 변수 계획의 쓰임 responseHistory — 일회성 행 제외까지 내보내기와 같다(Q11).
+  const plan = planExportVariables({ use: 'responseHistory', surveyId, questions: rows });
   const encryptedQuestionIds = new Set(rows.filter((r) => r.piiEncrypted).map((r) => r.id));
-  return buildProfileAnswerModel(prepared, encryptedQuestionIds);
+  return buildProfileAnswerModel(plan, encryptedQuestionIds);
 });
 
 /**

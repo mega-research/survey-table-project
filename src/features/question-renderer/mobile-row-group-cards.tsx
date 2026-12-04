@@ -81,8 +81,9 @@ function isVisible(cell: TableCell): boolean {
  * 슬라이더 섹션이 없어 카드 제목의 id 도 낭독용 오류 문구도 생기지 않는다(척도 막대 묶음의 카드와 같다).
  *
  * 값은 ChoiceOptCell 이 `__choiceGroups` 에 쓴다 — 데스크톱 셀과 같은 컴포넌트의 타일 변형이라
- * 단독 선택·표 전체 범위·상세기재 규칙이 한 곳이다. 슬라이더·막대도 같은 그룹 선택 쓰기를 탄다. 보기 셀이 없는 행(설명 행)은 카드가 되지
- * 않는다. 표시 조건·동적 행은 호스트가 displayRows 로 이미 걸러 넘긴다.
+ * 단독 선택·표 전체 범위·상세기재 규칙이 한 곳이다. 슬라이더·막대도 같은 그룹 선택 쓰기를 탄다. 보기 셀이 없어도 입력 · 선택형
+ * 칸이 있는 행은 섹션 없이 그 칸만 담은 카드가 된다(2026-12-04 — 차단 검증이 요구하는 칸을 고칠 자리). 답할 칸도 없는 행(설명 행)은
+ * 카드가 되지 않는다. 표시 조건·동적 행은 호스트가 displayRows 로 이미 걸러 넘긴다.
  */
 export const MobileRowGroupCards = React.memo(function MobileRowGroupCards({
   questionId,
@@ -112,7 +113,12 @@ export const MobileRowGroupCards = React.memo(function MobileRowGroupCards({
       const group = cell.choiceGroupId ? groupById.get(cell.choiceGroupId) : undefined;
       return group?.type === 'radio' || group?.type === 'checkbox';
     });
-    if (choiceCells.length === 0) return [];
+    const controlCells = row.cells.filter(
+      (cell) => isVisible(cell) && CONTROL_CELL_TYPES.has(cell.type),
+    );
+    // 보기 칸이 없어도 답할 칸이 있으면 카드로 그린다 — 그리지 않으면 그 칸의 필수 입력이 이 표시 방식에서
+    // 고칠 자리 없이 「다음」을 막는다(2026-12-04 사용자 결정, 보기 소스 표의 같은 표시 방식과 같다)
+    if (choiceCells.length === 0 && controlCells.length === 0) return [];
 
     // 제목은 header 지정 셀, 없으면 행의 첫 텍스트 셀(구분) — "구분 열은 항상 제목·설명으로
     // 보인다"가 이 모드의 약속이다. 숨김(hidden) 지정만 존중한다.
@@ -132,9 +138,6 @@ export const MobileRowGroupCards = React.memo(function MobileRowGroupCards({
     // 제목으로 쓴 구분 셀은 표시 셀 목록에서 뺀다 — 모바일 표시가 켜져 있으면 두 번 나온다
     const displayCells = headerCell ? row.cells.filter((cell) => cell !== headerCell) : row.cells;
 
-    const controlCells = row.cells.filter(
-      (cell) => isVisible(cell) && CONTROL_CELL_TYPES.has(cell.type),
-    );
     const radioBuckets = buildRadioGroupBuckets(row);
     const choiceCellIds = new Set(choiceCells.map((cell) => cell.id));
 
@@ -315,7 +318,8 @@ export const MobileRowGroupCards = React.memo(function MobileRowGroupCards({
                     hideColumnLabels ? undefined : columnLabel,
                   );
                   return (
-                    <div key={cell.id} className="space-y-1">
+                    // data-cell-id 는 「위치로 이동」(scroll-to-issue)이 칸을 찾는 표식이다
+                    <div key={cell.id} data-cell-id={cell.id} className="space-y-1">
                       {cellLabel && (
                         <p className="text-[13px] font-semibold text-gray-600">
                           {substituteTokens(cellLabel, attrs, quotes)}

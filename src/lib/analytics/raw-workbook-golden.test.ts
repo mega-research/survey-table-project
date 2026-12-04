@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { type RawExportContext, type RawExportResponseRow, generateRawDataWorkbook } from '@/lib/analytics/raw-workbook';
-import { buildSplitWorkbook } from '@/lib/analytics/split-workbook';
+import { rawWorkbookFor, splitWorkbookFor } from '@tests/helpers/export-variable-plan';
+
+import { type RawExportContext, type RawExportResponseRow } from '@/lib/analytics/raw-workbook';
 import type { Question, QuestionConditionGroup } from '@/types/survey';
 
 // Raw·분할 워크북의 셀 행렬 골든 스냅샷.
@@ -134,12 +135,12 @@ function sheetMatrix(wb: { worksheets: Array<{ name: string; getSheetValues: () 
 
 describe('Raw 워크북 골든 스냅샷 — 응답 행만 있는 기본 경로', () => {
   it('generateRawDataWorkbook 의 모든 시트 셀 행렬과 병합 범위가 스냅샷과 같다', () => {
-    const wb = generateRawDataWorkbook(QUESTIONS, ROWS, CTX);
+    const wb = rawWorkbookFor(QUESTIONS, ROWS, CTX);
     expect(sheetMatrix(wb)).toMatchSnapshot();
   });
 
   it('buildSplitWorkbook 의 모든 시트 셀 행렬과 병합 범위가 스냅샷과 같다', () => {
-    const wb = buildSplitWorkbook(QUESTIONS, ROWS, 'q1', CTX);
+    const wb = splitWorkbookFor(QUESTIONS, ROWS, 'q1', CTX);
     expect(sheetMatrix(wb)).toMatchSnapshot();
   });
 });

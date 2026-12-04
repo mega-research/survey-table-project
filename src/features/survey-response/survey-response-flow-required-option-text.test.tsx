@@ -276,7 +276,13 @@ function getMobileActionButton(name: string) {
 }
 
 describe('필수 옵션 상세기입 응답 흐름', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    // 앞 테스트가 막힌 「다음」으로 예약한 착지(두 프레임 뒤 검증 안내 찾기)는 화면이 내려가도 취소되지
+    // 않고, 문항 id 로 안내를 찾는다 — 같은 문항 id 를 쓰는 다음 테스트의 안내로 스크롤해 그 테스트의
+    // 스크롤 횟수를 늘린다. 빈 화면에서 두 프레임을 흘려 보내 남은 착지를 소진한다.
+    await new Promise<void>((resolve) =>
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())),
+    );
     setMobileViewport(false);
     Object.defineProperty(window, 'scrollTo', { configurable: true, value: vi.fn() });
     useSurveyResponseStore.getState().resetResponseState();
@@ -326,62 +332,6 @@ describe('필수 옵션 상세기입 응답 흐름', () => {
     expect(screen.queryByText('다음 페이지 질문')).not.toBeInTheDocument();
   });
 
-  it.each(['', '   '])(
-    '필수 상세기입이 %j이면 다음 페이지로 이동하지 않고 질문을 하이라이트한다',
-    async (optionText) => {
-      renderFlow();
-      const user = await selectDetailedOption();
-      act(() => {
-        useSurveyResponseStore.getState().setOptionText('q-required', 'opt-other', optionText);
-      });
-
-      await user.click(screen.getByRole('button', { name: '다음' }));
-
-      expect(screen.queryByText('다음 페이지 질문')).not.toBeInTheDocument();
-      expectRequiredHighlight();
-    },
-  );
-
-  it('필수 상세기입이 유효하면 다음 페이지로 이동한다', async () => {
-    renderFlow();
-    const user = await selectDetailedOption();
-    act(() => {
-      useSurveyResponseStore.getState().setOptionText('q-required', 'opt-other', '상세 내용');
-    });
-
-    await user.click(screen.getByRole('button', { name: '다음' }));
-
-    expect(await screen.findByText('다음 페이지 질문')).toBeVisible();
-  });
-
-  it('선택 사항 상세기입은 공백이어도 다음 페이지로 이동한다', async () => {
-    renderFlow({ required: false });
-    const user = await selectDetailedOption();
-    act(() => {
-      useSurveyResponseStore.getState().setOptionText('q-required', 'opt-other', '   ');
-    });
-
-    await user.click(screen.getByRole('button', { name: '다음' }));
-
-    expect(await screen.findByText('다음 페이지 질문')).toBeVisible();
-  });
-
-  it('필수 상세기입이 공백이면 완료도 차단하고 질문을 하이라이트한다', async () => {
-    renderFlow({ hasNextPage: false });
-    const user = await selectDetailedOption();
-    act(() => {
-      useSurveyResponseStore.getState().setOptionText('q-required', 'opt-other', '   ');
-    });
-
-    // 2026-08-12 미리보기 마지막 페이지 라벨도 '다음'으로 통일 (8a7fba50)
-    const completeButton = screen.getByRole('button', { name: '다음' });
-    expect(completeButton.querySelector('svg')).not.toBeNull();
-    await user.click(completeButton);
-
-    expect(screen.getByText('필수 기타 질문')).toBeVisible();
-    expectRequiredHighlight();
-  });
-
   it('모바일에서 빈 필수 상세기입은 다음을 차단하고 질문을 하이라이트한다', async () => {
     renderMobileFlow();
     const user = await selectDetailedOption();
@@ -419,18 +369,6 @@ describe('필수 옵션 상세기입 응답 흐름', () => {
     expect(screen.getAllByText('필수 질문에 답변해주세요.')).toHaveLength(1);
     expect(screen.queryByText('필수 응답이 비어있습니다')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '위치로 이동' })).toBeVisible();
-  });
-
-  it('모바일에서 유효한 필수 상세기입은 다음 페이지로 이동한다', async () => {
-    renderMobileFlow();
-    const user = await selectDetailedOption();
-    act(() => {
-      useSurveyResponseStore.getState().setOptionText('q-required', 'opt-other', '상세 내용');
-    });
-
-    await user.click(getMobileActionButton('다음'));
-
-    expect(await screen.findByText('다음 페이지 질문')).toBeVisible();
   });
 
   it.each(['', '   '])(

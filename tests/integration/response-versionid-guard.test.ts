@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { startResponse } from '@/server/survey-response/services/response-entry';
+
 // ========================
 // 모듈 모킹
 // ========================
@@ -111,9 +113,6 @@ describe('#24 response-versionid 가드 — startResponse', () => {
 
   it('versionId 미전달이면 기존 동작 보존(검증 skip, 통과)', async () => {
     surveyFindFirstMock.mockResolvedValue(publishedSurvey());
-    const { startResponse } = await import(
-      '@/server/survey-response/services/response-entry'
-    );
     const res = await startResponse({ surveyId: SURVEY_ID });
     expect(res).toMatchObject({ id: 'r1' });
     // versionId 가 없으면 버전 조회를 하지 않아야 한다.
@@ -123,9 +122,6 @@ describe('#24 response-versionid 가드 — startResponse', () => {
   it('정상 published versionId(동일 surveyId)면 통과', async () => {
     surveyFindFirstMock.mockResolvedValue(publishedSurvey());
     versionFindFirstMock.mockResolvedValue(versionRow());
-    const { startResponse } = await import(
-      '@/server/survey-response/services/response-entry'
-    );
     const res = await startResponse({ surveyId: SURVEY_ID, versionId: VERSION_ID });
     expect(res).toMatchObject({ id: 'r1' });
   });
@@ -133,9 +129,6 @@ describe('#24 response-versionid 가드 — startResponse', () => {
   it('현재 활성(currentVersionId) 이면 published 아니어도 통과', async () => {
     surveyFindFirstMock.mockResolvedValue(publishedSurvey({ currentVersionId: VERSION_ID }));
     versionFindFirstMock.mockResolvedValue(versionRow({ status: 'superseded' }));
-    const { startResponse } = await import(
-      '@/server/survey-response/services/response-entry'
-    );
     const res = await startResponse({ surveyId: SURVEY_ID, versionId: VERSION_ID });
     expect(res).toMatchObject({ id: 'r1' });
   });
@@ -143,9 +136,6 @@ describe('#24 response-versionid 가드 — startResponse', () => {
   it('미존재 versionId 면 거부한다', async () => {
     surveyFindFirstMock.mockResolvedValue(publishedSurvey());
     versionFindFirstMock.mockResolvedValue(undefined);
-    const { startResponse } = await import(
-      '@/server/survey-response/services/response-entry'
-    );
     await expect(
       startResponse({ surveyId: SURVEY_ID, versionId: VERSION_ID }),
     ).rejects.toThrow();
@@ -154,9 +144,6 @@ describe('#24 response-versionid 가드 — startResponse', () => {
   it('타 설문의 versionId 면 거부한다(surveyId 불일치)', async () => {
     surveyFindFirstMock.mockResolvedValue(publishedSurvey());
     versionFindFirstMock.mockResolvedValue(versionRow({ surveyId: OTHER_SURVEY_ID }));
-    const { startResponse } = await import(
-      '@/server/survey-response/services/response-entry'
-    );
     await expect(
       startResponse({ surveyId: SURVEY_ID, versionId: VERSION_ID }),
     ).rejects.toThrow();
@@ -165,9 +152,6 @@ describe('#24 response-versionid 가드 — startResponse', () => {
   it('비published 이고 현재 활성도 아니면 거부한다', async () => {
     surveyFindFirstMock.mockResolvedValue(publishedSurvey({ currentVersionId: null }));
     versionFindFirstMock.mockResolvedValue(versionRow({ status: 'closed' }));
-    const { startResponse } = await import(
-      '@/server/survey-response/services/response-entry'
-    );
     await expect(
       startResponse({ surveyId: SURVEY_ID, versionId: VERSION_ID }),
     ).rejects.toThrow();

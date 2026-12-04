@@ -486,7 +486,8 @@ describe('로컬 초안 — Codex 리뷰로 고친 것', () => {
 
     renderPublic();
     await waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
-    expect(screen.getByText('설문을 불러오는 중...')).toBeInTheDocument();
+    // 회복 호출과 중복 검사(「확인 중...」)는 따로 도는 비동기다 — 회복이 걸려 있는 동안의 화면을 기다려 본다.
+    expect(await screen.findByText('설문을 불러오는 중...')).toBeInTheDocument();
     expect(screen.queryByPlaceholderText('첫 답변')).toBeNull();
     expect(storedDraft()?.['answers']).toEqual({ q1: '기기' });
 
@@ -728,6 +729,24 @@ describe('로컬 초안 — 테스트 대상자 세션은 사본을 쓰지도 �
     return render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken="invite-t" testToken={null} />);
   }
 
+  /**
+   * 초대 링크는 들어올 때마다 회복을 묻는다 — 문항이 처음 그려진 직후 · 회복이 시작되기 전의 틈에 적으면 회복과 응답 시작이
+   * 엇갈려 「불러오는 중」에 머문다(2026-12-04 전체 실행에서 몇 번에 한 번 — 사람 손으로는 닿지 않는 수 ms 틈이라 제품은
+   * 그대로 두고 대기열 13번 절에 질문으로 남겼다). 회복이 끝난 뒤 적는다.
+   */
+  async function renderTargetSettled() {
+    let release: (value: unknown) => void = () => {};
+    resume.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+    renderTarget();
+    // 회복을 붙잡아 관문이 닫힌 것을 본 뒤(서버에 응답 없음으로) 푼다 — 그 뒤에 보이는 입력칸은 회복이 끝난 화면이다.
+    // 설문을 읽는 동안의 화면도 같은 글자라 회복이 불린 뒤에 본다(회복이 걸려 있는 동안은 관문이 닫혀 있다).
+    await waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('설문을 불러오는 중...')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('첫 답변')).toBeNull();
+    await act(async () => release(null));
+    await screen.findByPlaceholderText('첫 답변');
+  }
+
   function draftKeys() {
     return Array.from({ length: window.localStorage.length }, (_, i) => window.localStorage.key(i)).filter((k) =>
       k?.startsWith('survey-draft:'),
@@ -737,7 +756,7 @@ describe('로컬 초안 — 테스트 대상자 세션은 사본을 쓰지도 �
   it('응답 시작이 실패해도 사본도 세션 값도 남기지 않는다', async () => {
     createWithFirstAnswer.mockRejectedValue(new TypeError('Failed to fetch'));
 
-    renderTarget();
+    await renderTargetSettled();
     await type('첫 답변', '가');
     await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
     expect(draftKeys()).toEqual([]);
@@ -748,7 +767,7 @@ describe('로컬 초안 — 테스트 대상자 세션은 사본을 쓰지도 �
     createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-1', contactTargetId: 'target-1' });
     saveDraft.mockRejectedValue(new ORPCError('SERVICE_UNAVAILABLE', { status: 503 }));
 
-    renderTarget();
+    await renderTargetSettled();
     await type('첫 답변', '가');
     await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
     await type('첫 답변', '가나');

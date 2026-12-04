@@ -76,6 +76,7 @@ vi.mock('@/server/survey-response/services/quota-reopen', () => ({
   reopenQuotaClosedResponse: vi.fn().mockResolvedValue(false),
 }));
 
+import { getSurveyControlFlags } from '@/server/read-models/survey-control';
 import { resumeOrCreateResponse } from '@/server/survey-response/services/lifecycle';
 
 const ROW_BASE = {
@@ -275,6 +276,24 @@ describe('resumeOrCreateResponse — 익명 재개 이관', () => {
       'q-radio': '1',
     });
   });
+
+  // 제어 플래그를 못 읽으면 대상 버전을 모른다 — 이관 불능과 같은 갈래로, 세션은 옛 답을 그대로 싣는다
+  // (열린 응답 이어가기 PRD 「먼저 못박을 것」 6).
+  it('제어 플래그를 못 읽으면 이관하지 않고 활동 시각만 올린 채 옛 답을 그대로 돌려준다', async () => {
+    vi.mocked(getSurveyControlFlags).mockResolvedValueOnce(null);
+    selectQueue.push([ROW_BASE]);
+
+    await expect(resume()).resolves.toEqual({
+      id: 'response-1',
+      status: 'in_progress',
+      resumed: false,
+      questionResponses: ROW_BASE.questionResponses,
+      currentStepId: 'page:q-text',
+      draftSeq: 5,
+    });
+    expect(migrationSet()).toBeUndefined();
+    expect(updateSetCalls).toEqual([{ lastActivityAt: expect.any(Date) }]);
+  });
 });
 
 describe('resumeOrCreateResponse — 초대(컨택) 재개 이관 (티켓 03)', () => {
@@ -354,6 +373,20 @@ describe('resumeOrCreateResponse — 초대(컨택) 재개 이관 (티켓 03)', 
     expect(result).not.toHaveProperty('questionResponses');
     expect(result).not.toHaveProperty('affectedQuestionIds');
     expect(migrationSet()).toBeUndefined();
+  });
+
+  it('제어 플래그를 못 읽으면 행은 활동 시각을 올리되 답 · 스텝을 싣지 않는다 — 이관 불능과 같은 갈래', async () => {
+    vi.mocked(getSurveyControlFlags).mockResolvedValueOnce(null);
+    selectQueue.push([CONTACT_ROW]);
+
+    await expect(resumeInvite()).resolves.toEqual({
+      id: 'response-1',
+      status: 'in_progress',
+      resumed: false,
+      draftSeq: 5,
+    });
+    expect(migrationSet()).toBeUndefined();
+    expect(updateSetCalls).toEqual([{ lastActivityAt: expect.any(Date) }]);
   });
 
   it('세션 일치 + 버전 일치는 기존대로 이관 없이 복원한다', async () => {
@@ -436,6 +469,14 @@ describe('resumeOrCreateResponse — 대상자 테스트 재개 이관 (2026-10-
 
     expect(migrationSet()?.['versionId']).toBe('v-current');
     expect(historyValues).not.toHaveBeenCalled();
+  });
+
+  it('제어 플래그를 못 읽으면 재개하지 않고 행을 쓰지 않는다 — 첫 입력이 제자리 초기화한다', async () => {
+    vi.mocked(getSurveyControlFlags).mockResolvedValueOnce(null);
+    selectQueue.push([TEST_ROW]);
+
+    await expect(resumeTestTarget()).resolves.toBeNull();
+    expect(updateSetCalls).toEqual([]);
   });
 
   it('종결 상태는 버전이 달라도 이관하지 않는다', async () => {

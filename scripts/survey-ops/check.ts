@@ -43,7 +43,11 @@ void (async () => {
   try {
     const source = parseCheckArgs(process.argv.slice(2));
     const loaded = await loadStructure(source);
-    const report = checkSurveyStructure({ questions: loaded.questions, groups: loaded.groups });
+    const report = checkSurveyStructure({
+      questions: loaded.questions,
+      groups: loaded.groups,
+      surveyId: source.kind === 'db' ? source.surveyId : null,
+    });
     console.log(formatCheckReport(loaded.title, report));
     if (source.tsv) {
       await writeVariableTable(source.tsv, report);

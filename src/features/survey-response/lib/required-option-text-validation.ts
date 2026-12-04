@@ -36,12 +36,13 @@ export function collectVisibleTableCells(
   response: unknown,
   context?: RequiredOptionTextValidationContext,
 ): TableCell[] {
+  // 호출자가 조건 재료로 판정한 보이는 칸을 넘기면 그것이 정본이다 — 재료 없이 다시 투영하면 조건으로 숨은 열에서
+  // 시작한 병합의 승격 칸(보이는 칸)이 빠진다. 작성된 칸에서 그 집합만 고른다(승격 칸은 원본에 덮인 표식이 있다).
+  const ids = context?.visibleCellIds;
+  if (ids) return (question.tableRowsData ?? []).flatMap((row) => row.cells.filter((cell) => ids.has(cell.id)));
   const cellValues =
     response && typeof response === 'object' ? (response as Record<string, unknown>) : {};
-  const visible = collectNumericVisibleTableCells(question, cellValues, undefined);
-  return context?.visibleCellIds
-    ? visible.filter((cell) => context.visibleCellIds?.has(cell.id))
-    : visible;
+  return collectNumericVisibleTableCells(question, cellValues, undefined);
 }
 
 function hasText(value: string | undefined): boolean {

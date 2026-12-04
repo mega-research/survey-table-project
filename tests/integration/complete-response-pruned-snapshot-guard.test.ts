@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { completeResponse } from '@/server/survey-response/services/response-completion';
+
 // ========================
 // 모듈 모킹
 // ========================
@@ -160,9 +162,6 @@ describe('completeResponse — 프루닝 스냅샷 가드', () => {
     );
     executeQueue.push([]); // loadValidQuestionIds: 스냅샷 없음 → 빈 집합
 
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
-
     await expect(
       completeResponse({
         responseId: RESPONSE_ID,
@@ -180,9 +179,6 @@ describe('completeResponse — 프루닝 스냅샷 가드', () => {
     );
     executeQueue.push([]); // loadValidQuestionIds: 빈 집합
 
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
-
     await expect(
       completeResponse({
         responseId: RESPONSE_ID,
@@ -197,9 +193,6 @@ describe('completeResponse — 프루닝 스냅샷 가드', () => {
       [{ questionsState: 'malformed' }], // 가드: snapshot {} / questions 비배열
     );
     executeQueue.push([]); // loadValidQuestionIds: 비배열 → 빈 배열 폴백 → 빈 집합
-
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
 
     await expect(
       completeResponse({
@@ -217,9 +210,6 @@ describe('completeResponse — 프루닝 스냅샷 가드', () => {
     );
     executeQueue.push([]); // loadValidQuestionIds: 빈 배열 → 빈 집합
 
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
-
     // 에러 없이 완료된다 (제출 키는 멤버십 필터가 전부 걸러 {} 저장 — 질문 0개 설문의 기존 의미론)
     await expect(
       completeResponse({
@@ -235,9 +225,6 @@ describe('completeResponse — 프루닝 스냅샷 가드', () => {
     );
     // 페이로드가 없으므로 loadValidQuestionIds(execute)와 가드 select 는 실행되지 않는다
 
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
-
     await expect(
       completeResponse({ responseId: RESPONSE_ID }),
     ).resolves.toBeTruthy();
@@ -252,9 +239,6 @@ describe('completeResponse — 프루닝 스냅샷 가드', () => {
       // 가드의 스냅샷 확인 select 없음 — 유효 집합이 비지 않으므로 실행되지 않아야 한다
     );
     executeQueue.push([{ id: QID }]); // loadValidQuestionIds: 스냅샷에 질문 존재
-
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
 
     await completeResponse({
       responseId: RESPONSE_ID,

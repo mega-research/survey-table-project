@@ -12,7 +12,7 @@ import {
   hiddenStagedRowIds,
   resolveStagedRows,
   stagedRowCount,
-} from '@/features/question-renderer/utils/staged-rows';
+} from '@/lib/survey/staged-rows';
 import type { StagedRowsConfig, TableRow } from '@/types/survey';
 import { systemText } from '@/utils/system-strings';
 

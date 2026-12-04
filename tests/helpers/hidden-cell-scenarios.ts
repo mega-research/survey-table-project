@@ -1,6 +1,6 @@
 /**
  * 숨기는 장치 시나리오 — `src/features/survey-response/lib` 의 차단 검증 표
- * (`hidden-cell-validation-matrix.test.ts`)와 화면 대조(`hidden-cell-screen-parity.test.tsx`)가 같은 표를 쓴다.
+ * (`hidden-cell-validation-matrix.test.ts`) · 격자 대조 · 표 문항 화면의 기준선과 배선 확인이 같은 표를 쓴다.
  *
  * 장치는 타입으로 묶여 있다 — `STRUCTURAL_CELL_HIDERS` · `VALUE_DERIVED_CELL_HIDERS` 의 키 전부에 시나리오가
  * 있어야 컴파일된다. 숨는 자리는 대상 행 `rt` 의 두 번째 열이고 그 칸의 id 는 `TARGET` 이다.
@@ -15,10 +15,7 @@ import type {
   TableRow,
 } from '@/types/survey';
 
-import type {
-  StructuralCellHider,
-  ValueDerivedCellHiderKey,
-} from '@/features/survey-response/lib/numeric-validation';
+import type { StructuralCellHider, ValueDerivedCellHiderKey } from '@/lib/survey/visible-cells';
 
 export const whenQ0Is1: QuestionConditionGroup = {
   logicType: 'AND',
@@ -246,3 +243,67 @@ export const MECHANISMS: Record<StructuralCellHider | ValueDerivedCellHiderKey, 
     },
   },
 };
+
+const mergeInput = (id: string): TableCell => ({ id, type: 'input', content: '' });
+const mergeText = (id: string, content: string): TableCell => ({ id, type: 'text', content });
+
+function mergeTableQuestion(parts: Partial<Question>): Question {
+  return { id: 'q1', type: 'table', title: '표', required: false, order: 1, ...parts } as Question;
+}
+
+/**
+ * 병합 × 숨김 조합 — 표 문항 화면 기준선 둘이 쓴다.
+ * 가로 병합 — A 가 c1 · c2 를 덮고 B 는 덮인 입력 칸. c1 이 조건 또는 열 단계로 빠진다 */
+export function horizontalMerge(hider: 'condition' | 'staged', hidden: boolean): Scenario {
+  const columns: TableColumn[] = [
+    { id: 'c0', label: '항목' },
+    {
+      id: 'c1',
+      label: '가',
+      ...(hider === 'condition' ? { displayCondition: whenQ0Is1 } : hidden ? { revealStep: 2 } : {}),
+    },
+    { id: 'c2', label: '나' },
+  ];
+  const rows: TableRow[] = [
+    { id: 'r0', label: '앞', cells: [mergeText('r0c0', '앞'), mergeInput('r0c1'), mergeInput('r0c2')] },
+    {
+      id: 'rm',
+      label: '병합',
+      cells: [mergeText('rmc0', '병합'), { ...mergeInput('A'), colspan: 2 }, { ...mergeInput('B'), isHidden: true }],
+    },
+  ];
+  return {
+    question: mergeTableQuestion({ tableColumns: columns, tableRowsData: rows }),
+    values: { r0c2: '1' },
+    allResponses: hider === 'condition' && !hidden ? { q0: '1' } : {},
+  };
+}
+
+/** 세로 병합 — rs 의 A 가 아래 rt 의 칸까지 덮는다. rs 가 조건 또는 행 차례로 열기로 빠진다 */
+export function verticalMerge(hider: 'condition' | 'staged', hidden: boolean): Scenario {
+  const columns: TableColumn[] = [
+    { id: 'c0', label: '항목' },
+    { id: 'c1', label: '값' },
+  ];
+  const rows: TableRow[] = [
+    { id: 'r0', label: '앞', cells: [mergeText('r0c0', '앞'), mergeInput('r0c1')] },
+    {
+      id: 'rs',
+      label: '시작',
+      cells: [mergeText('rsc0', '시작'), { ...mergeInput('A'), rowspan: 2 }],
+      ...(hider === 'condition' ? { displayCondition: whenQ0Is1 } : {}),
+    },
+    { id: 'rt', label: '아래', cells: [mergeText('rtc0', '아래'), { ...mergeInput('B'), isHidden: true }] },
+  ];
+  return {
+    question: mergeTableQuestion({
+      tableColumns: columns,
+      tableRowsData: rows,
+      ...(hider === 'staged'
+        ? { stagedRowsConfig: { enabled: true, rowIds: ['rs', 'rt'], initialVisibleCount: hidden ? 0 : 2 } }
+        : {}),
+    }),
+    values: { r0c1: '1' },
+    allResponses: hider === 'condition' && !hidden ? { q0: '1' } : {},
+  };
+}

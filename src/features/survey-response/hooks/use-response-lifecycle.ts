@@ -3,32 +3,26 @@ import type { Dispatch, RefObject, SetStateAction } from 'react';
 
 import { toast } from 'sonner';
 
-import { isRelaxableIssueKind } from '@/features/survey-response/lib/admin-edit-required-relax';
 import type { SaveAdminEditPayload } from '@/features/survey-response/lib/admin-edit';
-import { collectNumericIssues } from '@/features/survey-response/lib/numeric-validation';
 import { resolveRebasedVersionId } from '@/features/survey-response/lib/version-rebase';
 import { consumeSeedWrite } from '@/features/survey-response/stores/live-response-sources';
+import { useSurveyResponseStore } from '@/features/survey-response/stores/survey-response-store';
+import { OPT_TEXTS_KEY } from '@/lib/option-text-read';
 import type { ClientSignals } from '@/lib/duplicate-detection/types';
 import { type CompletionOutcome, outcomeFromStatus } from '@/features/survey-response/lib/completion-screen';
+import { collectExposedRowIds } from '@/features/survey-response/lib/exposed-rows';
 import { midSurveyClosedBody } from '@/lib/quota/closed-message';
-import { applyRepeatBlockCondition } from '@/lib/question/row-repeat';
 import { applyStructuralSurvival } from '@/lib/survey-response/structural-survival';
 import { type FormulaEvalCtx, withCalcValues } from '@/lib/survey/cell-formula';
-import type { PriorAnswers } from '@/lib/survey/prior-answers';
-import { type RenderStep, findStepIndexOfQuestion, stepIdOf } from '@/utils/group-ordering';
+import { type RenderStep, stepIdOf } from '@/utils/group-ordering';
 import { useLatestRef } from '@/hooks/use-latest-ref';
 import { client } from '@/shared/lib/rpc';
 import type { RescueContextPayload } from '@/shared/types/rescue-context';
 import type { TestAttemptIdentity } from '@/shared/types/test-attempt';
-import type { Question, QuestionGroup, Survey } from '@/types/survey';
+import type { Question, Survey } from '@/types/survey';
 import { type SurveyLocale, toInlineLocale } from '@/types/survey-locale';
 import { systemText } from '@/utils/system-strings';
 import type { BranchEvalCtx } from '@/utils/branch-logic';
-import {
-  collectTraversedQuestionIds,
-  shouldDisplayDynamicGroup,
-  shouldDisplayRow,
-} from '@/utils/branch-logic';
 
 import {
   appendSentSeq,
@@ -141,13 +135,9 @@ interface UseResponseLifecycleArgs {
   loadedSurvey: Survey | null;
   /** calc 셀 수식 평가(LUT 참조)·저장 페이로드 주입용. survey-response-flow 의 formulaCtx 와 동일 소스(병합 전 원본). */
   contactAttrs: Record<string, string | undefined>;
-  /** 이월 응답 한 벌(원본) — 입력 형식 검사의 면제 판정에만 쓴다. */
-  priorAnswers: PriorAnswers | null;
   currentStep: RenderStep | undefined;
   currentStepIndex: number;
-  steps: RenderStep[];
   questions: Question[];
-  groups: QuestionGroup[];
   visibleQuestions: Question[];
   evalCtx: BranchEvalCtx;
 
@@ -183,16 +173,6 @@ interface UseResponseLifecycleArgs {
    */
   recoveredDraftSeq: number | undefined;
 
-  // 검증 파생값 (컴포넌트 소유)
-  isQuestionAnswered: (question: Question) => boolean;
-  /**
-   * 필수 여부 — 「다음」 게이트와 같은 술어(질문 필수 + 쿼터 게이트 + 그룹별 필수).
-   * 제출의 최종 검사가 따로 정하면 앞 페이지 검사를 건너뛴 응답(재개 등)이 그 문항을 비운 채 완료된다.
-   */
-  isQuestionRequired: (question: Question) => boolean;
-  /** 질문별 유효 옵션 상세기입. 현재 편집값이 복구/관리자 저장값보다 우선한다. */
-  optionTextsByQuestion?: Record<string, Record<string, string>>;
-
   // 진척 미러 ref + UI 세터 (컴포넌트 소유)
   visibleProgressRef: RefObject<{ index: number; total: number }>;
   setHighlightQuestionIds: Dispatch<SetStateAction<Set<string>>>;
@@ -205,12 +185,16 @@ interface UseResponseLifecycleArgs {
   localeRef?: RefObject<SurveyLocale | null>;
   setInviteIsInvalid: Dispatch<SetStateAction<boolean>>;
   setIsSubmitting: Dispatch<SetStateAction<boolean>>;
-  setCurrentStepIndex: Dispatch<SetStateAction<number>>;
   setIsCompleted: Dispatch<SetStateAction<boolean>>;
   /** 종료 결과(완료·자격미달) — 완료 화면의 제목·문구가 갈린다. 서버가 돌려준 상태로 세운다. */
   setCompletionOutcome?: Dispatch<SetStateAction<CompletionOutcome>>;
-  /** 숫자 차단형 검증 위반 시 에러를 표시할 step index (컴포넌트 소유). */
-  setNumericErrorStepIndex: (idx: number | null) => void;
+
+  /**
+   * 제출 다시 보내기(예약 · 「지금 다시 보내기」) 직전의 관문 — 흐름의 차단 판정(경로 범위). 거짓이면 보내지 않는다
+   * (흐름이 막힌 쪽으로 옮기고 안내를 세운다). 첫 요청이 나가 있는 동안 답을 고쳤다가 그 요청이 실패하면 다시 보내기가
+   * 고친 답을 싣는다 — 이 관문 없이는 「제출」 클릭이 거친 판정을 건너뛴다. 없으면 늘 통과.
+   */
+  submitGate?: () => boolean;
 
   // 제출 직전 옵션 텍스트 사이드카 병합 (module-level helper 를 컴포넌트에서 주입)
   buildOptTextsPayload: (
@@ -273,7 +257,7 @@ interface UseResponseLifecycleResult {
  *   && loadedSurvey && currentStep && !isAdminEdit) 와 .then/.catch/.finally 순서, 멱등 키(surveyId, sessionId)
  *   를 유지한다. 페이지 이동 전 flushPendingAnswers가 생성 완료를 기다린 뒤 변경 답을 저장한다.
  * - handleSubmit 의 미응답 필수 하이라이트 분기, admin-edit 위임 분기(6/8), currentResponseId === null
- *   blank fallback INSERT 분기, exposedRowIds 동적 행 계산, complete() 페이로드, try/catch/finally,
+ *   blank fallback INSERT 분기, exposedRowIds(노출 행 — collectExposedRowIds), complete() 페이로드, try/catch/finally,
  *   localStorage set/remove 타이밍을 라인 단위 그대로 둔다. deps 배열도 원본과 1:1 동일.
  */
 const NO_ENTRY_PARAMS: Readonly<Record<string, string>> = {};
@@ -293,12 +277,9 @@ export function useResponseLifecycle({
   setHasTestAttemptOwnership,
   loadedSurvey,
   contactAttrs,
-  priorAnswers,
   currentStep,
   currentStepIndex,
-  steps,
   questions,
-  groups,
   visibleQuestions,
   evalCtx,
   responses,
@@ -314,9 +295,6 @@ export function useResponseLifecycle({
   resetResponseState,
   isRecovering,
   recoveredDraftSeq,
-  isQuestionAnswered,
-  isQuestionRequired,
-  optionTextsByQuestion = {},
   visibleProgressRef,
   setHighlightQuestionIds,
   setDuplicateStatus,
@@ -325,11 +303,10 @@ export function useResponseLifecycle({
   localeRef,
   setInviteIsInvalid,
   setIsSubmitting,
-  setCurrentStepIndex,
   setIsCompleted,
   setCompletionOutcome,
-  setNumericErrorStepIndex,
   buildOptTextsPayload,
+  submitGate,
 }: UseResponseLifecycleArgs): UseResponseLifecycleResult {
   // INSERT 진행 중인지 추적 (첫 답변 동시 발사 시 중복 INSERT 방어).
   // state 로는 가드가 되지 않는다 — 같은 커밋에서 발사된 두 호출은 같은 클로저를 쓰므로
@@ -403,6 +380,16 @@ export function useResponseLifecycle({
   useEffect(() => {
     cancelSubmitRetry();
   }, [currentStepIndex, cancelSubmitRetry]);
+  // 기타 · 상세 기재는 보기 텍스트 저장소에 먼저 쓰이고, 응답 쓰기 창구(`__optTexts__`)로는 렌더 뒤 effect 가 옮긴다.
+  // 편집 표시(제출 변경 번호)는 저장소가 바뀌는 그 순간에 한다 — 늦은 옮겨 쓰기로 하면 「제출」이 blur 로 정돈한 값이
+  // 제출이 번호를 받은 뒤에 편집으로 잡혀, 아무것도 안 고친 응답자의 429 다시 보내기가 사라진다(대기열 14번 Codex 1차).
+  useEffect(
+    () =>
+      useSurveyResponseStore.subscribe((state, prev) => {
+        if (state.optionTexts !== prev.optionTexts) cancelSubmitRetry();
+      }),
+    [cancelSubmitRetry],
+  );
   // 이 화면에서 보낸 완료 제출이 재시도 대상 실패로 끝난 적이 있는가. 있으면 그 뒤 받은 「이미 완료」는 서버에서는
   // 성공했는데 응답만 못 받은 **내** 제출이라 감사 화면이 맞다(PRD 「내 재시도가 받은 이미 완료」).
   const submitFailedRetryableRef = useRef(false);
@@ -1059,7 +1046,8 @@ export function useResponseLifecycle({
       scheduleDraftAutosave();
       // 제출 다시 보내기를 기다리는 중에 답을 고치면 예약한 제출은 더는 응답자가 확인한 내용이 아니다 — 예약을 버리고
       // 다시 「제출」을 누르게 한다(제출 확인·변동 확인을 다시 거친다). 화면이 스스로 쓰는 미리 채운 값은 편집이 아니다.
-      if (!isSeedWrite) submitRetry.cancel();
+      // 보기 텍스트 사이드카는 저장소를 옮겨 쓰는 것이라 여기서 세지 않는다 — 저장소 구독이 이미 셌다(위).
+      if (!isSeedWrite && questionId !== OPT_TEXTS_KEY) submitRetry.cancel();
 
       // 운영 현황 콘솔(T5): 첫 답변 시점에 응답 행을 INSERT.
       // - currentResponseId가 null & 진행 중 INSERT가 없을 때만 트리거
@@ -1207,95 +1195,14 @@ export function useResponseLifecycle({
     // 이 제출이 싣는 답 · 쪽의 변경 번호 — 결과를 기다리는 사이 답을 고치거나 쪽을 옮기면(채널 cancel) 번호가 올라,
     // 늦게 온 재시도 대상 실패(429 등)가 고친 답을 확인 없이 다시 보내도록 예약하지 않는다(대기열 14번 · 9번 Q4).
     const submitChangeMark = submitRetry.changeMark();
+    // 답 · 쪽이 바뀌어 이 제출을 버릴 때 — 고친 답은 제출 대신 중간 저장으로 서버에 보낸다. 제출이 나가 있는 동안의 자동 저장은
+    // 응답 행이 없어 그냥 지나갔거나(빈 응답 생성 중), 그 재시도가 제출 진행 중이라 보내지 않고 돌아가 다시 잡히지 않는다(Codex 2차).
+    const resumeDraftAfterDroppedSubmit = () => {
+      if (pendingAnswerSavesRef.current.size > 0) scheduleDraftAutosave();
+    };
 
     try {
-      // 분기 규칙(end/전진 goto)으로 건너뛴 스텝의 질문은 displayCondition 상 표시
-      // 가능해도 응답자가 도달할 수 없다 — 실제 경로를 시뮬레이션해 그 안의 질문만
-      // 검증한다 (traversed ⊆ displayable 이므로 별도 표시 조건 재확인 불필요).
-      const traversedIds = collectTraversedQuestionIds(
-        steps,
-        responses,
-        questions,
-        groups,
-        evalCtx,
-      );
-      // admin-edit(요구 5/6) — "빈 필수"는 이미 handleNext 가 페이지 단위로 경고 1회 후
-      // 통과시켰으므로 여기서 다시 막지 않는다(응답자 흐름은 traversedIds 전체를 그대로
-      // 검사 — 무변경). 이관으로 비워진 신규 필수 셀은 관리자가 값을 알 수 없어 채울
-      // 수 없다(설계 결정 6) — 다른 스텝에 남아있어도 최종 저장을 막지 않는다.
-      if (!isAdminEdit) {
-        const unansweredRequired = questions.filter((q) => {
-          if (!traversedIds.has(q.id)) return false;
-          return isQuestionRequired(q) && !isQuestionAnswered(q);
-        });
-
-        if (unansweredRequired.length > 0) {
-          // 첫 번째 미응답 필수 질문이 속한 step으로 이동
-          const firstRequired = unansweredRequired[0];
-          if (!firstRequired) return;
-          const firstId = firstRequired.id;
-          setHighlightQuestionIds(new Set([firstId]));
-          const targetIdx = findStepIndexOfQuestion(steps, firstId);
-          const hasBlockingDetailIssue = collectNumericIssues(firstRequired, responses[firstId], {
-            priorAnswers,
-            allResponses: responses,
-            allQuestions: questions,
-            optionTexts: optionTextsByQuestion[firstId],
-            lookups: loadedSurvey?.lookups ?? [],
-            contactAttrs,
-            traversedQuestionIds: traversedIds,
-          }).some((issue) => issue.kind === 'required-detail' || issue.kind === 'required-cells');
-          if (hasBlockingDetailIssue && targetIdx !== -1) {
-            setNumericErrorStepIndex(targetIdx);
-          }
-          if (targetIdx !== -1 && targetIdx !== currentStepIndex) {
-            // 상단 스크롤은 flow 의 스텝 변경 effect 가 커밋 이후에 일괄 처리한다.
-            setCurrentStepIndex(targetIdx);
-          } else {
-            // 이미 해당 step이면 카드로 스크롤
-            const el = document.querySelector<HTMLElement>(`[data-question-id="${firstId}"]`);
-            el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          }
-          setIsSubmitting(false);
-          return;
-        }
-      }
-
-      // 숫자 차단형 검증 — 실제 경로상 질문 전체 대상.
-      // admin-edit 은 값이 들어간 칸의 차단형 위반(range/sum/formula)만 다시 확인한다 —
-      // "빈 필수"(required-cells/required-detail)와 형식 불일치(format)는 위에서 이미
-      // 의도적으로 건너뛰었다(경고 후 통과).
-      // 응답자 흐름은 collectNumericIssues 의 모든 kind 를 그대로 차단(무변경).
-      const numericViolated = questions.filter((q) => {
-        if (!traversedIds.has(q.id)) return false;
-        const issues = collectNumericIssues(q, responses[q.id], {
-          priorAnswers,
-          allResponses: responses,
-          allQuestions: questions,
-          optionTexts: optionTextsByQuestion[q.id],
-          lookups: loadedSurvey?.lookups ?? [],
-          contactAttrs,
-          traversedQuestionIds: traversedIds,
-        });
-        return isAdminEdit
-          ? issues.some((issue) => !isRelaxableIssueKind(issue.kind))
-          : issues.length > 0;
-      });
-      if (numericViolated.length > 0) {
-        const firstId = numericViolated[0]!.id;
-        setHighlightQuestionIds(new Set([firstId]));
-        const targetIdx = findStepIndexOfQuestion(steps, firstId);
-        if (targetIdx !== -1) setNumericErrorStepIndex(targetIdx);
-        // 다른 step 이면 그 step 으로 전환(상단 스크롤). 같은 step 이면 배너만 —
-        // 위반 셀 이동은 배너의 "위치로 이동" 버튼이 담당.
-        if (targetIdx !== -1 && targetIdx !== currentStepIndex) {
-          // 상단 스크롤은 flow 의 스텝 변경 effect 가 커밋 이후에 일괄 처리한다.
-          setCurrentStepIndex(targetIdx);
-        }
-        setIsSubmitting(false);
-        return;
-      }
-
+      // 검증은 하지 않는다 — 흐름이 제출을 부르기 직전에 차단 판정(경로 범위)으로 막는다.
       setHighlightQuestionIds(new Set());
 
       // 제출 확정 경로 진입 — 예약된 백그라운드 draft 저장은 취소한다.
@@ -1383,72 +1290,25 @@ export function useResponseLifecycle({
       if (effectiveResponseId) {
         const exposedQuestionIds = visibleQuestions.map((q) => q.id);
 
-        const exposedRowIds = visibleQuestions
-          .filter((q) => q.type === 'table' && q.tableRowsData)
-          .flatMap((q) => {
-            // 테이블 응답은 셀 id 키의 동적 객체 — 객체 여부를 좁힌 뒤 선택 행 id 를 꺼낸다
-            const qResponseRaw = responses[q.id];
-            const qResponse =
-              typeof qResponseRaw === 'object' && qResponseRaw !== null
-                ? (qResponseRaw as Record<string, unknown>)
-                : undefined;
-            const selectedDynamicIds = new Set<string>(
-              (qResponse?.['__selectedRowIds'] as string[] | undefined) ?? [],
-            );
-            const enabledGroupIds = new Set(
-              (q.dynamicRowConfigs ?? [])
-                .filter(
-                  (g) =>
-                    g.enabled &&
-                    shouldDisplayDynamicGroup(
-                      g,
-                      responses as Record<string, unknown>,
-                      questions,
-                      evalCtx,
-                    ),
-                )
-                .map((g) => g.groupId),
-            );
-            const hasDynamic =
-              enabledGroupIds.size > 0 && q.tableRowsData!.some((r) => r.dynamicGroupId);
-
-            const groupsWithSelections = new Set<string>();
-            if (hasDynamic) {
-              for (const row of q.tableRowsData!) {
-                if (row.dynamicGroupId && selectedDynamicIds.has(row.id)) {
-                  groupsWithSelections.add(row.dynamicGroupId);
-                }
-              }
-            }
-
-            // 행 반복 블록 표시 조건은 블록 행의 행 조건으로 얹어 같은 판정을 탄다
-            return applyRepeatBlockCondition(q.tableRowsData!, q.rowRepeatConfig)
-              .filter((row) => {
-                if (
-                  !shouldDisplayRow(row, responses as Record<string, unknown>, questions, evalCtx)
-                )
-                  return false;
-                if (hasDynamic) {
-                  if (row.dynamicGroupId && enabledGroupIds.has(row.dynamicGroupId)) {
-                    return selectedDynamicIds.has(row.id);
-                  }
-                  if (
-                    row.showWhenDynamicGroupId &&
-                    enabledGroupIds.has(row.showWhenDynamicGroupId)
-                  ) {
-                    return groupsWithSelections.has(row.showWhenDynamicGroupId);
-                  }
-                }
-                return true;
-              })
-              .map((row) => row.id);
-          });
+        // 분석 분모 — 「보이는 칸」 판정의 격자 행(닫힌 차례 행 · 열지 않은 벌은 빠진다, D7)
+        const exposedRowIds = collectExposedRowIds(
+          visibleQuestions,
+          responses as Record<string, unknown>,
+          questions,
+          evalCtx,
+        );
 
         // 제출 직전 — 미선택 옵션의 텍스트 drop 후 questionResponses에 병합. calc 셀 값도 함께 주입.
         const questionResponsesWithTexts = injectCalc(
           buildOptTextsPayload(visibleQuestions, responses),
         );
 
+        // 빈 응답 생성을 기다리는 사이 답 · 쪽이 바뀌었다 — 보기 텍스트는 여기서 저장소를 새로 읽으므로 그대로 보내면
+        // 고친 값이 응답자 확인 없이 제출된다. 이 시도는 여기서 끝내고(만든 응답 행은 남는다) 다시 「제출」을 기다린다.
+        if (submitRetry.changeMark() !== submitChangeMark) {
+          resumeDraftAfterDroppedSubmit();
+          return;
+        }
         completeSent = true;
         const completed = await client.surveyResponse.response.complete({
           responseId: effectiveResponseId,
@@ -1562,6 +1422,10 @@ export function useResponseLifecycle({
         if (failure === 'retry') {
           // 서버가 처리했을 수도 있는 실패만 「내 제출이 들어갔을 수 있다」로 기억한다(429·complete 전 실패는 아니다).
           if (completeSent && !isRejectedBeforeHandling(error)) submitFailedRetryableRef.current = true;
+          if (submitRetry.changeMark() !== submitChangeMark) {
+            resumeDraftAfterDroppedSubmit();
+            return;
+          }
           submitRetry.reportRetryable({ since: submitChangeMark });
           return;
         }
@@ -1578,36 +1442,26 @@ export function useResponseLifecycle({
       submitInFlightRef.current = false;
       setIsSubmitting(false);
     }
-    // deps 는 원본 컴포넌트의 handleSubmit useCallback 과 1:1 동일 + contactAttrs(Task 7 추가).
-    // 추출로 안정 세터(setHighlightQuestionIds/setCurrentStepIndex/setIsSubmitting/setIsCompleted/
-    // setDuplicateStatus/setInviteIsInvalid)와 buildOptTextsPayload(module-level helper)가 props 가 되며
-    // exhaustive-deps 가 추가로 경고하지만, 모두 안정 참조라 런타임 동작 불변.
-    // contactAttrs 는 injectCalc/collectNumericIssues 의 LUT 검증 컨텍스트로 새로 쓰이므로 추가했다
-    // (questions/responses/loadedSurvey 는 이미 아래 목록에 있어 injectCalc 의 나머지 의존성은 충족됨).
+    // 안정 세터(setHighlightQuestionIds/setIsSubmitting/setIsCompleted/setDuplicateStatus/setInviteIsInvalid)와
+    // buildOptTextsPayload(module-level helper)는 props 라 exhaustive-deps 가 경고하지만, 모두 안정 참조라 런타임 동작 불변.
+    // contactAttrs 는 injectCalc(계산 칸 저장 주입)의 LUT 컨텍스트로 쓰인다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     contactAttrs,
-    priorAnswers,
     adminContext,
     currentResponseId,
     currentStep,
     currentStepIndex,
     evalCtx,
-    groups,
     inviteToken,
     isAdminEdit,
     isPreview,
-    isQuestionAnswered,
-    isQuestionRequired,
-    optionTextsByQuestion,
     loadedSurvey,
     questions,
     resetResponseState,
     responses,
     sessionId,
     setCurrentResponseId,
-    setNumericErrorStepIndex,
-    steps,
     versionId,
     onVersionRebase,
     visibleQuestions,
@@ -1621,6 +1475,10 @@ export function useResponseLifecycle({
   // 예약 재시도·연결 복구·화면 복귀·「지금 다시 보내기」가 부르는 제출 — 최신 handleSubmit 을 부른다.
   useEffect(() => {
     retrySubmitRef.current = () => {
+      if (submitGate && !submitGate()) {
+        submitRetry.cancel();
+        return;
+      }
       void handleSubmit();
     };
   });
@@ -1638,6 +1496,10 @@ export function useResponseLifecycle({
     saveBand,
     submitRetry,
     retrySubmitNow: () => {
+      if (submitGate && !submitGate()) {
+        submitRetry.cancel();
+        return;
+      }
       void handleSubmit();
     },
   };

@@ -30,6 +30,7 @@ import { useInlineSurveyLocale } from '@/features/question-renderer/survey-local
 import { substituteTokens } from '@/lib/survey/substitute-tokens';
 import { cn } from '@/lib/utils';
 import { Question, QuestionGroup } from '@/types/survey';
+import type { BranchEvalCtx } from '@/utils/branch-logic';
 import { systemText } from '@/utils/system-strings';
 
 type ResponsesMap = Record<string, unknown>;
@@ -70,6 +71,11 @@ interface Props {
   activeGroupId?: string | null;
   /** 지금 초점인 문항. 그룹이 초점이면 null. */
   focusedQuestionId?: string | null;
+  /**
+   * 흐름의 조건 평가 재료(명단 값 위에 인용값) — 판단 항목이 아닌 문항(일반 렌더)이 보기 표의 숨은 그룹을
+   * 필수 안내에서 빼는 데 쓴다. 일반 쪽(PageStepView)과 같은 값을 넘겨야 차단 판정과 같은 그룹을 짚는다.
+   */
+  evalCtx?: BranchEvalCtx | undefined;
 }
 
 /** 한 블록(문항이 실제로 속한 그룹) 단위 묶음. 앵커가 하위그룹에도 붙으므로 root 가 아니다. */
@@ -93,6 +99,7 @@ export function DemandChecklist({
   onGroupSelect,
   activeGroupId = null,
   focusedQuestionId = null,
+  evalCtx,
 }: Props) {
   const attrs = useContactAttrs();
   const quotes = useAnswerQuotes();
@@ -187,6 +194,7 @@ export function DemandChecklist({
           isActiveGroup={block.id !== null && block.id === activeGroupId}
           focusedQuestionId={focusedQuestionId}
           pairs={pairs}
+          evalCtx={evalCtx}
         />
       ))}
     </div>
@@ -210,6 +218,7 @@ function BlockCard({
   isActiveGroup,
   focusedQuestionId,
   pairs,
+  evalCtx,
 }: {
   block: Block;
   blockName: string | null;
@@ -228,6 +237,7 @@ function BlockCard({
   isActiveGroup: boolean;
   focusedQuestionId: string | null;
   pairs: OpinionPairs;
+  evalCtx: BranchEvalCtx | undefined;
 }) {
   const locale = useInlineSurveyLocale();
   const judgements = useMemo(
@@ -325,6 +335,7 @@ function BlockCard({
               showRequiredMessage={requiredMessageQuestionIds.has(item.question.id)}
               showChangeConfirmMessage={changeConfirmMessageQuestionIds.has(item.question.id)}
               issues={numericIssues.get(item.question.id)}
+              evalCtx={evalCtx}
             />
           </div>
         );

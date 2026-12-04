@@ -1,0 +1,3355 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`column-display-condition > 데스크톱 — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+      "rt0",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "rs0",
+      "rt0",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "rs0",
+      "rt0",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+    ],
+  },
+}
+`;
+
+exports[`column-display-condition > 모바일 auto — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`column-display-condition > 모바일 axis-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`column-display-condition > 모바일 drilldown-original-row — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+}
+`;
+
+exports[`column-display-condition > 모바일 item-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`column-display-condition > 모바일 original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+      "rt0",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "rs0",
+      "rt0",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "rs0",
+      "rt0",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+    ],
+  },
+}
+`;
+
+exports[`column-display-condition > 모바일 row-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`column-display-condition > 모바일 row-group-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`column-display-condition > 모바일 row-wise-original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`column-display-condition > 모바일 row-wise-scale — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`dynamic-row > 데스크톱 — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+      "rt0",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`dynamic-row > 모바일 auto — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`dynamic-row > 모바일 axis-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`dynamic-row > 모바일 drilldown-original-row — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+}
+`;
+
+exports[`dynamic-row > 모바일 item-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`dynamic-row > 모바일 original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+      "rt0",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`dynamic-row > 모바일 row-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`dynamic-row > 모바일 row-group-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`dynamic-row > 모바일 row-wise-original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "r0c1",
+    ],
+    "controls": 1,
+    "headers": [
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+    ],
+    "controls": 1,
+    "headers": [
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`dynamic-row > 모바일 row-wise-scale — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "r0c1",
+    ],
+    "controls": 1,
+    "headers": [
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+    ],
+    "controls": 1,
+    "headers": [
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`repeat-block-condition > 데스크톱 — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+      "rt0",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`repeat-block-condition > 모바일 auto — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`repeat-block-condition > 모바일 axis-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`repeat-block-condition > 모바일 drilldown-original-row — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+}
+`;
+
+exports[`repeat-block-condition > 모바일 item-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`repeat-block-condition > 모바일 original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+      "rt0",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`repeat-block-condition > 모바일 row-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`repeat-block-condition > 모바일 row-group-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`repeat-block-condition > 모바일 row-wise-original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "r0c1",
+    ],
+    "controls": 1,
+    "headers": [
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+    ],
+    "controls": 1,
+    "headers": [
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`repeat-block-condition > 모바일 row-wise-scale — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "r0c1",
+    ],
+    "controls": 1,
+    "headers": [
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+    ],
+    "controls": 1,
+    "headers": [
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`row-display-condition > 데스크톱 — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+      "rt0",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`row-display-condition > 모바일 auto — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`row-display-condition > 모바일 axis-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`row-display-condition > 모바일 drilldown-original-row — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+}
+`;
+
+exports[`row-display-condition > 모바일 item-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`row-display-condition > 모바일 original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+      "rt0",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`row-display-condition > 모바일 row-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`row-display-condition > 모바일 row-group-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+}
+`;
+
+exports[`row-display-condition > 모바일 row-wise-original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "r0c1",
+    ],
+    "controls": 1,
+    "headers": [
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+    ],
+    "controls": 1,
+    "headers": [
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`row-display-condition > 모바일 row-wise-scale — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "r0c1",
+    ],
+    "controls": 1,
+    "headers": [
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+    ],
+    "controls": 1,
+    "headers": [
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`staged-columns > 데스크톱 — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+      "rt0",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "rs0",
+      "rt0",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+      "rt0",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`staged-columns > 모바일 auto — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`staged-columns > 모바일 axis-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`staged-columns > 모바일 drilldown-original-row — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+}
+`;
+
+exports[`staged-columns > 모바일 item-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`staged-columns > 모바일 original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+      "rt0",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "rs0",
+      "rt0",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+      "rt0",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`staged-columns > 모바일 row-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`staged-columns > 모바일 row-group-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`staged-columns > 모바일 row-wise-original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`staged-columns > 모바일 row-wise-scale — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`staged-rows > 데스크톱 — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+      "rt0",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+      "rt0",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`staged-rows > 모바일 auto — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`staged-rows > 모바일 axis-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`staged-rows > 모바일 drilldown-original-row — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+}
+`;
+
+exports[`staged-rows > 모바일 item-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`staged-rows > 모바일 original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+      "rt0",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+      "rt0",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`staged-rows > 모바일 row-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`staged-rows > 모바일 row-group-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`staged-rows > 모바일 row-wise-original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "r0c1",
+    ],
+    "controls": 1,
+    "headers": [
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`staged-rows > 모바일 row-wise-scale — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "r0c1",
+    ],
+    "controls": 1,
+    "headers": [
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`unopened-repeat-bundles > 데스크톱 — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+      "rt0",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+      "rt0",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`unopened-repeat-bundles > 모바일 auto — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`unopened-repeat-bundles > 모바일 axis-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`unopened-repeat-bundles > 모바일 drilldown-original-row — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+}
+`;
+
+exports[`unopened-repeat-bundles > 모바일 item-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+    ],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`unopened-repeat-bundles > 모바일 original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+      "rt0",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+    ],
+    "controls": 1,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+      "rs0",
+      "rs1",
+      "rt0",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`unopened-repeat-bundles > 모바일 row-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`unopened-repeat-bundles > 모바일 row-group-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 1,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`unopened-repeat-bundles > 모바일 row-wise-original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "r0c1",
+    ],
+    "controls": 1,
+    "headers": [
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`unopened-repeat-bundles > 모바일 row-wise-scale — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "H",
+      "r0c1",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "H",
+      "r0c1",
+    ],
+    "controls": 1,
+    "headers": [
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "H",
+      "r0c1",
+      "T",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`가로 병합 시작 열 — 열 단계 > 데스크톱 — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c0",
+      "r0c1",
+      "r0c2",
+      "rmc0",
+      "A",
+    ],
+    "controls": 3,
+    "headers": [
+      "항목",
+      "가",
+      "나",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c0",
+      "r0c2",
+      "rmc0",
+      "B",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "나",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c0",
+      "r0c1",
+      "r0c2",
+      "rmc0",
+      "A",
+    ],
+    "controls": 3,
+    "headers": [
+      "항목",
+      "가",
+      "나",
+    ],
+  },
+}
+`;
+
+exports[`가로 병합 시작 열 — 열 단계 > 모바일 auto — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 3,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 3,
+    "headers": [],
+  },
+}
+`;
+
+exports[`가로 병합 시작 열 — 열 단계 > 모바일 axis-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c1",
+      "A",
+      "r0c2",
+    ],
+    "controls": 3,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c2",
+      "B",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c1",
+      "A",
+      "r0c2",
+    ],
+    "controls": 3,
+    "headers": [],
+  },
+}
+`;
+
+exports[`가로 병합 시작 열 — 열 단계 > 모바일 drilldown-original-row — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+}
+`;
+
+exports[`가로 병합 시작 열 — 열 단계 > 모바일 item-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c1",
+      "r0c2",
+      "A",
+    ],
+    "controls": 3,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c2",
+      "B",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c1",
+      "r0c2",
+      "A",
+    ],
+    "controls": 3,
+    "headers": [],
+  },
+}
+`;
+
+exports[`가로 병합 시작 열 — 열 단계 > 모바일 original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c0",
+      "r0c1",
+      "r0c2",
+      "rmc0",
+      "A",
+    ],
+    "controls": 3,
+    "headers": [
+      "항목",
+      "가",
+      "나",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c0",
+      "r0c2",
+      "rmc0",
+      "B",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "나",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c0",
+      "r0c1",
+      "r0c2",
+      "rmc0",
+      "A",
+    ],
+    "controls": 3,
+    "headers": [
+      "항목",
+      "가",
+      "나",
+    ],
+  },
+}
+`;
+
+exports[`가로 병합 시작 열 — 열 단계 > 모바일 row-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 3,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 3,
+    "headers": [],
+  },
+}
+`;
+
+exports[`가로 병합 시작 열 — 열 단계 > 모바일 row-group-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 3,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 3,
+    "headers": [],
+  },
+}
+`;
+
+exports[`가로 병합 시작 열 — 열 단계 > 모바일 row-wise-original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c1",
+      "r0c2",
+      "A",
+    ],
+    "controls": 3,
+    "headers": [
+      "가",
+      "나",
+      "가",
+      "나",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c2",
+      "B",
+    ],
+    "controls": 2,
+    "headers": [
+      "나",
+      "나",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c1",
+      "r0c2",
+      "A",
+    ],
+    "controls": 3,
+    "headers": [
+      "가",
+      "나",
+      "가",
+      "나",
+    ],
+  },
+}
+`;
+
+exports[`가로 병합 시작 열 — 열 단계 > 모바일 row-wise-scale — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c1",
+      "r0c2",
+      "A",
+    ],
+    "controls": 3,
+    "headers": [
+      "가",
+      "나",
+      "가",
+      "나",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c2",
+      "B",
+    ],
+    "controls": 2,
+    "headers": [
+      "나",
+      "나",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c1",
+      "r0c2",
+      "A",
+    ],
+    "controls": 3,
+    "headers": [
+      "가",
+      "나",
+      "가",
+      "나",
+    ],
+  },
+}
+`;
+
+exports[`가로 병합 시작 열 — 조건 > 데스크톱 — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c0",
+      "r0c1",
+      "r0c2",
+      "rmc0",
+      "A",
+    ],
+    "controls": 3,
+    "headers": [
+      "항목",
+      "가",
+      "나",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c0",
+      "r0c2",
+      "rmc0",
+      "B",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "나",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c0",
+      "r0c2",
+      "rmc0",
+      "B",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "나",
+    ],
+  },
+}
+`;
+
+exports[`가로 병합 시작 열 — 조건 > 모바일 auto — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 3,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`가로 병합 시작 열 — 조건 > 모바일 axis-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c1",
+      "A",
+      "r0c2",
+    ],
+    "controls": 3,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c2",
+      "B",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c2",
+      "B",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`가로 병합 시작 열 — 조건 > 모바일 drilldown-original-row — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+}
+`;
+
+exports[`가로 병합 시작 열 — 조건 > 모바일 item-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c1",
+      "r0c2",
+      "A",
+    ],
+    "controls": 3,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c2",
+      "B",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c2",
+      "B",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`가로 병합 시작 열 — 조건 > 모바일 original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c0",
+      "r0c1",
+      "r0c2",
+      "rmc0",
+      "A",
+    ],
+    "controls": 3,
+    "headers": [
+      "항목",
+      "가",
+      "나",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c0",
+      "r0c2",
+      "rmc0",
+      "B",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "나",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c0",
+      "r0c2",
+      "rmc0",
+      "B",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "나",
+    ],
+  },
+}
+`;
+
+exports[`가로 병합 시작 열 — 조건 > 모바일 row-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 3,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`가로 병합 시작 열 — 조건 > 모바일 row-group-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 3,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`가로 병합 시작 열 — 조건 > 모바일 row-wise-original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c1",
+      "r0c2",
+      "A",
+    ],
+    "controls": 3,
+    "headers": [
+      "가",
+      "나",
+      "가",
+      "나",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c2",
+      "B",
+    ],
+    "controls": 2,
+    "headers": [
+      "나",
+      "나",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c2",
+      "B",
+    ],
+    "controls": 2,
+    "headers": [
+      "나",
+      "나",
+    ],
+  },
+}
+`;
+
+exports[`가로 병합 시작 열 — 조건 > 모바일 row-wise-scale — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c1",
+      "r0c2",
+      "A",
+    ],
+    "controls": 3,
+    "headers": [
+      "가",
+      "나",
+      "가",
+      "나",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c2",
+      "B",
+    ],
+    "controls": 2,
+    "headers": [
+      "나",
+      "나",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c2",
+      "B",
+    ],
+    "controls": 2,
+    "headers": [
+      "나",
+      "나",
+    ],
+  },
+}
+`;
+
+exports[`세로 병합 시작 행 — 조건 > 데스크톱 — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c0",
+      "r0c1",
+      "rsc0",
+      "A",
+      "rtc0",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c0",
+      "r0c1",
+      "rtc0",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c0",
+      "r0c1",
+      "rtc0",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`세로 병합 시작 행 — 조건 > 모바일 auto — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`세로 병합 시작 행 — 조건 > 모바일 axis-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`세로 병합 시작 행 — 조건 > 모바일 drilldown-original-row — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+}
+`;
+
+exports[`세로 병합 시작 행 — 조건 > 모바일 item-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`세로 병합 시작 행 — 조건 > 모바일 original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c0",
+      "r0c1",
+      "rsc0",
+      "A",
+      "rtc0",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c0",
+      "r0c1",
+      "rtc0",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c0",
+      "r0c1",
+      "rtc0",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`세로 병합 시작 행 — 조건 > 모바일 row-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`세로 병합 시작 행 — 조건 > 모바일 row-group-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`세로 병합 시작 행 — 조건 > 모바일 row-wise-original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 3,
+    "headers": [
+      "값",
+      "값",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`세로 병합 시작 행 — 조건 > 모바일 row-wise-scale — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 3,
+    "headers": [
+      "값",
+      "값",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`세로 병합 시작 행 — 행 차례로 열기 > 데스크톱 — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c0",
+      "r0c1",
+      "rsc0",
+      "A",
+      "rtc0",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c0",
+      "r0c1",
+      "rsc0",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c0",
+      "r0c1",
+      "rsc0",
+      "A",
+      "rtc0",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`세로 병합 시작 행 — 행 차례로 열기 > 모바일 auto — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`세로 병합 시작 행 — 행 차례로 열기 > 모바일 axis-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`세로 병합 시작 행 — 행 차례로 열기 > 모바일 drilldown-original-row — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 0,
+    "headers": [],
+  },
+}
+`;
+
+exports[`세로 병합 시작 행 — 행 차례로 열기 > 모바일 item-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`세로 병합 시작 행 — 행 차례로 열기 > 모바일 original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c0",
+      "r0c1",
+      "rsc0",
+      "A",
+      "rtc0",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c0",
+      "r0c1",
+      "rsc0",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c0",
+      "r0c1",
+      "rsc0",
+      "A",
+      "rtc0",
+    ],
+    "controls": 2,
+    "headers": [
+      "항목",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`세로 병합 시작 행 — 행 차례로 열기 > 모바일 row-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`세로 병합 시작 행 — 행 차례로 열기 > 모바일 row-group-cards — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨었을때": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [],
+    "controls": 2,
+    "headers": [],
+  },
+}
+`;
+
+exports[`세로 병합 시작 행 — 행 차례로 열기 > 모바일 row-wise-original — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 3,
+    "headers": [
+      "값",
+      "값",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 3,
+    "headers": [
+      "값",
+      "값",
+      "값",
+    ],
+  },
+}
+`;
+
+exports[`세로 병합 시작 행 — 행 차례로 열기 > 모바일 row-wise-scale — 그려진 칸과 머리글 1`] = `
+{
+  "보일때": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 3,
+    "headers": [
+      "값",
+      "값",
+      "값",
+    ],
+  },
+  "숨었을때": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 2,
+    "headers": [
+      "값",
+      "값",
+    ],
+  },
+  "숨은채_추가누른뒤": {
+    "cells": [
+      "r0c1",
+      "A",
+    ],
+    "controls": 3,
+    "headers": [
+      "값",
+      "값",
+      "값",
+    ],
+  },
+}
+`;

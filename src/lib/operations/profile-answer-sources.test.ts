@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
+import {
+  planExportVariables,
+  type PreparedExportQuestions,
+} from '@/lib/analytics/export-variable-plan';
 import { buildProfileAnswerModel } from '@/lib/operations/profile-answer-sources';
 import { answerColumnKey } from '@/lib/operations/profile-columns-format';
 import { normalizeQuestions } from '@/lib/question';
@@ -50,11 +54,19 @@ function choiceTable(id: string, code: string, groupKeys: string[]): unknown {
   });
 }
 
+/** 응답 내역 쓰임의 계획 — 픽스처를 준비된 문항으로 본다 */
+function historyPlan(prepared: readonly Question[]) {
+  return planExportVariables({
+    use: 'responseHistory',
+    prepared: prepared as unknown as PreparedExportQuestions,
+  });
+}
+
 describe('buildProfileAnswerModel — 보기 그룹', () => {
   const prepared = hydrateQuestionsForSpss(
     normalizeQuestions([choiceTable('q-one', 'G1', ['default']), choiceTable('q-two', 'G2', ['rad01', 'rad02'])] as never) as Question[],
   );
-  const { sources, choices } = buildProfileAnswerModel(prepared, new Set());
+  const { sources, choices } = buildProfileAnswerModel(historyPlan(prepared), new Set());
 
   it('그룹이 default 하나면 문항 열 하나(보기 = 표의 보기 칸), 여럿이면 후보에서 뺀다', () => {
     expect(sources.map((s) => s.varName)).toEqual(['G1']);
@@ -66,7 +78,7 @@ describe('buildProfileAnswerModel — 보기 그룹', () => {
 });
 
 describe('buildProfileAnswerModel — 응답값 열 후보', () => {
-  const { sources, choices } = buildProfileAnswerModel(questions, new Set());
+  const { sources, choices } = buildProfileAnswerModel(historyPlan(questions), new Set());
   const byKey = new Map(sources.map((s) => [s.key, s]));
 
   it('글자 문항·입력 칸에 더해 보기 문항과 표의 선택 칸이 후보에 오른다 — 화면 순서', () => {

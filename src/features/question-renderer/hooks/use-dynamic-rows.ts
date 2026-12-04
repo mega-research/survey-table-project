@@ -5,14 +5,8 @@ import {
   useDynamicRowLayout,
 } from '@/features/question-renderer/hooks/use-dynamic-row-layout';
 import { useDynamicRowState } from '@/features/question-renderer/hooks/use-dynamic-row-state';
-import {
-  type UseRowRepeatReturn,
-  useRowRepeat,
-} from '@/features/question-renderer/hooks/use-row-repeat';
-import {
-  type UseStagedRowsReturn,
-  useStagedRows,
-} from '@/features/question-renderer/hooks/use-staged-rows';
+import { useRowRepeat } from '@/features/question-renderer/hooks/use-row-repeat';
+import { useStagedRows } from '@/features/question-renderer/hooks/use-staged-rows';
 import { isTableRowCompleted } from '@/features/question-renderer/utils/table-row-completion';
 import { collectTableCells } from '@/lib/survey/cell-gating';
 import type {
@@ -24,81 +18,38 @@ import type {
 import { recalculateRowspansForVisibleRows } from '@/utils/table-merge-helpers';
 
 /**
- * 동적 행 파이프라인 facade — 동적 행 기능의 단일 진입점.
+ * 동적 행 파이프라인 — 두 걸음이고 그 사이에 「보이는 칸」 판정(`lib/survey/visible-cells`)이 선다.
  *
- * 상태(useDynamicRowState) → 가시 행 필터링(동적 그룹 제외 + rowspan 재계산) →
- * 레이아웃(useDynamicRowLayout) → 행 완료 맵까지의 호출 순서와 데이터 배선
- * (상태 출력 6개 → 필터 → 레이아웃 입력)을 이 모듈이 소유한다. 호출자는 파이프라인의
- * 존재를 모르고 렌더 계약(displayRows·gridMap·핸들러)만 소비한다.
+ * 1. `useDynamicRowSession` — 화면 상태: 동적 행 선택 · 펼침 · 모달(useDynamicRowState), 행 반복 · 행 차례로 열기의
+ *    열린 수(세션으로 「+」를 누른 것 포함). 판정이 읽을 「화면이 아직 닫아 둔 범위」(`hiddenRowIds`)가 여기서 나온다.
+ * 2. `useDynamicRows` — **어디에 그리는가**만: 판정이 보인다고 낸 행(`visibleRowIds`)을 본문 격자 · 선택 줄 아래 펼친
+ *    자리 · 버튼 줄로 나눠 놓고 grid 좌표와 행 완료 맵을 낸다. 「보이는가」(행 · 열 조건, 닫힌 범위, 그룹 조건)는
+ *    판정이 정한다 — 이 훅은 거르지 않는다.
  *
- * 두 내부 훅(use-dynamic-row-state, use-dynamic-row-layout)은 이 facade 의
- * implementation 이다 — 컴포넌트는 이 훅만 import 한다.
- *
- * displayCondition 평가(branch-logic, allResponses 의존)는 호출자 소유다:
- * - conditionVisibleRowIds: 행 displayCondition 평가 결과 (null = 필터 없음) — 본문 행과 펼친 그룹 행 둘 다 거른다
- * - hiddenGroupIds: 동적 그룹 displayCondition 평가 결과
- * 열 필터링(visibleColumns/columnFilteredRows)도 호출자 소유 — 결과만 주입받는다.
+ * 두 내부 훅(use-dynamic-row-state, use-dynamic-row-layout)은 이 모듈의 implementation 이다 — 컴포넌트는 이 모듈만
+ * import 한다.
  */
 
-interface UseDynamicRowsParams {
+interface UseDynamicRowSessionParams {
   questionId: string;
-  /** 원본 전체 행 (셀렉터 앵커 역추적·그룹 소속 판정용) */
+  /** 원본 전체 행 (셀렉터 앵커 역추적·그룹 소속 판정 · 벌 · 묶음 판정용) */
   rows: TableRow[];
-  /** 열 displayCondition 필터 + colspan 재계산 후 행 (호출자 소유) */
-  columnFilteredRows: TableRow[];
-  /** 행 displayCondition 평가 결과 — null 이면 조건 필터 없음 (호출자 소유) */
-  conditionVisibleRowIds?: Set<string> | null | undefined;
-  /** 그룹 displayCondition 으로 숨길 그룹 ID (호출자 소유) */
-  hiddenGroupIds?: Set<string> | undefined;
   dynamicRowConfigs?: DynamicRowGroupConfig[] | undefined;
-  /** 행 반복 설정 — 구조에 펼쳐진 벌 중 몇 벌을 보일지 정하는 데만 쓴다 */
+  /** 행 반복 설정 — 구조에 펼쳐진 벌 중 몇 벌을 열어 둘지 정하는 데만 쓴다 */
   rowRepeatConfig?: RowRepeatConfig | null | undefined;
   /** 행 반복 — 값이 없어도 열어 둘 벌 수(「처음엔 접어 두기」면 0). 호출부가 조건을 평가한다 */
   repeatMinOpen?: 0 | 1 | undefined;
   /** 행 반복 블록 표시 조건이 거짓 — 버튼을 내지 않는다(행은 행 조건으로 이미 숨는다) */
   repeatBlockHidden?: boolean | undefined;
-  /** 행 차례로 열기 설정 — 저작된 행 묶음 중 몇 행을 보일지 정하는 데만 쓴다 */
+  /** 행 차례로 열기 설정 — 저작된 행 묶음 중 몇 행을 열어 둘지 정하는 데만 쓴다 */
   stagedRowsConfig?: StagedRowsConfig | null | undefined;
   value?: Record<string, unknown> | undefined;
   onChange?: ((v: Record<string, unknown>) => void) | undefined;
-  headerRowCount: number;
 }
 
-interface UseDynamicRowsReturn {
-  // 렌더 계약
-  displayRows: TableRow[];
-  rowGridMap: Map<string, number>;
-  selectorGridMap: Map<string, number>;
-  groupSelectedCountMap: Map<string, number>;
-  expandedGroupRows: Map<string, TableRow[]>;
-  rowCompletionMap: Map<string, boolean>;
-  // 응답·선택 상태
-  currentResponse: Record<string, unknown>;
-  groupConfigMap: Map<string, DynamicRowGroupConfig>;
-  dynamicRows: TableRow[];
-  hasDynamicRows: boolean;
-  selectedRowIds: string[];
-  // 모달·펼침 상태와 핸들러
-  activeGroupId: string | null;
-  handleSelectGroup: (id: string) => void;
-  handleDynamicRowSelect: (rowIds: string[]) => void;
-  closeModal: () => void;
-  expandedGroupIds: Set<string>;
-  toggleGroupExpanded: (groupId: string) => void;
-  // 행 반복 (구조에 펼쳐진 벌의 노출 제어)
-  rowRepeat: UseRowRepeatReturn;
-  // 행 차례로 열기 (저작된 행 묶음의 노출 제어)
-  stagedRows: UseStagedRowsReturn;
-  /** 표 안 버튼 줄의 자리 — 보이는 묶음 행이 없으면 null (호출부가 표 아래 버튼으로 폴백) */
-  stagedControl: StagedControlPlacement | null;
-}
-
-export function useDynamicRows({
+export function useDynamicRowSession({
   questionId,
   rows,
-  columnFilteredRows,
-  conditionVisibleRowIds,
-  hiddenGroupIds,
   dynamicRowConfigs,
   rowRepeatConfig,
   repeatMinOpen,
@@ -106,35 +57,14 @@ export function useDynamicRows({
   stagedRowsConfig,
   value,
   onChange,
-  headerRowCount,
-}: UseDynamicRowsParams): UseDynamicRowsReturn {
-  // 1) 동적 행 상태 — store 구독, 선택/펼침 상태, 핸들러
-  const {
-    currentResponse,
-    groupConfigMap,
-    dynamicRows,
-    hasDynamicRows,
-    selectedRowIds,
-    activeGroupId,
-    handleSelectGroup,
-    handleDynamicRowSelect,
-    closeModal,
-    expandedGroupIds,
-    toggleGroupExpanded,
-  } = useDynamicRowState({
-    questionId,
-    rows,
-    dynamicRowConfigs,
-    value,
-    onChange,
-  });
+}: UseDynamicRowSessionParams) {
+  // 동적 행 상태 — store 구독, 선택/펼침 상태, 핸들러
+  const state = useDynamicRowState({ questionId, rows, dynamicRowConfigs, value, onChange });
 
-  // 1-b) 행 반복 가시성 — 구조에 펼쳐진 벌 중 지금 보일 벌을 정한다.
-  //      동적 그룹 필터·행 조건 필터와 같은 층이다 (행을 숨겼다 보였다 하는 일).
-  //      **구조 전체 행**을 넘긴다 — columnFilteredRows 는 조건으로 숨은 열의 셀이 이미
-  //      빠진 목록이라, 그걸로 판정하면 숨은 칸의 값이 벌 판정과 접기(값 비우기)에서
-  //      통째로 빠진다. 응답자가 지운 벌이 내보내기의 "쓰인 벌"로 남고, 조건이 뒤집히면
-  //      지운 값이 되살아난다. 숨기는 것은 렌더의 일이고 값의 소재는 구조가 안다.
+  // 행 반복 — 구조에 펼쳐진 벌 중 지금 열어 둔 벌.
+  //      **구조 전체 행**을 넘긴다 — 열을 거른 행은 조건으로 숨은 열의 셀이 이미 빠진 목록이라, 그걸로 판정하면
+  //      숨은 칸의 값이 벌 판정과 접기(값 비우기)에서 통째로 빠진다. 응답자가 지운 벌이 내보내기의 "쓰인 벌"로
+  //      남고, 조건이 뒤집히면 지운 값이 되살아난다. 숨기는 것은 렌더의 일이고 값의 소재는 구조가 안다.
   const rowRepeat = useRowRepeat({
     questionId,
     rows,
@@ -144,34 +74,72 @@ export function useDynamicRows({
     value,
     onChange,
   });
-  const hiddenRepeatRowIds = rowRepeat.hiddenRowIds;
 
-  // 1-c) 행 차례로 열기 가시성 — 행 반복과 같은 층이고 같은 이유로 구조 전체 행을 넘긴다.
+  // 행 차례로 열기 — 행 반복과 같은 층이고 같은 이유로 구조 전체 행을 넘긴다.
   //      다른 점은 행의 출처뿐이다: 저쪽은 복제된 벌, 이쪽은 저작된 평범한 행.
-  const stagedRows = useStagedRows({
-    questionId,
-    rows,
-    stagedRowsConfig,
-    value,
-    onChange,
-  });
-  const hiddenStagedRowIds = stagedRows.hiddenRowIds;
+  const stagedRows = useStagedRows({ questionId, rows, stagedRowsConfig, value, onChange });
 
-  // 2) 가시 행 필터링 — 행 displayCondition 결과 적용 + 동적 그룹 행 제외 + rowspan 재계산
-  const visibleRows = useMemo(() => {
+  return { ...state, rowRepeat, stagedRows };
+}
+
+export type DynamicRowSession = ReturnType<typeof useDynamicRowSession>;
+
+interface UseDynamicRowsParams {
+  /** 1걸음의 화면 상태 */
+  session: DynamicRowSession;
+  /** 원본 전체 행 (셀렉터 앵커 역추적·그룹 소속 판정용) */
+  rows: TableRow[];
+  /** 열만 투영한 행 — 판정의 `columnRows` */
+  columnFilteredRows: TableRow[];
+  /**
+   * 보이는 행 — 판정의 `shownRowIds`(행 조건 · 닫힌 범위를 지난 행)에서 머리글로 올린 행을 뺀 것. null 이면 전부.
+   * 본문 행과 펼친 그룹 행 둘 다 이것으로 고른다.
+   */
+  visibleRowIds?: ReadonlySet<string> | null | undefined;
+  /** 그룹 표시 조건으로 숨은 그룹 ID — 판정의 `hiddenDynamicGroupIds` */
+  hiddenGroupIds?: ReadonlySet<string> | undefined;
+  /** 행 차례로 열기 설정 — 버튼 줄 앵커(묶음 행)를 찾는 데만 쓴다 */
+  stagedRowsConfig?: StagedRowsConfig | null | undefined;
+  headerRowCount: number;
+}
+
+interface UseDynamicRowsReturn extends DynamicRowSession {
+  // 렌더 계약
+  displayRows: TableRow[];
+  rowGridMap: Map<string, number>;
+  selectorGridMap: Map<string, number>;
+  groupSelectedCountMap: Map<string, number>;
+  expandedGroupRows: Map<string, TableRow[]>;
+  rowCompletionMap: Map<string, boolean>;
+  /** 표 안 버튼 줄의 자리 — 보이는 묶음 행이 없으면 null (호출부가 표 아래 버튼으로 폴백) */
+  stagedControl: StagedControlPlacement | null;
+}
+
+export function useDynamicRows({
+  session,
+  rows,
+  columnFilteredRows,
+  visibleRowIds,
+  hiddenGroupIds,
+  stagedRowsConfig,
+  headerRowCount,
+}: UseDynamicRowsParams): UseDynamicRowsReturn {
+  const {
+    currentResponse,
+    groupConfigMap,
+    hasDynamicRows,
+    selectedRowIds,
+    expandedGroupIds,
+    stagedRows,
+  } = session;
+
+  // 본문 격자의 행 — 판정이 보인다고 낸 행에서 동적 그룹 소속 행을 뺀다(선택 줄 아래 펼친 자리에 그린다)
+  const bodyRows = useMemo(() => {
     if (columnFilteredRows.length === 0) return columnFilteredRows;
     let filtered = columnFilteredRows;
 
-    if (conditionVisibleRowIds) {
-      filtered = filtered.filter((row) => conditionVisibleRowIds.has(row.id));
-    }
-
-    if (hiddenRepeatRowIds.size > 0) {
-      filtered = filtered.filter((row) => !hiddenRepeatRowIds.has(row.id));
-    }
-
-    if (hiddenStagedRowIds.size > 0) {
-      filtered = filtered.filter((row) => !hiddenStagedRowIds.has(row.id));
+    if (visibleRowIds) {
+      filtered = filtered.filter((row) => visibleRowIds.has(row.id));
     }
 
     if (hasDynamicRows) {
@@ -187,16 +155,9 @@ export function useDynamicRows({
       });
     }
 
-    const visibleRowIds = new Set(filtered.map((r) => r.id));
-    return recalculateRowspansForVisibleRows(columnFilteredRows, visibleRowIds);
-  }, [
-    columnFilteredRows,
-    conditionVisibleRowIds,
-    hasDynamicRows,
-    groupConfigMap,
-    hiddenRepeatRowIds,
-    hiddenStagedRowIds,
-  ]);
+    const bodyRowIds = new Set(filtered.map((r) => r.id));
+    return recalculateRowspansForVisibleRows(columnFilteredRows, bodyRowIds);
+  }, [columnFilteredRows, visibleRowIds, hasDynamicRows, groupConfigMap]);
 
   // 버튼 줄 앵커 판정용 — 묶음의 행 id. 가려진 행은 visibleRows 에 없으므로 레이아웃은
   // "보이는 마지막 묶음 행"만 찾으면 된다.
@@ -217,8 +178,8 @@ export function useDynamicRows({
   } = useDynamicRowLayout({
     rows,
     columnFilteredRows,
-    visibleRows,
-    conditionVisibleRowIds,
+    visibleRows: bodyRows,
+    conditionVisibleRowIds: visibleRowIds,
     groupConfigMap,
     selectedRowIds,
     hasDynamicRows,
@@ -244,25 +205,13 @@ export function useDynamicRows({
   }, [rows, displayRows, expandedGroupRows, currentResponse]);
 
   return {
+    ...session,
     displayRows,
     rowGridMap,
     selectorGridMap,
     groupSelectedCountMap,
     expandedGroupRows,
     rowCompletionMap,
-    currentResponse,
-    groupConfigMap,
-    dynamicRows,
-    hasDynamicRows,
-    selectedRowIds,
-    activeGroupId,
-    handleSelectGroup,
-    handleDynamicRowSelect,
-    closeModal,
-    expandedGroupIds,
-    toggleGroupExpanded,
-    rowRepeat,
-    stagedRows,
     stagedControl,
   };
 }

@@ -6,6 +6,8 @@ import { notDeletedResponse, notTestResponse } from '@/server/response-filters';
 import { findContactByInviteToken } from '@/server/read-models/invite-lookup';
 import type { CheckResult, ServerSignals } from '@/lib/duplicate-detection/types';
 
+import { isInviteSpent } from '../domain/duplicate';
+
 export async function checkTrackA(
   surveyId: string,
   inviteToken: string,
@@ -19,7 +21,11 @@ export async function checkTrackA(
   if (lookup.kind === 'invalid_test') {
     return { blocked: true, reason: 'invalid_test_token' };
   }
-  if (!lookup.isTest && lookup.respondedAt) {
+  if (
+    !lookup.isTest &&
+    lookup.respondedAt &&
+    isInviteSpent(await loadInviteMarkerResponses(surveyId, lookup.contactTargetId))
+  ) {
     return { blocked: true, reason: 'token_already_used' };
   }
   return {
@@ -27,6 +33,25 @@ export async function checkTrackA(
     contactTargetId: lookup.contactTargetId,
     ...(lookup.isTest ? { isTestTarget: true } : {}),
   };
+}
+
+/**
+ * 완료 표식을 남겼을 수 있는 대상의 응답 행 — 휴지통에 간 것까지. 표식이 찍힌 대상만 읽으므로(재진입) 첫 진입에는 왕복이 늘지 않는다.
+ * 정방향(`survey_responses.contact_target_id`)과 역방향(`contact_targets.response_id` — 옛 행은 이쪽만 있다)을 함께 본다.
+ */
+async function loadInviteMarkerResponses(surveyId: string, contactTargetId: string) {
+  const rows = await db.query.surveyResponses.findMany({
+    where: and(
+      eq(surveyResponses.surveyId, surveyId),
+      or(
+        eq(surveyResponses.contactTargetId, contactTargetId),
+        // 하위 조회는 별칭을 직접 쓴다 — 관계 질의(findMany)는 안쪽 열까지 바깥 표 별칭으로 고쳐 써서 열 객체를 넣으면 깨진다(실DB 로 확인).
+        sql`${surveyResponses.id} IN (SELECT ct.response_id FROM contact_targets ct WHERE ct.id = ${contactTargetId} AND ct.survey_id = ${surveyId})`,
+      ),
+    ),
+    columns: { status: true, deletedAt: true },
+  });
+  return rows.map((r) => ({ status: r.status, deleted: r.deletedAt != null }));
 }
 
 /**

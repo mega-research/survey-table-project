@@ -36,6 +36,7 @@ src/
 │   ├── survey/                 # 토큰 치환, 수식·셀 게이팅, 이미지/첨부 promote, PII 보관기한, 응답 헤더 설정, 숨은 문항 판정·strip question-visibility, 경로 밖 문항 판정·strip answer-path, 답할 수 있는 범위 answerable-scope(응답 확정·Raw 내보내기 공용 판정), 표의 숨은 칸 판정 table-cell-visibility, 이월값 조건 prior-answer-condition, 보기 선택 판독 choice-selection·choice-table-cell-value — 전부 서버·lib 가 소비해 잔류 (컨택 attrs·이월 응답 context 와 이월값 강조는 features/question-renderer, 프리필·형식 정규화는 features/survey-response/lib, 셀 리치텍스트는 table-editor/cell-editor/utils)
 │   ├── survey-response/        # 구조 생존 판정 1파일 (테스트 응답 초기화는 server/survey-response, version-rebase 는 features/survey-response/lib)
 │   ├── analytics/              # 통계 analyzer + 엑셀/SPSS export 워크북 계산 + row-repeat-usage(내보내기에서 쓰이지 않은 뒤쪽 벌 pruning) (교차분석·필터는 features/analytics)
+│   │                           # export-variable-plan = 내보내기 변수 계획(쓰임 표 + 준비 사슬 + 넷) — 변수를 내는 호출자는 이것을 부른다(CONTEXT.md 「내보내기 변수 계획」)
 │   ├── duplicate-detection/    # 중복 감지 신호 타입 1파일 (판정 로직은 server/survey-response)
 │   ├── lookup/                 # LUT 룩업
 │   ├── upload/                 # 업로드 정책(첨부·이미지) + 라우트 진입 가드(route-guard)

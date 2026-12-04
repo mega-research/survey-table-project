@@ -958,14 +958,13 @@ export function generateSPSSColumns(
  * ── 배선과 규칙 ──
  * - **공유 변수명 열 합치기**: 서로 다른 언어 묶음의 문항·칸·보기가 같은 변수명(대소문자 무시)이고 **구성원
  *   문항이 모두 `isCustomSpssVarName`(직접 지정)** 이면 `generateSPSSColumns` 끝에서 한 열로 접는다 — 옵션
- *   `SpssColumnOptions.languageSetLocales`(문항 id → locale, 서버 로더 `export/raw-export-load.ts` 의
- *   `loadLanguageSetLocales`), 접힌 열의 구성원은 `SPSSExportColumn.languageMembers`.
+ *   `SpssColumnOptions.languageSetLocales`(문항 id → locale — 내보내기 변수 계획이 문항 + 그룹에서 푼다,
+ *   `export-variable-plan.ts`), 접힌 열의 구성원은 `SPSSExportColumn.languageMembers`.
  * - 칸·보기·`_CHG` 이름은 문항 지정을 따른다.
  * - 옵션이 없으면 지금과 깊은 동치의 열이다.
  * - 하나라도 같은 묶음·묶음 밖·자동 발번이면 합치지 않고 기존 `assertValidSpssVarNames` 가 배포를 막는다.
- * - 모든 소비자 —
- *   Raw(`raw-workbook`)·분할(`split-export`·`split-preview`·`detectSplitCandidates`)·.sav·.sps(같은 이름 MRSETS
- *   세트도 합친다, `lib/spss/mrsets-syntax`)·배포 게이트(`survey-publish`) — 가 같은 옵션을 넘긴다.
+ * - 어느 쓰임이 합치는가는 내보내기 변수 계획의 쓰임 표(`mergeLanguages`)가 정한다 — Raw · 분할 · .sav · .sps(같은 이름
+ *   MRSETS 세트도 합친다, `lib/spss/mrsets-syntax`) · 발행 검사는 합치고, 되읽기 · 응답 내역 열 · 문항별 개수는 합치지 않는다.
  * - 합쳐진 문항에 남은 그 언어판만의 열(칸 수가 달라 짝이 없는 칸·보기)은 언어판 묶음 자리(파일 맨 뒤)가 아니라
  *   그 문항을 합쳐 간 대표 문항 열 바로 뒤에 서고 문항 제목도 대표 것이다(2026-10-28).
  * - 합친 열이 하나도 없어도 문항 변수명(직접 지정)이 한국어판 문항과 같으면 그 문항 열 뒤에 선다 — 원화·외화

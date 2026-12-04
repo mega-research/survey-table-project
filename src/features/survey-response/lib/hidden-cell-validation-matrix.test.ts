@@ -2,12 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import type { SumConstraint, TableCell } from '@/types/survey';
 
-import {
-  type NumericIssue,
-  STRUCTURAL_CELL_HIDERS,
-  VALUE_DERIVED_CELL_HIDERS,
-  collectNumericIssues,
-} from './numeric-validation';
+import { STRUCTURAL_CELL_HIDERS, VALUE_DERIVED_CELL_HIDERS } from '@/lib/survey/visible-cells';
+
+import { type NumericIssue, collectNumericIssues } from './numeric-validation';
 import {
   HELPER,
   MECHANISMS,
@@ -27,7 +24,7 @@ import {
  * - 검증: `NumericIssue['kind']` 전부에 칸 시나리오 또는 「표 칸 검증이 아닌 이유」가 있어야 컴파일된다.
  * 칸마다 대조군(같은 설정, 장치를 끈 상태)이 실제로 그 검증을 일으키는지도 본다 — 빈 단언으로 통과하지 않게.
  *
- * 장치 시나리오(`MECHANISMS`)는 `tests/helpers/hidden-cell-scenarios.ts` 에 있다 — 화면 쪽 대조(`hidden-cell-screen-parity.test.tsx`)와 함께 쓴다.
+ * 장치 시나리오(`MECHANISMS`)는 `tests/helpers/hidden-cell-scenarios.ts` 에 있다 — 격자 대조(`hidden-cell-grid-parity.test.tsx`) · 화면 기준선과 함께 쓴다.
  */
 
 // ── 검증 쪽 ────────────────────────────────────────────────────────────

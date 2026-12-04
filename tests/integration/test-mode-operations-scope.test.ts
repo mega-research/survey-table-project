@@ -4,6 +4,14 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 import { resolvedFilterForTest } from '../helpers/resolved-contact-filter';
 import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 
+import { aggregateStatus } from '@/server/operations/services/aggregate-status';
+import { getFieldworkCompletedCounts } from '@/server/read-models/fieldwork-completions';
+import { getContactDetailById, getMailRecipientsForTarget, listContactsForSurvey } from '@/server/read-models/contacts';
+import { getProgressRows } from '@/server/operations/services/report-progress';
+import { getFirstContactSample } from '@/server/read-models/contact-sample';
+import { getCampaignDetail, listCampaignRecipients, listCampaignsForSurvey } from '@/server/mail/services/campaigns-read';
+import { mailCampaigns } from '@/db/schema';
+
 const { mockExecute, mockInnerJoin, mockWhere } = vi.hoisted(() => ({
   mockExecute: vi.fn(),
   mockInnerJoin: vi.fn(),
@@ -80,14 +88,11 @@ describe('운영 응답 범위', () => {
   });
 
   it('aggregateStatus는 전달된 test scope의 응답만 집계한다', async () => {
-    const { aggregateStatus } = await import('@/server/operations/services/aggregate-status');
-
     await aggregateStatus('survey-1', 'test', FIELDWORK_SHARE_ALL);
 
     const query = whereQuery();
     expect(query.sql).toContain('is_test');
     expect(query.params).toContain(true);
-    const { getFieldworkCompletedCounts } = await import('@/server/read-models/fieldwork-completions');
     expect(getFieldworkCompletedCounts).toHaveBeenLastCalledWith(
       ['survey-1'],
       true,
@@ -96,14 +101,11 @@ describe('운영 응답 범위', () => {
   });
 
   it('aggregateStatus는 전달된 real scope의 응답만 집계한다', async () => {
-    const { aggregateStatus } = await import('@/server/operations/services/aggregate-status');
-
     await aggregateStatus('survey-1', 'real', FIELDWORK_SHARE_ALL);
 
     const query = whereQuery();
     expect(query.sql).toContain('is_test');
     expect(query.params).toContain(false);
-    const { getFieldworkCompletedCounts } = await import('@/server/read-models/fieldwork-completions');
     expect(getFieldworkCompletedCounts).toHaveBeenLastCalledWith(
       ['survey-1'],
       false,
@@ -112,8 +114,6 @@ describe('운영 응답 범위', () => {
   });
 
   it.each(SCOPE_CASES)('contacts는 %s scope의 조사대상만 조회한다', async (scope, isTest) => {
-    const { listContactsForSurvey } = await import('@/server/read-models/contacts');
-
     await listContactsForSurvey({
       surveyId: `contacts-${scope}`,
       scope,
@@ -128,8 +128,6 @@ describe('운영 응답 범위', () => {
   });
 
   it.each(SCOPE_CASES)('contact 상세는 %s scope 밖의 대상을 조회하지 않는다', async (scope, isTest) => {
-    const { getContactDetailById } = await import('@/server/read-models/contacts');
-
     const result = await getContactDetailById(`contact-${scope}`, 'survey-1', scope, { kind: 'all' });
 
     expect(result).toBeNull();
@@ -141,8 +139,6 @@ describe('운영 응답 범위', () => {
   });
 
   it.each(SCOPE_CASES)('contact 메일 이력은 %s scope와 보관 상태를 제한한다', async (scope, isTest) => {
-    const { getMailRecipientsForTarget } = await import('@/server/read-models/contacts');
-
     await getMailRecipientsForTarget(`contact-${scope}`, scope);
 
     const query = whereQuery();
@@ -152,8 +148,6 @@ describe('운영 응답 범위', () => {
   });
 
   it.each(SCOPE_CASES)('report는 contact와 response를 모두 %s scope로 제한한다', async (scope, isTest) => {
-    const { getProgressRows } = await import('@/server/operations/services/report-progress');
-
     await getProgressRows({ share: FIELDWORK_SHARE_ALL,
       surveyId: `report-${scope}`,
       scope,
@@ -186,8 +180,6 @@ describe('운영 응답 범위', () => {
   });
 
   it.each(SCOPE_CASES)('메일 미리보기 sample은 %s scope의 첫 대상만 조회한다', async (scope, isTest) => {
-    const { getFirstContactSample } = await import('@/server/read-models/contact-sample');
-
     const result = await getFirstContactSample(`sample-${scope}`, scope);
 
     expect(result).toBeNull();
@@ -195,8 +187,6 @@ describe('운영 응답 범위', () => {
   });
 
   it.each(SCOPE_CASES)('campaign 목록은 %s scope와 보관되지 않은 캠페인만 조회한다', async (scope, isTest) => {
-    const { listCampaignsForSurvey } = await import('@/server/mail/services/campaigns-read');
-
     await listCampaignsForSurvey({
       surveyId: `campaign-${scope}`,
       scope,
@@ -213,8 +203,6 @@ describe('운영 응답 범위', () => {
   });
 
   it.each(SCOPE_CASES)('campaign 상세는 %s survey scope와 보관 상태를 제한한다', async (scope, isTest) => {
-    const { getCampaignDetail } = await import('@/server/mail/services/campaigns-read');
-
     const result = await getCampaignDetail(
       `campaign-survey-${scope}`,
       `campaign-detail-${scope}`,
@@ -235,9 +223,6 @@ describe('운영 응답 범위', () => {
   });
 
   it.each(SCOPE_CASES)('campaign recipient count와 목록은 %s survey scope를 공유한다', async (scope, isTest) => {
-    const { mailCampaigns } = await import('@/db/schema');
-    const { listCampaignRecipients } = await import('@/server/mail/services/campaigns-read');
-
     const result = await listCampaignRecipients({
       surveyId: `recipient-survey-${scope}`,
       campaignId: `campaign-${scope}`,

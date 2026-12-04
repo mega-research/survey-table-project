@@ -2,15 +2,16 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { PgDialect } from 'drizzle-orm/pg-core';
 
 // db.query.surveyResponses.findFirst 와 findContactByInviteToken 을 mock
-const { mockFindFirst, mockFindContact } = vi.hoisted(() => ({
+const { mockFindFirst, mockFindMany, mockFindContact } = vi.hoisted(() => ({
   mockFindFirst: vi.fn(),
+  mockFindMany: vi.fn(),
   mockFindContact: vi.fn(),
 }));
 
 const dialect = new PgDialect();
 
 vi.mock('@/db', () => ({
-  db: { query: { surveyResponses: { findFirst: mockFindFirst } } },
+  db: { query: { surveyResponses: { findFirst: mockFindFirst, findMany: mockFindMany } } },
 }));
 
 vi.mock('@/server/read-models/invite-lookup', () => ({
@@ -20,6 +21,9 @@ vi.mock('@/server/read-models/invite-lookup', () => ({
 describe('checkTrackA (invite_token)', () => {
   beforeEach(() => {
     mockFindContact.mockReset();
+    mockFindMany.mockReset();
+    // 표식을 남긴 살아 있는 완료 응답 — 기본은 지금처럼 「이미 응답함」.
+    mockFindMany.mockResolvedValue([{ status: 'completed', deletedAt: null }]);
   });
 
   it('토큰 없음 → invalid_token', async () => {
@@ -38,6 +42,49 @@ describe('checkTrackA (invite_token)', () => {
     const { checkTrackA } = await import('./check');
     const r = await checkTrackA('survey-1', 'used-token');
     expect(r).toEqual({ blocked: true, reason: 'token_already_used' });
+  });
+
+  it('대상의 완료 응답이 휴지통에 간 것뿐이면 막지 않는다 — 새 응답으로 처음부터(12/04 사용자 결정)', async () => {
+    mockFindContact.mockResolvedValue({
+      kind: 'valid',
+      contactTargetId: 'c1',
+      respondedAt: new Date(),
+      isTest: false,
+    });
+    mockFindMany.mockResolvedValue([{ status: 'completed', deletedAt: new Date() }]);
+    const { checkTrackA } = await import('./check');
+    const r = await checkTrackA('survey-1', 'trashed-token');
+    expect(r).toEqual({ blocked: false, contactTargetId: 'c1' });
+  });
+
+  it('표식을 남긴 응답은 정방향(contact_target_id)과 역방향(contact_targets.response_id) 둘 다로 찾는다', async () => {
+    mockFindContact.mockResolvedValue({
+      kind: 'valid',
+      contactTargetId: 'c1',
+      respondedAt: new Date(),
+      isTest: false,
+    });
+    const { checkTrackA } = await import('./check');
+    await checkTrackA('survey-1', 'used-token');
+    expect(mockFindMany).toHaveBeenCalledTimes(1);
+    const where = mockFindMany.mock.calls[0]![0].where;
+    const q = dialect.sqlToQuery(where);
+    expect(q.sql).toContain('"contact_target_id" =');
+    expect(q.sql).toContain('ct.response_id FROM contact_targets ct');
+    expect(q.sql).toContain('"survey_id" =');
+    expect(q.params).toContain('survey-1');
+    expect(q.params).toContain('c1');
+  });
+
+  it('표식이 없으면 응답 행을 읽지 않는다', async () => {
+    mockFindContact.mockResolvedValue({
+      kind: 'valid',
+      contactTargetId: 'c1',
+      respondedAt: null,
+    });
+    const { checkTrackA } = await import('./check');
+    await checkTrackA('survey-1', 'fresh-token');
+    expect(mockFindMany).not.toHaveBeenCalled();
   });
 
   it('토큰 미사용 → 통과 + contactTargetId', async () => {

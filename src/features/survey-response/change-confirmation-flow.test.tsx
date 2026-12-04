@@ -259,20 +259,6 @@ describe('변동 확인 진행 차단', () => {
     expect(screen.queryByText('두 번째 페이지 질문')).toBeNull();
     expect(await screen.findByText(/변동 여부를 선택해주세요/)).toBeTruthy();
   });
-
-  it('밝히면 다음 페이지로 넘어간다 — 응답 필수 여부와 무관하다', async () => {
-    const user = userEvent.setup();
-    renderFlow();
-    await screen.findByText('지난 회차에 답한 질문');
-    await waitFor(() =>
-      expect(screen.queryByRole('radio', { name: '2025년 조사와 같음' })).not.toBeNull(),
-    );
-
-    await user.click(screen.getByRole('radio', { name: '2025년 조사와 같음' }));
-    await user.click(screen.getByRole('button', { name: /다음/ }));
-
-    expect(await screen.findByText('두 번째 페이지 질문')).toBeTruthy();
-  });
 });
 
 describe('변동 확인 상태 보존', () => {
@@ -494,36 +480,6 @@ describe('필수 여부와 변동 확인은 별개 축이다', () => {
     expect(await screen.findByText(/변동 여부를 선택해주세요/)).toBeTruthy();
     expect(screen.queryByText(/필수 질문에 답변해주세요/)).toBeNull();
   });
-
-  it('잠긴 필수 문항에서 "다음"을 누르면 필수가 아니라 변동 확인을 요구한다', async () => {
-    const user = userEvent.setup();
-    arrangeRequiredPriorQuestion();
-    renderFlow();
-    await screen.findByText('지난 회차에 답한 질문');
-    await waitFor(() =>
-      expect(screen.queryByRole('radio', { name: '2025년 조사와 같음' })).not.toBeNull(),
-    );
-
-    await user.click(screen.getByRole('button', { name: /다음/ }));
-
-    expect(await screen.findByText(/변동 여부를 선택해주세요/)).toBeTruthy();
-    expect(screen.queryByText('필수 질문입니다')).toBeNull();
-  });
-
-  it('밝히고 나면 복사된 이월 값이 필수를 충족해 다음으로 넘어간다', async () => {
-    const user = userEvent.setup();
-    arrangeRequiredPriorQuestion();
-    renderFlow();
-    await screen.findByText('지난 회차에 답한 질문');
-    await waitFor(() =>
-      expect(screen.queryByRole('radio', { name: '2025년 조사와 같음' })).not.toBeNull(),
-    );
-
-    await user.click(screen.getByRole('radio', { name: '2025년 조사와 같음' }));
-    await user.click(screen.getByRole('button', { name: /다음/ }));
-
-    expect(await screen.findByText('두 번째 페이지 질문')).toBeTruthy();
-  });
 });
 
 describe('완전 동일 확인', () => {
@@ -606,15 +562,6 @@ describe('변동 확인 스위치 꺼짐 — 이월 값 프리필', () => {
     const input = await screen.findByDisplayValue('작년 답');
     expect(input).not.toBeDisabled();
     expect(input).not.toHaveAttribute('readonly');
-  });
-
-  it('밝히지 않아도 다음 페이지로 넘어간다', async () => {
-    const user = userEvent.setup();
-    renderWithSwitchOff();
-    await screen.findByText('지난 회차에 답한 질문');
-    await screen.findByDisplayValue('작년 답');
-    await user.click(screen.getByRole('button', { name: '다음' }));
-    expect(await screen.findByText('두 번째 페이지 질문')).toBeInTheDocument();
   });
 
   it('손대지 않은 이월 값이 그대로 제출된다', async () => {

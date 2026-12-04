@@ -139,6 +139,62 @@ describe('보통 격자 — 슬라이더 설정이 없는 표', () => {
   });
 });
 
+describe('소계 행 — 고른 동적 행이 전부 행 조건으로 숨은 그룹 (12/04 사용자 결정: 화면에서도 숨긴다)', () => {
+  const columns: TableColumn[] = [
+    { id: 'c0', label: '항목', width: 150 },
+    { id: 'c1', label: '값', width: 200 },
+  ];
+  const row = (id: string, more: Partial<TableRow> = {}): TableRow => ({
+    id,
+    label: id,
+    cells: [
+      { id: `${id}-item`, type: 'text', content: id },
+      { id: `${id}-val`, type: 'input', content: '' },
+    ],
+    ...more,
+  });
+  const rows: TableRow[] = [
+    row('r0'),
+    row('d1', { dynamicGroupId: 'g', displayCondition: whenQ0Is1 }),
+    row('d2', { dynamicGroupId: 'g' }),
+    row('sub', { showWhenDynamicGroupId: 'g' }),
+  ];
+  const host = (allResponses: Record<string, unknown>, selected: string[]) => (
+    <InteractiveTableResponse
+      questionId="q1"
+      columns={columns}
+      rows={rows}
+      dynamicRowConfigs={[{ groupId: 'g', enabled: true }]}
+      value={{ __selectedRowIds: selected }}
+      onChange={() => {}}
+      allResponses={allResponses}
+      allQuestions={[q0]}
+      enableSticky={false}
+    />
+  );
+
+  it('고른 행이 보이면 소계 행이 펼친 자리에 그려진다', () => {
+    render(host({ q0: '1' }, ['d1']));
+    expand();
+    expect(gridCell('sub-val')).not.toBeNull();
+  });
+
+  it('고른 행이 전부 행 조건으로 숨으면 소계 행도 그리지 않는다 — 저장 경계가 그 값을 지우는 행이다', () => {
+    render(host({}, ['d1']));
+    expand();
+    expect(gridCell('d1-val')).toBeNull();
+    expect(gridCell('sub-val')).toBeNull();
+    expect(gridCell('sub-item')).toBeNull();
+  });
+
+  it('조건 없는 고른 행이 하나라도 있으면 소계 행은 그대로 그려진다', () => {
+    render(host({}, ['d1', 'd2']));
+    expand();
+    expect(gridCell('d2-val')).not.toBeNull();
+    expect(gridCell('sub-val')).not.toBeNull();
+  });
+});
+
 describe('표 안 슬라이더를 켠 표 — 펼친 동적 행의 트랙', () => {
   const NAMES = ['매우 불만족', '불만족', '보통', '만족', '매우 만족'];
   const columns: TableColumn[] = [

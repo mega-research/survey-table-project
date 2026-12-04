@@ -74,6 +74,8 @@ interface PreviewSummary {
   candidates: SplitCandidateDTO[];
   /** 조사 대상이 있는 설문인지 — false 면 「조사 대상 중 미응답자 포함」 영역을 그리지 않는다 */
   hasContacts: boolean;
+  /** 내려받기 옵션이 변수 수를 바꿀 수 있는가(행 반복 · 「안 쓰면 뺀다」가 있는 설문) — 아니면 옵션을 바꿔도 다시 세지 않는다 */
+  varsDependOnRows: boolean;
 }
 
 interface SplitPlanResponse {
@@ -106,20 +108,33 @@ function buildExportQuery(type: string, opts: ExportQueryOptions): string {
   return qs.toString();
 }
 
-async function fetchSplitSummary(surveyId: string): Promise<PreviewSummary> {
-  const res = await fetch(`/api/surveys/${surveyId}/export/split-preview`);
+/**
+ * 분할 미리보기 쿼리 — 옵션 둘(미응답자 · 이월 응답)은 워크북에 싣는 행을 바꿔 안 쓴 벌 · 열 판정과 변수 수가
+ * 달라지므로(Q12) 내려받기와 같은 이름으로 싣는다. 조회 키에도 같은 둘을 넣는다.
+ */
+function buildPreviewQuery(opts: ExportQueryOptions): string {
+  const qs = new URLSearchParams();
+  if (opts.basis) qs.set('basis', opts.basis);
+  if (opts.includeNonRespondents) qs.set('includeNonRespondents', '1');
+  if (opts.includePriorAnswers) qs.set('includePriorAnswers', '1');
+  const query = qs.toString();
+  return query ? `?${query}` : '';
+}
+
+async function fetchSplitSummary(
+  surveyId: string,
+  opts: ExportQueryOptions,
+): Promise<PreviewSummary> {
+  const res = await fetch(`/api/surveys/${surveyId}/export/split-preview${buildPreviewQuery(opts)}`);
   if (!res.ok) throw new Error('미리보기 정보를 불러오지 못했습니다.');
   return res.json();
 }
 
 async function fetchSplitPlan(
   surveyId: string,
-  basis: string,
-  includeNonRespondents: boolean,
+  opts: ExportQueryOptions & { basis: string },
 ): Promise<SplitPlanResponse> {
-  const qs = new URLSearchParams({ basis });
-  if (includeNonRespondents) qs.set('includeNonRespondents', '1');
-  const res = await fetch(`/api/surveys/${surveyId}/export/split-preview?${qs.toString()}`);
+  const res = await fetch(`/api/surveys/${surveyId}/export/split-preview${buildPreviewQuery(opts)}`);
   if (!res.ok) throw new Error('시트 미리보기를 불러오지 못했습니다.');
   return res.json();
 }
@@ -184,11 +199,12 @@ async function fetchSplitExportFile(
 
 export function ExportDataModal({ surveyId, surveyTitle }: Props) {
   const [isOpen, setIsOpen] = useState(false);
+  // 옵션은 누른 순간의 값을 변수로 싣는다 — 재시도가 그 뒤 렌더의 옵션(닫으면 풀린다)으로 URL 을 다시 만들지 않게.
   const exportMutation = useMutation({
-    mutationFn: (type: string) => {
+    mutationFn: ({ type, options }: { type: string; options: ExportQueryOptions }) => {
       const ext = type === 'sav' ? 'sav' : type === 'sps' ? 'sps' : 'xlsx';
       return fetchExportFile(
-        `/api/surveys/${surveyId}/export?${buildExportQuery(type, { includeNonRespondents, includePriorAnswers })}`,
+        `/api/surveys/${surveyId}/export?${buildExportQuery(type, options)}`,
         buildSafeFilename(surveyTitle, 'Export', ext),
         '내보내기에 실패했습니다.',
       );
@@ -214,25 +230,40 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
   });
   // 진행 중인 형식 — variables 는 pending 동안의 호출 인자
   const exportingType: string | null = exportMutation.isPending
-    ? (exportMutation.variables ?? null)
+    ? (exportMutation.variables?.type ?? null)
     : null;
   const [step, setStep] = useState<SplitStep>('options');
   const [basis, setBasis] = useState<string | null>(null);
   // 「조사 대상 중 미응답자 포함」 — 다이얼로그를 닫으면 초기화. 설문 설정으로 저장되지 않는다.
   const [includeNonRespondents, setIncludeNonRespondents] = useState(false);
-  // 「이월 응답 포함」 — 같은 수명. 행 수에는 영향이 없어 분할 미리보기 키에는 넣지 않는다.
+  // 「이월 응답 포함」 — 같은 수명(닫으면 함께 풀린다). 행 수는 그대로지만 이월 값이 안 쓴 열을 살려 변수 수가 달라질 수 있다.
   const [includePriorAnswers, setIncludePriorAnswers] = useState(false);
 
-  const summary = useQuery({
+  // 기본 요약 — 옵션 없이 한 번. 옵션 영역(hasContacts)과 「옵션이 변수 수를 바꾸는가」는 이것으로 정한다.
+  const baseSummary = useQuery({
     queryKey: ['split-summary', surveyId],
-    queryFn: () => fetchSplitSummary(surveyId),
+    queryFn: () =>
+      fetchSplitSummary(surveyId, { includeNonRespondents: false, includePriorAnswers: false }),
     enabled: isOpen,
   });
+  // 옵션이 행을 바꿔 안 쓴 벌 · 열 판정이 달라지는 설문만 옵션을 실어 다시 센다(Q12) — 그동안 앞 숫자를 둔다.
+  const recount =
+    baseSummary.data?.varsDependOnRows === true && (includeNonRespondents || includePriorAnswers);
+  const optionSummary = useQuery({
+    queryKey: ['split-summary', surveyId, includeNonRespondents, includePriorAnswers],
+    queryFn: () => fetchSplitSummary(surveyId, { includeNonRespondents, includePriorAnswers }),
+    enabled: isOpen && recount,
+    placeholderData: (previous) => previous ?? baseSummary.data,
+  });
+  const summary = recount ? optionSummary : baseSummary;
+  const planPrior = baseSummary.data?.varsDependOnRows === true && includePriorAnswers;
   const overLimit = !!summary.data && summary.data.totalVars > summary.data.softLimit;
 
   const planQuery = useQuery({
-    queryKey: ['split-plan', surveyId, basis, includeNonRespondents],
-    queryFn: () => fetchSplitPlan(surveyId, basis!, includeNonRespondents),
+    // 이월 응답은 변수 수를 바꿀 수 있는 설문에서만 싣는다 — 아니면 같은 계획을 다시 읽지 않는다(미응답자는 행 수를 바꿔 늘 싣는다).
+    queryKey: ['split-plan', surveyId, basis, includeNonRespondents, planPrior],
+    queryFn: () =>
+      fetchSplitPlan(surveyId, { basis: basis!, includeNonRespondents, includePriorAnswers: planPrior }),
     enabled: isOpen && !!basis && (step === 'preview' || step === 'downloading' || step === 'done'),
   });
 
@@ -242,10 +273,12 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
       setStep('options');
       setBasis(null);
       setIncludeNonRespondents(false);
+      setIncludePriorAnswers(false);
     }
   };
 
-  const handleExport = (type: string) => exportMutation.mutate(type);
+  const handleExport = (type: string) =>
+    exportMutation.mutate({ type, options: { includeNonRespondents, includePriorAnswers } });
 
   const handleSplitDownload = async () => {
     if (!basis) return;
@@ -290,7 +323,7 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
               onClick={() => handleExport('raw')}
             />
 
-            {summary.data?.hasContacts && (
+            {baseSummary.data?.hasContacts && (
               <div className="rounded-lg border p-4">
                 <div className="mb-2 text-xs font-bold text-slate-500">Raw Data 옵션</div>
                 <label className="flex cursor-pointer items-start gap-3">
@@ -328,6 +361,18 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
                     </span>
                   </span>
                 </label>
+                {recount && optionSummary.isError && (
+                  <p className="mt-3 text-xs text-red-600">
+                    선택한 옵션으로 변수 수를 다시 세지 못했습니다.{' '}
+                    <button
+                      type="button"
+                      className="font-semibold underline"
+                      onClick={() => void optionSummary.refetch()}
+                    >
+                      다시 세기
+                    </button>
+                  </p>
+                )}
               </div>
             )}
 
@@ -594,7 +639,7 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
 
         <DialogFooter>
           {step === 'options' && (
-            <Button variant="outline" onClick={() => setIsOpen(false)}>
+            <Button variant="outline" onClick={() => handleOpenChange(false)}>
               닫기
             </Button>
           )}

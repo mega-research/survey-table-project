@@ -1,6 +1,9 @@
 import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
+import { updateQuestionResponse } from '@/server/survey-response/services/response-answer-write';
+import { saveAdminEdit } from '@/server/survey-response/services/response-edit';
+
 // ========================
 // 모듈 모킹
 // ========================
@@ -101,7 +104,6 @@ describe('updateQuestionResponse — progress_pct SET', () => {
   });
 
   it('set() 인자에 progressPct SQL 이 포함된다', async () => {
-    const { updateQuestionResponse } = await import('@/server/survey-response/services/response-answer-write');
     await updateQuestionResponse({ responseId: 'r1', questionId: 'q3', value: 'value' });
 
     expect(updateSetMock).toHaveBeenCalledTimes(1);
@@ -120,7 +122,6 @@ describe('updateQuestionResponse — progress_pct SET', () => {
     findFirstMock.mockResolvedValueOnce({ id: 'r1', surveyId: 's1', versionId: null });
     // 0행 사유 재조회(isResponseGone — select().limit()): 그 사이 휴지통으로.
     selectLimitMock.mockResolvedValueOnce([{ id: 'q3' }]).mockResolvedValueOnce([{ deletedAt: new Date() }]);
-    const { updateQuestionResponse } = await import('@/server/survey-response/services/response-answer-write');
     await expect(
       updateQuestionResponse({ responseId: 'r1', questionId: 'q3', value: 'v' }),
     ).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
@@ -130,7 +131,6 @@ describe('updateQuestionResponse — progress_pct SET', () => {
     updateReturningMock.mockResolvedValue([]);
     findFirstMock.mockResolvedValueOnce({ id: 'r1', surveyId: 's1', versionId: null });
     selectLimitMock.mockResolvedValueOnce([{ id: 'q3' }]).mockResolvedValueOnce([]);
-    const { updateQuestionResponse } = await import('@/server/survey-response/services/response-answer-write');
     await expect(
       updateQuestionResponse({ responseId: 'r1', questionId: 'q3', value: 'v' }),
     ).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
@@ -140,7 +140,6 @@ describe('updateQuestionResponse — progress_pct SET', () => {
     updateReturningMock.mockResolvedValue([]);
     findFirstMock.mockResolvedValueOnce({ id: 'r1', surveyId: 's1', versionId: null });
     selectLimitMock.mockResolvedValueOnce([{ id: 'q3' }]).mockResolvedValueOnce([{ deletedAt: null }]);
-    const { updateQuestionResponse } = await import('@/server/survey-response/services/response-answer-write');
     await expect(
       updateQuestionResponse({ responseId: 'r1', questionId: 'q3', value: 'v' }),
     ).rejects.toMatchObject({ code: 'CONFLICT' });
@@ -149,7 +148,6 @@ describe('updateQuestionResponse — progress_pct SET', () => {
   it('응답 행 없음 → 응답 초기화 신호로 거부(지운 응답 — 12/04 사용자 결정)', async () => {
     // 변조 가드(#5): 응답 행 조회가 비면 곧장 거부. 응답자가 가진 id 는 서버가 준 것이라 없으면 지워진 것이다.
     findFirstMock.mockResolvedValue(undefined);
-    const { updateQuestionResponse } = await import('@/server/survey-response/services/response-answer-write');
     await expect(
       updateQuestionResponse({ responseId: 'missing', questionId: 'q1', value: 'v' }),
     ).rejects.toMatchObject({ code: 'RESPONSE_RESET', status: 410 });
@@ -184,7 +182,6 @@ describe('saveAdminEdit — progress_pct 재계산', () => {
       versionId: 'v1',
       deletedAt: null,
     });
-    const { saveAdminEdit } = await import('@/server/survey-response/services/response-edit');
     await saveAdminEdit(
       { surveyId: 's1', responseId: 'r1', questionResponses: { q1: 'v' }, versionId: null },
       { attribution: { accountUserId: 'admin-1', fieldworkLinkId: null }, email: 'a@b.com' },
@@ -210,7 +207,6 @@ describe('saveAdminEdit — progress_pct 재계산', () => {
     });
     // snapshot 로더가 호출되면 빈 questions 배열 반환
     selectLimitMock.mockResolvedValue([{ snapshot: { questions: [] } }]);
-    const { saveAdminEdit } = await import('@/server/survey-response/services/response-edit');
     await saveAdminEdit(
       { surveyId: 's1', responseId: 'r1', questionResponses: {}, versionId: null },
       { attribution: { accountUserId: 'admin-1', fieldworkLinkId: null }, email: 'a@b.com' },
@@ -238,7 +234,6 @@ describe('saveAdminEdit — progress_pct 재계산', () => {
         },
       },
     ]);
-    const { saveAdminEdit } = await import('@/server/survey-response/services/response-edit');
     await saveAdminEdit(
       {
         surveyId: 's1',
@@ -270,7 +265,6 @@ describe('saveAdminEdit — progress_pct 재계산', () => {
     });
     selectLimitMock.mockResolvedValue([{ snapshot: { questions: '깨진 JSONB' } }]);
 
-    const { saveAdminEdit } = await import('@/server/survey-response/services/response-edit');
     await expect(
       saveAdminEdit(
         { surveyId: 's1', responseId: 'r1', questionResponses: { q1: 'a' }, versionId: null },
@@ -293,7 +287,6 @@ describe('saveAdminEdit — progress_pct 재계산', () => {
       versionId: null,
       deletedAt: null,
     });
-    const { saveAdminEdit } = await import('@/server/survey-response/services/response-edit');
     await saveAdminEdit(
       {
         surveyId: 's1',
@@ -326,7 +319,6 @@ describe('saveAdminEdit — progress_pct 재계산', () => {
     // 트랜잭션 진입 후 동시 삭제가 이겨 isNull(deletedAt) 가드에 걸려 0행.
     updateReturningMock.mockResolvedValue([]);
 
-    const { saveAdminEdit } = await import('@/server/survey-response/services/response-edit');
     await expect(
       saveAdminEdit(
         { surveyId: 's1', responseId: 'r1', questionResponses: { q1: 'a' }, versionId: null },
