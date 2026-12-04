@@ -31,6 +31,8 @@ vi.mock('@/db', () => ({
     query: {
       surveyResponses: {
         findFirst: vi.fn(async () => null),
+        // checkTrackA 가 완료 표식을 남긴 응답을 읽는다 — 살아 있는 완료 응답(이미 응답함).
+        findMany: vi.fn(async () => [{ status: 'completed', deletedAt: null }]),
       },
     },
   },
