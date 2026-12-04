@@ -166,8 +166,6 @@ describe('saveDraftResponseIfActive', () => {
   it('중단된 설문이면 survey_paused 로 skip 한다', async () => {
     arrangeActiveRow();
     controlFlagsMock.mockResolvedValue({ isPaused: true });
-    // 중단 거절 직전에 행 삭제 여부를 다시 본다 — 살아 있는 행
-    executeMock.mockResolvedValueOnce([{ deleted: false }]);
     const { saveDraftResponseIfActive } = await import(
       '@/server/survey-response/services/response-draft'
     );
@@ -257,126 +255,14 @@ describe('saveDraftResponse — seq 가드(배치 claim)', () => {
   it('오래된 seq 는 stale 로 skip 되고 답변 쓰기가 일어나지 않는다', async () => {
     // 게이트 통과용 활성 행만 준비 — claim 이 stale 이면 updateQuestionResponse 에 도달하지 않는다.
     findFirstMock.mockResolvedValueOnce({ id: 'r1', status: 'in_progress', deletedAt: null });
-    // claim UPDATE 0행 → 존재 확인 SELECT 1행(지우지 않은 행) → stale.
-    executeMock
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ deleted: false, is_test: false, draft_seq: '9' }]);
+    // claim UPDATE 0행 → 존재 확인 SELECT 1행 → stale.
+    executeMock.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'r1' }]);
     const { saveDraftResponseIfActive } = await import(
       '@/server/survey-response/services/response-draft'
     );
     expect(await saveDraftResponseIfActive({ ...INPUT, seq: 1 })).toEqual({
       saved: false,
       skipped: 'stale',
-    });
-    expect(updateCalledMock).not.toHaveBeenCalled();
-  });
-
-  // 아키텍처 리뷰 D4 — 순번이 앞선 뒤 지운 실응답이 stale 로 오면 RPC 가 정상 반환해 저장 불가 안내·실패 보관을 건너뛰고,
-  // 화면의 다시 보내기 채널은 그 재시도를 조용히 닫는다. 선점 0행에서도 삭제된 실응답은 저장 불가다.
-  it('claim 0행 + 삭제된 실응답은 stale 이 아니라 CONFLICT(저장 불가) — 답변 쓰기는 없다', async () => {
-    arrangeDeletedRealRow([{ id: 'q1', piiEncrypted: false }]);
-    const { saveDraftResponse } = await import(
-      '@/server/survey-response/services/response-draft'
-    );
-    await expect(
-      saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' }, seq: 1 }),
-    ).rejects.toMatchObject({ code: 'CONFLICT', message: '응답을 수정할 수 없습니다.' });
-    expect(updateCalledMock).not.toHaveBeenCalled();
-  });
-
-  // 지운 실응답의 저장 불가(CONFLICT)는 실패 보관으로 간다 — 살아 있는 행이면 거절됐을 답(상한 초과 · 버전 밖 문항)은
-  // 그 전에 같은 검사로 거절해 보관하지 않는다. 설문 중단은 보지 않는다 — 중단 거절은 보관 대상이 아니다(Codex 리뷰).
-  function arrangeDeletedRealRow(flags: Array<{ id: string; piiEncrypted: boolean }>) {
-    executeMock.mockResolvedValueOnce([]).mockResolvedValueOnce([{ deleted: true, is_test: false }]);
-    findFirstMock.mockResolvedValue({
-      id: 'r1',
-      surveyId: 's1',
-      versionId: null,
-      isTest: false,
-      contactTargetId: null,
-    });
-    selectLimitMock.mockResolvedValue(flags);
-    controlFlagsMock.mockResolvedValue({ isPaused: true });
-  }
-
-  it('claim 0행 + 삭제된 실응답이어도 상한을 넘긴 답은 크기 거절이 먼저다 — 저장 불가로 보관하지 않는다', async () => {
-    arrangeDeletedRealRow([{ id: 'q1', piiEncrypted: false }]);
-    const { saveDraftResponse } = await import(
-      '@/server/survey-response/services/response-draft'
-    );
-    const err = await saveDraftResponse({
-      responseId: 'r1',
-      answers: { q1: 'x'.repeat(300 * 1024) },
-      seq: 1,
-    }).catch((e: unknown) => e);
-    expect(err).toMatchObject({ reason: 'answer_value_too_large' });
-    expect(updateCalledMock).not.toHaveBeenCalled();
-  });
-
-  it('claim 0행 + 삭제된 실응답이어도 버전 밖 문항은 소속 거절이 먼저다', async () => {
-    arrangeDeletedRealRow([]);
-    const { saveDraftResponse } = await import(
-      '@/server/survey-response/services/response-draft'
-    );
-    await expect(
-      saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' }, seq: 1 }),
-    ).rejects.toThrow('해당 설문에 존재하지 않는 질문입니다.');
-  });
-
-  it('claim 0행 + 삭제된 실응답의 유효한 답은 설문이 중단돼 있어도 CONFLICT(보관 경로)다', async () => {
-    arrangeDeletedRealRow([{ id: 'q1', piiEncrypted: false }]);
-    const { saveDraftResponse } = await import(
-      '@/server/survey-response/services/response-draft'
-    );
-    await expect(
-      saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' }, seq: 1 }),
-    ).rejects.toMatchObject({ code: 'CONFLICT' });
-    expect(updateCalledMock).not.toHaveBeenCalled();
-  });
-
-  it('claim 0행 뒤 다시 읽은 행이 살아 있고 순번이 요청보다 작으면(그 사이 복원) 한 번 더 선점한다', async () => {
-    executeMock
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ deleted: false, is_test: false, draft_seq: '3' }])
-      .mockResolvedValueOnce([{ id: 'r1' }]);
-    findFirstMock.mockResolvedValue({
-      id: 'r1',
-      surveyId: 's1',
-      versionId: null,
-      isTest: false,
-      contactTargetId: null,
-    });
-    selectLimitMock.mockResolvedValue([{ id: 'q1', piiEncrypted: false }]);
-    returningMock.mockResolvedValue([{ id: 'r1' }]);
-    controlFlagsMock.mockResolvedValue({ isPaused: false });
-    const { saveDraftResponse } = await import(
-      '@/server/survey-response/services/response-draft'
-    );
-    expect(await saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' }, seq: 5 })).toEqual({
-      applied: true,
-    });
-    expect(updateCalledMock).toHaveBeenCalled();
-  });
-
-  it('선점 UPDATE 는 지운 실응답을 잡지 않는다 — 큰 순번이어도 선점이 0행이 되어 저장 불가로 간다', async () => {
-    executeMock.mockResolvedValueOnce([]).mockResolvedValueOnce([{ deleted: true, is_test: false }]);
-    const { saveDraftResponse } = await import(
-      '@/server/survey-response/services/response-draft'
-    );
-    await saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' }, seq: 99 }).catch(() => {});
-    const raw = extractRawSql(executeMock.mock.calls[0]?.[0]);
-    expect(raw).toContain('deleted_at IS NULL OR is_test');
-  });
-
-  it('claim 0행 + 삭제된 테스트 행은 종전대로 stale — 시도 소유권을 보기 전이다', async () => {
-    executeMock
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ deleted: true, is_test: true, draft_seq: '9' }]);
-    const { saveDraftResponse } = await import(
-      '@/server/survey-response/services/response-draft'
-    );
-    expect(await saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' }, seq: 1 })).toEqual({
-      applied: false,
     });
     expect(updateCalledMock).not.toHaveBeenCalled();
   });
@@ -596,25 +482,10 @@ describe('saveDraftResponse — 배치 저장', () => {
   it('중단된 설문이면 거부하고 아무것도 쓰지 않는다', async () => {
     arrangeBatch();
     controlFlagsMock.mockResolvedValue({ isPaused: true });
-    // 중단 거절 직전에 행 삭제 여부를 다시 본다 — 살아 있는 행
-    executeMock.mockResolvedValueOnce([{ deleted: false }]);
     const { saveDraftResponse } = await import(
       '@/server/survey-response/services/response-draft'
     );
     await expect(saveDraftResponse(THREE)).rejects.toThrow('응답을 받을 수 없는 설문입니다.');
-    expect(updateCalledMock).not.toHaveBeenCalled();
-  });
-
-  // Codex 리뷰 — 선점(또는 순번 없는 요청의 앞단) 뒤에 운영자가 응답을 지웠는데 설문도 중단돼 있으면, 중단 거절이 삭제 판정보다
-  // 먼저 와 실패 보관에서 빠졌다. 중단으로 거절하기 전에 행 삭제를 다시 보고, 지웠으면 저장 불가(보관 경로)다.
-  it('중단 거절 직전에 다시 본 행이 지워져 있으면 중단이 아니라 CONFLICT 다', async () => {
-    arrangeBatch();
-    controlFlagsMock.mockResolvedValue({ isPaused: true });
-    executeMock.mockResolvedValueOnce([{ deleted: true }]);
-    const { saveDraftResponse } = await import(
-      '@/server/survey-response/services/response-draft'
-    );
-    await expect(saveDraftResponse(THREE)).rejects.toMatchObject({ code: 'CONFLICT' });
     expect(updateCalledMock).not.toHaveBeenCalled();
   });
 });

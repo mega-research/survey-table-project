@@ -152,18 +152,10 @@ export async function applyDraftAnswersUpdate(
   return 'applied';
 }
 
-/** 저장할 곳이 없는 중간 저장(삭제·부재)의 거절 문구 — 0행 판정과 선점이 같은 말로 던진다. */
-const DRAFT_UNSAVABLE_MESSAGE = '응답을 수정할 수 없습니다.';
-
 /**
- * 답변 UPDATE 0행의 사유 판별 — 삭제/부재인지(기존 throw 의미론 — 저장 불가, 실패 보관 경로),
- * seq 가드 때문인지(그 사이 더 새로운 쓰기가 선점 = stale), 행이 종결(완료 등)돼서인지
- * (concluded — 잔여 화면 안내로 접는다) 구분한다.
- *
- * 삭제를 순번보다 먼저 본다 — 순번이 앞선 뒤 지운 행이 stale 로 오면 RPC 가 정상 반환해 저장 불가 안내도
- * 실패 보관도 건너뛰고, 화면의 다시 보내기 채널은 그 재시도를 조용히 닫는다(아키텍처 리뷰 D4). 이 판정은
- * 테스트 행이면 시도 소유권 확인 뒤에만 불린다. 종결과 순번의 순서는 그대로다 — 다른 탭이 더 큰 순번으로
- * 쓰고 끝낸 응답의 중간 저장은 stale 이다(종결 우선은 12/04 사용자 결정으로 하지 않았다).
+ * 답변 UPDATE 0행의 사유 판별 — seq 가드 때문인지(그 사이 더 새로운 쓰기가 선점 = stale),
+ * 행이 종결(완료 등)돼서인지(concluded — 잔여 화면 안내로 접는다), 그 외(삭제/부재 =
+ * 기존 throw 의미론 유지)인지 구분한다.
  */
 async function judgeDraftZeroRow(
   responseId: string,
@@ -174,14 +166,13 @@ async function judgeDraftZeroRow(
     FROM survey_responses WHERE id = ${responseId}
   `);
   const row = rows[0];
-  if (!row || row.deleted) throw new ORPCError('CONFLICT', { message: DRAFT_UNSAVABLE_MESSAGE });
-  if (seq !== undefined && row.draft_seq != null && Number(row.draft_seq) > seq) return 'stale';
+  if (seq !== undefined && row?.draft_seq != null && Number(row.draft_seq) > seq) return 'stale';
   // 종결(완료·스크린아웃 등) 행에 대한 잔여 화면의 쓰기 — 에러가 아니라 "이미 완료됨" 신호.
-  if (!isOpenResponseStatus(row.status)) return 'concluded';
-  throw new ORPCError('CONFLICT', { message: DRAFT_UNSAVABLE_MESSAGE });
+  if (row && !row.deleted && !isOpenResponseStatus(row.status)) return 'concluded';
+  throw new ORPCError('CONFLICT', { message: '응답을 수정할 수 없습니다.' });
 }
 
-type DraftSeqClaim = 'claimed' | 'stale' | 'deleted' | 'not_found';
+type DraftSeqClaim = 'claimed' | 'stale' | 'not_found';
 
 
 /**
@@ -190,12 +181,8 @@ type DraftSeqClaim = 'claimed' | 'stale' | 'deleted' | 'not_found';
  * 저장된 draftSeq 보다 큰 요청만 통과시키고 그 자리에서 값을 올린다. 단일 UPDATE 라
  * 동시 요청에도 하나만 통과한다. 0행이면 seq 가 밀렸거나 행이 없는 것이므로 구분해서
  * 돌려준다 — 행 부재는 기존 에러 경로를 그대로 타야 하기 때문이다.
- *
- * 지운 실응답은 순번과 무관하게 선점하지 않고 `deleted` 다 — 호출자가 저장 불가(CONFLICT)로 던져 실패 보관과
- * 저장 불가 안내로 잇는다(아키텍처 리뷰 D4). 큰 순번이라고 선점시키면 뒤의 설문 중단 판정이 삭제 판정보다 먼저 와
- * 실패 보관에서 빠진다(Codex 리뷰). 테스트 행은 아직 시도 소유권을 보지 않았으므로 종전대로다(선점 · stale).
  */
-async function claimDraftSeq(responseId: string, seq: number, retried = false): Promise<DraftSeqClaim> {
+async function claimDraftSeq(responseId: string, seq: number): Promise<DraftSeqClaim> {
   const claimed = await db.execute<{ id: string }>(sql`
     UPDATE survey_responses
     SET metadata = jsonb_set(
@@ -206,42 +193,14 @@ async function claimDraftSeq(responseId: string, seq: number, retried = false): 
     )
     WHERE id = ${responseId}
       AND COALESCE((metadata->>'draftSeq')::bigint, 0) < ${seq}
-      AND (deleted_at IS NULL OR is_test)
     RETURNING id
   `);
   if (claimed.length > 0) return 'claimed';
 
-  const existing = await db.execute<{ deleted: boolean; is_test: boolean; draft_seq: string | null }>(sql`
-    SELECT (deleted_at IS NOT NULL) AS deleted, is_test, metadata->>'draftSeq' AS draft_seq
-    FROM survey_responses WHERE id = ${responseId} LIMIT 1
+  const existing = await db.execute<{ id: string }>(sql`
+    SELECT id FROM survey_responses WHERE id = ${responseId} LIMIT 1
   `);
-  const row = existing[0];
-  if (!row) return 'not_found';
-  if (row.deleted && !row.is_test) return 'deleted';
-  // 선점과 이 조회 사이에 지운 응답이 복원됐으면 순번은 밀리지 않았다 — 한 번만 다시 선점한다(Codex 리뷰).
-  // stale 로 닫으면 화면의 다시 보내기 채널이 그 재시도를 조용히 닫는다.
-  if (!retried && Number(row.draft_seq ?? 0) < seq) return claimDraftSeq(responseId, seq, true);
-  return 'stale';
-}
-
-/**
- * 실응답의 중단 거절 직전에 행 삭제를 다시 본다 — 선점 뒤(또는 순번 없는 요청이면 앞단 뒤)에 운영자가 응답을 지웠으면
- * 중단이 아니라 저장 불가(CONFLICT)다. 중단 거절은 실패 보관 대상이 아니라서 그대로 두면 지운 응답의 답이 보관에서 빠진다
- * (Codex 리뷰). 조회는 중단으로 거절할 때만 한 번 — 정상 저장의 왕복은 늘지 않는다.
- */
-async function assertSurveyNotPausedUnlessDeleted(
-  row: Pick<Awaited<ReturnType<typeof loadResponseRowForMutation>>, 'id' | 'surveyId' | 'isTest'>,
-): Promise<void> {
-  try {
-    await assertSurveyNotPaused(row);
-  } catch (err) {
-    if (!(err instanceof SurveyNotAcceptingResponsesError)) throw err;
-    const rows = await db.execute<{ deleted: boolean }>(sql`
-      SELECT (deleted_at IS NOT NULL) AS deleted FROM survey_responses WHERE id = ${row.id} LIMIT 1
-    `);
-    if (rows[0]?.deleted) throw new ORPCError('CONFLICT', { message: DRAFT_UNSAVABLE_MESSAGE });
-    throw err;
-  }
+  return existing.length > 0 ? 'stale' : 'not_found';
 }
 
 /**
@@ -263,15 +222,10 @@ async function assertSurveyNotPausedUnlessDeleted(
 export async function saveDraftResponse(
   input: SaveDraftResponseInput,
 ): Promise<{ applied: boolean; concluded?: boolean }> {
-  // 지운 실응답 — 순번과 무관하게 저장 불가다(실패 보관 · 저장 불가 안내). 바로 던지지 않고 아래의 소속 검증 ·
-  // 저장값 크기 검사(암호화 뒤)까지 거친 뒤 쓰기 직전에 던진다 — 살아 있는 행이면 거절됐을 답은 보관하지 않는다.
-  // 설문 중단은 보지 않는다 — 중단 거절은 보관 대상이 아니라서, 먼저 보면 지운 응답의 답이 보관에서 빠진다(Codex 리뷰).
-  let deletedRealRow = false;
   if (input.seq !== undefined) {
     const claim = await claimDraftSeq(input.responseId, input.seq);
     // 더 새로운 쓰기가 이미 반영됐다. 지연 도착한 이 요청을 적용하면 최신 답변을 덮는다.
     if (claim === 'stale') return { applied: false };
-    deletedRealRow = claim === 'deleted';
     // 'not_found' 는 그대로 진행시켜 아래 응답 행 조회의 기존 에러 경로를 타게 한다.
   }
 
@@ -315,7 +269,7 @@ export async function saveDraftResponse(
       : new Map<string, QuestionPiiFlag>();
 
   // 중단 모드: 열려 있던 탭의 답변 저장 차단 (테스트 행 예외) — 스펙 5절 게이트 3.
-  if (!deletedRealRow) await assertSurveyNotPausedUnlessDeleted(responseRow);
+  await assertSurveyNotPaused(responseRow);
 
   // PII 문항(값 전체)·PII input 셀(해당 셀만)이면 저장 직전 암호화. 이미 암호문이면 통과.
   const storedAnswers: Record<string, unknown> = {};
@@ -345,7 +299,6 @@ export async function saveDraftResponse(
     assertAnswerValueSize(storedSidecar);
     storedAnswers[key] = storedSidecar;
   }
-  if (deletedRealRow) throw new ORPCError('CONFLICT', { message: DRAFT_UNSAVABLE_MESSAGE });
   const questionIds = answerEntries.map(([questionId]) => questionId);
 
   if (!responseRow.isTest) {

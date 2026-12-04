@@ -184,50 +184,6 @@ describe('useSaveRetry — 다시 보내기 채널 하나', () => {
     expect(onRetry).not.toHaveBeenCalled();
   });
 
-  it('settleAttempt — 보낸 재시도가 보고 없이 끝나면 그 재시도를 닫는다(순번 밀림): 띠 재료를 비우고 연결 복구에도 보내지 않는다', () => {
-    const { result, onRetry } = setup();
-    act(() => result.current.reportRetryable({ network: true }));
-    act(() => vi.advanceTimersByTime(2_000));
-    expect(onRetry).toHaveBeenCalledWith(1);
-    act(() => result.current.settleAttempt(1));
-    expect(result.current).toMatchObject({ failures: 0, networkDown: false, nextAttemptAt: null });
-    act(() => {
-      window.dispatchEvent(new Event('online'));
-    });
-    expect(onRetry).toHaveBeenCalledTimes(1);
-    // 닫힌 뒤의 새 실패는 처음부터 다시 센다
-    act(() => result.current.reportRetryable());
-    expect(result.current.failures).toBe(1);
-  });
-
-  it('settleAttempt — 그 재시도 뒤 다른 보고가 왔으면 아무것도 하지 않는다(예약·응답 시작 재시도를 지우지 않는다)', () => {
-    const { result, onRetry } = setup();
-    act(() => result.current.reportRetryable());
-    act(() => vi.advanceTimersByTime(2_000));
-    expect(onRetry).toHaveBeenCalledWith(1);
-    // 다른 저장(또는 응답 시작)의 실패가 먼저 와 새로 예약됐다
-    act(() => result.current.reportRetryable());
-    act(() => result.current.settleAttempt(1));
-    expect(result.current.failures).toBe(2);
-    act(() => vi.advanceTimersByTime(5_000));
-    expect(onRetry).toHaveBeenCalledTimes(2);
-    expect(onRetry).toHaveBeenLastCalledWith(2);
-  });
-
-  it('settleAttempt — 예전 번호는 무시한다, 저장 불가는 남긴다', () => {
-    const { result } = setup();
-    act(() => result.current.reportRetryable());
-    act(() => vi.advanceTimersByTime(2_000));
-    act(() => result.current.reportRetryable());
-    act(() => vi.advanceTimersByTime(5_000));
-    // 2번째 재시도가 나가 있는 중 — 1번의 늦은 정리는 무시
-    act(() => result.current.settleAttempt(1));
-    expect(result.current.failures).toBe(2);
-    act(() => result.current.reportUnsavable());
-    act(() => result.current.settleAttempt(2));
-    expect(result.current.unsavable).toBe(true);
-  });
-
   it('꺼진 채널에 늦게 온 실패 보고는 무시한다 — 관리자 수정·차단 뒤 요청을 되살리지 않는다', () => {
     const { result, onRetry, rerender } = setup();
     rerender({ enabled: false });
