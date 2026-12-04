@@ -30,7 +30,7 @@ import {
   shouldRescue,
   type RescueRequest,
 } from './response-rescue';
-import { responseResetError } from './response-answer-write';
+import { responseResetError } from './response-reset';
 import {
   QuestionNotInResponseVersionError,
   TestResponseVersionPrunedError,

@@ -79,6 +79,22 @@ export function useDuplicateGuard({
     isAdminEdit || isPreview ? { kind: 'ok' } : { kind: 'checking' },
   );
 
+  // 응답 초기화 안내는 끝 상태다 — 한 번 서면 늦게 온 결과(쿼터 마감 · 중단 재조회 · 이미 완료 등)가 덮지 않는다. 덮이면 응답자는
+  // 「확인」을 못 보고 쿼터 종료 주소로 나가거나 지운 응답에 다른 안내를 본다(Codex 리뷰). 페이지를 다시 열 때까지 그대로다.
+  // 훅 안의 진입 검사 결과도 이것으로 쓴다 — 늦은 진입 검사가 초기화 안내를 다시 열지 않게.
+  const [setStatusKeepingReset] = useState(
+    () =>
+      (next: SetStateAction<DuplicateStatus>): void =>
+        setDuplicateStatus((prev) =>
+          prev.kind === 'blocked' && prev.reason === 'response_reset'
+            ? prev
+            : typeof next === 'function'
+              ? next(prev)
+              : next,
+        ),
+  );
+
+
   // 종료된 설문의 첫 화면 (ADR-0030) — 종료는 「새 응답만」 닫으므로, 여기서 막아도 되는 것은
   // **이어갈 응답이 없다고 확인된 방문자**뿐이다. 응답하던 사람을 첫 화면에서 막으면 쓰던 답을
   // 잃는다(진행 중 응답은 끝까지 제출시킨다는 약속이 깨진다).
@@ -131,21 +147,22 @@ export function useDuplicateGuard({
         });
         if (cancelled) return;
         if (r.blocked) {
-          setDuplicateStatus({ kind: 'blocked', reason: r.reason });
+          setStatusKeepingReset({ kind: 'blocked', reason: r.reason });
         } else {
-          setDuplicateStatus({ kind: 'ok' });
+          setStatusKeepingReset({ kind: 'ok' });
         }
       } catch (err) {
         // 검사 실패 시 통과 가정 (best-effort) — 첫 답변에서 다시 검사됨
         console.error('checkDuplicateOnEntry 실패', err);
-        if (!cancelled) setDuplicateStatus({ kind: 'ok' });
+        if (!cancelled) setStatusKeepingReset({ kind: 'ok' });
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [isAdminEdit, isPreview, skip, closedWithNothingToResume, loadedSurvey?.id, inviteToken, signals]);
+    // setStatusKeepingReset 은 마운트 때 한 번 만든 값이라 다시 돌리지 않는다.
+  }, [isAdminEdit, isPreview, skip, closedWithNothingToResume, loadedSurvey?.id, inviteToken, signals, setStatusKeepingReset]);
 
   // 유효 테스트 세션은 진입 시 중복검사 없이 통과. 내부 state 를 effect 에서 동기 set 하면
   // cascading render 가 되므로(react-hooks/set-state-in-effect), 반환값만 파생해 덮는다.
@@ -161,20 +178,6 @@ export function useDuplicateGuard({
       : skip && duplicateStatus.kind === 'checking'
         ? { kind: 'ok' }
         : duplicateStatus;
-
-  // 응답 초기화 안내는 끝 상태다 — 한 번 서면 늦게 온 결과(쿼터 마감 · 중단 재조회 · 이미 완료 등)가 덮지 않는다. 덮이면 응답자는
-  // 「확인」을 못 보고 쿼터 종료 주소로 나가거나 지운 응답에 다른 안내를 본다(Codex 리뷰). 페이지를 다시 열 때까지 그대로다.
-  const [setStatusKeepingReset] = useState(
-    () =>
-      (next: SetStateAction<DuplicateStatus>): void =>
-        setDuplicateStatus((prev) =>
-          prev.kind === 'blocked' && prev.reason === 'response_reset'
-            ? prev
-            : typeof next === 'function'
-              ? next(prev)
-              : next,
-        ),
-  );
 
   return { duplicateStatus: effectiveStatus, setDuplicateStatus: setStatusKeepingReset };
 }

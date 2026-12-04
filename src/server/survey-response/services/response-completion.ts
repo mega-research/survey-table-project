@@ -79,7 +79,7 @@ import {
   resolveQuotaTargetCell,
 } from '@/server/read-models/quota-cell';
 import { finalizeAnswers, loadFinalizationMaterial } from './answer-finalization';
-import { responseResetError } from './response-answer-write';
+import { responseResetError } from './response-reset';
 import {
   isVersionSnapshotPruned,
   syncTestVersionBeforeWrite,

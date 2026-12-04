@@ -11,7 +11,7 @@ import { extractDraftSeq } from '../domain/draft-seq';
 import { decideResponseReuse } from '../domain/lifecycle';
 import type { SurveyResponse } from '../domain/response';
 import { reopenQuotaClosedResponse } from './quota-reopen';
-import { responseResetError } from './response-answer-write';
+import { responseResetError } from './response-reset';
 import {
   type TestResponseResetFields,
   resetTestResponseRow,
@@ -186,16 +186,20 @@ export async function settleReuseCandidate(
  * 그 탭이 쓰던 응답이다 — 그 탭의 늦은 응답 시작이 같은 대상의 새 응답(다른 세션)을 물려받아 옛 답을 쓰지 않게, 대상의 열린
  * 행을 물려받기 전에 묻는다(Codex 리뷰). 초기화(행 삭제)된 세션은 행이 없어 가를 수 없다 — 감수(D4-spec 「정하지 않은 갈림」).
  */
-async function assertSessionNotTrashed(surveyId: string, sessionId: string): Promise<void> {
+async function assertSessionNotTrashed(
+  surveyId: string,
+  sessionId: string,
+): Promise<void> {
   const trashed = await db.query.surveyResponses.findFirst({
     where: and(
       eq(surveyResponses.surveyId, surveyId),
       eq(surveyResponses.sessionId, sessionId),
       isNotNull(surveyResponses.deletedAt),
     ),
-    columns: { id: true },
+    columns: { id: true, deletedAt: true },
   });
-  if (trashed) throw responseResetError();
+  // 조건이 이미 휴지통 행만 고르지만 읽은 값으로 한 번 더 본다 — 판정이 행의 실제 상태에 기대게.
+  if (trashed?.deletedAt != null) throw responseResetError();
 }
 
 export type ReuseOutcome =
@@ -348,8 +352,19 @@ export async function insertAnonymousTestResponse(
       )
       .limit(1);
     if (!existing) {
-      // 같은 세션의 테스트 응답이 휴지통에 있다 — 실응답과 같은 응답 초기화 신호(전에는 500, Codex 리뷰).
-      await assertSessionNotTrashed(input.surveyId, input.sessionId);
+      // 충돌했는데 이어 받을 테스트 행이 없다 — 같은 세션의 행이 휴지통에 있거나 그 사이 초기화로 사라졌으면 실응답과 같은 응답
+      // 초기화 신호다(전에는 500, Codex 리뷰). 살아 있는 다른 종류의 행(실응답 · 대상자 행)과 겹친 것만 종전대로 내부 실패.
+      const [conflicting] = await tx
+        .select({ deletedAt: surveyResponses.deletedAt })
+        .from(surveyResponses)
+        .where(
+          and(
+            eq(surveyResponses.surveyId, input.surveyId),
+            eq(surveyResponses.sessionId, input.sessionId),
+          ),
+        )
+        .limit(1);
+      if (!conflicting || conflicting.deletedAt != null) throw responseResetError();
       throw new InternalFailure('테스트 응답을 시작할 수 없습니다');
     }
     return {

@@ -6,6 +6,7 @@ import type { DbTransaction } from '@/db';
 import { contactTargets, surveyResponses, surveys, testResponseAttempts } from '@/db/schema';
 import { pinnedVersionId } from '@/shared/contracts/survey';
 import { resetTestResponseRow } from './reset-test-response';
+import { responseResetError } from './response-reset';
 import { type PageVisit, isOpenResponseStatus } from '@/shared/contracts/survey-response';
 import type { TestAttemptIdentity } from '@/shared/types/test-attempt';
 import { InternalFailure } from '@/server/internal-failure';
@@ -150,6 +151,22 @@ export async function acquireTestTargetResponse(
     .from(testResponseAttempts)
     .where(eq(testResponseAttempts.id, input.attemptId))
     .limit(1);
+  // 이 화면의 회차가 가리키던 응답이 휴지통으로 갔다(첫 답이 커밋된 뒤 응답을 못 받고 다시 보낸 사이) — 다른 화면의 회차가
+  // 아니라 지운 자기 응답이다. 응답 초기화 신호로 돌려 처음 화면 안내로 잇는다(Codex 리뷰). 살아 있는 다른 회차와의 충돌은 아래 종전대로.
+  if (
+    priorAttempt &&
+    !response &&
+    priorAttempt.status === 'active' &&
+    priorAttempt.sessionId === input.sessionId &&
+    priorAttempt.responseId != null
+  ) {
+    const [own] = await tx
+      .select({ deletedAt: surveyResponses.deletedAt })
+      .from(surveyResponses)
+      .where(eq(surveyResponses.id, priorAttempt.responseId))
+      .limit(1);
+    if (!own || own.deletedAt != null) throw responseResetError();
+  }
   if (
     priorAttempt &&
     (!response ||
@@ -333,7 +350,8 @@ export async function lockAndAssertResponseMutation(
     .where(eq(surveyResponses.id, input.responseId))
     .for('update')
     .limit(1);
-  if (!response) throw new ORPCError('NOT_FOUND', { message: '응답을 찾을 수 없습니다.' });
+  // 잠금 전 조회와 잠금 사이에 초기화(행 삭제)됐다 — 지운 응답의 응답 초기화 신호(행 쓰기의 첫 읽기와 같은 판정).
+  if (!response) throw responseResetError();
   if (
     !response.isTest ||
     response.surveyId !== preflight.surveyId ||

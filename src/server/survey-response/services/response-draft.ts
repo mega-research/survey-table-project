@@ -19,8 +19,8 @@ import {
   assertSurveyNotPaused,
   loadQuestionPiiFlags,
   loadResponseRowForMutation,
-  responseResetError,
 } from './response-answer-write';
+import { responseResetError } from './response-reset';
 import { SurveyNotAcceptingResponsesError } from './response-gate';
 import {
   classifyQuestionMembershipError,

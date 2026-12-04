@@ -400,6 +400,26 @@ describe('useDuplicateGuard - 응답 초기화 안내는 덮이지 않는다', (
     expect(result.current.duplicateStatus).toEqual({ kind: 'blocked', reason: 'response_reset' });
   });
 
+  it('늦게 끝난 진입 중복 검사(ok)도 응답 초기화 안내를 다시 열지 않는다', async () => {
+    let finishEntry: (v: unknown) => void = () => {};
+    checkOnEntry.mockReset().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishEntry = resolve;
+        }),
+    );
+    const { result } = renderHook(() => useDuplicateGuard(baseArgs({ signals })));
+    await waitFor(() => expect(checkOnEntry).toHaveBeenCalled());
+    act(() => {
+      result.current.setDuplicateStatus({ kind: 'blocked', reason: 'response_reset' });
+    });
+    await act(async () => {
+      finishEntry({ blocked: false });
+      await Promise.resolve();
+    });
+    expect(result.current.duplicateStatus).toEqual({ kind: 'blocked', reason: 'response_reset' });
+  });
+
   it('다른 차단은 지금처럼 바뀐다 — 쿼터 마감 뒤 응답 초기화도 선다', () => {
     const { result } = renderHook(() => useDuplicateGuard(baseArgs({ skip: true, signals })));
     act(() => {

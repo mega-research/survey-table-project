@@ -2135,8 +2135,10 @@ function SurveyResponseFlowActive({
 
   // 페이지 이탈 시 경고 — 종료 후 이동 중이면 걸지 않는다(진행 중 쿼터 마감은 답이 남아 있어
   // 경고가 이동을 막는다)
+  // 응답 초기화 안내 중에는 걸지 않는다 — 「확인」이 페이지를 다시 연다(답은 이미 지웠다).
+  const responseReset = duplicateStatus.kind === 'blocked' && duplicateStatus.reason === 'response_reset';
   useEffect(() => {
-    if (isPreview || !hasResponses || isCompleted || redirectsNow) return;
+    if (isPreview || !hasResponses || isCompleted || redirectsNow || responseReset) return;
     const handler = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       // Chrome/Edge/Firefox 는 returnValue 를 요구
@@ -2144,7 +2146,7 @@ function SurveyResponseFlowActive({
     };
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
-  }, [isPreview, hasResponses, isCompleted, redirectsNow]);
+  }, [isPreview, hasResponses, isCompleted, redirectsNow, responseReset]);
 
   // 종료 후 이동 — 완료·쿼터 마감 화면을 그리지 않고 곧장 이동 중 화면. 완료 카드가 패널 종료
   // 페이지가 열리기 전 잠깐 비치면 응답자가 거기서 창을 닫는다(이동은 위 effect 가 건다).

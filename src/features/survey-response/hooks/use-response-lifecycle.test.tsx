@@ -2114,6 +2114,27 @@ describe('지운 응답 — 응답 초기화 안내', () => {
     });
   });
 
+  // 이월 프리필 · 회수 · 렌더러의 미리 채움이 초기화 뒤에도 답을 쓰면 화면 답과 대기열이 다시 차 「확인」의 다시 열기에 이탈 경고가
+  // 뜬다(Codex 리뷰). 초기화 뒤 답 쓰기는 받지 않는다.
+  it('초기화 뒤 들어오는 답 쓰기는 받지 않는다 — 화면 답 · 대기열이 다시 차지 않는다', async () => {
+    saveDraft.mockRejectedValue(reset());
+    const args = baseArgs({ currentResponseId: 'resp-1' });
+    const { result } = renderHook(() => useResponseLifecycle(args));
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await advance(5000);
+    expect(args.setDuplicateStatus).toHaveBeenCalledWith({ kind: 'blocked', reason: 'response_reset' });
+    vi.mocked(args.setResponses).mockClear();
+
+    act(() => {
+      result.current.handleResponse('q2', '작년 값');
+    });
+    await advance(10_000);
+    expect(args.setResponses).not.toHaveBeenCalled();
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+  });
+
   it('떠난 화면에 늦게 온 초기화는 전역 응답 상태(새 화면의 것)를 비우지 않는다', async () => {
     let rejectSave: (err: unknown) => void = () => {};
     saveDraft.mockImplementation(

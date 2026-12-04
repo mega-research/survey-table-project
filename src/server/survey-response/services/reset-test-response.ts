@@ -1,9 +1,11 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import 'server-only';
 
 import type { DbTransaction } from '@/db';
 import { responseEditLogs, surveyResponses } from '@/db/schema';
 import type { PageVisit } from '@/shared/contracts/survey-response';
+
+import { responseResetError } from './response-reset';
 
 /**
  * 테스트 응답 행을 제자리에서 초기화할 때 새 시도(attempt)의 값으로 덮어쓸 필드.
@@ -52,7 +54,9 @@ export async function resetTestResponseRow(
   fields: TestResponseResetFields,
 ): Promise<void> {
   const now = new Date();
-  await tx
+  // 휴지통에 간 행은 초기화하지 않는다 — 후보를 읽은 뒤 운영자가 지웠으면 답 · 편집 이력을 남기고(복원하면 그대로 돌아온다)
+  // 응답 초기화 신호를 던져 트랜잭션을 되돌린다(Codex 리뷰). 편집 이력 삭제보다 먼저 판정한다.
+  const updated = await tx
     .update(surveyResponses)
     .set({
       questionResponses: {},
@@ -79,6 +83,8 @@ export async function resetTestResponseRow(
       lastEditedAt: null,
       sessionId: fields.sessionId,
     })
-    .where(eq(surveyResponses.id, responseId));
+    .where(and(eq(surveyResponses.id, responseId), isNull(surveyResponses.deletedAt)))
+    .returning({ id: surveyResponses.id });
+  if (updated.length === 0) throw responseResetError();
   await tx.delete(responseEditLogs).where(eq(responseEditLogs.responseId, responseId));
 }

@@ -485,6 +485,9 @@ export function useResponseLifecycle({
   const localDraftFrozenRef = useRef(false);
   // 이 화면이 아직 떠 있는가 — 떠난 화면의 늦은 저장 결과가 새 화면의 전역 응답 상태를 비우지 않게 한다(응답 초기화).
   const mountedRef = useRef(false);
+  // 쓰던 응답이 지워졌다(응답 초기화 안내) — 그 뒤 들어오는 답 쓰기(이월 프리필 · 회수 · 렌더러의 미리 채움)를 받지 않는다.
+  // 받으면 화면 답과 대기열이 다시 차 「확인」의 다시 열기에 이탈 경고가 뜬다(Codex 리뷰).
+  const responseResetRef = useRef(false);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -575,6 +578,7 @@ export function useResponseLifecycle({
   // 쓰지 않는다 — 공개 링크와 키를 같이 쓰므로 실응답의 사본은 건드리지 않는다.
   // 떠난 화면에 늦게 온 결과면 전역 응답 상태(스토어)는 새 화면의 것이라 비우지 않는다.
   const forgetResetResponse = () => {
+    responseResetRef.current = true;
     if (typeof window !== 'undefined' && loadedSurvey) {
       const key = sessionStorageKey(loadedSurvey.id, inviteToken);
       if (readSessionKey(key) === sessionId) removeSessionKey(key);
@@ -1029,6 +1033,7 @@ export function useResponseLifecycle({
       // 미리 채운 값(prefill·숫자 빈값 기본치)인지 먼저 소비한다. 렌더러가 쓰기 직전에
       // 남긴 표시이고 한 번만 유효하므로, 아래 어떤 분기보다 앞에서 읽어야 한다.
       const isSeedWrite = consumeSeedWrite(questionId);
+      if (responseResetRef.current) return;
 
       // UI는 즉시 반영 (로컬 응답 맵 + 펜딩 스토어 + 하이라이트 제거)
       setResponses((prev) => ({ ...prev, [questionId]: value }));

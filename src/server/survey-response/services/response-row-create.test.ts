@@ -122,7 +122,7 @@ describe('insertResponseWithContactReuse — 컨택 재사용', () => {
   // 옛 답을 쓰지 않는다(Codex 리뷰, 12/04 사용자 결정).
   it('이 세션의 응답이 휴지통에 있으면 대상의 열린 행을 물려받지 않고 응답 초기화 신호를 던진다', async () => {
     selectQueue.push([row({ id: 'r-new-session' })]);
-    trashedFindFirst.mockResolvedValue({ id: 'r-trashed' });
+    trashedFindFirst.mockResolvedValue({ id: 'r-trashed', deletedAt: new Date() });
     const onReuse = vi.fn(async () => {});
 
     await expect(call({ onReuse })).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
@@ -133,7 +133,7 @@ describe('insertResponseWithContactReuse — 컨택 재사용', () => {
     selectQueue.push([]);
     selectQueue.push([row({ id: 'r-new-session' })]);
     insertBehavior = { kind: 'throw', error: uniqueViolation };
-    trashedFindFirst.mockResolvedValue({ id: 'r-trashed' });
+    trashedFindFirst.mockResolvedValue({ id: 'r-trashed', deletedAt: new Date() });
 
     await expect(call()).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
   });
