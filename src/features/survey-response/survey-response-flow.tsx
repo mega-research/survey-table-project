@@ -80,6 +80,10 @@ import { MobileBottomNav } from '@/features/survey-response/mobile-bottom-nav';
 import { ResponseDocumentPane } from '@/features/survey-response/response-document-pane';
 import { ResumeToast } from '@/features/survey-response/resume-toast';
 import { DemandChecklist } from '@/features/survey-response/step-views/demand-checklist';
+import {
+  collectSplitJudgementQuestionIds,
+  omitPriorAnswers,
+} from '@/features/survey-response/lib/split-judgement-confirm';
 import { PageStepView } from '@/features/survey-response/step-views/page-step-view';
 import { markSeedWrite } from '@/features/survey-response/stores/live-response-sources';
 import { useSurveyResponseStore } from '@/features/survey-response/stores/survey-response-store';
@@ -766,7 +770,6 @@ function SurveyResponseFlowActive({
     () => filterPriorAnswersByCondition(priorAnswers, questions, responses, evalCtx),
     [priorAnswers, questions, responses, evalCtx],
   );
-  const confirmPriorAnswers = changeConfirmEnabled ? filteredPriorAnswers : null;
 
   /**
    * 이월 표시(빨강)에 넘길 이월 응답 — 조건 필터를 통과한 값에서 표시할 수 없는 문항
@@ -917,6 +920,19 @@ function SurveyResponseFlowActive({
     [steps, documentView, groups],
   );
   const isSplit = splitSteps[currentStepIndex] ?? false;
+  /**
+   * 변동 확인에 넘기는 이월 — 조사표 분할 화면의 판단 항목과 의견 짝은 뺀다(그 줄은 「같음 / 달라짐」을
+   * 그리지 않아 확인할 길이 없다 — `lib/split-judgement-confirm`). 위 `filteredPriorAnswers` 설명의 스위치 규칙 그대로.
+   */
+  const splitJudgementQuestionIds = useMemo(
+    () => collectSplitJudgementQuestionIds(steps, splitSteps),
+    [steps, splitSteps],
+  );
+  const confirmPriorAnswers = useMemo(
+    () =>
+      changeConfirmEnabled ? omitPriorAnswers(filteredPriorAnswers, splitJudgementQuestionIds) : null,
+    [changeConfirmEnabled, filteredPriorAnswers, splitJudgementQuestionIds],
+  );
   /**
    * 이 설문이 조사표를 끼고 답하는 형식인가. **현재 페이지가 아니라 설문 전체**를
    * 본다 — 진행바 같은 화면 요소를 페이지마다 넣었다 뺐다 하면 넘길 때마다 머리
