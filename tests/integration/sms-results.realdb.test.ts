@@ -1,7 +1,7 @@
 /**
  * 문자 결과 — 웹훅 · 재조정 · 「결과 미확인」 닫기가 실제 표에서 한 번씩만 반영되는가 (real local DB).
  *
- * 0158 의 표가 빈 DB 에서 재생된 뒤(`pnpm db:isolated sms_13`) 전이의 성질을 고정한다 —
+ * 0182 의 표가 빈 DB 에서 재생된 뒤(`pnpm db:isolated sms_13`) 전이의 성질을 고정한다 —
  * 같은 결과 두 번 · 순서가 뒤바뀐 결과 · 웹훅과 재조정이 같은 수신자를 동시에 칠 때 · 조회가 웹훅을 덮을 때.
  *
  * 실행 조건: RUN_REALDB=1 + 로컬 DATABASE_URL. 일반 pnpm test 에서는 스킵.
@@ -17,7 +17,7 @@ const { afterTasks } = vi.hoisted(() => ({ afterTasks: [] as (() => Promise<void
 
 vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => undefined }) }));
 // 실DB 테스트에는 요청 세션이 없어 담당자(게스트 아님)로 고정한다.
-vi.mock('@/lib/auth/guest-viewer', () => ({ isGuestViewer: () => Promise.resolve(false) }));
+vi.mock('@/lib/auth/external-viewer', () => ({ isExternalViewer: () => Promise.resolve(false) }));
 // 웹훅 라우트가 응답 뒤로 미룬 일을 모아 두었다가 테스트가 직접 돌린다.
 vi.mock('next/server', async (importOriginal) => ({
   ...(await importOriginal<typeof import('next/server')>()),

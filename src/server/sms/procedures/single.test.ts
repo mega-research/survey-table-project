@@ -1,7 +1,13 @@
-import { createRouterClient } from '@orpc/server';
+import { createRouterClient, ORPCError } from '@orpc/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ORPCContext } from '@/server/context';
+import { assertSurveyCapabilityRpc } from '@/server/rpc-survey-access';
+
+vi.mock('@/server/rpc-survey-access', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/server/rpc-survey-access')>()),
+  assertSurveyCapabilityRpc: vi.fn(),
+}));
 
 vi.mock('../services/single-send', async () => {
   const actual =
@@ -18,19 +24,19 @@ import * as svc from '../services/single-send';
 import { single } from './single';
 
 const SURVEY = '11111111-1111-4111-8111-111111111111';
-const OTHER_SURVEY = '22222222-2222-4222-8222-222222222222';
 const TEMPLATE = '33333333-3333-4333-8333-333333333333';
 const TARGET = '44444444-4444-4444-8444-444444444444';
 const REQUEST = '55555555-5555-4555-8555-555555555555';
-// 보기만 하는 게스트 grant (guest-grants 의 VIEW_ONLY_GUEST_GRANTS) — guest9
-const VIEW_ONLY_GUEST = 'c79af8a1-186a-4157-be4c-2bebfbde4a8d';
-const VIEW_ONLY_SURVEY = '253534a5-913a-4891-a019-f9643ccea0a7';
 
-function ctx(userId: string | null): ORPCContext {
+function ctx(
+  userId: string | null,
+  userType: 'internal' | 'guest' | 'fieldwork' = 'internal',
+): ORPCContext {
   return {
     db: {} as never,
-    supabase: {} as never,
-    user: userId ? { id: userId, email: 'a@b.com' } : null,
+    user: userId
+      ? { id: userId, email: 'a@b.com', name: '담당자', status: 'active', isSuperadmin: false, userType }
+      : null,
   };
 }
 
@@ -64,7 +70,7 @@ const optionsResult = {
 describe('sms.single procedures', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.stubEnv('ADMIN_USER_IDS', 'admin-1');
+    vi.mocked(assertSurveyCapabilityRpc).mockReset().mockResolvedValue(undefined);
   });
   afterEach(() => vi.unstubAllEnvs());
 
@@ -137,9 +143,9 @@ describe('sms.single procedures', () => {
     });
   });
 
-  describe('권한 — 문자는 게스트에게 열지 않는다', () => {
-    const calls = (userId: string | null, surveyId: string) => {
-      const client = createRouterClient({ single }, { context: ctx(userId) });
+  describe('권한 — 메일과 같은 칸(mail.send), 내부 계정 전용', () => {
+    const calls = (userId: string | null, surveyId: string, userType: 'internal' | 'guest' | 'fieldwork' = 'internal') => {
+      const client = createRouterClient({ single }, { context: ctx(userId, userType) });
       return [client.single.options(optionsInput(surveyId)), client.single.send(sendInput(surveyId))];
     };
     const expectNoServiceCall = () => {
@@ -154,33 +160,29 @@ describe('sms.single procedures', () => {
       expectNoServiceCall();
     });
 
-    it('자기 설문의 게스트도 FORBIDDEN — 번호 선택지 읽기까지', async () => {
-      vi.stubEnv('GUEST_SURVEY_GRANTS', `guest-1:${SURVEY}`);
-      for (const call of calls('guest-1', SURVEY)) {
-        await expect(call).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    it('내부 계정이 아니면(게스트 · 실사 계정) FORBIDDEN — 내부 계정 전용 베이스(authed)가 막는다', async () => {
+      for (const userType of ['guest', 'fieldwork'] as const) {
+        for (const call of calls('ext-1', SURVEY, userType)) {
+          await expect(call).rejects.toMatchObject({ code: 'FORBIDDEN' });
+        }
       }
       expectNoServiceCall();
     });
 
-    it('보기 전용 게스트는 FORBIDDEN', async () => {
-      vi.stubEnv('GUEST_SURVEY_GRANTS', `${VIEW_ONLY_GUEST}:${VIEW_ONLY_SURVEY}`);
-      for (const call of calls(VIEW_ONLY_GUEST, VIEW_ONLY_SURVEY)) {
-        await expect(call).rejects.toMatchObject({ code: 'FORBIDDEN' });
-      }
-      expectNoServiceCall();
+    it('모든 표면이 그 설문의 mail.send 를 묻는다 — 문자는 메일 발송 권한을 함께 쓴다', async () => {
+      const results = calls('admin-1', SURVEY);
+      await Promise.allSettled(results);
+      expect(
+        vi.mocked(assertSurveyCapabilityRpc).mock.calls.map(([, surveyId, capability]) => [surveyId, capability]),
+      ).toEqual(results.map(() => [SURVEY, 'mail.send']));
     });
 
-    it('다른 설문의 게스트는 FORBIDDEN', async () => {
-      vi.stubEnv('GUEST_SURVEY_GRANTS', `guest-1:${OTHER_SURVEY}`);
-      for (const call of calls('guest-1', SURVEY)) {
-        await expect(call).rejects.toMatchObject({ code: 'FORBIDDEN' });
-      }
-      expectNoServiceCall();
-    });
-
-    it('관리자 목록에 없는 계정은 FORBIDDEN', async () => {
-      for (const call of calls('nobody', SURVEY)) {
-        await expect(call).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    it('관문이 거부하면(다른 팀 설문 · 권한 없음) 서비스에 닿지 않는다', async () => {
+      vi.mocked(assertSurveyCapabilityRpc).mockRejectedValue(
+        new ORPCError('NOT_FOUND', { message: '설문을 찾을 수 없습니다.' }),
+      );
+      for (const call of calls('admin-1', SURVEY)) {
+        await expect(call).rejects.toMatchObject({ code: 'NOT_FOUND' });
       }
       expectNoServiceCall();
     });

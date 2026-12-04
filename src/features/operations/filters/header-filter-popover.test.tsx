@@ -8,7 +8,7 @@ let currentParams = new URLSearchParams();
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: pushMock }),
-  usePathname: () => '/admin/surveys/sv-1/operations/contacts',
+  usePathname: () => '/surveys/sv-1/operations/contacts',
   useSearchParams: () => currentParams,
 }));
 
@@ -66,8 +66,8 @@ describe('HeaderFilterPopover', () => {
     renderPopover({ renameOnApply: { from: 'q', to: 'rq' } });
 
     await user.click(screen.getByRole('button', { name: '기업유형 필터' }));
-    await waitFor(() => expect(screen.getByLabelText('상장')).toBeInTheDocument());
-    await user.click(screen.getByLabelText('상장'));
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: '상장' })).toBeInTheDocument());
+    await user.click(screen.getByRole('checkbox', { name: '상장' }));
     await user.click(screen.getByRole('button', { name: '적용' }));
 
     const p = pushedParams();
@@ -82,8 +82,8 @@ describe('HeaderFilterPopover', () => {
     renderPopover({ resetParams: ['recipPage'] });
 
     await user.click(screen.getByRole('button', { name: '기업유형 필터' }));
-    await waitFor(() => expect(screen.getByLabelText('상장')).toBeInTheDocument());
-    await user.click(screen.getByLabelText('상장'));
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: '상장' })).toBeInTheDocument());
+    await user.click(screen.getByRole('checkbox', { name: '상장' }));
     await user.click(screen.getByRole('button', { name: '적용' }));
 
     expect(pushedParams().get('recipPage')).toBeNull();
@@ -95,9 +95,9 @@ describe('HeaderFilterPopover', () => {
     renderPopover();
 
     await user.click(screen.getByRole('button', { name: '기업유형 필터' }));
-    await waitFor(() => expect(screen.getByLabelText('상장')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: '상장' })).toBeInTheDocument());
 
-    await user.click(screen.getByLabelText('상장'));
+    await user.click(screen.getByRole('checkbox', { name: '상장' }));
     await user.click(screen.getByRole('button', { name: '적용' }));
 
     const p = pushedParams();
@@ -119,7 +119,7 @@ describe('HeaderFilterPopover', () => {
     });
 
     await user.click(screen.getByRole('button', { name: '상태 필터' }));
-    await user.click(screen.getByLabelText('이탈'));
+    await user.click(screen.getByRole('checkbox', { name: '이탈' }));
     await user.click(screen.getByRole('button', { name: '적용' }));
 
     expect(listMock).not.toHaveBeenCalled();
@@ -144,7 +144,7 @@ describe('HeaderFilterPopover', () => {
     });
 
     await user.click(screen.getByRole('button', { name: '상태 필터' }));
-    await user.click(screen.getByLabelText('이탈'));
+    await user.click(screen.getByRole('checkbox', { name: '이탈' }));
     await user.click(screen.getByRole('button', { name: '적용' }));
 
     const p = pushedParams();
@@ -167,6 +167,36 @@ describe('HeaderFilterPopover', () => {
     const p = pushedParams();
     expect(p.getAll('hm')).toEqual(['text']);
     expect(p.getAll('hv')).toEqual(['제조']);
+  });
+
+  // 단체 메일은 조건을 캠페인 스냅샷으로 다시 보낸다(필터 결과 전체 선택·발송). 스냅샷이 받는 길이를
+  // 넘는 조건을 화면이 적용해 버리면 미리보기에는 걸리는데 전체 선택과 발송이 거부된다.
+  it('maxValueLength — 고른 값을 이은 길이가 넘으면 적용하지 않고 줄이라고 알린다', async () => {
+    const user = userEvent.setup();
+    renderPopover({
+      source: 'system.email_count',
+      label: '수신 상황',
+      fixedOptions: [
+        { value: '가'.repeat(6), label: '첫째' },
+        { value: '나'.repeat(6), label: '둘째' },
+      ],
+      maxValueLength: 12,
+    });
+
+    await user.click(screen.getByRole('button', { name: '수신 상황 필터' }));
+    await user.click(screen.getByRole('checkbox', { name: '첫째' }));
+    await user.click(screen.getByRole('checkbox', { name: '둘째' }));
+    await user.click(screen.getByRole('button', { name: '적용' }));
+
+    // 6 + 구분자 1 + 6 = 13자 > 12
+    expect(pushMock).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('고른 값이 너무 많습니다');
+
+    // 하나를 풀면 안내가 사라지고 적용된다.
+    await user.click(screen.getByRole('checkbox', { name: '둘째' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '적용' }));
+    expect(pushedParams().getAll('hv')).toEqual(['가'.repeat(6)]);
   });
 
   it('pii 컬럼 — distinct 조회 없이 전문 일치 입력, 적용 시 hm=exact', async () => {
@@ -193,7 +223,7 @@ describe('HeaderFilterPopover', () => {
     await user.click(screen.getByRole('button', { name: '전화번호 필터' }));
     const input = await screen.findByPlaceholderText('정확한 값 입력 (부분 검색 불가)');
     await user.type(input, '010-1234-5678');
-    await user.click(screen.getByLabelText('— 제외하고 보기'));
+    await user.click(screen.getByRole('checkbox', { name: '— 제외하고 보기' }));
     expect(input).toBeDisabled();
     await user.click(screen.getByRole('button', { name: '적용' }));
 
@@ -207,8 +237,8 @@ describe('HeaderFilterPopover', () => {
     renderPopover({ source: 'pii.mobile', label: '전화번호', piiType: 'mobile' });
 
     await user.click(screen.getByRole('button', { name: '전화번호 필터' }));
-    const emptyOnly = await screen.findByLabelText('— 인 것만 보기');
-    const excludeEmpty = screen.getByLabelText('— 제외하고 보기');
+    const emptyOnly = await screen.findByRole('checkbox', { name: '— 인 것만 보기' });
+    const excludeEmpty = screen.getByRole('checkbox', { name: '— 제외하고 보기' });
 
     await user.click(emptyOnly);
     await user.click(excludeEmpty);
@@ -226,7 +256,7 @@ describe('HeaderFilterPopover', () => {
     renderPopover();
 
     await user.click(screen.getByRole('button', { name: '기업유형 필터' }));
-    await user.click(await screen.findByLabelText('상장'));
+    await user.click(await screen.findByRole('checkbox', { name: '상장' }));
     await user.click(screen.getByRole('button', { name: '적용' }));
 
     // 경고 다이얼로그가 먼저 뜨고 아직 push 되지 않는다.

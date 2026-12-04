@@ -8,6 +8,7 @@ import { allocateContactResid } from './contact-resid';
 import { assertUploadRowLimit } from './upload-row-limit';
 import { parseExcelRows, previewExcel } from './excel-parser';
 import { type GroupLevel, isGroupLevel } from '@/lib/contacts/group-levels';
+import { carryOverDefaultSort } from '@/lib/contacts/default-sort';
 import { carryOverMailOrder } from '@/lib/contacts/mail-email-order';
 import { carryOverSmsOrder } from '@/lib/contacts/sms-mobile-order';
 import {
@@ -34,6 +35,7 @@ import {
 import type { PiiFieldType } from '@/lib/crypto/pii-fields';
 import { logger } from '@/lib/logger';
 import { RESID_DEFAULT_LABEL } from '@/lib/operations/contacts-format';
+import { LINK_CLICK_COLUMN_LABEL } from '@/lib/operations/filter-shared';
 import {
   loadOperationsDataScope,
   readBrowserTestView,
@@ -56,6 +58,45 @@ import type {
   ParseExcelPreviewResult,
 } from '../domain/contact-upload';
 import { normalizeContactColumnScheme } from '@/lib/operations/contacts-format';
+import { InternalFailure } from '@/server/internal-failure';
+import {
+  FIELDWORK_SHARE_ALL,
+  type FieldworkShare,
+  shareTargetCondition,
+} from '@/server/fieldwork-share-scope';
+import { resolveGroupCriteria } from '@/lib/contacts/group-levels';
+import {
+  linkWritableColumns,
+  lockOpenAddingLink,
+  pickKnownKeys,
+} from './link-added-targets';
+import { shareTargetsAddedByLink } from '@/server/fieldwork-share-write';
+
+/**
+ * 누가 올리는가 — 계정(연구원) 또는 외주 실사 링크 (2026-12-02, `contacts.append`).
+ *
+ * 외주 링크는 **추가 업로드만** 한다. 교체·병합은 기존 대상을 지우거나 덮는데 그 이전 값이 어디에도 남지
+ * 않아 되돌릴 수 없기 때문이다(그 둘은 `contacts.manage`). 그리고 컬럼 설정에 있는 열만 저장하고(열 구조는
+ * 연구원 몫), 분류 기준은 기존 설정을 따르고, 중복 검사는 **자기 담당 범위 안에서만** 한다 — 범위 밖과
+ * 맞춰 보면 건너뛴 행 수로 남의 명단에 그 대상이 있다는 것이 드러난다. 들어온 대상에는 링크를 남기고(0178)
+ * 나눈 링크면 자기 범위에 넣는다(`link-added-targets`).
+ */
+type ContactUploader =
+  | { kind: 'account' }
+  | { kind: 'link'; linkId: string; share: FieldworkShare };
+
+const ACCOUNT_UPLOADER: ContactUploader = { kind: 'account' };
+
+/** 외주 링크가 보낸 매핑에서 열 구조를 바꾸는 칸을 걷는다 — 개인정보 지정·분류 기준·라벨은 연구원 몫이다. */
+function linkUploadMapping(mapping: ContactUploadMapping): ContactUploadMapping {
+  if (mapping.mode !== 'append') {
+    throw new ORPCError('FORBIDDEN', {
+      message: '외주 업로드는 기존 명단에 추가만 할 수 있습니다.',
+    });
+  }
+  const { groupLevels: _groupLevels, labelOverrides: _labelOverrides, ...rest } = mapping;
+  return { ...rest, systemFields: {}, piiMapping: {}, selectedAttrsKeys: [] };
+}
 
 /**
  * 한 묶음에 싣는 행 수. contact_targets 7열 × 500행 = 3,500 파라미터로 PG 한도(65,535) 안쪽이고,
@@ -79,7 +120,7 @@ interface SurveyModeRow extends Record<string, unknown> {
 
 function ensureXlsx(file: File): void {
   const err = validateXlsxFile(file);
-  if (err) throw new Error(err);
+  if (err) throw new ORPCError('BAD_REQUEST', { message: err });
 }
 
 /**
@@ -139,28 +180,48 @@ export async function parseExcelPreview(
 export async function ingestContactUpload(
   input: IngestContactUploadInput,
 ): Promise<IngestContactUploadResult> {
+  return ingestContactUploadAs(input, ACCOUNT_UPLOADER);
+}
+
+/** 외주 실사 링크의 추가 업로드 — 규칙은 `ContactUploader` 주석. */
+export async function ingestContactUploadByLink(
+  input: IngestContactUploadInput,
+  link: { linkId: string; share: FieldworkShare },
+): Promise<IngestContactUploadResult> {
+  return ingestContactUploadAs(
+    { ...input, mapping: linkUploadMapping(input.mapping) },
+    { kind: 'link', ...link },
+  );
+}
+
+async function ingestContactUploadAs(
+  input: IngestContactUploadInput,
+  uploader: ContactUploader,
+): Promise<IngestContactUploadResult> {
   const { surveyId, file, mapping } = input;
   const mode: ContactUploadMode = mapping.mode ?? 'replace';
+  const link = uploader.kind === 'link' ? uploader : null;
+  const share = link ? link.share : FIELDWORK_SHARE_ALL;
 
   // 클라이언트 상태를 신뢰하지 않는다. 테스트 모드에서는 실제 대상자 업로드가
   // 위험하므로, 파일을 읽기 전에 현재 DB 모드로 먼저 fail-closed 한다.
-  if ((await loadOperationsDataScope(surveyId)) === 'test') {
-    throw new Error('테스트 모드에서는 실제 조사대상자를 업로드할 수 없습니다.');
+  // 외주 링크는 언제나 실데이터라(외부 주체) 묻지 않는다 — 세션 계정이 없어 이 조회가 던진다.
+  if (!link && (await loadOperationsDataScope(surveyId)) === 'test') {
+    throw new ORPCError('CONFLICT', { message: '테스트 모드에서는 실제 조사대상자를 업로드할 수 없습니다.' });
   }
 
   ensureXlsx(file);
 
   const buffer = Buffer.from(await file.arrayBuffer());
-  const {
-    rows: allRows,
-    skippedHiddenRows,
-    skippedHiddenColumns,
-  } = await parseExcelRows(buffer, {
+  const parsed = await parseExcelRows(buffer, {
     sheetName: mapping.sheetName,
     headerRow: mapping.headerRow,
     skipHiddenRows: mapping.skipHiddenRows === true,
     skipHiddenColumns: mapping.skipHiddenColumns === true,
   });
+  const { skippedHiddenRows, skippedHiddenColumns } = parsed;
+  // 외주 업로드는 잠금 아래 스킴으로 열을 고른 뒤 다시 정한다(아래 트랜잭션 첫머리).
+  let allRows = parsed.rows;
 
   assertUploadRowLimit(allRows.length, { operation: 'contact_upload_ingest', surveyId });
   // 0행은 트랜잭션에 들어가기 전에 거부한다 — replace 는 기존 조사 대상을 먼저 지우므로,
@@ -169,14 +230,14 @@ export async function ingestContactUpload(
   if (emptyProblem) throw new ORPCError('BAD_REQUEST', { message: emptyProblem });
 
   const firstRow = allRows[0];
-  const headerKeys = firstRow !== undefined ? Object.keys(firstRow) : [];
+  let headerKeys = firstRow !== undefined ? Object.keys(firstRow) : [];
   // 분류 기준은 선택사항 — 미지정 시 모든 행의 group_value = NULL.
   // 레벨 배정(groupLevels)의 대분류(1) 헤더가 group_value 소스 — systemFields.group
   // (마법사가 동기화해 보내는 레거시 인덱스)보다 우선한다.
   // 후보만 여기서 정하고, 확정은 tx 안에서 유효 PII 라우팅(piiKeySet) 계산 후 —
   // PII 컬럼 값이 group_value 에 평문 저장되는 경로 차단 (UI 가드 우회 방어 포함).
   const level1Key = Object.entries(mapping.groupLevels ?? {}).find(([, l]) => l === 1)?.[0] ?? null;
-  const groupKeyCandidate =
+  let groupKeyCandidate =
     (level1Key != null && headerKeys.includes(level1Key) ? level1Key : null) ??
     (mapping.systemFields.group != null ? (headerKeys[mapping.systemFields.group] ?? null) : null);
   let groupKey: string | null = null;
@@ -185,6 +246,8 @@ export async function ingestContactUpload(
   let mergedRows = 0;
   let errorRows = 0;
   const skippedBreakdown = { policy: 0, fileDuplicates: 0, multiMatches: 0, emptyKeys: 0 };
+  // 외주 업로드에서 컬럼 설정에 있는 열을 골라낸 뒤 값이 하나도 남지 않은 행 — 건너뛴 행으로 센다.
+  let blankAfterPick = 0;
 
   // 이 브라우저의 보기 선택 — 다른 사람이 테스트 모드를 켜 둔 동안에도 실데이터를 보는 브라우저는 올릴 수 있다.
   const browserTestView = await readBrowserTestView(surveyId);
@@ -197,11 +260,31 @@ export async function ingestContactUpload(
       FOR UPDATE
     `);
     const survey = scopeRows[0];
-    if (!survey) throw new Error('설문을 찾을 수 없습니다.');
-    if (resolveWriteScopeIsTest(survey.test_mode_enabled, false, browserTestView)) {
-      throw new Error('테스트 모드에서는 실제 조사대상자를 업로드할 수 없습니다.');
+    if (!survey) throw new ORPCError('NOT_FOUND', { message: '설문을 찾을 수 없습니다.' });
+    if (resolveWriteScopeIsTest(survey.test_mode_enabled, link !== null, browserTestView)) {
+      throw new ORPCError('CONFLICT', { message: '테스트 모드에서는 실제 조사대상자를 업로드할 수 없습니다.' });
     }
     const existingScheme = normalizeContactColumnScheme(survey.contact_columns ?? null);
+
+    if (link) {
+      // 잠금 순서: 설문 행(위 FOR UPDATE) → 링크. 닫힌 링크는 없는 설문과 같은 답이다.
+      await lockOpenAddingLink(tx, surveyId, link.linkId);
+      // 컬럼 설정에 있는 열만 — 외주는 열을 새로 만들지 못한다.
+      const writable = linkWritableColumns(existingScheme);
+      const known = new Set([...writable.attrKeys, ...writable.piiKeys]);
+      headerKeys = headerKeys.filter((k) => known.has(k));
+      if (headerKeys.length === 0) {
+        throw new ORPCError('BAD_REQUEST', {
+          message: '명단의 열과 이름이 같은 열이 없습니다. 엑셀 머리줄을 조사 대상 목록의 열 이름과 맞춰 주세요.',
+        });
+      }
+      const picked = allRows.map((row) => pickKnownKeys(row, known));
+      allRows = picked.filter((row) => Object.values(row).some((v) => v !== ''));
+      blankAfterPick = picked.length - allRows.length;
+      // 분류 기준은 기존 설정의 대분류 열을 따른다 — 매핑으로 바꾸지 못한다.
+      const level1 = resolveGroupCriteria(existingScheme).find((c) => c.level === 1)?.key ?? null;
+      groupKeyCandidate = level1 != null && headerKeys.includes(level1) ? level1 : null;
+    }
 
     // 유효 PII 라우팅: replace 는 위저드 입력만, merge/append 는 기존 스킴 우선
     const schemeRouting =
@@ -216,6 +299,9 @@ export async function ingestContactUpload(
     if (mode === 'replace') {
       // 시나리오 B: 기존 컨택 통째 DELETE.
       // FK 동작: survey_responses 는 SET NULL (응답 보존), contact_attempts/contact_pii 는 CASCADE.
+      // 외주 담당 범위(fieldwork_link_shares)도 CASCADE 로 풀린다 — 「나눈 적 있음」은 링크 칸이라 남아
+      // 나눈 링크는 다시 나눌 때까지 0명을 본다(티켓 09). 위 설문 행 FOR UPDATE 가 나누기 적용·링크
+      // 종료(둘 다 설문 행 FOR SHARE 가 첫 잠금)와 이 DELETE 를 직렬화한다.
       await tx
         .delete(contactTargets)
         .where(and(eq(contactTargets.surveyId, surveyId), eq(contactTargets.isTest, false)));
@@ -232,9 +318,10 @@ export async function ingestContactUpload(
         skippedRows: 0,
         mode,
         mapping,
+        fieldworkLinkId: link?.linkId ?? null,
       })
       .returning({ id: contactUploads.id });
-    if (!upload) throw new Error('contact_uploads INSERT 실패');
+    if (!upload) throw new InternalFailure('contact_uploads INSERT 실패');
     const uploadId = upload.id;
 
     /** 분류 기준 값 — 빈 셀('')만 NULL. '0' 등 falsy 문자열 라벨은 보존 (|| 사용 금지). */
@@ -274,10 +361,11 @@ export async function ingestContactUpload(
             attrs: attrsWithoutPii(row),
             uploadId,
             inviteCode: generateInviteCode(),
+            addedByLinkId: link?.linkId ?? null,
           })),
         )
         .returning({ id: contactTargets.id, resid: contactTargets.resid });
-      if (inserted.length !== rows.length) throw new Error('contact_targets INSERT 실패');
+      if (inserted.length !== rows.length) throw new InternalFailure('contact_targets INSERT 실패');
 
       // PII 추출 + 암호화 저장 (buildPiiRows 가 빈 값/정규화 후 빈 값 자동 스킵).
       // RETURNING 순서에 기대지 않고 발번한 시스템ID 로 행을 짝짓는다.
@@ -285,7 +373,7 @@ export async function ingestContactUpload(
         const idByResid = new Map(inserted.map((t) => [t.resid, t.id]));
         const piiRows = rows.flatMap((row, i) => {
           const targetId = idByResid.get(startResid + i);
-          if (!targetId) throw new Error('contact_targets INSERT 결과 대조 실패');
+          if (!targetId) throw new InternalFailure('contact_targets INSERT 결과 대조 실패');
           const piiInputs: PiiInput[] = piiEntries.map((e) => ({
             columnKey: e.columnKey,
             fieldType: e.fieldType,
@@ -399,7 +487,7 @@ export async function ingestContactUpload(
         WHERE t.id = v.id
         RETURNING t.id
       `);
-      if (updated.length !== items.length) throw new Error('contact_targets 병합 UPDATE 실패');
+      if (updated.length !== items.length) throw new InternalFailure('contact_targets 병합 UPDATE 실패');
 
       if (piiEntries.length > 0) {
         const upserts = [];
@@ -421,7 +509,7 @@ export async function ingestContactUpload(
       validateMergeKeys(mergeKeys, headerKeys, piiKeySet);
       const unmatchedPolicy = mapping.unmatchedPolicy ?? 'skip';
 
-      const { existing, existingAttrsById } = await loadExistingContactsTx(tx, surveyId);
+      const { existing, existingAttrsById } = await loadExistingContactsTx(tx, surveyId, share);
       const classified = classifyRows(allRows, mergeKeys, existing);
       skippedBreakdown.fileDuplicates = classified.fileDuplicates.length;
       skippedBreakdown.multiMatches = classified.multiMatches.length;
@@ -476,7 +564,8 @@ export async function ingestContactUpload(
       if (mode === 'append' && (mapping.mergeKeys?.length ?? 0) > 0) {
         const mergeKeys = mapping.mergeKeys ?? [];
         validateMergeKeys(mergeKeys, headerKeys, piiKeySet);
-        const { existing } = await loadExistingContactsTx(tx, surveyId);
+        // 외주는 자기 담당 범위 안에서만 맞춰 본다 — 범위 밖과 맞추면 건너뛴 수로 남의 명단이 드러난다.
+        const { existing } = await loadExistingContactsTx(tx, surveyId, share);
         // append 의 중복 판정은 "기존 명단과의 일치" 만 기준으로 한다 (파일 내 중복 행끼리의
         // 판정은 classifyRows 의 fileDuplicates 우선순위를 따르면 안 됨 — 파일 내 같은 키가
         // 여러 행이어도 기존 명단에 있으면 각 행이 duplicatePolicy 를 따라야 한다).
@@ -509,7 +598,11 @@ export async function ingestContactUpload(
       skippedBreakdown.policy +
       skippedBreakdown.fileDuplicates +
       skippedBreakdown.multiMatches +
-      skippedBreakdown.emptyKeys;
+      skippedBreakdown.emptyKeys +
+      blankAfterPick;
+
+    // 나눈 링크가 올린 대상은 자기 범위에 — 안 넣으면 올린 업체가 자기 대상을 못 본다.
+    if (link) await shareTargetsAddedByLink(tx, link.share, { uploadId });
 
     await tx
       .update(contactUploads)
@@ -519,17 +612,24 @@ export async function ingestContactUpload(
     // 스킴 갱신: replace 는 전체 재생성, merge/append 는 신규 컬럼만 append
     // 교체로 다시 만든 스킴에도 발송 주소 순서 · 문자 발송 순서는 이어 붙인다 — 재업로드 한 번에
     // 순서가 열 이름순으로 돌아가면 다음 단체 메일 · 문자가 엉뚱한 주소 · 번호로 나간다.
+    // 목록 기본 정렬 열도 같은 이유로 이어 붙인다(같은 이름의 일반 열이 남아 있을 때만).
     const scheme =
       mode === 'replace' || existingScheme == null
-        ? carryOverSmsOrder(
-            carryOverMailOrder(
-              autoGenerateColumnScheme(headerKeys, mapping, piiKeySet),
+        ? carryOverDefaultSort(
+            carryOverSmsOrder(
+              carryOverMailOrder(
+                autoGenerateColumnScheme(headerKeys, mapping, piiKeySet),
+                existingScheme,
+              ),
               existingScheme,
             ),
             existingScheme,
           )
         : appendNewColumnsToScheme(existingScheme, headerKeys, mapping);
-    await tx.update(surveys).set({ contactColumns: scheme }).where(eq(surveys.id, surveyId));
+    // 외주 업로드는 컬럼 설정을 바꾸지 않는다 — 있는 열에만 썼다.
+    if (!link) {
+      await tx.update(surveys).set({ contactColumns: scheme }).where(eq(surveys.id, surveyId));
+    }
 
     return {
       uploadId: upload.id,
@@ -626,6 +726,12 @@ function autoGenerateColumnScheme(
     order: order++,
   });
   columns.push({ key: 'email_count', label: '메일', source: 'system.email_count', order: order++ });
+  columns.push({
+    key: 'link_click',
+    label: LINK_CLICK_COLUMN_LABEL,
+    source: 'system.link_click',
+    order: order++,
+  });
   columns.push({ key: 'web', label: 'web', source: 'system.web', order: order++ });
   columns.push({
     key: 'contact_owner',
@@ -670,13 +776,13 @@ function validateMergeKeys(
   headerKeys: string[],
   piiKeySet: Set<string>,
 ): void {
-  if (mergeKeys.length === 0) throw new Error('매칭 키를 1개 이상 선택해주세요.');
+  if (mergeKeys.length === 0) throw new ORPCError('BAD_REQUEST', { message: '매칭 키를 1개 이상 선택해주세요.' });
   for (const key of mergeKeys) {
     if (!headerKeys.includes(key)) {
-      throw new Error(`매칭 키 '${key}' 가 엑셀 헤더에 없습니다.`);
+      throw new ORPCError('BAD_REQUEST', { message: `매칭 키 '${key}' 가 엑셀 헤더에 없습니다.` });
     }
     if (piiKeySet.has(key)) {
-      throw new Error(`개인정보 컬럼 '${key}' 은 매칭 키로 사용할 수 없습니다.`);
+      throw new ORPCError('BAD_REQUEST', { message: `개인정보 컬럼 '${key}' 은 매칭 키로 사용할 수 없습니다.` });
     }
   }
 }
@@ -685,14 +791,22 @@ function validateMergeKeys(
 async function loadExistingContactsTx(
   dbc: DbOrTx,
   surveyId: string,
+  share: FieldworkShare,
 ): Promise<{
   existing: ExistingContactKeyInfo[];
   existingAttrsById: Map<string, Record<string, string>>;
 }> {
+  // 담당 범위는 맞춰 볼 기존 명단의 경계다 — 계정은 `all` 이라 조건이 붙지 않는다.
   const targets = await dbc
     .select({ id: contactTargets.id, attrs: contactTargets.attrs })
     .from(contactTargets)
-    .where(and(eq(contactTargets.surveyId, surveyId), eq(contactTargets.isTest, false)));
+    .where(
+      and(
+        eq(contactTargets.surveyId, surveyId),
+        eq(contactTargets.isTest, false),
+        shareTargetCondition(share),
+      ),
+    );
   const existing: ExistingContactKeyInfo[] = targets.map((t) => ({
     targetId: t.id,
     attrs: t.attrs ?? {},
@@ -701,18 +815,27 @@ async function loadExistingContactsTx(
 }
 
 /** 기존 실컨택 (id + attrs) + PII 존재 여부 로드 (matchPreview 전용, 전역 db 사용) */
-async function loadExistingContacts(surveyId: string): Promise<{
+async function loadExistingContacts(
+  surveyId: string,
+  share: FieldworkShare,
+): Promise<{
   existing: ExistingContactKeyInfo[];
   existingAttrsById: Map<string, Record<string, string>>;
   piiPresenceById: Map<string, Set<string>>;
 }> {
-  const { existing, existingAttrsById } = await loadExistingContactsTx(db, surveyId);
+  const { existing, existingAttrsById } = await loadExistingContactsTx(db, surveyId, share);
 
   const piiRows = await db
     .select({ contactTargetId: contactPii.contactTargetId, columnKey: contactPii.columnKey })
     .from(contactPii)
     .innerJoin(contactTargets, eq(contactPii.contactTargetId, contactTargets.id))
-    .where(and(eq(contactTargets.surveyId, surveyId), eq(contactTargets.isTest, false)));
+    .where(
+      and(
+        eq(contactTargets.surveyId, surveyId),
+        eq(contactTargets.isTest, false),
+        shareTargetCondition(share),
+      ),
+    );
 
   const piiPresenceById = new Map<string, Set<string>>();
   for (const r of piiRows) {
@@ -730,13 +853,33 @@ async function loadExistingContacts(surveyId: string): Promise<{
 export async function matchContactUpload(
   input: MatchContactUploadInput,
 ): Promise<MatchContactUploadResult> {
-  const { surveyId, file, mapping } = input;
+  return matchContactUploadAs(input, ACCOUNT_UPLOADER);
+}
 
-  if ((await loadOperationsDataScope(surveyId)) === 'test') {
-    throw new Error('테스트 모드에서는 실제 조사대상자를 업로드할 수 없습니다.');
+/** 외주 실사 링크의 중복 검사 미리보기 — 추가 모드만, 자기 담당 범위 안에서만 맞춰 본다. */
+export async function matchContactUploadByLink(
+  input: MatchContactUploadInput,
+  link: { linkId: string; share: FieldworkShare },
+): Promise<MatchContactUploadResult> {
+  return matchContactUploadAs(
+    { ...input, mapping: linkUploadMapping(input.mapping) },
+    { kind: 'link', ...link },
+  );
+}
+
+async function matchContactUploadAs(
+  input: MatchContactUploadInput,
+  uploader: ContactUploader,
+): Promise<MatchContactUploadResult> {
+  const { surveyId, file, mapping } = input;
+  const link = uploader.kind === 'link' ? uploader : null;
+  const share = link ? link.share : FIELDWORK_SHARE_ALL;
+
+  if (!link && (await loadOperationsDataScope(surveyId)) === 'test') {
+    throw new ORPCError('CONFLICT', { message: '테스트 모드에서는 실제 조사대상자를 업로드할 수 없습니다.' });
   }
   if (mapping.mode !== 'merge' && mapping.mode !== 'append') {
-    throw new Error('매칭 미리보기는 병합 또는 추가 모드에서만 사용할 수 있습니다.');
+    throw new ORPCError('BAD_REQUEST', { message: '매칭 미리보기는 병합 또는 추가 모드에서만 사용할 수 있습니다.' });
   }
   ensureXlsx(file);
 
@@ -750,19 +893,27 @@ export async function matchContactUpload(
   assertUploadRowLimit(allRows.length, { operation: 'contact_upload_match', surveyId });
 
   const firstRow = allRows[0];
-  const headerKeys = firstRow !== undefined ? Object.keys(firstRow) : [];
+  let headerKeys = firstRow !== undefined ? Object.keys(firstRow) : [];
 
   const [surveyRow] = await db
     .select({ contactColumns: surveys.contactColumns })
     .from(surveys)
     .where(eq(surveys.id, surveyId));
+  if (link) {
+    // 적재와 같은 규칙 — 컬럼 설정에 있는 열만 본다(매칭 키도 그 안에서만).
+    const writable = linkWritableColumns(
+      normalizeContactColumnScheme(surveyRow?.contactColumns ?? null),
+    );
+    const known = new Set([...writable.attrKeys, ...writable.piiKeys]);
+    headerKeys = headerKeys.filter((k) => known.has(k));
+  }
   const schemeRouting = getSchemeRouting(surveyRow?.contactColumns ?? null);
   const { piiKeySet } = resolveEffectiveRouting(schemeRouting, mapping, headerKeys);
 
   const mergeKeys = mapping.mergeKeys ?? [];
   validateMergeKeys(mergeKeys, headerKeys, piiKeySet);
 
-  const { existing, existingAttrsById, piiPresenceById } = await loadExistingContacts(surveyId);
+  const { existing, existingAttrsById, piiPresenceById } = await loadExistingContacts(surveyId, share);
   const classified = classifyRows(allRows, mergeKeys, existing);
 
   const toSamples = (indices: number[]) =>

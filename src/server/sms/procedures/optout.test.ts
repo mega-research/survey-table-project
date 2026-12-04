@@ -18,16 +18,16 @@ import * as svc from '../services/optout-numbers';
 import { optout } from './optout';
 
 const ROW_ID = '66666666-6666-4666-8666-666666666666';
-const GRANTED_SURVEY = '11111111-1111-4111-8111-111111111111';
-// 보기만 하는 게스트 grant (guest-grants 의 VIEW_ONLY_GUEST_GRANTS) — guest9
-const VIEW_ONLY_GUEST = 'c79af8a1-186a-4157-be4c-2bebfbde4a8d';
-const VIEW_ONLY_SURVEY = '253534a5-913a-4891-a019-f9643ccea0a7';
 
-function ctx(userId: string | null): ORPCContext {
+function ctx(
+  userId: string | null,
+  userType: 'internal' | 'guest' | 'fieldwork' = 'internal',
+): ORPCContext {
   return {
     db: {} as never,
-    supabase: {} as never,
-    user: userId ? { id: userId, email: 'a@b.com' } : null,
+    user: userId
+      ? { id: userId, email: 'a@b.com', name: '담당자', status: 'active', isSuperadmin: false, userType }
+      : null,
   };
 }
 
@@ -37,7 +37,6 @@ const emptyList = { rows: [], total: 0, page: 1, pageSize: 50, searchProblem: nu
 describe('sms.optout procedures', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.stubEnv('ADMIN_USER_IDS', 'admin-1');
   });
   afterEach(() => vi.unstubAllEnvs());
 
@@ -108,9 +107,9 @@ describe('sms.optout procedures', () => {
     });
   });
 
-  describe('권한 — 게스트 아닌 관리자만', () => {
-    const calls = (userId: string | null) => {
-      const client = createRouterClient({ optout }, { context: ctx(userId) });
+  describe('권한 — 내부 계정이면 누구나(전사 공통 목록, 설문에 묶이지 않는다)', () => {
+    const calls = (userId: string | null, userType: 'internal' | 'guest' | 'fieldwork' = 'internal') => {
+      const client = createRouterClient({ optout }, { context: ctx(userId, userType) });
       return [
         client.optout.list({ page: 1 }),
         client.optout.import({ file: file() }),
@@ -130,34 +129,11 @@ describe('sms.optout procedures', () => {
       expectNoServiceCall();
     });
 
-    it('게스트는 FORBIDDEN — 목록 읽기까지', async () => {
-      vi.stubEnv('GUEST_SURVEY_GRANTS', `guest-1:${GRANTED_SURVEY}`);
-      for (const call of calls('guest-1')) {
-        await expect(call).rejects.toMatchObject({ code: 'FORBIDDEN' });
-      }
-      expectNoServiceCall();
-    });
-
-    it('관리자 목록에 함께 올라 있어도 게스트 grant 가 있으면 FORBIDDEN', async () => {
-      vi.stubEnv('ADMIN_USER_IDS', 'admin-1,guest-1');
-      vi.stubEnv('GUEST_SURVEY_GRANTS', `guest-1:${GRANTED_SURVEY}`);
-      for (const call of calls('guest-1')) {
-        await expect(call).rejects.toMatchObject({ code: 'FORBIDDEN' });
-      }
-      expectNoServiceCall();
-    });
-
-    it('보기 전용 게스트는 FORBIDDEN', async () => {
-      vi.stubEnv('GUEST_SURVEY_GRANTS', `${VIEW_ONLY_GUEST}:${VIEW_ONLY_SURVEY}`);
-      for (const call of calls(VIEW_ONLY_GUEST)) {
-        await expect(call).rejects.toMatchObject({ code: 'FORBIDDEN' });
-      }
-      expectNoServiceCall();
-    });
-
-    it('관리자 목록에 없는 계정은 FORBIDDEN', async () => {
-      for (const call of calls('nobody')) {
-        await expect(call).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    it('내부 계정이 아니면(게스트 · 실사 계정) FORBIDDEN — 내부 계정 전용 베이스(authed)가 막는다', async () => {
+      for (const userType of ['guest', 'fieldwork'] as const) {
+        for (const call of calls('ext-1', userType)) {
+          await expect(call).rejects.toMatchObject({ code: 'FORBIDDEN' });
+        }
       }
       expectNoServiceCall();
     });

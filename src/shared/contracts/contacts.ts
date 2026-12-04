@@ -13,19 +13,41 @@ export interface ContactColumnScheme {
   columns: ContactColumnDef[];
 }
 
+/**
+ * 조사 대상 목록의 시스템 열 — 열 이름의 정본은 이 객체 하나다. 필터 어휘(`FILTER_SOURCE`)·열 정의 표
+ * (`lib/operations/filter-shared` 의 `CONTACT_COLUMN_DEFINITIONS`)·서버 adapter·업로드의 운영 열 자리가 여기서 파생한다.
+ * 열을 더하면 그 표들의 빠진 칸을 tsc 가 호명한다. 값은 `surveys.contact_columns` JSONB 에 그대로 저장되므로 바꾸지 않는다.
+ */
+export const CONTACT_SYSTEM_COLUMN = {
+  RESID: 'system.resid',
+  CONTACT_RESULT: 'system.contact_result',
+  WEB: 'system.web',
+  EMAIL: 'system.email_count',
+  /** 링크 클릭 — 어느 발송 회차에서든 메일의 설문 링크를 눌렀는가(CONTEXT.md 「링크 클릭」). */
+  LINK_CLICK: 'system.link_click',
+  /**
+   * 현재 컨택원 — 값은 컨택원 id, 배정 없음은 FILTER_NONE_VALUE. 파서가 이 설문·파티션의
+   * 컨택원 id 로 검증한다(ParseExtraHooks.assignmentIds). 외부 주체 표면 후보에는 넣지 않는다.
+   */
+  CONTACT_OWNER: 'system.contact_owner',
+} as const;
+
+export type ContactSystemColumnSource =
+  (typeof CONTACT_SYSTEM_COLUMN)[keyof typeof CONTACT_SYSTEM_COLUMN];
+
+/** 시스템 열 전부 — 시스템ID 와 운영 열. */
+export const CONTACT_SYSTEM_COLUMN_SOURCES: readonly ContactSystemColumnSource[] =
+  Object.values(CONTACT_SYSTEM_COLUMN);
+
+/** 조사 대상 열의 source — 시스템 열 · 명단 열(`attrs.<키>`) · 개인정보 열(`pii.<키>`). */
+export type ContactColumnSource = ContactSystemColumnSource | `attrs.${string}` | `pii.${string}`;
+
 export interface ContactColumnDef {
   /** attrs 의 키 또는 system 식별자 */
   key: string;
   /** 표 헤더 라벨 (사용자 편집 가능) */
   label: string;
-  source:
-    | `attrs.${string}`
-    | 'system.resid'
-    | 'system.contact_result'
-    | 'system.email_count'
-    | 'system.web'
-    | 'system.contact_owner'
-    | `pii.${string}`;
+  source: ContactColumnSource;
   order: number;
   /** 숨김 (운영 컬럼 일부는 hide 불가 — UI 가드) */
   hidden?: boolean;
@@ -50,6 +72,12 @@ export interface ContactColumnDef {
    * 해석은 `lib/contacts/sms-mobile-order` 의 `resolveSmsMobileOrder` 한 곳.
    */
   smsOrder?: number;
+  /**
+   * 조사 대상 목록의 기본 정렬 열 — 주소에 정렬이 없으면 이 열 오름차순으로 연다(글자로 올라온 숫자도 숫자순).
+   * 담당자 엑셀의 자체 ID 열용. attrs.* 소스 전용, 스킴에 한 열만 (UI + 서비스 이중 가드).
+   * 없으면 종전대로 시스템ID 순. 숨긴 열에 남은 지정은 무시한다. 해석은 `lib/contacts/default-sort`.
+   */
+  defaultSort?: true;
   /**
    * PII 매핑 타입. 지정되면 해당 엑셀 컬럼 값이 contact_pii 사이드 테이블에
    * 암호화 저장되고, attrs 에는 저장되지 않는다. 사후 변경 불가 — 재업로드 필요.
@@ -147,6 +175,9 @@ export const CONTACT_METHOD_LABEL: Record<ContactMethod, string> = {
 /** 결과코드 상태 — 응답률·모집단 처리 분류. */
 export type ResultCodeStatus = 'positive' | 'negative' | 'neutral';
 
+/** 조사 대상 목록의 행 표시 — 끝난 대상 · 빠지는 대상 · 없음. */
+export type ResultCodeRowMark = 'done' | 'out' | 'none';
+
 /** 결과코드 1개 정의 — surveys.contact_result_codes JSONB 안의 항목 */
 export interface ContactResultCode {
   /** UI 표시 코드 (예: '1.조사완료'). 사용자 자유 텍스트. */
@@ -171,6 +202,17 @@ export interface ContactResultCode {
    * 사용자가 빌더에서 한 번 저장하면 명시 status 박힘 → fallback 우회.
    */
   status?: ResultCodeStatus;
+  /**
+   * 조사 대상 목록에서 이 코드가 마지막 컨택결과인 대상의 행 표시.
+   * - 'done': 끝난 대상 — 온라인 응답완료 행과 같은 파란 음영
+   * - 'out': 빠지는 대상 — 붉은 음영 + 결과코드 글자 붉게
+   * - 'none': 표시 없음
+   *
+   * 화면 표시만 정한다 — 응답률·단체 메일 제외는 `status` 와 수신거부 축이 맡고 이 값과 무관하다.
+   * 누락 (undefined) 시 fallback 은 `lib/contacts/result-code-row-mark` 의 `resolveCodeRowMark`:
+   * 긍정 상태 → 'done', 부정 상태·수신거부·조사대상아님 → 'out', 그 외 → 'none'.
+   */
+  rowMark?: ResultCodeRowMark;
 }
 
 /**
@@ -243,6 +285,28 @@ export type ContactTargetEditAction = (typeof CONTACT_TARGET_EDIT_ACTIONS)[numbe
 export const CONTACT_TARGET_EDIT_VALUE_MAX = 1000;
 
 /** pii 열 변경 — 값은 남기지 않는다. set=없던 값 입력 · changed=다른 값으로 · cleared=삭제 */
+/**
+ * 외주 실사 링크가 남긴 기록의 기록자 글자 — 링크에는 계정·이메일이 없다(ADR-0026).
+ * 「대상 정보 수정 현황」의 editor_email 과 회차의 created_by_email 에 이 글자가 들어간다.
+ * 편집 이력이 링크 행을 「외주」로 읽는 것과 같은 글자이고, 외주 화면은 내부 담당자 이메일을
+ * 걷되 이 글자는 남긴다(`app/_operations/contact-detail-screen`).
+ */
+export const LINK_CONTACT_EDITOR_LABEL = '외주';
+
+/**
+ * 내부 화면의 기록자 글자 — 외주 링크가 남긴 줄을 「외주 · <링크 이름>」으로 읽는다
+ * (fieldwork-multi-company 티켓 02, ADR-0035). 링크 이름은 **읽는 시점의** 이름표(없으면 순번 —
+ * `fieldworkLinkName`)라 이름표를 고치면 지난 줄도 새 이름으로 보인다. 이름을 모르면 「외주」다.
+ *
+ * 외주 콘솔에는 쓰지 않는다 — 그쪽은 `LINK_CONTACT_EDITOR_LABEL` 하나다(링크끼리 서로를 모른다).
+ */
+export function linkEditorLabel(linkName: string | null | undefined): string {
+  return linkName ? `${LINK_CONTACT_EDITOR_LABEL} · ${linkName}` : LINK_CONTACT_EDITOR_LABEL;
+}
+
+/** 대상 정보 수정 현황의 `edited_by` 가 링크를 가리킬 때의 접두 — `link:<링크 id>` (text 칸이다). */
+export const LINK_EDITOR_ID_PREFIX = 'link:';
+
 export type ContactTargetEditPiiOp = 'set' | 'changed' | 'cleared';
 
 /** 컨택원 스냅샷 — 이름은 그때 이름이다(나중에 바뀌거나 지워져도 기록은 읽힌다). */

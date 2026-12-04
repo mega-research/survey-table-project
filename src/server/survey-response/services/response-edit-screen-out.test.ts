@@ -1,3 +1,4 @@
+import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 import { Param } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -91,7 +92,11 @@ vi.mock('@/server/read-models/version-snapshot', async (importOriginal) => ({
   })),
 }));
 
-vi.mock('@/db', () => ({
+// **importOriginal 스프레드가 필수다** — `@/db` 는 끝에서 스키마를 통째로 되내보낸다.
+// 팩토리가 `{ db }` 만 돌려주면 전 테이블 export 가 사라지고, 체인에 들어오는 모듈이
+// `@/db` 에서 테이블을 받는 순간 `from(undefined)` 가 된다(tests/helpers/db-stub 주석).
+vi.mock('@/db', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/db')>()),
   db: {
     query: {
       surveys: {
@@ -145,7 +150,7 @@ const SURVEY_ID = '11111111-1111-4111-8111-111111111111';
 const RESPONSE_ID = '22222222-2222-4222-8222-222222222222';
 const VERSION_ID = '33333333-3333-4333-8333-333333333333';
 const COMPLETED_AT = new Date('2026-09-01T00:00:00.000Z');
-const EDITOR = { id: 'admin-1', email: 'a@b.com' };
+const EDITOR = { attribution: { accountUserId: 'admin-1', fieldworkLinkId: null }, email: 'a@b.com' };
 
 function seed(over: Partial<FakeResponse>): void {
   h.response = {
@@ -168,6 +173,7 @@ async function save(answers: Record<string, unknown>) {
     { surveyId: SURVEY_ID, responseId: RESPONSE_ID, versionId: VERSION_ID, questionResponses: answers },
     EDITOR,
     false,
+    FIELDWORK_SHARE_ALL,
   );
 }
 

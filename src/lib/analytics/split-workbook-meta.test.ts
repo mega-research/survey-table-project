@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import { splitWorkbookFor } from '@tests/helpers/export-variable-plan';
+
 import { type RawExportContext, type RawExportResponseRow } from '@/lib/analytics/raw-workbook';
-import { buildSplitWorkbook } from '@/lib/analytics/split-workbook';
 import { NOT_RESPONDED_STATUS } from '@/lib/operations/profiles-format';
 import type { Question, QuestionConditionGroup } from '@/types/survey';
 
@@ -51,7 +52,7 @@ const row: RawExportResponseRow = {
 
 describe('분할 워크북 메타 컬럼', () => {
   it('응답 내역 제외 모든 변수 시트 왼쪽에 메타 10열이 붙는다', () => {
-    const wb = buildSplitWorkbook([basisQ, textQ], [row], 'qb', CTX);
+    const wb = splitWorkbookFor([basisQ, textQ], [row], 'qb', CTX);
     for (const ws of wb.worksheets) {
       if (ws.name === '응답 내역' || ws.name === '코딩북') continue;
       expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((c) => ws.getRow(1).getCell(c).value)).toEqual([
@@ -72,7 +73,7 @@ describe('분할 워크북 메타 컬럼', () => {
   });
 
   it('응답 내역 시트는 순번 없이 접속 단말로 시작하고 온라인 응답 상태 다음에 컨택결과코드·조사 현황이 붙는다', () => {
-    const wb = buildSplitWorkbook([basisQ, textQ], [row], 'qb', CTX);
+    const wb = splitWorkbookFor([basisQ, textQ], [row], 'qb', CTX);
     const ws1 = wb.getWorksheet('응답 내역')!;
     expect(ws1.getRow(1).values).toEqual([
       undefined,
@@ -89,7 +90,7 @@ describe('분할 워크북 메타 컬럼', () => {
   });
 
   it('코딩북 끝에 온라인 응답 상태·컨택결과코드·조사 현황 값 라벨이 붙는다', () => {
-    const wb = buildSplitWorkbook([basisQ, textQ], [row], 'qb', CTX);
+    const wb = splitWorkbookFor([basisQ, textQ], [row], 'qb', CTX);
     const ws = wb.getWorksheet('코딩북')!;
     const tail = [ws.rowCount - 2, ws.rowCount - 1, ws.rowCount].map((r) => ws.getRow(r).getCell(2).value);
     expect(tail).toEqual(['온라인 응답 상태', '컨택결과코드', '조사 현황']);
@@ -114,7 +115,7 @@ describe('분할 워크북 메타 컬럼', () => {
       resultCode,
     });
     const rows = [notResponded('t-1', '1.조사완료'), notResponded('t-2', '3.부재')];
-    const wb = buildSplitWorkbook([basisQ, textQ], rows, 'qb', { ...CTX, resultCodes });
+    const wb = splitWorkbookFor([basisQ, textQ], rows, 'qb', { ...CTX, resultCodes });
     for (const ws of wb.worksheets) {
       if (ws.name === '코딩북') continue;
       const first = ws.name === '응답 내역' ? 2 : 4;
@@ -122,7 +123,7 @@ describe('분할 워크북 메타 컬럼', () => {
       expect([first, first + 1].map((r) => ws.getRow(r).getCell(5).value)).toEqual(['조사완료', '']);
     }
 
-    const noContact = buildSplitWorkbook([basisQ, textQ], [row], 'qb', { ...CTX, hasContacts: false });
+    const noContact = splitWorkbookFor([basisQ, textQ], [row], 'qb', { ...CTX, hasContacts: false });
     for (const ws of noContact.worksheets) {
       if (ws.name === '코딩북') continue;
       expect(ws.getRow(1).values as unknown[]).not.toContain('조사 현황');
@@ -132,7 +133,7 @@ describe('분할 워크북 메타 컬럼', () => {
   });
 
   it('코딩북도 일반 Raw Data와 같은 9개 SPSS 감사 열을 제공한다', () => {
-    const wb = buildSplitWorkbook([basisQ, textQ], [row], 'qb', CTX);
+    const wb = splitWorkbookFor([basisQ, textQ], [row], 'qb', CTX);
     const codebook = wb.getWorksheet('코딩북')!;
 
     expect([1, 2, 3, 4, 5, 6, 7, 8, 9].map((c) => codebook.getRow(1).getCell(c).value)).toEqual([
@@ -171,7 +172,7 @@ describe('분할 워크북 메타 컬럼', () => {
       completedAt: null,
       totalSeconds: null,
     };
-    const wb = buildSplitWorkbook([basisQ, textQ], [row, nonRespondent], 'qb', CTX);
+    const wb = splitWorkbookFor([basisQ, textQ], [row, nonRespondent], 'qb', CTX);
     for (const ws of wb.worksheets) {
       if (ws.name === '응답 내역' || ws.name === '코딩북') continue;
       expect(ws.rowCount).toBe(5); // 헤더 3행 + 데이터 2행
@@ -211,7 +212,7 @@ describe('분할 워크북 조사 대상 명단 열', () => {
   };
 
   it('공통·옵션 시트 전부 IP 해시 다음에 명단 열이 붙고 세로 병합되며 코딩북에는 없다', () => {
-    const wb = buildSplitWorkbook(
+    const wb = splitWorkbookFor(
       [basisQ, textQ, condQ],
       [{ ...row, contactValues: { 'attrs.기수': '15기', 'pii.성명': '홍길동' } }],
       'qb',

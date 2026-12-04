@@ -16,7 +16,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/shared/lib/rpc', () => ({
   client: {
     mail: {
-      preview: { sample: sampleMock },
+      preview: { sample: sampleMock, contactSample: sampleMock },
       campaigns: { sendSingle: sendSingleMock },
     },
   },

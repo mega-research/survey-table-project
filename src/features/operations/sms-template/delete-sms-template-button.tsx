@@ -47,16 +47,18 @@ export function DeleteSmsTemplateButton({ surveyId, templateId, templateName }: 
 
   return (
     <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          aria-label={`${templateName} 삭제`}
-          className="text-gray-400 hover:bg-red-50 hover:text-red-600"
-        >
-          <Trash2 className="h-4 w-4" aria-hidden />
-        </Button>
+      <AlertDialogTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={`${templateName} 삭제`}
+            className="text-gray-400 hover:bg-red-50 hover:text-red-600"
+          />
+        }
+      >
+        <Trash2 className="h-4 w-4" aria-hidden />
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>

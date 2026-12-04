@@ -1,6 +1,6 @@
 /**
  * 문자 어휘의 사본 셋이 같은가 — 어휘 배열(이 폴더의 sms.ts) · 스키마 check()(src/db/schema/sms.ts) ·
- * 마이그레이션(0158).
+ * 마이그레이션(0182).
  *
  * Drizzle 의 `$type<>` 은 TypeScript 전용이라 SQL CHECK 를 만들지 않는다. 배열만 늘리고 배포하면
  * tsc 는 통과하는데 새 값을 담은 INSERT 가 CHECK 에서 깨진다(루트 AGENTS.md 주의사항 1).
@@ -24,13 +24,13 @@ import {
 const ROOT = path.resolve(__dirname, '../../..');
 /** 제약마다 지금 정의가 들어 있는 마이그레이션 */
 const LATEST_CHECK_MIGRATION: Record<string, string> = {
-  sms_campaigns_kind_check: '0158_sms_campaigns.sql',
-  sms_campaigns_status_check: '0158_sms_campaigns.sql',
-  sms_send_batches_stage_check: '0158_sms_campaigns.sql',
-  sms_recipients_status_check: '0158_sms_campaigns.sql',
-  sms_recipients_failure_category_check: '0158_sms_campaigns.sql',
-  sms_recipients_delivery_channel_check: '0158_sms_campaigns.sql',
-  sms_optout_numbers_source_check: '0159_sms_optout_numbers.sql',
+  sms_campaigns_kind_check: '0182_sms_campaigns.sql',
+  sms_campaigns_status_check: '0182_sms_campaigns.sql',
+  sms_send_batches_stage_check: '0182_sms_campaigns.sql',
+  sms_recipients_status_check: '0182_sms_campaigns.sql',
+  sms_recipients_failure_category_check: '0182_sms_campaigns.sql',
+  sms_recipients_delivery_channel_check: '0182_sms_campaigns.sql',
+  sms_optout_numbers_source_check: '0183_sms_optout_numbers.sql',
 };
 
 const VOCABULARY: Record<string, readonly string[]> = {

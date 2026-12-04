@@ -6,16 +6,10 @@
  * tableValidationRules(분기 전용, utils/branch-logic.ts)와 완전히 별개다.
  * 응답 shape: 단답형 = raw 숫자 문자열, 테이블 = { [cellId]: value } 평면 객체.
  */
+import { hasDistinctQuestionViolation } from '@/features/question-renderer/utils/distinct-question-group';
 import { findDistinctViolations } from '@/features/question-renderer/utils/distinct-select-group';
 import { optionTextTargetId } from '@/features/question-renderer/utils/option-text-target';
-import { stagedColumnOptionalCellIds } from '@/features/question-renderer/utils/staged-columns';
-import { stagedOptionalCellIds } from '@/features/question-renderer/utils/staged-rows';
 import {
-  applyRepeatBlockCondition,
-  cellIdsOfBundlesBeyond,
-  deriveOpenRepeatCount,
-  isRowRepeatActive,
-  repeatStartsCollapsed,
   resolveBundleSumConstraints,
   startedRepeatBundles,
 } from '@/lib/question/row-repeat';
@@ -45,6 +39,7 @@ import {
   dropSelectionsOutsideVisibleCells,
   resolveTableCellVisibility,
 } from '@/lib/survey/table-cell-visibility';
+import { resolveVisibleCells } from '@/lib/survey/visible-cells';
 import {
   type PriorAnswers,
   isUntouchedPriorValue,
@@ -52,18 +47,11 @@ import {
   priorOptionText,
 } from '@/lib/survey/prior-answers';
 import { isInputFormat } from '@/types/input-type';
-import type { Question, SumConstraint, SurveyLookup, TableCell, TableRow } from '@/types/survey';
+import type { Question, SumConstraint, SurveyLookup, TableCell } from '@/types/survey';
 import { DEFAULT_SURVEY_LOCALE, type SurveyLocale } from '@/types/survey-locale';
 import { type BranchEvalCtx, responsesToLookupShape } from '@/utils/branch-eval';
-import {
-  evaluateQuestionConditionGroup,
-  shouldDisplayColumn,
-  shouldDisplayDynamicGroup,
-  shouldDisplayRow,
-} from '@/utils/branch-logic';
+import { evaluateQuestionConditionGroup } from '@/utils/branch-logic';
 import { isChoiceTableSource, resolveChoiceOptions } from '@/utils/choice-source';
-import { projectResponseTableLayout } from '@/utils/conditional-table-layout';
-import { getDynamicRowSelections } from '@/utils/dynamic-row-selection-sidecar';
 import { formatFailureMessage, parseInputFormat } from '@/features/question-renderer/utils/input-format';
 import { rangeViolationMessage } from '@/utils/number-format';
 import { parseNumericInput } from '@/utils/numeric-input';
@@ -71,7 +59,6 @@ import { collectSelectedOptionIds } from '@/utils/option-text-migration';
 import { requiredCellMessage } from '@/utils/required-message';
 import { type SystemStringKey, systemText } from '@/utils/system-strings';
 import { REQUIRED_CELL_TYPES, isCellValuePresent, resolveSelectedValues } from '@/utils/table-cell-semantics';
-import { recalculateRowspansForVisibleRows } from '@/utils/table-merge-helpers';
 import {
   type TextQualityViolation,
   isPlainTextInput,
@@ -100,7 +87,7 @@ export interface NumericIssue {
     | 'text-quality'
     /** 체크박스 최대 선택 개수 초과 — 상한이 다른 문항 응답을 따라갈 때만 생긴다 */
     | 'selection-max'
-    /** 중복 불가 묶음 — 같은 묶음의 선택 칸 둘 이상이 같은 보기를 골랐다 */
+    /** 중복 불가 묶음 — 같은 묶음의 선택 칸(또는 단일 선택 문항) 둘 이상이 같은 보기를 골랐다 */
     | 'distinct';
   message: string;
   /** 위반 셀 id (테이블 전용 — 셀 하이라이트용) */
@@ -120,12 +107,25 @@ export interface NumericValidationCtx {
   optionTexts?: Record<string, string> | undefined;
   /** 수식 검증(evaluateCellFormula)용 — 미주입 시 수식 검증만 스킵 */
   lookups?: SurveyLookup[];
+  /** 명단 값 — 수식(계산 칸 · 수식 검증 · 합계 제약의 수식) · 토큰 프리필 잠금 · 품질 검사 면제가 쓴다 */
   contactAttrs?: Record<string, string | undefined>;
+  /**
+   * 조건 평가용 재료 — 명단 값 위에 응답 인용값을 얹은 것(인용 우선, 화면의 `useBranchEvalCtx` 와 같은 규칙).
+   * 행 · 열 · 반복 블록 · 동적 행 그룹 조건, 보기 표의 보이는 칸, 제약의 `when` · `whenQuestion` 이 읽는다.
+   * 조립은 차단 판정(`blocking-verdict` 의 `buildValidationCtx`)이 한다. 없으면 `contactAttrs` 로 푼다.
+   */
+  conditionAttrs?: Record<string, string | undefined>;
   /**
    * 이월 응답 한 벌(원본). 입력 형식 검사의 면제 판정에만 쓴다 — 값이 이월 원본과
    * 글자 그대로 같으면 응답자가 손대지 않은 것이므로 검사하지 않는다. 미전달 시 전부 검사.
    */
   priorAnswers?: PriorAnswers | null;
+  /**
+   * 응답자가 실제로 밟는 경로 위에 보이는 문항(`collectTraversedQuestionIds`). 문항 사이의 중복 불가 묶음이
+   * 비교 상대를 여기로 좁힌다 — 분기로 건너뛴 쪽의 답은 화면이 즉시 지우지 않아 응답에 남아 있고, 그 답과
+   * 겹친다고 막으면 응답자가 볼 수 없는 문항 때문에 막힌다. 미전달 시 응답에 답이 있는 문항 전부와 비교한다.
+   */
+  traversedQuestionIds?: ReadonlySet<string> | undefined;
 }
 
 function isEmptyCellValue(v: unknown): boolean {
@@ -144,141 +144,28 @@ export function isRequiredCell(cell: TableCell): boolean {
 }
 
 /**
- * 행·열을 통째로 거르는 숨김 장치 — `collectVisibleTableCells` 본문이 행·열 목록에서 직접 뺀다.
- * 이름은 장치 × 차단 검증 표 테스트(`hidden-cell-validation-matrix.test.ts`)가 쓴다 — 본문에 장치를 더하면 여기에도
- * 이름을 더할 것. 행·열째 빠지므로 모든 차단 검증에 함께 적용된다.
- */
-export const STRUCTURAL_CELL_HIDERS = [
-  'row-display-condition',
-  'column-display-condition',
-  'dynamic-row',
-  'repeat-block-condition',
-] as const;
-export type StructuralCellHider = (typeof STRUCTURAL_CELL_HIDERS)[number];
-
-type ValueDerivedCellHider = (
-  question: Question,
-  rows: TableRow[],
-  cellValues: Record<string, unknown>,
-  ctx: NumericValidationCtx | undefined,
-) => ReadonlySet<string>;
-
-/**
- * 값으로 정해지는 숨김 장치 — 지금 화면에 없는 칸 id 를 낸다. `collectVisibleTableCells` 가 여기 있는 장치를 **전부**
- * 빼므로, 장치를 이 등록부에 넣으면 필수·범위·형식·합계·칸 수·계산 칸 비교 등 모든 차단 검증에서 그 칸이 빠진다.
- * 화면에서 숨는 칸을 새로 만들면 필수 판정에만 빼지 말고 여기에 더할 것 — 행·열 차례로 열기와 접힌 첫 벌이
- * 필수에서만 빠져 보이지 않는 칸이 「다음」을 막은 일이 세 번 있었다(2026-11-04~06). 「필수에서만 빼기」
- * (`collectRepeatOptionalCellIds`)는 화면에 있는 칸 전용이다. 키를 더하면 표 테스트가 시나리오를 요구한다(tsc).
- */
-export const VALUE_DERIVED_CELL_HIDERS = {
-  'staged-rows': (question, rows, cellValues) =>
-    stagedOptionalCellIds(rows, question.stagedRowsConfig, cellValues),
-  'staged-columns': (question, rows, cellValues) =>
-    stagedColumnOptionalCellIds(question.tableColumns, rows, cellValues),
-  'unopened-repeat-bundles': (question, rows, cellValues, ctx) =>
-    unopenedRepeatBundleCellIds(question, rows, cellValues, ctx),
-} satisfies Record<string, ValueDerivedCellHider>;
-export type ValueDerivedCellHiderKey = keyof typeof VALUE_DERIVED_CELL_HIDERS;
-
-/**
- * 응답자에게 실제로 "보이는" 셀 목록 — 다음을 제외한다.
- * - 미선택 동적 행(enabledDynamicGroupIds에 속하고 __selectedRowIds에 없는 행)의 셀
- * - isHidden 셀(병합 피복 셀). 단 숨은 행에서 시작한 세로 병합 셀이 가시 행에 올라와 그려지면
- *   그 셀은 포함한다 (렌더러와 같은 투영)
- * - ctx 전달 시: displayCondition 미충족으로 렌더러가 숨기는 열의 셀(위치 기반 매핑,
- *   row.cells[i] ↔ tableColumns[i])과 행의 셀
- * 필수 셀·범위·합계 검증이 이 필터를 공유한다: 화면에 없는 셀의 잔존 값이나 미입력이
- * 검증에 기여하면 안 된다 (숨은 열의 필수 셀이 "다음"을 영구 차단하는 버그 방지).
+ * 응답자에게 실제로 "보이는" 셀 목록 — 「보이는 칸」 판정(`lib/survey/visible-cells`)을 읽는 창이다.
+ * 행 · 열 표시 조건, 고르지 않은 동적 행과 그 소계 행, 행 반복 블록 조건(구조 숨김)과 행 · 열 차례로 열기의 닫힌 범위 ·
+ * 열지 않은 벌(값 파생 숨김)을 빼고, 병합에 덮인 칸을 뺀다. 병합 시작 칸이 숨거나 닫혀 덮여 있던 칸이 승격되면 그 칸은
+ * 화면에 그려지므로 들어간다(11/23 Q10). 필수 셀 · 범위 · 형식 · 합계 · 칸 수 · 계산 칸 비교 · 상세 기재 · 중복 불가 묶음이
+ * 이 하나를 공유한다 — 화면에 없는 셀의 잔존 값이나 미입력이 검증에 기여하면 안 된다(숨은 열의 필수 셀이 "다음"을
+ * 영구 차단하는 버그 방지). ctx 가 없으면 조건은 참으로 본다.
  */
 export function collectVisibleTableCells(
   question: Question,
   cellValues: Record<string, unknown>,
   ctx: NumericValidationCtx | undefined,
 ): TableCell[] {
-  // 행 반복 블록 표시 조건은 블록 행의 행 조건으로 얹어 아래 행 조건 필터가 함께 거른다
-  const rows = applyRepeatBlockCondition(question.tableRowsData ?? [], question.rowRepeatConfig);
-  const enabledDynamicGroupIds = new Set(
-    (question.dynamicRowConfigs ?? []).filter((c) => c.enabled).map((c) => c.groupId),
-  );
-  const visibleDynamicGroupIds = new Set(
-    (question.dynamicRowConfigs ?? [])
-      .filter(
-        (config) =>
-          config.enabled &&
-          (!ctx ||
-            shouldDisplayDynamicGroup(
-              config,
-              ctx.allResponses,
-              ctx.allQuestions,
-              toBranchEvalCtx(ctx),
-            )),
-      )
-      .map((config) => config.groupId),
-  );
-  const selectedRowIds = new Set(
-    Array.isArray(cellValues['__selectedRowIds'])
-      ? (cellValues['__selectedRowIds'] as string[])
-      : [],
-  );
-  const hasEnabledDynamicRows = rows.some(
-    (row) => row.dynamicGroupId && enabledDynamicGroupIds.has(row.dynamicGroupId),
-  );
-  const groupsWithSelections = new Set<string>();
-  for (const row of rows) {
-    if (
-      row.dynamicGroupId &&
-      visibleDynamicGroupIds.has(row.dynamicGroupId) &&
-      selectedRowIds.has(row.id)
-    ) {
-      groupsWithSelections.add(row.dynamicGroupId);
-    }
-  }
-  const hiddenColIndices = new Set<number>();
-  if (ctx) {
-    (question.tableColumns ?? []).forEach((col, idx) => {
-      if (
-        col.displayCondition &&
-        !shouldDisplayColumn(col, ctx.allResponses, ctx.allQuestions, toBranchEvalCtx(ctx))
-      ) {
-        hiddenColIndices.add(idx);
-      }
-    });
-  }
-  const visibleRows = rows
-    .filter(
-      (row) =>
-        (!(row.dynamicGroupId && enabledDynamicGroupIds.has(row.dynamicGroupId)) ||
-          (visibleDynamicGroupIds.has(row.dynamicGroupId) && selectedRowIds.has(row.id))) &&
-        (!(
-          hasEnabledDynamicRows &&
-          row.showWhenDynamicGroupId &&
-          enabledDynamicGroupIds.has(row.showWhenDynamicGroupId)
-        ) ||
-          (visibleDynamicGroupIds.has(row.showWhenDynamicGroupId) &&
-            groupsWithSelections.has(row.showWhenDynamicGroupId))),
-    )
-    .filter(
-      (row) =>
-        !ctx ||
-        !row.displayCondition ||
-        shouldDisplayRow(row, ctx.allResponses, ctx.allQuestions, toBranchEvalCtx(ctx)),
-    );
-  // 숨은 행에서 시작한 세로 병합 셀은 렌더러가 같은 id 로 첫 가시 행에 올려 그린다 — 화면에
-  // 있는 칸이므로 검증 대상이다. 렌더러와 같은 투영(recalculateRowspansForVisibleRows)을 쓴다.
-  // 행이 하나도 숨지 않았거나 세로 병합이 없으면 투영이 필요 없다(대다수 표).
-  const projectedRows =
-    visibleRows.length < rows.length &&
-    rows.some((row) => row.cells.some((cell) => (cell.rowspan ?? 1) > 1))
-      ? recalculateRowspansForVisibleRows(rows, new Set(visibleRows.map((row) => row.id)))
-      : visibleRows;
-  // 값으로 정해지는 숨김(행·열 차례로 열기 · 접힌 첫 벌) — 등록부의 장치를 전부 뺀다(VALUE_DERIVED_CELL_HIDERS).
-  // 열린 범위는 값에서 파생한다(세션에서 `+` 로 연 빈 행·단계는 검증이 알 수 없고, 비어 있어 빼도 잃는 판정이 없다).
-  const valueHidden = Object.values(VALUE_DERIVED_CELL_HIDERS).map((hider: ValueDerivedCellHider) =>
-    hider(question, rows, cellValues, ctx),
-  );
-  return projectedRows
-    .flatMap((row) => row.cells.filter((_, idx) => !hiddenColIndices.has(idx)))
-    .filter((c) => !c.isHidden && !valueHidden.some((hidden) => hidden.has(c.id)));
+  const verdict = resolveVisibleCells({
+    question,
+    response: cellValues,
+    ...(ctx
+      ? { allResponses: ctx.allResponses, allQuestions: ctx.allQuestions, evalCtx: toBranchEvalCtx(ctx) }
+      : {}),
+  });
+  // 표로 그리지 않는 문항(순위형 내장 표 등)은 판정 대상이 아니다 — 작성된 칸 그대로
+  const rows = verdict ? verdict.rows : (question.tableRowsData ?? []);
+  return rows.flatMap((row) => row.cells).filter((cell) => !cell.isHidden);
 }
 
 /**
@@ -335,30 +222,6 @@ function collectRepeatOptionalCellIds(question: Question, cellValues: Record<str
 }
 
 /**
- * 아직 열지 않은 반복 벌의 셀 — 응답 화면은 `max(최소 벌, 값이 든 마지막 벌)` 까지만 그린다(`use-row-repeat`). 그 뒤 벌과,
- * 「처음엔 접어 두기」로 접힌 채 비어 있는 첫 벌은 화면에 없다. 화면과 같은 두 함수(`deriveOpenRepeatCount` ·
- * `cellIdsOfBundlesBeyond`)로 판정한다 — 세션에서 `+` 로 연 빈 벌은 검증이 알 수 없고, 비어 있어 빼도 잃는 판정이 없다.
- * 접힌 첫 벌만 빼던 시절, 열지 않은 2벌째 계산 칸의 비교 검증이 「다음」을 막았다(2026-11-06 표 테스트가 찾음).
- * 펼쳐 둘 조건은 렌더러와 같은 평가기로 보고, 재료가 없으면 접힌 것으로 본다.
- */
-function unopenedRepeatBundleCellIds(
-  question: Question,
-  rows: TableRow[],
-  cellValues: Record<string, unknown>,
-  ctx: NumericValidationCtx | undefined,
-): ReadonlySet<string> {
-  if (!isRowRepeatActive(question.rowRepeatConfig)) return EMPTY_IDS;
-  const collapsed = repeatStartsCollapsed(question.rowRepeatConfig, (condition) =>
-    ctx
-      ? evaluateQuestionConditionGroup(condition, ctx.allResponses, ctx.allQuestions, toBranchEvalCtx(ctx))
-      : false,
-  );
-  return new Set(cellIdsOfBundlesBeyond(rows, deriveOpenRepeatCount(rows, cellValues, collapsed ? 0 : 1)));
-}
-
-const EMPTY_IDS: ReadonlySet<string> = new Set();
-
-/**
  * NumericValidationCtx → 조건 평가 컨텍스트.
  *
  * 렌더러(interactive-table-response)와 같은 ctx 로 평가해야 "화면엔 안 보이는데 검증에
@@ -368,7 +231,7 @@ const EMPTY_IDS: ReadonlySet<string> = new Set();
 function toBranchEvalCtx(ctx: NumericValidationCtx): BranchEvalCtx {
   return {
     responses: responsesToLookupShape(ctx.allResponses),
-    contactAttrs: ctx.contactAttrs ?? {},
+    contactAttrs: ctx.conditionAttrs ?? ctx.contactAttrs ?? {},
     lookups: ctx.lookups ?? [],
   };
 }
@@ -833,21 +696,20 @@ function collectChoiceTableInputCellIssues(
   const issues: NumericIssue[] = [];
   const missingTargets: string[] = [];
 
-  // 렌더러(choice-table-response)와 **같은 투영**을 쓴다 — 조건으로 숨은 열의 셀은
+  // 렌더러(choice-table-response)와 **같은 판정**(보이는 칸)을 쓴다 — 조건으로 숨은 열의 셀은
   // 화면에 없으므로 검증 대상이 아니다. 행 조건만 보면 숨은 열에 남은 잔존값이
   // "고칠 입력칸이 없는 채로" 다음을 영구 차단한다.
   // 고르지 않은 동적 행도 화면에 없다 — 선택은 루트 사이드카에 있다.
   // 열 정의가 없는 표(레거시)는 투영이 열을 건드리지 않는다(conditional-table-layout 주석).
   const rows = question.tableRowsData ?? [];
-  const visibleRows = projectResponseTableLayout({
-    columns: question.tableColumns ?? [],
-    rows,
-    ...(question.tableHeaderGrid ? { headerGrid: question.tableHeaderGrid } : {}),
-    dynamicRowConfigs: question.dynamicRowConfigs,
-    selectedDynamicRowIds: ctx ? getDynamicRowSelections(ctx.allResponses, question.id) : [],
-    ...(ctx ? { allResponses: ctx.allResponses, allQuestions: ctx.allQuestions } : {}),
-    ...(ctx ? { evalCtx: toBranchEvalCtx(ctx) } : {}),
-  }).rows;
+  const visibleRows =
+    resolveVisibleCells({
+      question,
+      response: ctx?.allResponses[question.id],
+      ...(ctx
+        ? { allResponses: ctx.allResponses, allQuestions: ctx.allQuestions, evalCtx: toBranchEvalCtx(ctx) }
+        : {}),
+    })?.rows ?? rows;
 
   // 게이팅 — 미충족 셀은 화면에 컨트롤이 없으므로(choice-table-gated-cell) 검증하지 않는다.
   // 컨트롤러가 보기 옵션이면 선택된 보기 id 집합, 같은 표의 셀이면 사이드카 값으로 판정한다.
@@ -1068,6 +930,19 @@ export function collectNumericIssues(
     issues.push(...collectChoiceTableInputCellIssues(question, ctx, locale));
     const selectionMax = selectionMaxIssue(question, visibleResponse, ctx, locale);
     if (selectionMax) issues.push(selectionMax);
+    // 문항 사이의 중복 불가 묶음 — 화면에서는 막지 않으므로 여기가 유일한 차단 지점이다.
+    if (
+      ctx &&
+      hasDistinctQuestionViolation(
+        question,
+        response,
+        ctx.allQuestions,
+        ctx.allResponses,
+        ctx.traversedQuestionIds,
+      )
+    ) {
+      issues.push({ kind: 'distinct', message: systemText('validation.distinctQuestion', locale) });
+    }
     return issues;
   }
   const cellValues =

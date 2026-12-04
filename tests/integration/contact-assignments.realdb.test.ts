@@ -62,6 +62,7 @@ import type { ContactColumnScheme } from '@/shared/contracts/contacts';
 
 import { backendPid, waitForLockWaitersBehind } from '../helpers/lock-waiters';
 import { resolvedFilterForTest } from '../helpers/resolved-contact-filter';
+import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 
 // 이 브라우저의 「테스트 데이터 보기」 쿠키 — 켜고 끄며 파티션을 오간다 (server/data-scope).
 const cookieState = vi.hoisted(() => ({ testView: false }));
@@ -72,9 +73,9 @@ vi.mock('next/headers', () => ({
   }),
 }));
 
-// ingestContactUpload → loadOperationsDataScope → isGuestViewer 는 요청 세션을 fail-closed 로
+// ingestContactUpload → loadOperationsDataScope → isExternalViewer 는 요청 세션을 fail-closed 로
 // 요구한다. 실DB 테스트에는 요청 스코프가 없어 어드민(게스트 아님)으로 고정한다.
-vi.mock('@/lib/auth/guest-viewer', () => ({ isGuestViewer: () => Promise.resolve(false) }));
+vi.mock('@/lib/auth/external-viewer', () => ({ isExternalViewer: () => Promise.resolve(false) }));
 
 const dbUrl = process.env['DATABASE_URL'] ?? '';
 const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
@@ -283,8 +284,9 @@ run('컨택원 배정 (real local DB)', () => {
     // t4 는 배정 없음
 
     const filterCtx = await loadContactFilterContext(surveyId, 'real', {
-      isGuest: false,
+      isExternal: false,
       surface: 'contacts',
+      share: FIELDWORK_SHARE_ALL,
     });
     const residsOf = async (input: ContactFilterInput) =>
       (
@@ -373,8 +375,9 @@ run('컨택원 배정 (real local DB)', () => {
 
     // 같은 숫자를 조사 대상 목록 web 필터로도 얻는다.
     const filterCtx = await loadContactFilterContext(surveyId, 'real', {
-      isGuest: false,
+      isExternal: false,
       surface: 'contacts',
+      share: FIELDWORK_SHARE_ALL,
     });
     const completedOfOwner = await listContactsForSurvey({
       surveyId,
@@ -837,6 +840,7 @@ run('컨택원 배정 (real local DB)', () => {
       const base = {
         surveyId,
         scope: 'real' as const,
+        share: FIELDWORK_SHARE_ALL,
         condition: null,
         page: 1,
         size: 20,
@@ -856,7 +860,7 @@ run('컨택원 배정 (real local DB)', () => {
         ['(배정 없음)', [null], 2, 0],
       ]);
 
-      const totals = await getProgressTotals(surveyId, 'real', null, [OWNER]);
+      const totals = await getProgressTotals(surveyId, 'real', FIELDWORK_SHARE_ALL, null, [OWNER]);
       expect(totals).toMatchObject({ groupCount: 3, listTotal: 5, completedTotal: 1 });
 
       const mixed = await getProgressRows({
@@ -872,8 +876,12 @@ run('컨택원 배정 (real local DB)', () => {
       expect(combo.get('기업3 / 11차')).toBe(1);
       expect(combo.get('기업5 / (배정 없음)')).toBe(1);
       expect(
-        (await getProgressTotals(surveyId, 'real', null, [{ kind: 'attrs', key: '기업명' }, OWNER]))
-          .groupCount,
+        (
+          await getProgressTotals(surveyId, 'real', FIELDWORK_SHARE_ALL, null, [
+            { kind: 'attrs', key: '기업명' },
+            OWNER,
+          ])
+        ).groupCount,
       ).toBe(5);
     });
   });

@@ -1,6 +1,8 @@
+import { ORPCError } from '@orpc/server';
 import type { ContactColumnDef, ContactColumnScheme } from '@/shared/contracts/contacts';
 import { canOrderSmsMobile, resolveSmsMobileOrder } from '@/lib/contacts/sms-mobile-order';
 import { RESID_DEFAULT_LABEL, piiKeyOf } from '@/lib/operations/contacts-format';
+import { LINK_CLICK_COLUMN_LABEL } from '@/lib/operations/filter-shared';
 
 type ContactColumnSchemeInput = Omit<ContactColumnScheme, 'columns'> & {
   readonly columns: readonly ContactColumnDef[];
@@ -40,6 +42,7 @@ const TEST_SYSTEM_COLUMNS: readonly ContactColumnDef[] = [
   { key: 'resid', label: RESID_DEFAULT_LABEL, source: 'system.resid', order: 0 },
   { key: 'contact_result', label: '컨택결과', source: 'system.contact_result', order: 0 },
   { key: 'email_count', label: '메일', source: 'system.email_count', order: 0 },
+  { key: 'link_click', label: LINK_CLICK_COLUMN_LABEL, source: 'system.link_click', order: 0 },
   { key: 'web', label: 'web', source: 'system.web', order: 0 },
   { key: 'contact_owner', label: '컨택원', source: 'system.contact_owner', order: 0 },
 ];
@@ -140,15 +143,15 @@ export function resolveTestContactFieldBindings(
   const email = scheme.columns.find((column) => column.piiType === 'email');
 
   if (!name || (name.piiType !== 'name' && name.piiType !== 'representative')) {
-    throw new Error('테스트 이름 컬럼을 찾을 수 없습니다.');
+    throw new ORPCError('CONFLICT', { message: '테스트 이름 컬럼을 찾을 수 없습니다.' });
   }
-  if (!company) throw new Error('테스트 회사 컬럼을 찾을 수 없습니다.');
-  if (!region) throw new Error('테스트 지역 컬럼을 찾을 수 없습니다.');
+  if (!company) throw new ORPCError('CONFLICT', { message: '테스트 회사 컬럼을 찾을 수 없습니다.' });
+  if (!region) throw new ORPCError('CONFLICT', { message: '테스트 지역 컬럼을 찾을 수 없습니다.' });
   if (!mobile || mobile.piiType !== 'mobile') {
-    throw new Error('테스트 휴대폰 컬럼을 찾을 수 없습니다.');
+    throw new ORPCError('CONFLICT', { message: '테스트 휴대폰 컬럼을 찾을 수 없습니다.' });
   }
   if (!email || email.piiType !== 'email') {
-    throw new Error('테스트 이메일 컬럼을 찾을 수 없습니다.');
+    throw new ORPCError('CONFLICT', { message: '테스트 이메일 컬럼을 찾을 수 없습니다.' });
   }
 
   return {

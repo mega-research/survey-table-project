@@ -1,7 +1,7 @@
 /**
  * 문자 다음 순위로 보내기 — 없는 번호 결과 → 대체 회차 → 다음 순위 번호로 한 통 더 (real local DB).
  *
- * 0158 의 표가 빈 DB 에서 재생된 뒤(`pnpm db:isolated sms_14`) 대체 발송의 성질을 고정한다 —
+ * 0182 의 표가 빈 DB 에서 재생된 뒤(`pnpm db:isolated sms_14`) 대체 발송의 성질을 고정한다 —
  * 어떤 결과에서 넘기는가 · 어느 번호로 넘기는가 · 누구를 빼는가 · 대체 회차는 부모당 하나 ·
  * 이 설문의 없는 번호를 다음 회차가 건너뛰는가 · 웹훅만으로는 나가지 않는가 · 스위퍼가 메우는가.
  *
@@ -81,7 +81,7 @@ const { availability, gateOverride } = vi.hoisted(() => ({
 
 vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => undefined }) }));
 // 실DB 테스트에는 요청 세션이 없어 담당자(게스트 아님)로 고정한다.
-vi.mock('@/lib/auth/guest-viewer', () => ({ isGuestViewer: () => Promise.resolve(false) }));
+vi.mock('@/lib/auth/external-viewer', () => ({ isExternalViewer: () => Promise.resolve(false) }));
 vi.mock('@/lib/sms/fallback-gate', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/lib/sms/fallback-gate')>();
   return {

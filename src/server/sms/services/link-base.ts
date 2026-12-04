@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { smsInviteUrlPlaceholder } from '@/lib/sms/message';
+import { InternalFailure } from '@/server/internal-failure';
 
 /**
  * 개인 링크의 앞머리 주소(NEXT_PUBLIC_APP_URL, 끝 슬래시 없음). 문자에 실리는 링크는 절대 주소여야
@@ -10,7 +11,7 @@ import { smsInviteUrlPlaceholder } from '@/lib/sms/message';
 export function requireSmsLinkBaseUrl(): string {
   const baseUrl = (process.env['NEXT_PUBLIC_APP_URL'] ?? '').replace(/\/+$/, '');
   if (!baseUrl) {
-    throw new Error('NEXT_PUBLIC_APP_URL 환경변수가 설정되지 않았습니다.');
+    throw new InternalFailure('NEXT_PUBLIC_APP_URL 환경변수가 설정되지 않았습니다.');
   }
   return baseUrl;
 }

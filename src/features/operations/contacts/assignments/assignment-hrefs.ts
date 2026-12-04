@@ -4,12 +4,15 @@ import {
   HEADER_FILTER_VALUE_SEPARATOR,
 } from '@/lib/operations/filter-shared';
 
+import { internalOperationsPaths } from '@/utils/operations-paths';
+
+// 컨택원 관리는 내부 콘솔 전용 화면이라 외주 실사 링크 콘솔에 주입받을 상대가 없다 — 스스로 조립한다.
 export function assignmentsHref(surveyId: string): string {
-  return `/admin/surveys/${surveyId}/operations/contacts/assignments`;
+  return internalOperationsPaths(surveyId).contactsAssignments;
 }
 
 export function assignmentEditHref(surveyId: string, assignmentId: string): string {
-  return `${assignmentsHref(surveyId)}/${assignmentId}`;
+  return internalOperationsPaths(surveyId).contactsAssignment(assignmentId);
 }
 
 /** 조사 대상 목록 — 「컨택원」 열 머리 필터로 고른 컨택원들(null = 배정 없음). */
@@ -22,7 +25,7 @@ export function contactsByAssignmentHref(
   p.append('hcol', FILTER_SOURCE.CONTACT_OWNER);
   p.append('hm', 'in');
   p.append('hv', values.join(HEADER_FILTER_VALUE_SEPARATOR));
-  return `/admin/surveys/${surveyId}/operations/contacts?${p.toString()}`;
+  return `${internalOperationsPaths(surveyId).contacts}?${p.toString()}`;
 }
 
 /** 조사 대상 목록 — 배정 없는 대상만. */

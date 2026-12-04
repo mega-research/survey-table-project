@@ -1,4 +1,5 @@
-import { assertSurveyAccess, assertSurveyWriteAccess, scoped } from '@/server/orpc';
+import { authed } from '@/server/orpc';
+import { assertSurveyCapabilityRpc } from '@/server/rpc-survey-access';
 
 import {
   sendSingleSmsInputSchema,
@@ -8,7 +9,6 @@ import {
 } from '../domain/sms-single';
 import * as svc from '../services/single-send';
 import { mapServiceError } from './campaigns';
-import { assertSmsNotGuest } from './guest-guard';
 
 /**
  * 단건 문자 — 조사 대상 상세의 「문자 보내기」 창.
@@ -17,12 +17,11 @@ import { assertSmsNotGuest } from './guest-guard';
  */
 
 /** 단건 창을 열 때 읽는 것 — 번호 선택지(열 이름 + 가린 번호) · 미리보기 재료 · 발송 모드. 읽기만 한다. */
-const options = scoped
+const options = authed
   .input(singleSmsOptionsInputSchema)
   .output(singleSmsOptionsResultSchema)
   .handler(async ({ context, input }) => {
-    assertSurveyAccess(context.user.id, input.surveyId);
-    assertSmsNotGuest(context.user.id);
+    await assertSurveyCapabilityRpc(context.user, input.surveyId, 'mail.send');
     try {
       return await svc.getSingleSmsOptions(input);
     } catch (err) {
@@ -31,12 +30,11 @@ const options = scoped
   });
 
 /** 단건 문자 발송 — 수신자 한 명짜리 회차를 만든다. */
-const send = scoped
+const send = authed
   .input(sendSingleSmsInputSchema)
   .output(sendSingleSmsResultSchema)
   .handler(async ({ context, input }) => {
-    assertSurveyWriteAccess(context.user.id, input.surveyId);
-    assertSmsNotGuest(context.user.id);
+    await assertSurveyCapabilityRpc(context.user, input.surveyId, 'mail.send');
     try {
       return await svc.sendSingleSms(input, context.user.id);
     } catch (err) {

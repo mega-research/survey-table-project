@@ -7,6 +7,7 @@ import { LocalDateTime } from '@/components/ui/local-date-time';
 import type { SmsTemplateRow } from '@/shared/contracts/sms-io';
 
 import { DeleteSmsTemplateButton } from './delete-sms-template-button';
+import { internalOperationsPaths } from '@/utils/operations-paths';
 
 interface Props {
   surveyId: string;
@@ -14,7 +15,7 @@ interface Props {
 }
 
 export function SmsTemplateList({ surveyId, templates }: Props) {
-  const base = `/admin/surveys/${surveyId}/operations/sms/templates`;
+  const base = internalOperationsPaths(surveyId).smsTemplates;
 
   if (templates.length === 0) {
     return (

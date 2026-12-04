@@ -64,6 +64,7 @@ import {
   type SmsPreflightState,
   canSendAfterPreflight,
 } from './sms-preflight-summary';
+import { internalOperationsPaths } from '@/utils/operations-paths';
 
 /**
  * 지금 이 화면에서 보내면 어떻게 되는가 — 화면을 열 때의 발송 가능 판정. 막힘은 기다려도 풀리지 않는
@@ -294,7 +295,7 @@ export function SmsCampaignWizard({
             `보낼 수 없는 ${fmt(result.excludedCount)}명은 빠졌습니다. ${fmt(result.recipientCount)}명에게 보냅니다.`,
           );
         }
-        router.push(`/admin/surveys/${surveyId}/operations/sms/campaigns/${result.campaignId}`);
+        router.push(internalOperationsPaths(surveyId).smsCampaign(result.campaignId));
       } catch (err) {
         // 창과 요청 식별자를 그대로 둔다 — 다시 누르면 같은 요청으로 이어진다.
         toast.error(getErrorMessage(err, '문자 회차를 만들지 못했습니다.'));
@@ -322,7 +323,13 @@ export function SmsCampaignWizard({
         <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="space-y-2">
             <Label htmlFor="sms-template">보낼 템플릿</Label>
-            <Select value={templateId} onValueChange={changeTemplate}>
+            <Select
+              items={templates.map((t) => ({ value: t.id, label: t.name }))}
+              value={templateId || null}
+              onValueChange={(id) => {
+                if (id) changeTemplate(id);
+              }}
+            >
               <SelectTrigger id="sms-template" className="max-w-md">
                 <SelectValue placeholder="템플릿 선택" />
               </SelectTrigger>

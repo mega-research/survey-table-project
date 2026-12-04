@@ -9,6 +9,28 @@
  * 일시중지·쿼터 마감 기본 문구(`shared/lib`·`lib/quota`)가 이 사전을 읽는다.
  *
  * 자리표시자는 `{이름}`(영문) — `systemText` 의 `values` 로 채운다.
+ *
+ * ── 배선과 규칙 ──
+ * - **시스템 글자 사전**: 응답 화면의 버튼·진행·필수/형식/범위/합계/품질 검증·입력칸 안내·순위형·표
+ *   셀·드릴다운·스테퍼·이미지 크게 보기·조사표·완료/안내 화면 글자는 `src/utils/system-strings.ts` 의 ko·zh·en·vi
+ *   사전에서 나온다(`systemText(key, locale = 'ko', values?)`, 자리표시자 영문 `{name}`, 한국어 문장은 옮기기
+ *   전 글자 그대로).
+ * - 문구를 만드는 순수
+ *   함수(`resolveRequiredMessage`·`collectNumericIssues`·`formatFailureMessage`·`textQualityViolation`·`midSurveyClosedBody`
+ *   등)는 `locale` 인자(기본 `'ko'`)를 받는다.
+ * - 저작자 문구(`requiredMessage`·합계 `errorMessage` 등)는 번역하지 않는다.
+ * - **한 줄 글자(버튼·진행·필수 안내·토스트·입력칸 안내)는 미정이면 한국어**이고, 제공 언어
+ *   쌓기(`systemTextLines` → `features/survey-response/system-text.tsx` 의 `SystemText`)는 언어가 정해지기 전
+ *   전체 화면 안내(초대 필요·이미 응답함·일시중지·PC 안내 등)에만 쓴다 — 언어 페이지에는 버튼이 없기 때문이다.
+ * - 이어가기·완료 후 재진입처럼 답을 읽을 수 있으면 그 언어 하나.
+ * - 설문을 읽기 전 화면(`loading.tsx`·`/i/<code>` 무효·429·불러오기 오류)은 한국어 그대로다.
+ * - 빌더용 한국어 상수(`DEFAULT_REQUIRED_MESSAGE`·`INPUT_FORMAT_LABEL`·`DEFAULT_PAUSED_MESSAGE` 등)는 사전의
+ *   한국어에서 만든다(값 복제 없음).
+ * - 한국어 조사(은/는)가 붙는 문장은 자리표시자로 조사를 끼우지 않고 형식마다 키를
+ *   둔다(`format.notANumber.<형식>`).
+ * - 한 줄 글자의 미정 → 한국어 규칙은 `types/survey-locale` 의 `toInlineLocale` 하나다.
+ * - 화면 분기에 한국어 글자를 쓰지 않는다(드릴다운 진행 단위는 코드 `cells`·`items`·`selections`, 이어가기·버전
+ *   이관 안내는 켜짐 여부).
  */
 import { DEFAULT_SURVEY_LOCALE, SURVEY_LOCALES, type SurveyLocale } from '@/types/survey-locale';
 
@@ -73,6 +95,11 @@ const KO = {
   'notice.responseConcluded.title': '이미 완료된 설문입니다',
   'notice.responseConcluded.body':
     '이 응답은 이미 제출이 완료되었습니다. 참여해 주셔서 감사합니다.',
+  // 응답 초기화 안내(운영자가 응답을 지웠다) — 한국어 · 영어만 쓴다(12/04 사용자 결정). 중국어 · 베트남어 칸은 영어 문구.
+  'notice.responseReset.title': '응답이 초기화되었습니다',
+  'notice.responseReset.body':
+    '이 응답은 초기화되어 더 이어서 작성할 수 없습니다. 확인을 누르면 처음 화면으로 돌아갑니다.',
+  'notice.responseReset.confirm': '확인',
   'notice.invalidToken.title': '잘못된 초대 링크입니다',
   'notice.invalidToken.body': '이 링크는 유효하지 않거나 만료되었습니다. 운영자에게 문의해 주세요.',
   'notice.alreadyResponded.title': '이미 응답하신 설문입니다',
@@ -93,6 +120,7 @@ const KO = {
   'validation.required': '필수 질문에 답변해주세요.',
   'validation.requiredCell': '필수 응답이 비어있습니다',
   'validation.distinct': '같은 항목을 두 번 선택할 수 없습니다.',
+  'validation.distinctQuestion': '다른 문항과 답이 같습니다. 서로 다른 보기를 골라 주세요.',
   'validation.selectionMax': '최대 {max}개까지 선택할 수 있습니다. (현재 {count}개 선택)',
   'validation.rangeCells': '허용 범위를 벗어난 값이 입력된 셀이 있습니다',
   'validation.formatCells': '입력 형식이 맞지 않은 칸이 있습니다',
@@ -143,6 +171,8 @@ const KO = {
   'choice.selectedCount': '{count}개 선택됨',
   'choice.minSelections': '최소 {min}개 이상 선택해주세요',
   'choice.maxReached': '최대 선택 개수에 도달했습니다',
+  'choice.impliedOverMax':
+    '이 보기는 다른 보기와 함께 선택되어 최대 {max}개를 넘습니다. 선택한 보기를 먼저 풀어 주세요.',
 
   'a11y.requiredQuestion': '필수 질문',
 
@@ -181,6 +211,18 @@ const KO = {
 
   'toast.draftSaveFailed': '응답 임시 저장에 실패했습니다. 잠시 후 다시 시도해주세요.',
   'toast.submitFailed': '응답 제출 중 오류가 발생했습니다. 다시 시도해주세요.',
+  // 응답 유실 방지 1단계 — 저장·제출 실패 안내(위쪽 띠·제출 자리 상자)
+  'saveGuard.offline': '연결이 끊겼습니다. 답은 이 화면에 그대로 있고, 연결되면 저장됩니다.',
+  'saveGuard.serverUnsavable': '서버 오류로 지금은 응답을 저장할 수 없습니다.',
+  'saveGuard.retryTitle': '제출이 아직 안 됐습니다',
+  'saveGuard.retryBody': '연결되면 자동으로 다시 보냅니다. 창을 닫지 마세요.',
+  'saveGuard.retryCountdown': '{seconds}초 뒤 다시 보냅니다.',
+  'saveGuard.retrySending': '다시 보내는 중입니다…',
+  'saveGuard.stoppedTitle': '자동으로 다시 보내지 못했습니다',
+  'saveGuard.stoppedBody': '연결을 확인한 뒤 \'지금 다시 보내기\'를 눌러 주세요. 창을 닫으면 답이 사라질 수 있습니다.',
+  'saveGuard.unsavableTitle': '응답을 저장할 수 없는 상태입니다',
+  'saveGuard.unsavableBody': '번거로우시겠지만 아래 문의처로 연락해 주세요.',
+  'saveGuard.retryNow': '지금 다시 보내기',
 
   'document.previousPage': '이전 쪽',
   'document.nextPage': '다음 쪽',
@@ -361,6 +403,11 @@ const ZH: Dictionary = {
   'notice.testVersionRepublished.body': '刷新页面后，将从修改处继续。',
   'notice.responseConcluded.title': '问卷已完成',
   'notice.responseConcluded.body': '此作答已提交完成。感谢您的参与。',
+  // 응답 초기화 안내는 한국어 · 영어만 — 영어 문구(12/04 사용자 결정).
+  'notice.responseReset.title': 'Your response has been reset',
+  'notice.responseReset.body':
+    'This response was reset and can no longer be continued. Press OK to return to the start.',
+  'notice.responseReset.confirm': 'OK',
   'notice.invalidToken.title': '邀请链接有误',
   'notice.invalidToken.body': '此链接无效或已过期。请联系问卷负责人。',
   'notice.alreadyResponded.title': '您已作答过本问卷',
@@ -376,6 +423,7 @@ const ZH: Dictionary = {
   'validation.required': '请回答此必答题。',
   'validation.requiredCell': '有必填项未填写',
   'validation.distinct': '不能重复选择同一项。',
+  'validation.distinctQuestion': '与其他题目的答案相同。请选择不同的选项。',
   'validation.selectionMax': '最多可选择{max}项。（当前已选{count}项）',
   'validation.rangeCells': '有单元格的数值超出允许范围',
   'validation.formatCells': '有单元格的输入格式不正确',
@@ -420,6 +468,7 @@ const ZH: Dictionary = {
   'choice.selectedCount': '已选 {count} 项',
   'choice.minSelections': '请至少选择{min}项',
   'choice.maxReached': '已达到最多可选数量',
+  'choice.impliedOverMax': '该选项会与其他选项一并选中，将超过最多{max}项。请先取消已选的选项。',
 
   'a11y.requiredQuestion': '必答题',
 
@@ -455,6 +504,17 @@ const ZH: Dictionary = {
 
   'toast.draftSaveFailed': '临时保存回答失败，请稍后重试。',
   'toast.submitFailed': '提交回答时出错，请重试。',
+  'saveGuard.offline': '网络连接已中断。您的回答仍保留在此页面，恢复连接后将自动保存。',
+  'saveGuard.serverUnsavable': '由于服务器错误，目前无法保存回答。',
+  'saveGuard.retryTitle': '回答尚未提交',
+  'saveGuard.retryBody': '恢复连接后将自动重新提交，请勿关闭此窗口。',
+  'saveGuard.retryCountdown': '{seconds}秒后重新提交。',
+  'saveGuard.retrySending': '正在重新提交…',
+  'saveGuard.stoppedTitle': '未能自动重新提交',
+  'saveGuard.stoppedBody': '请检查网络连接后点击“立即重新提交”。关闭窗口可能会导致回答丢失。',
+  'saveGuard.unsavableTitle': '目前无法保存您的回答',
+  'saveGuard.unsavableBody': '给您带来不便，敬请谅解。请通过以下联系方式与我们联系。',
+  'saveGuard.retryNow': '立即重新提交',
 
   'document.previousPage': '上一页',
   'document.nextPage': '下一页',
@@ -633,6 +693,10 @@ const EN: Dictionary = {
   'notice.responseConcluded.title': 'This survey is already completed',
   'notice.responseConcluded.body':
     'This response has already been submitted. Thank you for taking part.',
+  'notice.responseReset.title': 'Your response has been reset',
+  'notice.responseReset.body':
+    'This response was reset and can no longer be continued. Press OK to return to the start.',
+  'notice.responseReset.confirm': 'OK',
   'notice.invalidToken.title': 'Incorrect invitation link',
   'notice.invalidToken.body':
     'This link is invalid or has expired. Please contact the survey administrator.',
@@ -653,6 +717,8 @@ const EN: Dictionary = {
   'validation.required': 'Please answer this required question.',
   'validation.requiredCell': 'A required field is empty',
   'validation.distinct': 'You cannot select the same item twice.',
+  'validation.distinctQuestion':
+    'This answer is the same as in another question. Please choose a different option.',
   'validation.selectionMax': 'You can select up to {max}. ({count} selected)',
   'validation.rangeCells': 'Some cells contain values outside the allowed range',
   'validation.formatCells': 'Some fields are not in the correct format',
@@ -706,6 +772,8 @@ const EN: Dictionary = {
   'choice.selectedCount': '{count} selected',
   'choice.minSelections': 'Please select at least {min}',
   'choice.maxReached': 'You have reached the maximum number of selections',
+  'choice.impliedOverMax':
+    'This option is selected together with other options and would exceed the maximum of {max}. Please clear a selection first.',
 
   'a11y.requiredQuestion': 'Required question',
 
@@ -743,6 +811,17 @@ const EN: Dictionary = {
 
   'toast.draftSaveFailed': 'Could not save your answers. Please try again shortly.',
   'toast.submitFailed': 'An error occurred while submitting your answers. Please try again.',
+  'saveGuard.offline': 'Connection lost. Your answers are still on this page and will be saved once you are back online.',
+  'saveGuard.serverUnsavable': 'Due to a server error, your answers cannot be saved right now.',
+  'saveGuard.retryTitle': 'Your answers have not been submitted yet',
+  'saveGuard.retryBody': 'We will resend them automatically once the connection is back. Please keep this window open.',
+  'saveGuard.retryCountdown': 'Resending in {seconds} seconds.',
+  'saveGuard.retrySending': 'Resending…',
+  'saveGuard.stoppedTitle': 'We could not resend your answers automatically',
+  'saveGuard.stoppedBody': 'Please check your connection and press \'Resend now\'. If you close this window, your answers may be lost.',
+  'saveGuard.unsavableTitle': 'Your answers cannot be saved',
+  'saveGuard.unsavableBody': 'We apologize for the inconvenience. Please contact us at the address below.',
+  'saveGuard.retryNow': 'Resend now',
 
   'document.previousPage': 'Previous page',
   'document.nextPage': 'Next page',
@@ -869,10 +948,322 @@ const EN: Dictionary = {
     'We are sorry. Recruitment for your group was completed while you were responding, so you cannot continue. Thank you for taking the time to take part.',
 };
 
+const VI: Dictionary = {
+  'nav.previous': 'Quay lại',
+  'nav.next': 'Tiếp theo',
+  'nav.submitting': 'Đang xử lý...',
+
+  'progress.answered': 'Đã trả lời {answered}/{total}',
+
+  'flow.requiredUnanswered': '* Vui lòng trả lời các câu hỏi bắt buộc',
+  'flow.reedit.before': 'Bạn được phép sửa câu trả lời. Sau khi sửa, bạn phải ',
+  'flow.reedit.emphasis': 'làm đến cuối và gửi lại',
+  'flow.reedit.after':
+    ' thì câu trả lời mới được ghi nhận là hoàn thành. Nếu thoát mà không gửi, khảo sát sẽ không được tính là hoàn thành.',
+  'flow.inviteInvalidAnonymous':
+    'Liên kết mời không hợp lệ, vì vậy bạn sẽ trả lời ở chế độ ẩn danh.',
+  'flow.resumed': 'Tiếp tục câu trả lời trước đó của bạn',
+  'flow.versionRebased': 'Khảo sát đã được cập nhật. Bạn sẽ tiếp tục ở phiên bản mới nhất.',
+
+  'screen.checking': 'Đang kiểm tra...',
+  'screen.loading.title': 'Đang tải khảo sát...',
+  'screen.loading.body': 'Vui lòng chờ trong giây lát.',
+  'screen.goHome': 'Về trang chủ',
+  'screen.inviteRequired.title': 'Cần có liên kết mời',
+  'screen.inviteRequired.body':
+    'Chỉ những người được mời mới có thể trả lời khảo sát này. Vui lòng mở lại bằng liên kết trong email hoặc tin nhắn bạn đã nhận.',
+  'screen.invalidInviteLink.title': 'Liên kết mời không hợp lệ',
+  'screen.invalidInviteLink.body':
+    'Liên kết mời không đúng hoặc không còn sử dụng được. Vui lòng liên hệ người phụ trách khảo sát.',
+  'screen.tooManyRequests.title': 'Vui lòng thử lại sau giây lát',
+  'screen.tooManyRequests.body':
+    'Hiện có quá nhiều lượt truy cập. Liên kết của bạn vẫn còn hiệu lực, vui lòng mở lại sau giây lát.',
+  'screen.invalidTestLink.title': 'Liên kết thử nghiệm không hợp lệ',
+  'screen.invalidTestLink.body':
+    'Chế độ thử nghiệm đã kết thúc hoặc liên kết này không còn sử dụng được.',
+  'screen.desktopOnly.title': 'Vui lòng mở trên máy tính',
+  'screen.desktopOnly.body':
+    'Khảo sát này cần xem phiếu khảo sát song song khi trả lời nên cần màn hình rộng.',
+  'screen.desktopOnly.hint':
+    'Mở cùng liên kết này bằng trình duyệt trên máy tính để tiếp tục. Màn hình này sẽ biến mất ngay khi cửa sổ đủ rộng.',
+
+  'completion.title': 'Đã hoàn thành!',
+  'completion.screenedOutTitle': 'Khảo sát kết thúc',
+  'completion.defaultMessage': 'Cảm ơn bạn đã tham gia khảo sát!',
+  'completion.completedAt': 'Thời gian hoàn thành: {time}',
+  'completion.startNew': 'Bắt đầu câu trả lời mới',
+
+  'endRedirect.waiting': 'Vui lòng chờ trong giây lát.',
+  'endRedirect.fallbackBefore': 'Nếu trang không tự chuyển, ',
+  'endRedirect.fallbackLink': 'vui lòng nhấn vào đây',
+  'endRedirect.fallbackAfter': '.',
+  'endRedirect.testNotice':
+    'Đây là câu trả lời thử nghiệm nên trang sẽ không chuyển. Câu trả lời thật sẽ chuyển đến địa chỉ bên dưới.',
+
+  'notice.contactEmail': 'Email liên hệ',
+  'notice.testVersionRepublished.title': 'Khảo sát đã được chỉnh sửa',
+  'notice.testVersionRepublished.body': 'Tải lại trang để tiếp tục từ phần đã thay đổi.',
+  'notice.responseConcluded.title': 'Khảo sát này đã được hoàn thành',
+  'notice.responseConcluded.body': 'Câu trả lời này đã được gửi. Cảm ơn bạn đã tham gia.',
+  // 응답 초기화 안내는 한국어 · 영어만 — 영어 문구(12/04 사용자 결정).
+  'notice.responseReset.title': 'Your response has been reset',
+  'notice.responseReset.body':
+    'This response was reset and can no longer be continued. Press OK to return to the start.',
+  'notice.responseReset.confirm': 'OK',
+  'notice.invalidToken.title': 'Liên kết mời không đúng',
+  'notice.invalidToken.body':
+    'Liên kết này không hợp lệ hoặc đã hết hạn. Vui lòng liên hệ người phụ trách khảo sát.',
+  'notice.alreadyResponded.title': 'Bạn đã trả lời khảo sát này',
+  'notice.tokenAlreadyUsed.body':
+    'Đã có câu trả lời được gửi bằng liên kết mời này. Không được phép trả lời trùng lặp.',
+  'notice.deviceAlreadyResponded.body':
+    'Thiết bị này đã trả lời khảo sát này. Mỗi người chỉ được trả lời một lần.',
+  'notice.invalidTestToken.title': 'Liên kết thử nghiệm không hợp lệ',
+  'notice.invalidTestToken.body':
+    'Chế độ thử nghiệm đang tắt hoặc liên kết không đúng. Vui lòng sao chép lại liên kết thử nghiệm từ bảng điều hành.',
+  'notice.notAccepting.title': 'Hiện không nhận câu trả lời',
+  'notice.notAccepting.body':
+    'Khảo sát này hiện không nhận câu trả lời. Vui lòng kiểm tra lại liên kết hoặc liên hệ người phụ trách khảo sát.',
+  'notice.acknowledge': 'Tôi đã đọc và hiểu nội dung trên.',
+  'notice.acknowledgeRequired': 'Vui lòng đọc nội dung trên và đánh dấu vào ô.',
+
+  'validation.required': 'Vui lòng trả lời câu hỏi bắt buộc này.',
+  'validation.requiredCell': 'Còn ô bắt buộc chưa được trả lời',
+  'validation.distinct': 'Không thể chọn cùng một mục hai lần.',
+  'validation.distinctQuestion':
+    'Câu trả lời này trùng với câu hỏi khác. Vui lòng chọn phương án khác nhau.',
+  'validation.selectionMax': 'Bạn có thể chọn tối đa {max} mục. (Đang chọn {count} mục)',
+  'validation.rangeCells': 'Có ô chứa giá trị nằm ngoài phạm vi cho phép',
+  'validation.formatCells': 'Có ô nhập không đúng định dạng',
+  'validation.qualityCells': 'Có ô chưa đáp ứng yêu cầu trả lời (số ký tự hoặc nội dung)',
+  'validation.formulaMismatch':
+    'Giá trị bạn nhập không khớp với kết quả tính từ các giá trị đã nhập trước đó.',
+  'validation.range.min': 'Vui lòng nhập từ {min} trở lên',
+  'validation.range.max': 'Vui lòng nhập từ {max} trở xuống',
+  'validation.goToLocation': 'Đi tới vị trí',
+  'validation.sum.subjectCalc': 'Giá trị tính toán',
+  'validation.sum.subjectSelected': 'Tổng các ô đã chọn',
+  'validation.sum.subjectCalcResult': 'Kết quả tính toán',
+  'validation.sum.targetExpr': 'giá trị chuẩn',
+  'validation.sum.eq': '{subject} phải bằng {target} (hiện tại: {current})',
+  'validation.sum.ne': '{subject} không được bằng {target} (hiện tại: {current})',
+  'validation.sum.lte': '{subject} không được vượt quá {target} (hiện tại: {current})',
+  'validation.sum.gte': '{subject} phải từ {target} trở lên (hiện tại: {current})',
+  'validation.sum.lt': '{subject} phải nhỏ hơn {target} (hiện tại: {current})',
+  'validation.sum.gt': '{subject} phải lớn hơn {target} (hiện tại: {current})',
+  'validation.softWarning':
+    'Vui lòng kiểm tra lại giá trị đã nhập. Nếu đúng, bạn có thể tiếp tục.',
+  'validation.softWarningMore': 'và {count} mục khác',
+  'validation.filledCount.eq':
+    'Trong các ô đã chọn, phải nhập đúng {target} ô (hiện tại {count} ô)',
+  'validation.filledCount.ne':
+    'Trong các ô đã chọn, số ô đã nhập không được là {target} (hiện tại {count} ô)',
+  'validation.filledCount.gte':
+    'Trong các ô đã chọn, phải nhập ít nhất {target} ô (hiện tại {count} ô)',
+  'validation.filledCount.lte':
+    'Trong các ô đã chọn, chỉ được nhập tối đa {target} ô (hiện tại {count} ô)',
+  'validation.filledCount.gt':
+    'Trong các ô đã chọn, phải nhập nhiều hơn {target} ô (hiện tại {count} ô)',
+  'validation.filledCount.lt':
+    'Trong các ô đã chọn, phải nhập ít hơn {target} ô (hiện tại {count} ô)',
+  'validation.text.meaningless':
+    'Không chấp nhận câu trả lời chỉ gồm các chữ cái rời rạc hoặc chữ số. Vui lòng nhập nội dung.',
+  'validation.text.minLength':
+    'Vui lòng nhập ít nhất {min} ký tự. (hiện tại {current} ký tự, không tính khoảng trắng)',
+  'validation.text.maxLength': 'Vui lòng nhập tối đa {max} ký tự. (hiện tại {current} ký tự)',
+
+  'input.placeholder': 'Nhập câu trả lời...',
+  'input.placeholderNumber': 'Chỉ nhập số...',
+  'input.charLimit': '{max} ký tự',
+  'input.selectPlaceholder': 'Chọn...',
+  'input.otherPlaceholder': 'Vui lòng ghi rõ...',
+  'input.optionTextPlaceholder': 'Vui lòng ghi rõ',
+  'input.selectShort': 'Chọn',
+  'input.selectLevel': 'Chọn {label}',
+  'input.charLimitMax': 'Tối đa {max} ký tự',
+
+  'choice.selectedCountOf': 'Đã chọn {count}/{max}',
+  'choice.selectedCount': 'Đã chọn {count}',
+  'choice.minSelections': 'Vui lòng chọn ít nhất {min} mục',
+  'choice.maxReached': 'Đã đạt số lượng lựa chọn tối đa',
+  'choice.impliedOverMax':
+    'Phương án này được chọn cùng với các phương án khác nên vượt quá tối đa {max} mục. Vui lòng bỏ bớt lựa chọn trước.',
+
+  'a11y.requiredQuestion': 'Câu hỏi bắt buộc',
+
+  'ranking.rank': 'Hạng {rank}',
+  'ranking.selectRank': 'Chọn hạng {rank}',
+  'ranking.reset': 'Đặt lại thứ hạng',
+  'ranking.allRanked':
+    'Bạn đã chọn đủ đến hạng {positions}. Để thay đổi, hãy nhấn lại phương án đã chọn hoặc đặt lại thứ hạng.',
+  'ranking.other': 'Khác',
+  'ranking.otherDirect': 'Khác (vui lòng ghi rõ)',
+  'ranking.otherPlaceholder': 'Nhập nội dung khác...',
+  'ranking.detailAria': 'Nội dung chi tiết hạng {rank}',
+  'ranking.otherDetailAria': 'Nội dung khác của hạng {rank}',
+  'ranking.optionsGroup': 'Các phương án xếp hạng',
+  'ranking.limitHint': 'Có {count} phương án nên bạn có thể xếp tối đa đến hạng {positions}.',
+  'ranking.limitHintShort': '{count} phương án → tối đa hạng {positions}',
+  'ranking.optionImageAlt': 'Hình ảnh phương án xếp hạng',
+
+  'demand.blockCount': '{count} câu hỏi · đã trả lời {answered}',
+  'demand.itemCount': '{count} câu hỏi',
+  'demand.opinionToggle': 'Ý kiến (tự do)',
+  'demand.opinionPlaceholder': 'Vui lòng ghi ý kiến của bạn về câu hỏi này',
+
+  'tracking.defaultWaveLabel': 'đợt trước',
+  'tracking.same': 'Giống {wave}',
+  'tracking.changed': 'Đã thay đổi',
+  'tracking.prefilled': 'Câu trả lời của {wave} đã được điền sẵn',
+  'tracking.legend': 'Xác nhận thay đổi so với {wave}',
+  'tracking.required': 'Vui lòng chọn câu trả lời này có thay đổi hay không',
+  'tracking.unmodified.title': 'Có câu hỏi chưa được sửa',
+  'tracking.unmodified.body':
+    'Bạn cho biết các câu hỏi dưới đây đã thay đổi, nhưng câu trả lời vẫn giống với {wave}. Bạn vẫn có thể gửi như hiện tại.',
+  'tracking.unmodified.back': 'Quay lại kiểm tra',
+  'tracking.unmodified.submit': 'Gửi như hiện tại',
+
+  'toast.draftSaveFailed': 'Không thể lưu tạm câu trả lời. Vui lòng thử lại sau giây lát.',
+  'toast.submitFailed': 'Đã xảy ra lỗi khi gửi câu trả lời. Vui lòng thử lại.',
+  'saveGuard.offline': 'Mất kết nối. Câu trả lời của bạn vẫn còn trên trang này và sẽ được lưu khi có kết nối trở lại.',
+  'saveGuard.serverUnsavable': 'Do lỗi máy chủ, hiện không thể lưu câu trả lời.',
+  'saveGuard.retryTitle': 'Câu trả lời chưa được gửi',
+  'saveGuard.retryBody': 'Hệ thống sẽ tự động gửi lại khi có kết nối. Vui lòng không đóng cửa sổ này.',
+  'saveGuard.retryCountdown': 'Sẽ gửi lại sau {seconds} giây.',
+  'saveGuard.retrySending': 'Đang gửi lại…',
+  'saveGuard.stoppedTitle': 'Không thể tự động gửi lại',
+  'saveGuard.stoppedBody': 'Vui lòng kiểm tra kết nối rồi nhấn \'Gửi lại ngay\'. Nếu đóng cửa sổ, câu trả lời có thể bị mất.',
+  'saveGuard.unsavableTitle': 'Không thể lưu câu trả lời',
+  'saveGuard.unsavableBody': 'Xin lỗi vì sự bất tiện. Vui lòng liên hệ theo địa chỉ dưới đây.',
+  'saveGuard.retryNow': 'Gửi lại ngay',
+
+  'document.previousPage': 'Trang trước',
+  'document.nextPage': 'Trang sau',
+  'document.pageNumber': 'Số trang',
+  'document.rendering': 'Đang hiển thị…',
+  'document.spanOff': 'Tắt xem liền trang',
+  'document.spanOn': 'Hiển thị nối trang sau — để xem câu hỏi nằm giữa hai trang',
+  'document.pageRange': 'Trang {from}–{to}',
+  'document.span': 'Xem liền trang',
+  'document.goToQuestion': 'Đi tới câu hỏi của vùng này',
+
+  'header.defaultNoticeTitle': 'Điều 33 Luật Thống kê (Bảo vệ bí mật)',
+  'header.defaultNoticeBody':
+    'Những thông tin biết được trong quá trình lập thống kê mà thuộc bí mật của cá nhân, pháp nhân hoặc tổ chức phải được bảo vệ.',
+  'header.defaultNoticeLine':
+    'Theo Điều 33 Luật Thống kê (Bảo vệ bí mật), nội dung trả lời của bạn chỉ được sử dụng cho mục đích lập thống kê.',
+  'header.markAlt': 'Dấu thống kê quốc gia',
+  'header.logoAlt': 'Logo khảo sát',
+
+  'media.enlarge': 'Phóng to {alt}',
+  'media.imageFallbackAlt': 'hình ảnh',
+  'media.viewerTitle': 'Xem ảnh phóng to',
+  'media.zoomIn': 'Phóng to',
+  'media.zoomOut': 'Thu nhỏ',
+  'media.watchVideo': 'Xem video',
+  'media.imageError': 'Lỗi hình ảnh',
+  'media.cellImageAlt': 'Hình ảnh trong ô',
+  'media.tableVideo': 'Video trong bảng',
+  'media.videoUnsupported': 'Trình duyệt của bạn không hỗ trợ phát video.',
+  'media.videoLinkError': 'Lỗi liên kết video',
+
+  'common.close': 'Đóng',
+  'common.cancel': 'Hủy',
+  'common.select': 'Chọn',
+
+  'mobile.details': 'Chi tiết',
+  'mobile.checkAnswerOf': 'Vui lòng kiểm tra câu trả lời cho "{title}".',
+  'mobile.checkAnswer': 'Vui lòng kiểm tra câu trả lời.',
+
+  'drilldown.showDescription': 'Xem mô tả',
+  'drilldown.displayCount': 'Hiển thị {count} mục',
+  'drilldown.matrixChoices': '{inputs} mục con · {total} phương án',
+  'drilldown.matrixInputs': '{inputs} mục con · {total} ô nhập',
+  'drilldown.listItems': '{count} mục',
+  'drilldown.inputs': '{count} ô nhập',
+  'drilldown.back': 'Quay lại',
+  'drilldown.previousSection': 'Phần trước',
+  'drilldown.nextSection': 'Phần sau',
+  'drilldown.toContents': 'Về mục lục',
+  'drilldown.previousItem': 'Mục trước',
+  'drilldown.nextItem': 'Mục sau',
+  'drilldown.overall': 'Tổng',
+  'drilldown.unit.cells': ' ô',
+  'drilldown.unit.items': ' mục',
+  'drilldown.unit.selections': ' lựa chọn',
+  'drilldown.itemFallback': 'Mục',
+  'drilldown.inputFallback': 'Nhập',
+  'drilldown.chooseItem': 'Chọn mục cần điền',
+
+  'stepper.chooseItems': 'Chọn các mục cần trả lời',
+  'stepper.count': '{count} mục',
+  'stepper.detailInput': 'Nhập chi tiết (đã chọn {count} mục)',
+  'stepper.chooseSubItems': 'Chọn các mục con',
+  'stepper.groups': 'Nhóm',
+  'stepper.backToSelection': 'Quay lại chọn mục',
+  'stepper.completedOf': 'Xong {completed} / {total}',
+
+  'table.addRow': 'Thêm dòng',
+  'table.removeLastRow': 'Xóa dòng cuối',
+  'table.addColumn': 'Thêm cột',
+  'table.removeLastColumn': 'Xóa cột cuối',
+  'table.maxRowsReached': 'Bạn có thể thêm tối đa {max}.',
+  'table.rowControls': 'Thêm hoặc xóa dòng',
+  'table.collapse': 'Thu gọn',
+  'table.expand': 'Mở rộng',
+  'table.selectItems': 'Chọn mục',
+  'table.selectedCount': 'Đã chọn {count}',
+  'table.selectItemsHint': 'Chọn các mục sẽ hiển thị trong bảng.',
+  'table.selectAll': 'Chọn tất cả',
+  'table.confirmCount': 'Xác nhận ({count})',
+  'table.scrollLeft': 'Cuộn sang trái',
+  'table.scrollRight': 'Cuộn sang phải',
+  'table.horizontalScroll': 'Cuộn ngang',
+
+  'cell.minSelections': 'Ít nhất {min}',
+  'cell.maxReached': 'Đã đạt tối đa',
+  'cell.choiceAria': 'Chọn phương án',
+  'cell.calcPreview': 'Giá trị tính toán',
+  'cell.rankingPreview': '(Ô xếp hạng · {count} phương án · {positions} hạng)',
+
+  'format.label.mobile': 'số điện thoại di động',
+  'format.label.phone': 'số điện thoại',
+  'format.label.biz_number': 'mã số đăng ký kinh doanh',
+  'format.label.corp_number': 'mã số đăng ký pháp nhân',
+  'format.label.email': 'địa chỉ email',
+  'format.label.date': 'ngày (YYYY.MM.DD)',
+  'format.notANumber.mobile': 'Vui lòng nhập số điện thoại di động bằng chữ số',
+  'format.notANumber.phone': 'Vui lòng nhập số điện thoại bằng chữ số',
+  'format.notANumber.biz_number': 'Vui lòng nhập mã số đăng ký kinh doanh bằng chữ số',
+  'format.notANumber.corp_number': 'Vui lòng nhập mã số đăng ký pháp nhân bằng chữ số',
+  'format.notANumber.email': 'Vui lòng nhập địa chỉ email bằng chữ số',
+  'format.notANumber.date': 'Vui lòng nhập ngày bằng chữ số',
+  'format.wrongLengthFixed.biz_number': 'Mã số đăng ký kinh doanh phải có {length} chữ số',
+  'format.wrongLengthFixed.corp_number': 'Mã số đăng ký pháp nhân phải có {length} chữ số',
+  'format.wrongLength': 'Số chữ số của {label} không đúng',
+  'format.unknownPrefixMobile': 'Đây không phải là số điện thoại di động',
+  'format.unknownPrefix': 'Số phải bắt đầu bằng mã vùng hoặc đầu số di động',
+  'format.checksum': 'Số kiểm tra của {label} không đúng. Vui lòng kiểm tra lại',
+  'format.malformed': 'Không đúng định dạng {label}',
+  'format.nonAscii': 'Địa chỉ email chỉ được dùng chữ cái tiếng Anh và chữ số',
+  'format.dateShape': 'Vui lòng nhập ngày theo dạng năm (4 chữ số), tháng, ngày, ví dụ 2025.01.31',
+  'format.invalidDate': 'Ngày này không tồn tại. Vui lòng kiểm tra lại',
+
+  'collapse.expand': 'Mở xem',
+  'collapse.collapse': 'Thu gọn',
+
+  'default.paused': 'Khảo sát đang tạm dừng. Vui lòng thử lại sau.',
+  'default.quotaClosed':
+    'Nhóm đối tượng của bạn đã đủ số lượng nên bạn không thể tham gia thêm. Cảm ơn bạn đã quan tâm.',
+  'default.quotaMidSurveyClosed':
+    'Rất tiếc. Trong lúc bạn đang trả lời, nhóm đối tượng của bạn đã đủ số lượng nên bạn không thể tiếp tục. Cảm ơn bạn đã dành thời gian tham gia.',
+};
+
 export const SYSTEM_STRINGS: Readonly<Record<SurveyLocale, Dictionary>> = {
   ko: KO,
   zh: ZH,
   en: EN,
+  vi: VI,
 };
 
 export type SystemStringValues = Readonly<Record<string, string | number>>;
@@ -885,36 +1276,44 @@ function fill(template: string, values: SystemStringValues | undefined): string 
 }
 
 /**
- * 한 언어의 문장 목록 — 언어가 정해지면 그 언어 하나, 미정(`null`)이면 한국어 · 中文 · English
- * 순으로 세 언어(같은 문장은 한 번). 언어가 정해지기 전 안내 화면이 세 언어를 위아래로 쌓는다.
+ * 한 언어의 문장 목록 — 언어가 정해지면 그 언어 하나, 미정(`null`)이면 `stackLocales` 의 언어를
+ * 어휘 순서대로(같은 문장은 한 번). 언어가 정해지기 전 안내 화면이 그 언어들을 위아래로 쌓는다.
+ * `stackLocales` 는 그 설문이 제공하는 언어(`resolveOfferedLocales`)다 — 한·영·베트남어 설문의
+ * 안내 화면에 중국어가 끼지 않는다. 주지 않으면 어휘 전체다.
  */
 export function systemTextLines(
   key: SystemStringKey,
   locale: SurveyLocale | null,
   values?: SystemStringValues,
+  stackLocales: readonly SurveyLocale[] = SURVEY_LOCALES,
 ): { locale: SurveyLocale; text: string }[] {
-  const locales = locale === null ? SURVEY_LOCALES : [locale];
+  const locales = locale === null ? SURVEY_LOCALES.filter((l) => stackLocales.includes(l)) : [locale];
   const seen = new Set<string>();
   const lines: { locale: SurveyLocale; text: string }[] = [];
+  const englishText = fill(SYSTEM_STRINGS.en[key], values);
   for (const l of locales) {
     const text = fill(SYSTEM_STRINGS[l][key], values);
     if (seen.has(text)) continue;
     seen.add(text);
-    lines.push({ locale: l, text });
+    // 영어 문구를 그대로 둔 칸(응답 초기화 안내의 중국어 · 베트남어 — 12/04 사용자 결정)은 그 글자의 실제 언어로 적는다 —
+    // 화면 읽기 프로그램이 영어 음성을 고르게(Codex 리뷰).
+    lines.push({ locale: l !== 'en' && text === englishText ? 'en' : l, text });
   }
   return lines;
 }
 
 /**
  * 시스템 문장 하나. 언어를 주지 않으면 한국어 — 기존 호출부는 지금 문장 그대로다.
- * 미정(`null`)이면 세 언어를 줄바꿈으로 잇는다(줄바꿈을 살리는 자리에서 위아래로 쌓인다).
+ * 미정(`null`)이면 `stackLocales`(기본 어휘 전체)의 문장을 줄바꿈으로 잇는다(줄바꿈을 살리는
+ * 자리에서 위아래로 쌓인다).
  */
 export function systemText(
   key: SystemStringKey,
   locale: SurveyLocale | null = DEFAULT_SURVEY_LOCALE,
   values?: SystemStringValues,
+  stackLocales?: readonly SurveyLocale[],
 ): string {
-  return systemTextLines(key, locale, values)
+  return systemTextLines(key, locale, values, stackLocales)
     .map((line) => line.text)
     .join('\n');
 }

@@ -47,12 +47,15 @@ import type {
   ContactUploadMode,
 } from '@/shared/contracts/contacts';
 import type {
+  FieldworkShareReleaseRow,
   IngestContactUploadResult,
   MatchContactUploadResult,
   ParseExcelPreviewResult,
 } from '@/shared/contracts/contacts-io';
 
+import { ShareReleaseWarning } from './share-release-warning';
 import { UploadMatchStep } from './upload-match-step';
+import { internalOperationsBase, operationsPaths } from '@/utils/operations-paths';
 
 type Step = 'file' | 'mapping' | 'match' | 'result';
 
@@ -70,8 +73,20 @@ interface UploadWizardProps {
    * (컨택원은 남는다). 병합·추가 업로드는 배정을 그대로 둔다.
    */
   existingAssignedCount?: number;
+  /**
+   * 링크별 풀릴 외주 담당 범위 — replace 는 조사 대상을 새로 만들어 담당 범위가 전부 풀리고, 나눈 링크는
+   * 다시 나눌 때까지 0명을 본다(티켓 09). 열린 외주 링크 중 범위가 있는 것만. 병합·추가 업로드는 그대로 둔다.
+   */
+  existingShareRelease?: readonly FieldworkShareReleaseRow[];
   /** 기존 컬럼 스킴 — 병합/추가 모드의 컬럼 잠금·라우팅 표시 기준 */
   existingScheme: ContactColumnScheme | null;
+  /**
+   * 추가 업로드만 — 외주 실사 링크 콘솔이 켠다(2026-12-02, `contacts.append`). 교체·병합을 고를 수 없고,
+   * 컬럼 설정에 없는 열은 「저장 안 됨」으로 보인다(서버도 같은 규칙으로 걸러 낸다 — `ingestContactUploadByLink`).
+   */
+  appendOnly?: boolean;
+  /** 이 콘솔의 주소 접두 — 결과 화면의 「조사 대상 목록 보기」가 자기 트리에 머문다. 생략하면 내부 콘솔. */
+  basePath?: string;
 }
 
 interface MappingState {
@@ -206,6 +221,9 @@ function HiddenChoice({
 }
 
 /** 시트가 아직 선택되지 않았을 때만 첫 시트명을 돌려준다(선택돼 있으면 null). */
+/** 기본값을 렌더마다 새 배열로 만들지 않는다. */
+const NO_SHARE_RELEASE: readonly FieldworkShareReleaseRow[] = [];
+
 function pickInitialSheetName(current: string, sheetNames: string[]): string | null {
   if (current) return null;
   return sheetNames[0] ?? null;
@@ -216,9 +234,13 @@ export function UploadWizard({
   existingContactsCount,
   existingPriorAnswerCount,
   existingAssignedCount = 0,
+  existingShareRelease = NO_SHARE_RELEASE,
   existingScheme,
+  appendOnly = false,
+  basePath,
 }: UploadWizardProps) {
   const router = useRouter();
+  const initialMode: ContactUploadMode = appendOnly ? 'append' : 'replace';
   const [step, setStep] = useState<Step>('file');
   const [file, setFile] = useState<File | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -237,7 +259,7 @@ export function UploadWizard({
     piiMapping: {},
   });
   // 업로드 모드: replace(전체 교체) | merge(키 일치 갱신) | append(신규 추가)
-  const [mode, setMode] = useState<ContactUploadMode>('replace');
+  const [mode, setMode] = useState<ContactUploadMode>(initialMode);
   // append 모드에서 기존 명단과 중복 검사 여부
   const [dupCheck, setDupCheck] = useState(false);
   // merge/append+중복검사 시 매칭 키로 사용할 헤더 set
@@ -291,7 +313,7 @@ export function UploadWizard({
     setError(null);
     startTransition(async () => {
       try {
-        const r = await parseExcelPreview.mutateAsync({ file, sheetName, headerRow });
+        const r = await parseExcelPreview.mutateAsync({ surveyId, file, sheetName, headerRow });
         setPreview(r);
         const nextSheetName = pickInitialSheetName(sheetName, r.sheetNames);
         if (nextSheetName) setSheetName(nextSheetName);
@@ -308,7 +330,7 @@ export function UploadWizard({
         setReplaceConfirmed(false);
         setSkipHiddenRows(true);
         setSkipHiddenColumns(true);
-        setMode('replace');
+        setMode(initialMode);
         setDupCheck(false);
         setMergeKeys(new Set());
         setMatchResult(null);
@@ -335,6 +357,8 @@ export function UploadWizard({
     ? (preview?.headers ?? []).filter((h) => !hiddenHeaders.includes(h))
     : (preview?.headers ?? []);
   const shownCount = activeHeaders.filter((h) => mapping.selectedAttrs.has(h)).length;
+  /** 추가만 하는 콘솔에서 실제로 저장되는 열 — 컬럼 설정에 있는 열뿐이다. */
+  const writableCount = activeHeaders.filter((h) => lockedColumns.has(h)).length;
 
   function buildMapping(): ContactUploadMapping {
     // 레벨 배정 확정:
@@ -397,7 +421,11 @@ export function UploadWizard({
 
   async function handleIngest() {
     if (!file || !preview) return;
-    if (shownCount === 0) {
+    if (appendOnly && writableCount === 0) {
+      setError('명단의 열과 이름이 같은 열이 없습니다. 엑셀 머리줄을 조사 대상 목록의 열 이름과 맞춰 주세요.');
+      return;
+    }
+    if (!appendOnly && shownCount === 0) {
       setError('표시할 컬럼이 없습니다. 최소 한 개는 체크해주세요.');
       return;
     }
@@ -582,7 +610,25 @@ export function UploadWizard({
 
         {step === 'mapping' && preview && (
           <div className="space-y-4">
-            {existingContactsCount > 0 && (
+            {appendOnly && (
+              <div className="space-y-2">
+                <div className="rounded border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
+                  기존 명단에 <strong>추가</strong>만 됩니다. 이미 있는 대상은 바뀌지 않고, 조사 대상 목록에
+                  없는 열은 저장되지 않습니다.
+                </div>
+                <label className="flex items-center gap-2 text-sm text-slate-700">
+                  <Checkbox
+                    checked={dupCheck}
+                    onCheckedChange={(c) => {
+                      setDupCheck(c === true);
+                      setMergeKeys(new Set());
+                    }}
+                  />
+                  <span>기존 명단과 중복 검사 (키 컬럼 선택)</span>
+                </label>
+              </div>
+            )}
+            {!appendOnly && existingContactsCount > 0 && (
               <div className="space-y-2">
                 <div className="text-sm font-medium text-slate-700">업로드 방식</div>
                 <div className="grid grid-cols-3 gap-2">
@@ -630,8 +676,10 @@ export function UploadWizard({
               <div className="flex items-center gap-3">
                 <Label>시트 선택</Label>
                 <Select
-                  value={sheetName}
+                  items={[...preview.sheetNames.map((s) => ({ value: s, label: s }))]}
+                  value={sheetName || null}
                   onValueChange={(v) => {
+                    if (v === null) return;
                     setSheetName(v);
                     setPreview(null);
                     setStep('file');
@@ -724,6 +772,11 @@ export function UploadWizard({
             <div>
               <div className="mb-2 flex items-center justify-between">
                 <div className="text-sm font-medium text-slate-700">엑셀 헤더별 설정</div>
+                {appendOnly ? (
+                  <span className="text-xs text-slate-500">
+                    {writableCount}/{activeHeaders.length} 열 저장
+                  </span>
+                ) : (
                 <div className="flex gap-3 text-xs">
                   <button
                     type="button"
@@ -755,6 +808,7 @@ export function UploadWizard({
                     {shownCount}/{activeHeaders.length} 표시
                   </span>
                 </div>
+                )}
               </div>
               <div className="overflow-hidden rounded border">
                 <table className="w-full table-fixed text-sm">
@@ -797,7 +851,21 @@ export function UploadWizard({
                       const isShown = mapping.selectedAttrs.has(h);
                       const lockedCol = lockedColumns.get(h);
                       const isLocked = isLockedMode && Boolean(lockedCol);
+                      // 추가만 하는 콘솔에서 컬럼 설정에 없는 열 — 저장되지 않는다(서버도 걸러 낸다).
+                      const isDropped = appendOnly && !lockedCol;
                       const isPiiColumn = Boolean(lockedCol?.piiType ?? mapping.piiMapping[h]);
+                      if (isDropped) {
+                        return (
+                          <tr key={h} className="border-t text-slate-400">
+                            <td className="px-3 py-2 align-middle font-medium" title={h}>
+                              <div className="truncate">{h}</div>
+                            </td>
+                            <td colSpan={needsKeySelection ? 5 : 4} className="px-3 py-2 align-middle text-xs">
+                              조사 대상 목록에 없는 열 — 저장되지 않습니다
+                            </td>
+                          </tr>
+                        );
+                      }
                       return (
                         <tr key={h} className="border-t hover:bg-slate-50/50">
                           <td
@@ -832,8 +900,16 @@ export function UploadWizard({
                               </div>
                             ) : (
                               <Select
-                                value={pii ?? '_none'}
-                                onValueChange={(v) => updatePii(h, v as PiiFieldType | '_none')}
+                                items={[
+                                  ...PII_OPTIONS.map((opt) => ({
+                                    value: opt.value,
+                                    label: opt.label,
+                                  })),
+                                ]}
+                                value={(pii ?? '_none') || null}
+                                onValueChange={(v) => {
+                                  if (v !== null) updatePii(h, v as PiiFieldType | '_none');
+                                }}
                               >
                                 <SelectTrigger className="w-full">
                                   <SelectValue />
@@ -899,17 +975,25 @@ export function UploadWizard({
                               </span>
                             ) : (
                               <Select
+                                items={[
+                                  { value: '_none', label: '없음' },
+                                  ...GROUP_LEVELS.map((l) => ({
+                                    value: String(l),
+                                    label: GROUP_LEVEL_LABELS[l],
+                                  })),
+                                ]}
                                 value={
-                                  mapping.groupLevels[h] != null
+                                  (mapping.groupLevels[h] != null
                                     ? String(mapping.groupLevels[h])
-                                    : '_none'
+                                    : '_none') || null
                                 }
-                                onValueChange={(v) =>
-                                  setHeaderGroupLevel(
-                                    h,
-                                    v === '_none' ? null : (Number(v) as GroupLevel),
-                                  )
-                                }
+                                onValueChange={(v) => {
+                                  if (v !== null)
+                                    setHeaderGroupLevel(
+                                      h,
+                                      v === '_none' ? null : (Number(v) as GroupLevel),
+                                    );
+                                }}
                               >
                                 <SelectTrigger
                                   className="w-full"
@@ -990,6 +1074,7 @@ export function UploadWizard({
                       </li>
                     </>
                   )}
+                  <ShareReleaseWarning rows={existingShareRelease} />
                   <li>응답 본체는 보존되지만 조사 대상 매칭이 끊겨 익명 응답으로 표시됨</li>
                 </ul>
                 <label className="mt-3 flex items-center gap-2 text-red-800">
@@ -1074,7 +1159,11 @@ export function UploadWizard({
               </div>
             </div>
             <div className="flex gap-2">
-              <Button onClick={() => router.push(`/admin/surveys/${surveyId}/operations/contacts`)}>
+              <Button
+                onClick={() =>
+                  router.push(operationsPaths(basePath ?? internalOperationsBase(surveyId)).contacts)
+                }
+              >
                 조사 대상 목록 보기
               </Button>
               <Button
@@ -1086,7 +1175,7 @@ export function UploadWizard({
                   setResult(null);
                   setMatchResult(null);
                   setMergeKeys(new Set());
-                  setMode('replace');
+                  setMode(initialMode);
                   setDupCheck(false);
                 }}
               >

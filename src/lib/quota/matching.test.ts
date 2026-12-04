@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { QuotaDimension } from '@/shared/contracts/quota';
 import {
   cellKeyOf,
+  choiceAnswerValues,
   countCell,
   deriveCategoryIds,
   findTarget,
@@ -75,6 +76,32 @@ describe('resolveCategoryId — choice', () => {
   });
   it('어느 카테고리에도 없으면 null', () => {
     expect(resolveCategoryId(genderDim, 'other')).toBeNull();
+  });
+  // 보기를 표로 배치한 radio(보기표)는 답이 그룹 키 안에 싸여 저장된다 — {default: 칸 id}.
+  // 이 모양을 못 풀어 완료 264건이 전부 미분류로 보였다(2026-12-02 청암대 재학생 만족도 SQ5).
+  it('보기표 문항의 그룹 답 {그룹키: 칸 id} 도 매칭', () => {
+    expect(resolveCategoryId(genderDim, { default: 'female' })).toBe('c-f');
+  });
+  it('그룹 답의 기타 래퍼·배열도 푼다', () => {
+    expect(resolveCategoryId(genderDim, { g1: { selectedValue: 'male', hasOther: true } })).toBe('c-m');
+    expect(resolveCategoryId(genderDim, { g1: ['x', 'female'] })).toBe('c-f');
+  });
+});
+
+describe('choiceAnswerValues', () => {
+  it('그룹 답의 값을 모두 펼친다', () => {
+    expect(choiceAnswerValues({ a: 'x', b: ['y', 'z'] })).toEqual(['x', 'y', 'z']);
+  });
+  it('기존 모양은 normalizeAnswerValues 와 같다', () => {
+    expect(choiceAnswerValues('male')).toEqual(['male']);
+    expect(choiceAnswerValues({ selectedValue: 'female' })).toEqual(['female']);
+    expect(choiceAnswerValues(null)).toEqual([]);
+  });
+});
+
+describe('resolveCategoryId — numeric 은 그룹 답을 풀지 않는다', () => {
+  it('객체 답은 숫자로 읽지 않는다', () => {
+    expect(resolveCategoryId(ageDim, { default: '25' })).toBeNull();
   });
 });
 

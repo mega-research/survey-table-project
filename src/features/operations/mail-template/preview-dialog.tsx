@@ -2,8 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { AlertTriangle, CheckCircle2, Loader2, Send } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Send } from 'lucide-react';
 
+import { SkeletonBlock, SkeletonFrame } from '@/components/loading/skeleton-frame';
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -21,6 +23,8 @@ import { sanitizeRichHtml } from '@/lib/sanitize';
 import type { MailAttachment } from '@/shared/contracts/mail';
 import type { MailPreviewSample } from '@/shared/contracts/mail-io';
 import { client } from '@/shared/lib/rpc';
+
+import { previewSampleDescription, testSendInviteNote } from './test-send-invite-note';
 
 interface Props {
   open: boolean;
@@ -41,7 +45,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 type SendState =
   | { status: 'idle' }
   | { status: 'sending' }
-  | { status: 'sent'; to: string; id?: string }
+  | { status: 'sent'; to: string; id?: string; inviteLink?: 'live' | 'sandbox' }
   | { status: 'error'; message: string };
 
 type FetchState =
@@ -195,7 +199,9 @@ export function MailPreviewDialog({
     subject.trim().length > 0 &&
     fromLocal.trim().length > 0 &&
     fromName.trim().length > 0 &&
-    EMAIL_RE.test(replyTo.trim()) &&
+    // 회신 주소는 선택 입력이다(티켓 20) — 비면 발송 시점 소유자로 해석되므로
+    // 적었을 때만 형식을 본다. 필수로 두면 비워 둔 템플릿이 테스트 발송을 못 한다.
+    (replyTo.trim().length === 0 || EMAIL_RE.test(replyTo.trim())) &&
     !hasUnpromotedAttachment &&
     !sampleFetchFailed &&
     sendState.status !== 'sending';
@@ -215,7 +221,12 @@ export function MailPreviewDialog({
         attachments,
       });
       if (res.ok) {
-        setSendState({ status: 'sent', to: testTo.trim(), ...sendIdPatch(res.id) });
+        setSendState({
+          status: 'sent',
+          to: testTo.trim(),
+          ...sendIdPatch(res.id),
+          ...(res.inviteLink !== undefined ? { inviteLink: res.inviteLink } : {}),
+        });
       } else {
         setSendState({ status: 'error', message: resultErrorMessage(res.error, '발송 실패') });
       }
@@ -237,17 +248,31 @@ export function MailPreviewDialog({
             {isReady
               ? isEmpty
                 ? '샘플 조사 대상이 없습니다. 모든 변수가 (없는 키)로 표시됩니다.'
-                : `첫 번째 조사 대상 (resid #${fetchState.sample!.resid}) 데이터로 변수를 치환했습니다.`
+                : previewSampleDescription(fetchState.sample!)
               : '조사 대상 샘플을 불러오는 중...'}
           </DialogDescription>
         </DialogHeader>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
           {fetchState.status === 'loading' && (
-            <div className="flex items-center justify-center gap-2 px-6 py-12 text-sm text-gray-500">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>샘플 조사 대상을 불러오는 중...</span>
-            </div>
+            // 다 불러온 뒤와 같은 자리 — 메일 머리(From·To·제목) 세 줄 + 본문.
+            <SkeletonFrame label="샘플 조사 대상을 불러오는 중">
+              <div className="grid grid-cols-[64px_1fr] gap-x-3 gap-y-2.5 border-b border-gray-200 bg-gray-50 px-6 py-4">
+                {['w-1/2', 'w-2/5', 'w-3/5'].map((width) => (
+                  <div key={width} className="contents">
+                    <SkeletonBlock className="h-3.5 w-10" />
+                    <SkeletonBlock className={`h-3.5 ${width}`} />
+                  </div>
+                ))}
+              </div>
+              <div className="space-y-3 px-6 py-6">
+                <SkeletonBlock className="h-5 w-2/3" />
+                <SkeletonBlock className="h-3.5 w-full" />
+                <SkeletonBlock className="h-3.5 w-11/12" />
+                <SkeletonBlock className="h-3.5 w-4/5" />
+                <SkeletonBlock className="h-40 w-full rounded-lg" />
+              </div>
+            </SkeletonFrame>
           )}
 
           {fetchState.status === 'error' && (
@@ -345,7 +370,7 @@ export function MailPreviewDialog({
             <Button type="button" onClick={onSendTest} disabled={!canSend} className="h-9 shrink-0">
               {sendState.status === 'sending' ? (
                 <>
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  <Spinner aria-hidden className="mr-1.5 size-3.5" />
                   발송 중…
                 </>
               ) : (
@@ -358,8 +383,9 @@ export function MailPreviewDialog({
           </div>
 
           <p className="mt-2 text-xs text-gray-500">
-            실제 발송과 동일한 제목으로 전송되며, 본문 내 설문 링크는 응답되지 않는 미리보기용
-            토큰으로 치환됩니다.
+            실제 발송과 동일한 제목으로 전송됩니다. 본문의 설문 링크에는 실제 조사 대상의 링크가
+            들어가지 않습니다 — 테스트 모드를 켜고 테스트 조사 대상자를 만들어 둔 설문이면 첫 번째
+            테스트 조사 대상자의 링크(눌러서 열림)가, 아니면 열리지 않는 견본 링크가 들어갑니다.
           </p>
 
           {hasUnpromotedAttachment && (
@@ -378,6 +404,11 @@ export function MailPreviewDialog({
                 <div>
                   <span className="font-medium">{sendState.to}</span> 로 발송 완료
                 </div>
+                {testSendInviteNote(sendState.inviteLink) && (
+                  <div className="mt-0.5 text-xs text-emerald-700">
+                    {testSendInviteNote(sendState.inviteLink)}
+                  </div>
+                )}
                 {sendState.id && (
                   <div className="mt-0.5 font-mono text-[11px] break-all text-emerald-700">
                     id: {sendState.id}

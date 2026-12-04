@@ -6,7 +6,9 @@ import { db } from '@/db';
 import { TEST_VERSION_STATUS } from '@/shared/contracts/survey';
 import { surveyResponses, surveyVersions } from '@/db/schema';
 import { decryptQuestionResponses } from '@/lib/crypto/response-pii';
+import { type FieldworkShare, shareTargetCondition } from '@/server/fieldwork-share-scope';
 import { notDeletedResponse, notTestResponse } from '@/server/response-filters';
+import { openResponseStatusValues } from '@/shared/contracts/survey-response';
 
 // ========================
 // 응답 조회 함수
@@ -16,11 +18,31 @@ import { notDeletedResponse, notTestResponse } from '@/server/response-filters';
 // 테스트 응답도 열람·수정할 수 있어야 한다(단건 조회는 "모수" 통계가 아님).
 export async function getResponseById(
   responseId: string,
-  options: { includeDeleted?: boolean } = {},
+  /**
+   * `surveyId` 는 **조회 조건이다** — 호출측의 사후 확인이 아니다 (티켓 15).
+   *
+   * 예전에는 id 로만 찾고 호출측이 `response.surveyId !== surveyId` 를 봤는데, 그
+   * 사이에 `decryptQuestionResponses` 가 이미 돌아 **타 팀 응답 원문이 복호화**됐다.
+   * 화면에는 안 나가지만 서버 안에서 팀 경계를 넘는다. 필수 인자로 두어 다음 호출자가
+   * 빠뜨릴 수 없게 한다.
+   */
+  options: {
+    surveyId: string;
+    includeDeleted?: boolean;
+    /**
+     * 담당 범위(ADR-0035) — **필수**, 같은 이유로 조회 조건이다. 범위 밖 응답은 복호화 전에 WHERE 에서
+     * 떨어져 「없음」이 된다(외주가 남의 범위 응답 id 를 알아도 존재가 드러나지 않는다). 내부 콘솔은
+     * `FIELDWORK_SHARE_ALL`.
+     */
+    share: FieldworkShare;
+  },
 ) {
-  const where = options.includeDeleted
-    ? eq(surveyResponses.id, responseId)
-    : and(eq(surveyResponses.id, responseId), notDeletedResponse);
+  const scoped = and(
+    eq(surveyResponses.id, responseId),
+    eq(surveyResponses.surveyId, options.surveyId),
+    shareTargetCondition(options.share, surveyResponses.contactTargetId),
+  );
+  const where = options.includeDeleted ? scoped : and(scoped, notDeletedResponse);
   const response = await db.query.surveyResponses.findFirst({ where });
   if (!response) return response;
   return {
@@ -30,6 +52,29 @@ export async function getResponseById(
       { responseId: response.id },
     ),
   };
+}
+
+/**
+ * 이 조사 대상에게 이어갈 응답이 있는가 — 열린 상태(in_progress·drop)이고 삭제되지 않은 행.
+ *
+ * 재진입(`resumeOrCreateResponse` 의 컨택 분기)이 되살리는 것과 같은 모집단이다. 종료된 설문의
+ * 첫 화면이 이 답으로 「막아도 되는 방문자」를 가른다(ADR-0030) — 종료는 새 응답만 닫으므로
+ * 응답하던 사람을 첫 화면에서 막으면 안 된다. 강제 지점이 아니라 안내를 앞당기는 재료라,
+ * 틀리면 넓은 쪽(통과)으로 틀려야 한다: 통과한 새 방문자는 첫 답변의 수용 게이트가 막는다.
+ */
+export async function hasOpenResponseForContact(contactTargetId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: surveyResponses.id })
+    .from(surveyResponses)
+    .where(
+      and(
+        eq(surveyResponses.contactTargetId, contactTargetId),
+        inArray(surveyResponses.status, [...openResponseStatusValues]),
+        notDeletedResponse,
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
 }
 
 // 전체 설문의 응답 수를 한 번의 GROUP BY 로 집계 (설문별 fan-out N+1 제거).

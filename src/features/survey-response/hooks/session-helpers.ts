@@ -1,3 +1,4 @@
+import type { RescueContextPayload } from '@/shared/types/rescue-context';
 import type { TestAttemptIdentity } from '@/shared/types/test-attempt';
 
 /**
@@ -16,6 +17,34 @@ export function sessionStorageKey(surveyId: string, inviteToken?: string | null)
   return inviteToken
     ? `survey-session:${surveyId}:invite:${inviteToken}`
     : `survey-session:${surveyId}`;
+}
+
+/**
+ * 세션 키 읽기·쓰기·지우기 — 저장소가 막힌 브라우저(시크릿·용량·인앱 브라우저의 접근 거부)에서도 던지지 않는다.
+ * 던지면 응답 시작 성공 처리 같은 RPC 뒤의 코드가 실패로 흘러 연결 실패로 오인되고 같은 요청을 다시 보낸다(Codex 리뷰 12/03).
+ */
+export function readSessionKey(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export function writeSessionKey(key: string, sessionId: string): void {
+  try {
+    window.localStorage.setItem(key, sessionId);
+  } catch {
+    // 기억하지 못하면 다시 들어왔을 때 이어 가지 못할 뿐이다.
+  }
+}
+
+export function removeSessionKey(key: string): void {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // 무시
+  }
 }
 
 /**
@@ -79,8 +108,15 @@ export function sendDraftBeacon(
   answers: Record<string, unknown>,
   seq: number,
   identity: TestAttemptIdentity | null = null,
+  rescueContext: RescueContextPayload | null = null,
 ): DraftBeaconAttempt {
-  const payload = JSON.stringify({ responseId, answers, seq, ...(identity ?? {}) });
+  const base = { responseId, answers, seq, ...(identity ?? {}) };
+  // 복구 재료 — 서버가 이 답을 저장하지 못하면 실패 보관함에 남길 때 쓴다(응답 유실 방지 2단계).
+  // 이것 때문에 beacon 예산을 넘으면 빼고 보낸다 — 답이 탭 종료에도 살아남는 것이 먼저다.
+  const withContext = rescueContext ? JSON.stringify({ ...base, rescueContext }) : null;
+  const bare = JSON.stringify(base);
+  const payload =
+    withContext != null && new Blob([withContext]).size <= BEACON_MAX_BYTES ? withContext : bare;
   const byteSize = new Blob([payload]).size;
 
   if (byteSize > BEACON_MAX_BYTES) {

@@ -40,5 +40,21 @@ process.env['CONTACT_PII_HMAC_KEY'] ??= Buffer.alloc(32, 0xcd).toString('base64'
 // postgres-js 의 postgres() 는 lazy — 실제 query 가 실행되지 않는 한 connection 미생성.
 process.env['DATABASE_URL'] ??= 'postgres://test:test@localhost:5432/test';
 
+// 테스트 출력에 서버 로그(pino JSON 줄)를 싣지 않는다 — 수천 줄이 실패 요약을 밀어낸다.
+// 로그를 봐야 할 때는 `LOG_LEVEL=debug pnpm exec vitest run <파일>`. 로그 호출을 확인하는 테스트는
+// 출력이 아니라 logger 메서드를 spy 하므로 수준과 무관하다.
+process.env['LOG_LEVEL'] ??= 'silent';
+
+// 실패 보관함 버킷(응답 유실 방지 2단계) — 셸이나 env 파일에서 실제 키가 들어와도 테스트는 진짜 버킷에 쓰지 않는다.
+// 보관을 확인하는 테스트는 S3 클라이언트를 모킹하고 이 변수를 직접 채운다.
+delete process.env['CLOUDFLARE_R2_RESCUE_BUCKET'];
+delete process.env['CLOUDFLARE_R2_RESCUE_ACCESS_KEY'];
+delete process.env['CLOUDFLARE_R2_RESCUE_SECRET_KEY'];
+
 // signals.ts 가 module-level 에서 salt 부재 시 throw 하므로 dummy 부여.
 process.env['DUPLICATE_DETECTION_SALT'] ??= 'test-salt-do-not-use-in-prod';
+
+// Better Auth 인스턴스(lib/auth/server)가 module-level 에서 읽는다. secret 부재 시
+// 프로덕션 밖에서는 경고 후 기본값을 쓰지만, 테스트를 결정적으로 만들기 위해 고정한다.
+process.env['BETTER_AUTH_SECRET'] ??= 'test-better-auth-secret-do-not-use-in-prod';
+process.env['BETTER_AUTH_URL'] ??= 'http://localhost:3000';

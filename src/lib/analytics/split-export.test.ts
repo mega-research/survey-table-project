@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 
+import { splitWorkbookFor } from '@tests/helpers/export-variable-plan';
+
 import { valueMatchSet, bucketQuestions, optionTokensForBasis, planSplit, detectSplitCandidates, assignSplitSheetNames, SPLIT_RESERVED_SHEET_NAMES, splitPlanExceedsExcelLimit, SPLIT_EXCEL_LIMIT } from '@/lib/analytics/split-export';
-import { buildSplitWorkbook } from '@/lib/analytics/split-workbook';
 import { buildRawMetaHeaders, type RawExportContext, type RawExportResponseRow } from '@/lib/analytics/raw-workbook';
 import type { Question, QuestionConditionGroup } from '@/types/survey';
 
@@ -172,6 +173,88 @@ describe('detectSplitCandidates', () => {
     const b1 = q({ id: 'B1', type: 'text', displayCondition: vm('Q2', ['opt1']) });
     expect(detectSplitCandidates([basis, b1])).toHaveLength(0);
   });
+  // 후보가 되는가는 구조가 정한다 — 응답으로 한 보기의 열이 모두 빠져도(그 시트가 비어도) 공통 + 다른 보기로 나누는 효과는 그대로다.
+  it('응답 사실로 한 보기 시트가 비어도 구조상 두 보기면 후보로 남고, 숫자는 줄인 집합으로 센다', () => {
+    const basis = q({
+      id: 'Q2', type: 'radio', questionCode: 'Q2',
+      options: [
+        { id: 'o1', value: 'opt1', label: 'A' },
+        { id: 'o2', value: 'opt2', label: 'B' },
+      ],
+    } as Partial<Question>);
+    const b1 = q({ id: 'B1', type: 'text', displayCondition: vm('Q2', ['opt1']) });
+    const b2 = q({
+      id: 'B2', type: 'table', displayCondition: vm('Q2', ['opt2']),
+      tableColumns: [{ id: 'col', label: '열', columnCode: 'c1', exportOmitIfUnused: true }],
+      tableRowsData: [{ id: 'row', label: '행', rowCode: 'r1', cells: [{ id: 'cell', type: 'input', content: '' }] }],
+    } as unknown as Partial<Question>);
+    const cands = detectSplitCandidates([basis, b1, b2], { unusedColumnIds: new Map([['B2', new Set(['col'])]]) });
+    expect(cands.map((c) => c.questionId)).toEqual(['Q2']);
+    expect(cands[0]!.buckets).toBe(1);
+  });
+
+  it('후보 안내는 메타 열까지 더한 시트 폭으로 한계를 본다', () => {
+    const basis = q({
+      id: 'Q2', type: 'radio', questionCode: 'Q2',
+      options: [
+        { id: 'o1', value: 'opt1', label: 'A' },
+        { id: 'o2', value: 'opt2', label: 'B' },
+      ],
+    } as Partial<Question>);
+    const wide = q({
+      id: 'W', type: 'table', questionCode: 'W', displayCondition: vm('Q2', ['opt1']),
+      tableColumns: Array.from({ length: SPLIT_EXCEL_LIMIT - 4 }, (_, i) => ({ id: `c${i}`, label: `${i}`, columnCode: `c${i + 1}` })),
+      tableRowsData: [{
+        id: 'row', label: '행', rowCode: 'r1',
+        cells: Array.from({ length: SPLIT_EXCEL_LIMIT - 4 }, (_, i) => ({ id: `x${i}`, type: 'input', content: '' })),
+      }],
+    } as unknown as Partial<Question>);
+    const b2 = q({ id: 'B2', type: 'text', displayCondition: vm('Q2', ['opt2']) });
+    expect(detectSplitCandidates([basis, wide, b2])[0]!.note).toBe('일부 시트가 한계에 근접');
+    expect(detectSplitCandidates([basis, wide, b2], undefined, META_COUNT)[0]!.note).toBe('일부 시트가 Excel 한계를 초과');
+  });
+
+  // 8번 Q-C(사용자 12/04): 모두 권장 한계를 넘으면 1순위에 「권장」을 붙이되, 1순위마저 Excel 한계를 넘으면(= 모든 후보가 넘으면) 붙이지 않는다.
+  it('모든 후보가 Excel 한계를 넘으면 어느 후보에도 권장을 붙이지 않고, 한계 근접뿐이면 1순위에 붙인다', () => {
+    const basis = q({
+      id: 'Q2', type: 'radio', questionCode: 'Q2',
+      options: [
+        { id: 'o1', value: 'opt1', label: 'A' },
+        { id: 'o2', value: 'opt2', label: 'B' },
+      ],
+    } as Partial<Question>);
+    const wide = q({
+      id: 'W', type: 'table', questionCode: 'W', displayCondition: vm('Q2', ['opt1']),
+      tableColumns: Array.from({ length: SPLIT_EXCEL_LIMIT - 4 }, (_, i) => ({ id: `c${i}`, label: `${i}`, columnCode: `c${i + 1}` })),
+      tableRowsData: [{
+        id: 'row', label: '행', rowCode: 'r1',
+        cells: Array.from({ length: SPLIT_EXCEL_LIMIT - 4 }, (_, i) => ({ id: `x${i}`, type: 'input', content: '' })),
+      }],
+    } as unknown as Partial<Question>);
+    const b2 = q({ id: 'B2', type: 'text', displayCondition: vm('Q2', ['opt2']) });
+    expect(detectSplitCandidates([basis, wide, b2])[0]!.recommended).toBe(true);
+    expect(detectSplitCandidates([basis, wide, b2], undefined, META_COUNT).map((c) => c.recommended)).toEqual([false]);
+  });
+
+  // 권장 한계(문항 변수 1만) 안이어도 메타 열까지 더한 시트 폭이 Excel 한계를 넘으면 권장이 아니다 — 정확히 한계면 권장.
+  it('문항 변수가 권장 한계 안이어도 메타 열을 더한 시트 폭이 Excel 한계를 넘으면 권장하지 않는다', () => {
+    const basis = q({
+      id: 'Q2', type: 'radio', questionCode: 'Q2',
+      options: [
+        { id: 'o1', value: 'opt1', label: 'A' },
+        { id: 'o2', value: 'opt2', label: 'B' },
+      ],
+    } as Partial<Question>);
+    const b1 = q({ id: 'B1', type: 'text', displayCondition: vm('Q2', ['opt1']) });
+    const b2 = q({ id: 'B2', type: 'text', displayCondition: vm('Q2', ['opt2']) });
+    const [base] = detectSplitCandidates([basis, b1, b2]);
+    const atLimit = SPLIT_EXCEL_LIMIT - base!.maxVars;
+    const fit = detectSplitCandidates([basis, b1, b2], undefined, atLimit)[0]!;
+    expect(fit.recommended).toBe(true);
+    const over = detectSplitCandidates([basis, b1, b2], undefined, atLimit + 1)[0]!;
+    expect(over.recommended).toBe(false);
+    expect(over.note).toBe('일부 시트가 Excel 한계를 초과');
+  });
 });
 
 describe('buildSplitWorkbook ↔ planSplit 일관성', () => {
@@ -196,7 +279,7 @@ describe('buildSplitWorkbook ↔ planSplit 일관성', () => {
 
   it('시트 구성과 각 시트 변수 수가 planSplit과 일치한다', () => {
     const plan = planSplit(questions, 'Q2');
-    const wb = buildSplitWorkbook(questions, rows, 'Q2', CTX);
+    const wb = splitWorkbookFor(questions, rows, 'Q2', CTX);
     const names = wb.worksheets.map((w) => w.name);
     expect(names[0]).toBe('응답 내역');
     expect(names[1]).toBe('공통');
@@ -308,7 +391,7 @@ describe('buildSplitWorkbook ↔ planSplit 일관성 (금지문자/장이름/중
 
   it('금지문자/장이름/중복 라벨에서도 planSplit 시트명과 워크북 시트명이 일치한다', () => {
     const plan = planSplit(edgeQuestions, 'QE');
-    const wb = buildSplitWorkbook(edgeQuestions, edgeRows, 'QE', CTX);
+    const wb = splitWorkbookFor(edgeQuestions, edgeRows, 'QE', CTX);
 
     const allNames = wb.worksheets.map((w) => w.name);
     expect(allNames[0]).toBe('응답 내역');
@@ -375,9 +458,9 @@ describe('buildSplitWorkbook 예약 시트명 충돌 방지', () => {
 
   it('예약 시트명과 충돌하는 옵션 라벨이 있어도 워크북 생성이 throw하지 않고, 시트명 중복이 없다', () => {
     const plan = planSplit(collideQuestions, 'QC');
-    let wb: ReturnType<typeof buildSplitWorkbook>;
+    let wb: ReturnType<typeof splitWorkbookFor>;
     expect(() => {
-      wb = buildSplitWorkbook(collideQuestions, collideRows, 'QC', CTX);
+      wb = splitWorkbookFor(collideQuestions, collideRows, 'QC', CTX);
     }).not.toThrow();
 
     const names = wb!.worksheets.map((w) => w.name);

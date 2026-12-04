@@ -21,7 +21,10 @@ import {
 import type { ContactColumnScheme } from '@/shared/contracts/contacts';
 
 const { inngestSend } = vi.hoisted(() => ({ inngestSend: vi.fn(async () => undefined) }));
-vi.mock('@/lib/inngest/client', () => ({ inngest: { send: inngestSend } }));
+vi.mock('@/lib/inngest/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/inngest/client')>()),
+  inngest: { send: inngestSend },
+}));
 
 // 대체 발송 등록 트랜잭션 안에서 DB 오류가 나는 경우를 흉내 낸다 — 켜면 결과코드 조회가 한 번 실패한다.
 const { failNextResultCodeRead } = vi.hoisted(() => ({ failNextResultCodeRead: { on: false } }));
@@ -185,7 +188,7 @@ run('대체 발송 (mail fallback)', () => {
     ]);
     expect(inngestSend).toHaveBeenCalledWith({
       name: 'mail/campaign.queued',
-      data: { campaignId: fb!.campaign.id, surveyId },
+      data: { campaignId: fb!.campaign.id, surveyId, lane: 'bulk' },
     });
 
     // 처리하면 처리 대기 표식이 지워진다
@@ -396,7 +399,7 @@ run('대체 발송 (mail fallback)', () => {
     ]);
     expect(inngestSend).toHaveBeenCalledWith({
       name: 'mail/campaign.queued',
-      data: { campaignId: fb!.campaign.id, surveyId },
+      data: { campaignId: fb!.campaign.id, surveyId, lane: 'bulk' },
     });
     expect(await pendingOf(recipientId)).toBeNull();
     expect(await listPendingFallbackRecipientIds(later)).not.toContain(recipientId);

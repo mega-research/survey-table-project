@@ -106,20 +106,39 @@ export async function copyR2Object(srcKey: string, dstKey: string): Promise<bool
 }
 
 /**
+ * copyR2Objects 가 동시에 띄우는 COPY 요청 수. 순차였을 때는 파일 수 × 왕복 시간이 그대로
+ * 저장 시간이 됐다. 몇 개만 겹쳐도 그 시간이 크게 준다. 상한은 R2 쪽 요청 폭주를 막는 값이다.
+ */
+export const R2_COPY_CONCURRENCY = 6;
+
+/**
  * 여러 R2 객체 batch copy (원본 미삭제).
  * 실패한 src는 그대로 두고 (재시도 또는 lifecycle 처리), 성공/실패 분리해 반환.
+ * 요청은 최대 R2_COPY_CONCURRENCY 개씩 겹쳐 보내고, 결과는 입력 순서를 지킨다.
  */
 export async function copyR2Objects(
   pairs: Array<{ srcKey: string; dstKey: string }>,
 ): Promise<{ movedKeys: Array<{ srcKey: string; dstKey: string }>; failed: string[] }> {
+  // copyR2Object 는 던지지 않는다(실패는 false) — 그래서 일꾼 하나가 멈춰 나머지를 버리는 일이 없다.
+  const results = new Array<boolean>(pairs.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < pairs.length) {
+      const index = next++;
+      const pair = pairs[index]!;
+      results[index] = await copyR2Object(pair.srcKey, pair.dstKey);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(R2_COPY_CONCURRENCY, pairs.length) }, worker),
+  );
+
   const movedKeys: Array<{ srcKey: string; dstKey: string }> = [];
   const failed: string[] = [];
-
-  for (const pair of pairs) {
-    const ok = await copyR2Object(pair.srcKey, pair.dstKey);
-    if (ok) movedKeys.push(pair);
+  pairs.forEach((pair, index) => {
+    if (results[index]) movedKeys.push(pair);
     else failed.push(pair.srcKey);
-  }
+  });
 
   return { movedKeys, failed };
 }

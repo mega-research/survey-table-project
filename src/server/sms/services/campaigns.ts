@@ -45,6 +45,8 @@ import {
   resolveSmsSendAvailability,
   toSmsSendCheck,
 } from './send-availability';
+import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
+import { InternalFailure } from '@/server/internal-failure';
 
 /**
  * 발송 가능 판정이 막았다 — 이유마다 문구가 정해져 있다. 숫자가 드는 이유(한도 · 잔액)는
@@ -158,7 +160,12 @@ async function assertFilterResolves(
     (filterSnapshot.clauses?.length ?? 0) > 0 || (filterSnapshot.headerClauses?.length ?? 0) > 0;
   if (!hasClauses) return;
   const scope = await loadOperationsDataScope(surveyId);
-  const ctx = await loadContactFilterContext(surveyId, scope, { isGuest: false, surface: 'contacts' });
+  const ctx = await loadContactFilterContext(surveyId, scope, {
+    isExternal: false,
+    surface: 'contacts',
+    // 문자는 내부 계정 전용이라 담당 범위가 없다(설문 전체).
+    share: FIELDWORK_SHARE_ALL,
+  });
   await resolveContactFilter(ctx, filterSnapshot, { mode: 'write' });
 }
 
@@ -220,7 +227,7 @@ async function insertCampaign(
 
   return db.transaction(async (tx) => {
     // a. 쓰기 파티션 잠금 — 테스트 모드 전환과 회차 만들기를 직렬화하고 클라이언트 값은 믿지 않는다.
-    //    문자 표면은 게스트에게 닫혀 있어 isGuest 는 늘 false 다(procedure 가 먼저 거부한다).
+    //    문자 표면은 내부 계정 전용이라(authed) 외부 주체 여부는 늘 false 다.
     const locked = await lockWriteScope(tx, draft.surveyId, false, { lock: 'share' });
     if (!locked) throw new SmsCampaignInputError('설문을 찾을 수 없습니다.');
     const { isTest } = locked;
@@ -233,7 +240,7 @@ async function insertCampaign(
       sql`SELECT next_sms_campaign_run_number(${draft.surveyId}, ${isTest}, 'bulk') AS next_id`,
     );
     const runNumber = Number(runRows[0]?.next_id ?? 0);
-    if (!runNumber) throw new Error('문자 회차 번호 발급에 실패했습니다.');
+    if (!runNumber) throw new InternalFailure('문자 회차 번호 발급에 실패했습니다.');
 
     // c. 같은 요청이 먼저 만든 회차가 있으면 그것을 돌려준다(버튼 연타 · 재시도). 번호 잠금을 쥔
     //    뒤라 먼저 온 요청은 이미 커밋돼 보인다. 발송 가능 판정보다 먼저 본다 — 이미 만든 회차를
@@ -320,13 +327,13 @@ async function insertCampaign(
         estimatedCost,
       })
       .returning({ id: smsCampaigns.id });
-    if (!campaign) throw new Error('문자 회차 생성에 실패했습니다.');
+    if (!campaign) throw new InternalFailure('문자 회차 생성에 실패했습니다.');
 
     const [batch] = await tx
       .insert(smsSendBatches)
       .values({ campaignId: campaign.id, stage: 'created' })
       .returning({ id: smsSendBatches.id });
-    if (!batch) throw new Error('발송 묶음 생성에 실패했습니다.');
+    if (!batch) throw new InternalFailure('발송 묶음 생성에 실패했습니다.');
 
     const recipientRows = sendable.map((recipient) => ({
       campaignId: campaign.id,
@@ -566,8 +573,9 @@ export async function fetchSmsCandidateIds(
   const { listSmsCandidateIds } = await import('./campaigns-read');
   const scope = await loadOperationsDataScope(input.surveyId);
   const ctx = await loadContactFilterContext(input.surveyId, scope, {
-    isGuest: false,
+    isExternal: false,
     surface: 'contacts',
+    share: FIELDWORK_SHARE_ALL,
   });
   const filter = await resolveContactFilter(ctx, input.filter, { mode: 'write' });
   const ids = await listSmsCandidateIds({

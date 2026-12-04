@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 
 import { ArrowUpDown, ChevronDown, ChevronRight, Download } from 'lucide-react';
 
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import {
   applyDemandView,
   type DemandSortMode,
@@ -108,12 +108,10 @@ export function DemandSummaryTable({ surveyId, rows }: Props) {
                 ? '필요율 낮은 순'
                 : '필요율 높은 순'}
           </Button>
-          <Button variant="outline" size="sm" asChild>
-            <a href={exportHref}>
-              <Download className="mr-1 h-3 w-3" />
-              엑셀
-            </a>
-          </Button>
+          <a href={exportHref} className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+            <Download className="mr-1 h-3 w-3" />
+            엑셀
+          </a>
         </div>
       </div>
 
@@ -218,7 +216,8 @@ function GroupedRow({
               {row.needRate === null ? '' : `${row.needRate.toFixed(0)}%`}
             </td>
             <td className="px-3 py-2 text-right tabular-nums">
-              {row.opinionCount > 0 ? (
+              {/* 전문이 비어 내려온 행(응답 열람 권한 없음)은 건수만 보인다 — 펼쳐도 읽을 것이 없다 */}
+              {row.opinions.length > 0 ? (
                 <button
                   type="button"
                   onClick={onToggleRow}
@@ -227,7 +226,9 @@ function GroupedRow({
                   {row.opinionCount}
                 </button>
               ) : (
-                <span className="text-gray-400">0</span>
+                <span className={row.opinionCount > 0 ? 'text-gray-700' : 'text-gray-400'}>
+                  {row.opinionCount}
+                </span>
               )}
             </td>
           </tr>

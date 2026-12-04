@@ -87,6 +87,12 @@ vi.mock('@/db', () => {
       },
       surveyResponses: {
         findFirst: vi.fn((...a: unknown[]) => {
+          // 같은 세션의 휴지통 행 판정(assertSessionNotTrashed — id · deletedAt 만 읽는다)은 응답 행 조회와 갈라 센다.
+          const columns = (a[0] as { columns?: Record<string, unknown> } | undefined)?.columns ?? {};
+          if (!('surveyId' in columns) && 'deletedAt' in columns) {
+            H.order.push('sessionTrash');
+            return Promise.resolve(undefined);
+          }
           H.order.push('responseRow');
           return H.responseFindFirst(...a);
         }),
@@ -302,6 +308,7 @@ describe('T2 부작용 순서', () => {
       'surveyGate',
       'trackB',
       'versionGate',
+      'sessionTrash', // 같은 세션의 응답이 휴지통이면 응답 초기화 — 가용성(중단) 판정보다 먼저
       'execute', // assertQuestionBelongsToResponse — INSERT 전 멤버십+PII
       'insert',
       'responseRow', // updateQuestionResponse → loadResponseRowForMutation
@@ -314,7 +321,7 @@ describe('T2 부작용 순서', () => {
   it('createBlankResponse 는 멤버십·머지 없이 같은 앞단 순서를 낸다', async () => {
     const result = await callCreate('blank', { versionId: VERSION_ID });
     expect(result).toMatchObject({ kind: 'created', id: 'r1' });
-    expect(H.order).toEqual(['headers', 'surveyGate', 'trackB', 'versionGate', 'insert']);
+    expect(H.order).toEqual(['headers', 'surveyGate', 'trackB', 'versionGate', 'sessionTrash', 'insert']);
   });
 });
 
@@ -413,6 +420,14 @@ describe('T6 draftSeq 반환 (A-2f-1 — 두 경로 대칭)', () => {
     const result = await callCreate('blank', { versionId: VERSION_ID });
     if (result.kind !== 'created') throw new Error('created 아님');
     expect(result.draftSeq).toBe(7);
+  });
+
+  it('중간 저장이 이미 들어간 행(draftSeq > 0)에는 첫 답을 순번 없이 덮어 쓰지 않는다 — 늦게 도착한 응답 시작이 고친 답을 되돌리지 않게', async () => {
+    const result = await callCreate('first', { versionId: VERSION_ID });
+    expect(result).toMatchObject({ kind: 'created', draftSeq: 7 });
+    // updateQuestionResponse(행 재조회·멤버십 재검증·UPDATE)를 지나지 않는다 — 화면이 이 답을 더 큰 순번으로 다시 싣는다.
+    expect(H.order).not.toContain('responseRow');
+    expect(H.order).not.toContain('update');
   });
 
   it('물려받을 draftSeq 가 없으면 두 경로 모두 키를 싣지 않는다', async () => {

@@ -12,7 +12,13 @@ import {
   hardDeleteMailForTargets,
 } from '@/server/workflows/test-mail-archive';
 import { lockWriteScope } from '@/server/data-scope';
+import {
+  type FieldworkShare,
+  shareAttrStamp,
+  shareTargetCondition,
+} from '@/server/fieldwork-share-scope';
 import { generateInviteCode } from '@/lib/survey-url';
+import { InternalFailure } from '@/server/internal-failure';
 
 import {
   type ContactEditor,
@@ -24,9 +30,16 @@ import type {
   AddContactTargetInput,
   ContactTargetRow,
   DeleteContactTargetInput,
+  SetContactTargetMemoInput,
   UpdateContactTargetInput,
 } from '../domain/contact-target';
 import { prepareContactInsertScope } from './contact-insert-scope';
+import {
+  linkWritableColumns,
+  lockOpenAddingLink,
+  pickKnownKeys,
+} from './link-added-targets';
+import { shareTargetsAddedByLink } from '@/server/fieldwork-share-write';
 import {
   type NormalizedContactColumnScheme,
   normalizeContactColumnScheme,
@@ -54,18 +67,25 @@ function assertStorablePiiUpdates(piiUpdates: UpdateContactTargetInput['piiUpdat
  *
  * 목록을 연 뒤 테스트 모드가 전환된 경우에도 이전 탭이 반대 스코프 행을 수정·삭제하지
  * 못하도록, 설문 행과 대상 행을 같은 트랜잭션에서 순서대로 잠근다.
+ *
+ * 담당 범위(`share`)도 같은 잠금 조회의 조건이다 — 범위 밖 대상은 없는 대상과 같은 `NOT_FOUND`
+ * (fieldwork-multi-company 티켓 05). 외주 링크는 메모(`setContactTargetMemo`)·한 명의 정보 수정
+ * (`updateContactTarget` — `contacts.editInfo`)·대상 추가(`addContactTarget` — `contacts.append`, 둘 다 2026-12-02)를
+ * 쓴다. 범위는 어느 쓰기든 procedure 가 주체에서 풀어 넘긴다(`resolveFieldworkShare`) — 관문이 넓어지면
+ * 범위가 따라온다.
  */
 async function lockTargetAndReadCurrent(
   tx: DbTransaction,
   input: { id: string; surveyId: string },
-  isGuest: boolean,
+  isExternal: boolean,
+  share: FieldworkShare,
 ): Promise<{
   isTest: boolean;
   scheme: NormalizedContactColumnScheme | null;
   /** 잠금 아래에서 읽은 지금 값 — 「대상 정보 수정 현황」의 이전 값이다. */
   current: ContactTargetInfoValues;
 }> {
-  const scope = await lockCurrentSurveyScope(tx, input.surveyId, isGuest);
+  const scope = await lockCurrentSurveyScope(tx, input.surveyId, isExternal);
 
   const [target] = await tx
     .select({
@@ -80,10 +100,12 @@ async function lockTargetAndReadCurrent(
         eq(contactTargets.id, input.id),
         eq(contactTargets.surveyId, input.surveyId),
         eq(contactTargets.isTest, scope.isTest),
+        // 담당 범위도 잠금 조회의 조건이다 — 범위 밖 대상은 없는 대상과 똑같이 NOT_FOUND 다.
+        shareTargetCondition(share),
       ),
     )
     .for('update');
-  if (!target) throw new Error('NOT_FOUND');
+  if (!target) throw new ORPCError('NOT_FOUND', { message: '조사 대상을 찾을 수 없습니다.' });
 
   return {
     ...scope,
@@ -94,13 +116,13 @@ async function lockTargetAndReadCurrent(
 async function lockCurrentSurveyScope(
   tx: DbTransaction,
   surveyId: string,
-  isGuest: boolean,
+  isExternal: boolean,
 ): Promise<{ isTest: boolean; scheme: NormalizedContactColumnScheme | null }> {
-  const locked = await lockWriteScope(tx, surveyId, isGuest, {
+  const locked = await lockWriteScope(tx, surveyId, isExternal, {
     lock: 'update',
     columns: ['contactColumns', 'testContactColumns'],
   });
-  if (!locked) throw new Error('NOT_FOUND');
+  if (!locked) throw new ORPCError('NOT_FOUND', { message: '설문을 찾을 수 없습니다.' });
 
   const { isTest, row } = locked;
   return {
@@ -111,34 +133,61 @@ async function lockCurrentSurveyScope(
 }
 
 /**
+ * 담당 범위에 묶인 주체가 쓰는 명단 값에 범위 열을 박는다 — 입력이 그 열을 비우거나 다른 값으로 보내도
+ * 자기 범위 값이 저장된다. 범위를 명단 열 값으로 가르는 운영판(게스트 계정)의 장치이고, 외주 링크의 범위는
+ * 따로 둔 표라 찍을 값이 없다(`shareAttrStamp` 가 null) — 그때는 입력 그대로다. `none` 은 어느 판이든 닫는다.
+ */
+function withShareStamp(attrs: Record<string, string>, share: FieldworkShare): Record<string, string> {
+  if (share.kind === 'none') {
+    throw new ORPCError('NOT_FOUND', { message: '설문을 찾을 수 없습니다.' });
+  }
+  const stamp = shareAttrStamp(share);
+  return stamp ? { ...attrs, [stamp.attrsKey]: stamp.value } : attrs;
+}
+
+/**
  * 컨택리스트의 "+ 컨택 추가" 모달 저장.
  * resid 는 next_contact_resid() 로 자동 발번.
  * PII 컬럼은 piiUpdates 로 별도 전달 → contact_pii 에 암호화 저장.
  *
  * 인증은 authed 미들웨어가 담당. 캐시 갱신은 소비처 router.refresh 로 대체.
  *
- * isGuest 는 procedure 가 이미 인증한 context.user.id 에서 파생해 전달한다 — 서비스가
+ * isExternal 는 procedure 가 이미 인증한 context.user.id 에서 파생해 전달한다 — 서비스가
  * auth 를 재조회하면 그 실패가 fail-open(어드민 취급)으로 이어질 수 있다.
+ *
+ * `share` 는 열람자의 담당 범위다 — 범위 게스트가 추가한 대상에는 자기 범위 값이 찍힌다(`withShareStamp`).
+ *
+ * `addedByLinkId` 는 외주 실사 링크가 넣을 때 그 링크(`contacts.append`, 2026-12-02)다 — 컬럼 설정에 있는
+ * 열만 저장하고, 대상에 링크를 남기고(0178), 나눈 링크면 자기 범위에 넣는다(`link-added-targets`).
+ * 계정 주체는 null 이다.
  */
 export async function addContactTarget(
   input: AddContactTargetInput,
-  isGuest: boolean,
+  isExternal: boolean,
+  share: FieldworkShare,
+  addedByLinkId: string | null,
 ): Promise<ContactTargetRow> {
-  const { surveyId, attrs: rawAttrs, piiUpdates, memo, contactMethod, systemFieldKeys } = input;
-  assertStorablePiiUpdates(piiUpdates);
+  const { surveyId, attrs: rawAttrs, memo, contactMethod } = input;
+  assertStorablePiiUpdates(input.piiUpdates);
 
   const result = await db.transaction(async (tx) => {
     const prepared = await prepareContactInsertScope(tx, {
       surveyId,
       requestedCount: 1,
       requireEmptyTestScope: false,
-      isGuest,
+      isExternal,
     });
+    // 외주는 연구원이 만든 열에만 쓴다 — 잠금 아래 스킴으로 고른다(열을 새로 만들지 못한다).
+    let pickedAttrs = rawAttrs;
+    let piiUpdates = input.piiUpdates;
+    if (addedByLinkId) {
+      await lockOpenAddingLink(tx, surveyId, addedByLinkId);
+      const writable = linkWritableColumns(prepared.scheme);
+      pickedAttrs = pickKnownKeys(rawAttrs, writable.attrKeys);
+      piiUpdates = piiUpdates?.filter((p) => writable.piiKeys.has(p.columnKey));
+    }
     // 잠금 뒤 읽은 현재 스코프의 스킴으로 평문 PII 누적을 차단한다.
-    const attrs = sanitizeAttrsAgainstPiiScheme(rawAttrs, prepared.scheme);
-    // 빈 셀('')만 NULL 처리. '0' 등 falsy 문자열 group 라벨은 보존 (|| 사용 금지).
-    const rawGroup = systemFieldKeys?.group ? attrs[systemFieldKeys.group] : undefined;
-    const groupValue = rawGroup != null && rawGroup !== '' ? rawGroup : null;
+    const attrs = withShareStamp(sanitizeAttrsAgainstPiiScheme(pickedAttrs, prepared.scheme), share);
 
     const resid = await allocateContactResid(tx, surveyId, prepared.isTest);
 
@@ -148,20 +197,24 @@ export async function addContactTarget(
         surveyId,
         resid,
         isTest: prepared.isTest,
-        groupValue,
+        // 그룹 값(group_value)은 명단 업로드만 채운다 — 한 명씩 추가한 대상은 비워 둔다(아래 수정 경로 주석).
         attrs,
         memo: memo ?? null,
         contactMethod: contactMethod ?? null,
         inviteCode: generateInviteCode(),
+        addedByLinkId,
       })
       .returning({ id: contactTargets.id, resid: contactTargets.resid });
-    if (!row) throw new Error('contact_targets INSERT 실패');
+    if (!row) throw new InternalFailure('contact_targets INSERT 실패');
 
     if (piiUpdates && piiUpdates.length > 0) {
       for (const p of piiUpdates) {
         await upsertPiiValue(tx, row.id, p.columnKey, p.fieldType, p.plain);
       }
     }
+
+    // 나눈 링크가 넣은 대상은 자기 범위에 — 안 넣으면 넣은 업체가 자기 대상을 못 본다.
+    if (addedByLinkId) await shareTargetsAddedByLink(tx, share, { targetIds: [row.id] });
 
     return row;
   });
@@ -170,39 +223,92 @@ export async function addContactTarget(
 }
 
 /**
- * 행 단위 갱신 — attrs/group/memo/contactMethod + PII 변경분 upsert.
+ * 메모·연락 방법만 덮어쓴다 (티켓 26 — 실사의 좁은 쓰기 표면).
+ *
+ * `updateContactTarget` 과 나란하지만 `attrs`·PII·group_value 를 **건드리지 않는다**.
+ * 실사에게 열리는 유일한 컨택 쓰기라(ADR-0019 「컨택 업로드/수정은 차단」) 명단에 닿는
+ * 필드가 이 함수의 `set` 에 들어가서는 안 된다.
+ *
+ * 잠금은 같은 헬퍼를 쓴다 — 파티션 확정과 대상 소속 확인이 같은 스냅샷이어야 한다. 바뀐 메모·연락
+ * 방법은 같은 트랜잭션에서 「대상 정보 수정 현황」에 남긴다(바뀐 것이 없으면 기록하지 않는다).
+ */
+export async function setContactTargetMemo(
+  input: SetContactTargetMemoInput,
+  isExternal: boolean,
+  editor: ContactEditor,
+  /** 주체의 담당 범위(`resolveFieldworkShare`) — 외주 링크에 열린 유일한 대상 쓰기라 필수다. */
+  share: FieldworkShare,
+): Promise<void> {
+  const { id, surveyId, memo, contactMethod } = input;
+
+  await db.transaction(async (tx) => {
+    const { isTest, scheme, current } = await lockTargetAndReadCurrent(
+      tx,
+      { id, surveyId },
+      isExternal,
+      share,
+    );
+
+    const updated = await tx
+      .update(contactTargets)
+      .set({ memo, contactMethod, updatedAt: new Date() })
+      .where(
+        and(
+          eq(contactTargets.id, id),
+          eq(contactTargets.surveyId, surveyId),
+          eq(contactTargets.isTest, isTest),
+        ),
+      )
+      .returning({ id: contactTargets.id });
+    if (updated.length === 0) {
+      throw new ORPCError('NOT_FOUND', { message: '조사 대상을 찾을 수 없습니다.' });
+    }
+
+    // 메모·연락 방법도 「대상 정보 수정 현황」에 남긴다 — attrs 는 이 표면이 건드리지 않아 그대로 비교한다.
+    await recordContactTargetEdit(tx, {
+      surveyId,
+      contactTargetId: id,
+      action: 'info_edit',
+      changes: diffContactTargetInfo(current, { attrs: current.attrs, memo, contactMethod }, scheme),
+      editor,
+    });
+  });
+}
+
+/**
+ * 행 단위 갱신 — attrs/memo/contactMethod + PII 변경분 upsert. 그룹 값(group_value)은 쓰지 않는다.
  *
  * 바뀐 칸이 있으면 같은 트랜잭션에서 「대상 정보 수정 현황」 한 줄(`info_edit`)을 남긴다. 개인정보 열은
  * 값 없이 「입력 · 변경 · 삭제」만 남는다 — 지금 값은 잠금 아래에서 복호화해 비교에만 쓴다. 이전 값은
  * 화면이 보낸 값이 아니라 대상 행 잠금 아래에서 읽은 지금 값이다 — 그 사이 다른 사람이 고친 칸을
  * 이 저장이 옛 값으로 덮으면 그것도 변경으로 남는다. 기록 INSERT 가 실패하면 저장도 롤백된다.
  * editor 는 procedure 가 인증된 context 에서 넘긴다.
+ *
+ * `share` 는 열람자의 담당 범위다 — 범위 밖 대상은 NOT_FOUND 이고, 범위 게스트는 범위 열을 바꾸지 못한다
+ * (`withShareStamp` 가 자기 값으로 되돌린다).
  */
 export async function updateContactTarget(
   input: UpdateContactTargetInput,
-  isGuest: boolean,
+  isExternal: boolean,
   editor: ContactEditor,
+  share: FieldworkShare,
 ): Promise<void> {
-  const { id, surveyId, attrs: rawAttrs, piiUpdates, memo, contactMethod, systemFieldKeys } = input;
+  const { id, surveyId, attrs: rawAttrs, piiUpdates, memo, contactMethod } = input;
   assertStorablePiiUpdates(piiUpdates);
 
   await db.transaction(async (tx) => {
     const { isTest, scheme, current } = await lockTargetAndReadCurrent(
       tx,
       { id, surveyId },
-      isGuest,
+      isExternal,
+      share,
     );
     // 모드·대상 소속과 같은 잠금 스냅샷에서 확정한 스킴으로 PII 평문을 제거한다.
-    const attrs = sanitizeAttrsAgainstPiiScheme(rawAttrs, scheme);
+    const attrs = withShareStamp(sanitizeAttrsAgainstPiiScheme(rawAttrs, scheme), share);
 
-    // 분류 기준 키가 전달된 경우에만 group_value 재계산.
-    // systemFieldKeys.group 이 없으면(예: 자동 감지 실패) 기존 group_value 를 보존해야 함 —
-    // 무조건 set 하면 메모/PII 만 수정한 부분 업데이트에서 기존 분류값이 null 로 덮어써짐.
-    // 빈 셀('')만 NULL 처리. '0' 등 falsy 문자열 group 라벨은 보존 (|| 사용 금지).
-    const hasGroupKey = systemFieldKeys?.group != null;
-    const rawGroup = hasGroupKey ? attrs[systemFieldKeys.group as string] : undefined;
-    const groupValue = rawGroup != null && rawGroup !== '' ? rawGroup : null;
-
+    // 그룹 값(group_value)은 건드리지 않는다 — 명단 업로드가 채운 값 그대로 둔다. 전에는 화면이 넘긴 열
+    // 이름으로 다시 썼는데, 그 열을 이름(「전시회」)으로 추측해 저장할 때마다 다른 열 값으로 덮었다
+    // (2026-11-23 국내전시회 설문 — 314명의 그룹이 전시회ID 숫자로 바뀌었다).
     // 개인정보 열의 지금 값 — 같은 잠금 아래, 덮어쓰기 전에 읽어 메모리에서만 비교한다.
     const piiWrites = (piiUpdates ?? []).map((p) => ({
       columnKey: p.columnKey,
@@ -220,7 +326,6 @@ export async function updateContactTarget(
       .update(contactTargets)
       .set({
         attrs,
-        ...(hasGroupKey ? { groupValue } : {}),
         memo: memo ?? null,
         contactMethod: contactMethod ?? null,
         updatedAt: new Date(),
@@ -233,7 +338,7 @@ export async function updateContactTarget(
         ),
       )
       .returning({ id: contactTargets.id });
-    if (updated.length === 0) throw new Error('NOT_FOUND');
+    if (updated.length === 0) throw new ORPCError('NOT_FOUND', { message: '조사 대상을 찾을 수 없습니다.' });
 
     if (piiUpdates && piiUpdates.length > 0) {
       for (const p of piiUpdates) {
@@ -270,11 +375,11 @@ export async function updateContactTarget(
  */
 export async function deleteContactTarget(
   input: DeleteContactTargetInput,
-  isGuest: boolean,
+  isExternal: boolean,
 ): Promise<void> {
   const { id, surveyId } = input;
   await db.transaction(async (tx) => {
-    const { isTest } = await lockCurrentSurveyScope(tx, surveyId, isGuest);
+    const { isTest } = await lockCurrentSurveyScope(tx, surveyId, isExternal);
     const [target] = await tx
       .select({ id: contactTargets.id })
       .from(contactTargets)
@@ -285,7 +390,7 @@ export async function deleteContactTarget(
           eq(contactTargets.isTest, isTest),
         ),
       );
-    if (!target) throw new Error('NOT_FOUND');
+    if (!target) throw new ORPCError('NOT_FOUND', { message: '조사 대상을 찾을 수 없습니다.' });
 
     if (isTest) {
       // helper가 campaign → contact → recipient 순서로 잠근다. ambiguous sending의
@@ -320,6 +425,6 @@ export async function deleteContactTarget(
         ),
       )
       .returning({ id: contactTargets.id });
-    if (deleted.length === 0) throw new Error('NOT_FOUND');
+    if (deleted.length === 0) throw new ORPCError('NOT_FOUND', { message: '조사 대상을 찾을 수 없습니다.' });
   });
 }

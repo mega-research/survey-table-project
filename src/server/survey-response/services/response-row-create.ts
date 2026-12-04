@@ -1,15 +1,18 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import 'server-only';
 
 import { db } from '@/db';
 import { NewSurveyResponse, surveyResponses } from '@/db/schema';
 import { isUniqueViolation } from '@/lib/pg-error';
+import { InternalFailure } from '@/server/internal-failure';
 
 import type { BlockReason } from '../domain/duplicate';
 import { extractDraftSeq } from '../domain/draft-seq';
 import { decideResponseReuse } from '../domain/lifecycle';
 import type { SurveyResponse } from '../domain/response';
 import { reopenQuotaClosedResponse } from './quota-reopen';
+import { isResponseGone } from './response-answer-write';
+import { responseResetError } from './response-reset';
 import {
   type TestResponseResetFields,
   resetTestResponseRow,
@@ -113,12 +116,12 @@ export async function settleReuseCandidate(
   candidate: ReuseCandidate,
   testRestart?: TestResponseResetFields,
 ): Promise<{ ok: true; row: ReuseCandidate } | { ok: false; reason: BlockReason }> {
-  const status =
-    candidate.status === 'quotaful_out' &&
-    testRestart == null &&
-    (await reopenQuotaClosedResponse(candidate.id))
-      ? 'drop'
-      : candidate.status;
+  let status = candidate.status;
+  if (candidate.status === 'quotaful_out' && testRestart == null) {
+    if (await reopenQuotaClosedResponse(candidate.id)) status = 'drop';
+    // 다시 열지 못한 이유가 그 사이 삭제(휴지통 · 초기화)면 쿼터 마감 화면 · 종료 이동이 아니라 응답 초기화다(Codex 리뷰).
+    else if (await isResponseGone(candidate.id)) throw responseResetError();
+  }
   const decision = decideResponseReuse(status, {
     hasContact: candidate.contactTargetId != null,
     isTestSession: testRestart != null,
@@ -159,7 +162,8 @@ export async function settleReuseCandidate(
     if (await reviveDroppedResponse(candidate.id)) {
       return { ok: true, row: { ...candidate, status: 'in_progress' } };
     }
-    // 되살리기 경합 — 종결 상태로 넘어갔다고 보고 차단한다.
+    // 되살리기 경합 — 그 사이 지웠으면(휴지통 · 초기화) 응답 초기화 신호(Codex 리뷰), 아니면 종결 상태로 넘어갔다고 보고 차단한다.
+    if (await isResponseGone(candidate.id)) throw responseResetError();
     return {
       ok: false,
       reason: candidate.contactTargetId != null ? 'token_already_used' : 'device_already_responded',
@@ -179,6 +183,27 @@ export async function settleReuseCandidate(
  *
  * `onReuse` 콜백이 있으면 1·3·4 의 재사용/충돌 경로에서 호출되어 첫 답변 머지 등을 수행.
  */
+/**
+ * 이 세션의 응답이 휴지통에 있으면 응답 초기화 신호를 던진다(12/04 사용자 결정). 세션 값은 탭마다 무작위라 같은 세션의 지운 행은
+ * 그 탭이 쓰던 응답이다 — 그 탭의 늦은 응답 시작이 같은 대상의 새 응답(다른 세션)을 물려받아 옛 답을 쓰지 않게, 대상의 열린
+ * 행을 물려받기 전에 묻는다(Codex 리뷰). 초기화(행 삭제)된 세션은 행이 없어 가를 수 없다 — 감수(D4-spec 「정하지 않은 갈림」).
+ */
+export async function assertSessionNotTrashed(
+  surveyId: string,
+  sessionId: string,
+): Promise<void> {
+  const trashed = await db.query.surveyResponses.findFirst({
+    where: and(
+      eq(surveyResponses.surveyId, surveyId),
+      eq(surveyResponses.sessionId, sessionId),
+      isNotNull(surveyResponses.deletedAt),
+    ),
+    columns: { id: true, deletedAt: true },
+  });
+  // 조건이 이미 휴지통 행만 고르지만 읽은 값으로 한 번 더 본다 — 판정이 행의 실제 상태에 기대게.
+  if (trashed?.deletedAt != null) throw responseResetError();
+}
+
 export type ReuseOutcome =
   { kind: 'ready'; row: ReuseCandidate } | { kind: 'blocked'; reason: BlockReason };
 
@@ -202,7 +227,10 @@ export async function insertResponseWithContactReuse(params: {
 
   if (contactTargetId) {
     const active = await findActiveResponseByContact(surveyId, contactTargetId);
-    if (active) return takeover(active);
+    if (active) {
+      await assertSessionNotTrashed(surveyId, sessionId);
+      return takeover(active);
+    }
   }
 
   let inserted: Array<{
@@ -237,7 +265,10 @@ export async function insertResponseWithContactReuse(params: {
     // 여기까지 온 UNIQUE 위반은 곧 그 partial 인덱스 경합이다.
     if (contactTargetId && isUniqueViolation(e)) {
       const active = await findActiveResponseByContact(surveyId, contactTargetId);
-      if (active) return takeover(active);
+      if (active) {
+        await assertSessionNotTrashed(surveyId, sessionId);
+        return takeover(active);
+      }
     }
     throw e;
   }
@@ -265,11 +296,10 @@ export async function insertResponseWithContactReuse(params: {
     )
     .limit(1);
 
-  if (!existing) {
-    throw new Error(
-      `insertResponseWithContactReuse: 충돌 후 기존 행 조회 실패 (surveyId=${surveyId}, sessionId=${sessionId})`,
-    );
-  }
+  // 충돌했는데 지워지지 않은 행이 없다 — 이 세션의 응답이 휴지통에 있다(또는 그 사이 초기화로 지워졌다). 되살리지 않고
+  // 응답 초기화 신호로 돌려 응답 화면이 세션을 버리고 처음 화면으로 가게 한다(12/04 사용자 결정). 전에는 500 이라 응답 화면이
+  // 같은 세션으로 계속 다시 보냈다.
+  if (!existing) throw responseResetError();
 
   return takeover(existing);
 }
@@ -323,7 +353,22 @@ export async function insertAnonymousTestResponse(
         ),
       )
       .limit(1);
-    if (!existing) throw new Error('테스트 응답을 시작할 수 없습니다');
+    if (!existing) {
+      // 충돌했는데 이어 받을 테스트 행이 없다 — 같은 세션의 행이 휴지통에 있거나 그 사이 초기화로 사라졌으면 실응답과 같은 응답
+      // 초기화 신호다(전에는 500, Codex 리뷰). 살아 있는 다른 종류의 행(실응답 · 대상자 행)과 겹친 것만 종전대로 내부 실패.
+      const [conflicting] = await tx
+        .select({ deletedAt: surveyResponses.deletedAt })
+        .from(surveyResponses)
+        .where(
+          and(
+            eq(surveyResponses.surveyId, input.surveyId),
+            eq(surveyResponses.sessionId, input.sessionId),
+          ),
+        )
+        .limit(1);
+      if (!conflicting || conflicting.deletedAt != null) throw responseResetError();
+      throw new InternalFailure('테스트 응답을 시작할 수 없습니다');
+    }
     return {
       id: existing.id,
       contactTargetId: null,

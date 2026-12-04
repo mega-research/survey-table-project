@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { produce } from 'immer';
 import { toast } from 'sonner';
 
-import { isColumnStageable } from '@/features/question-renderer/utils/staged-columns';
+import { isColumnStageable } from '@/lib/survey/staged-columns';
 import { useSyncLatestRef } from '@/hooks/use-latest-ref';
 import { collectTableCells } from '@/lib/survey/cell-gating';
 import { generateId } from '@/lib/utils';
@@ -15,7 +15,13 @@ import {
   TableColumn,
   TableRow,
 } from '@/types/survey';
-import { type HeaderBulkStyle, applyHeaderBulkStyle, withHeaderStyle } from '@/features/survey-builder/table-editor/utils/header-style';
+import {
+  type HeaderBulkStyle,
+  type HeaderCellStyle,
+  applyHeaderBulkStyle,
+  withHeaderRightBorder,
+  withHeaderStyle,
+} from '@/features/survey-builder/table-editor/utils/header-style';
 import { remapGatingValues } from '@/features/survey-builder/utils/option-value-remap';
 import { mapGateLeaves } from '@/utils/cell-gate-tree';
 import { hasExistingOtherRankingCell } from '@/utils/ranking-source';
@@ -35,6 +41,7 @@ import {
   resolvePastedGating,
 } from '../utils/drag-copy-utils';
 import { applyDistinctGroupToColumn } from '../utils/column-distinct-group';
+import { applyImpliedSelectionPlan } from '../utils/column-implied-selection';
 import { type CellSaveOptions, applyMobileDisplayToColumn } from '../utils/column-mobile-display';
 import { checkCanMerge, executeMerge, executeUnmerge } from '../utils/table-cell-merge';
 import { useDragCopy } from './use-drag-copy';
@@ -620,7 +627,7 @@ export function useTableEditor({
 
   // 스타일 변경은 타이핑이 아니므로 debounce 없이 즉시 커밋한다.
   const updateColumnStyle = useCallback(
-    (columnIndex: number, style: HeaderBulkStyle) => {
+    (columnIndex: number, style: HeaderCellStyle) => {
       // 열 코드 등 label/code debounce가 예약되어 있으면 취소한다 — 아래 즉시 알림이 같은
       // ref 를 실어 보내므로 뒤늦은 중복 알림만 막는다.
       if (pendingChangeRef.current) {
@@ -636,6 +643,26 @@ export function useTableEditor({
 
       const updatedColumns = currentColumnsRef.current.map((col, index) =>
         index === columnIndex ? withHeaderStyle(col, style) : col,
+      );
+      commitColumns(updatedColumns);
+      notifyChange(currentTitleRef.current, updatedColumns, currentRowsRef.current);
+    },
+    [commitColumns, notifyChange],
+  );
+
+  // 머리글 오른쪽 세로선 숨김 — 스위치라 스타일과 같이 즉시 커밋한다
+  const updateColumnRightBorder = useCallback(
+    (columnIndex: number, hidden: boolean) => {
+      if (pendingChangeRef.current) {
+        clearTimeout(pendingChangeRef.current);
+        pendingChangeRef.current = null;
+      }
+      if (pendingRowsSyncRef.current) {
+        pendingRowsSyncRef.current = false;
+        setCurrentRows(currentRowsRef.current);
+      }
+      const updatedColumns = currentColumnsRef.current.map((col, index) =>
+        index === columnIndex ? withHeaderRightBorder(col, hidden) : col,
       );
       commitColumns(updatedColumns);
       notifyChange(currentTitleRef.current, updatedColumns, currentRowsRef.current);
@@ -916,6 +943,12 @@ export function useTableEditor({
               const remapped = clonedCellIdByOld.get(leaf.controllerCellId);
               return remapped ? { ...leaf, controllerCellId: remapped } : leaf;
             });
+          }
+          // 따라 선택 짝도 같은 규약 — 같은 행을 가리키면 복제 행의 칸으로, 행 밖 참조는 그대로
+          if (cloned.impliedCellIds) {
+            cloned.impliedCellIds = cloned.impliedCellIds.map(
+              (id) => clonedCellIdByOld.get(id) ?? id,
+            );
           }
           // 응답 인용 이름은 설문 전역 식별자다. 그대로 복제하면 6행 표가 사실은
           // 6개의 질문이라는 의도가 깨지고, 같은 이름을 가진 셀들이 응답 페이지에서
@@ -1223,6 +1256,10 @@ export function useTableEditor({
         }
       }
 
+      // 따라 선택 짝은 따라가지 않는다 — 원본의 짝(대개 원본 행의 옆 칸)을 끌고 가면 이 칸을
+      // 고를 때 남의 행이 체크된다. 붙인 뒤 이 칸에서 다시 건다(열 일괄 적용).
+      delete pastedCell.impliedCellIds;
+
       let updatedRows = rows.map((row, rIndex) =>
         rIndex === rowIndex
           ? { ...row, cells: row.cells.map((c, cIndex) => (cIndex === cellIndex ? pastedCell : c)) }
@@ -1305,6 +1342,9 @@ export function useTableEditor({
           cell.id,
           options.columnDistinctGroup.value,
         );
+      }
+      if (options?.columnImpliedSelection) {
+        updatedRows = applyImpliedSelectionPlan(updatedRows, options.columnImpliedSelection.plan);
       }
 
       const rowspan = cell.rowspan || 1;
@@ -1577,6 +1617,7 @@ export function useTableEditor({
       moveRow,
       updateColumnLabel,
       updateColumnStyle,
+      updateColumnRightBorder,
       updateColumnExportOmit,
       updateColumnReveal,
       updateColumnCode,

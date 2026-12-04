@@ -25,10 +25,11 @@ import {
   getCellTextStyle,
   toCellStyleFieldProps,
 } from '@/utils/cell-style';
-import type { HeaderBulkStyle } from '@/features/survey-builder/table-editor/utils/header-style';
+import type { HeaderCellStyle } from '@/features/survey-builder/table-editor/utils/header-style';
 import { getGridSpanStyle } from '@/features/question-renderer/utils/table-grid-utils';
 
 import { CellStyleFields } from './cell-style-fields';
+import { HeaderRightBorderField } from './header-right-border-field';
 import { useDebouncedInput } from './hooks/use-debounced-input';
 
 // ── 공통 스타일 상수 ──
@@ -49,7 +50,9 @@ interface ColumnHeaderCallbacks {
   onUnmergeColumnHeader: (columnIndex: number) => void;
   onSetEditingColumnWidth: (value: EditingColumnWidth) => void;
   onColumnWidthChange: (columnIndex: number, width: number) => void;
-  onUpdateColumnStyle: (columnIndex: number, style: HeaderBulkStyle) => void;
+  onUpdateColumnStyle: (columnIndex: number, style: HeaderCellStyle) => void;
+  /** 머리글 오른쪽 세로선 숨김 — 안 넘기면 스위치를 그리지 않는다 */
+  onUpdateColumnRightBorder?: ((columnIndex: number, hidden: boolean) => void) | undefined;
   onOpenColumnConditionModal?: ((columnIndex: number) => void) | undefined;
   /** 안 쓴 열 빼기 — 응답 전체에서 아무도 안 채우면 내보내기에서 이 열을 뺀다 */
   onUpdateColumnExportOmit?: ((columnIndex: number, omit: boolean) => void) | undefined;
@@ -91,6 +94,7 @@ const ColumnHeader = React.memo(function ColumnHeader({
   onSetEditingColumnWidth,
   onColumnWidthChange,
   onUpdateColumnStyle,
+  onUpdateColumnRightBorder,
   onOpenColumnConditionModal,
   onUpdateColumnExportOmit,
   onUpdateColumnReveal,
@@ -163,13 +167,15 @@ const ColumnHeader = React.memo(function ColumnHeader({
 
       {/* 설정 버튼 — 열 너비가 좁아도 항상 클릭 가능하도록 absolute 고정 */}
       <Popover>
-        <PopoverTrigger asChild>
-          <button
-            className="absolute top-1.5 right-1 z-10 flex h-6 w-6 items-center justify-center rounded bg-gray-50 text-gray-400 shadow-sm transition-colors hover:bg-gray-200 hover:text-gray-700"
-            title="열 설정"
-          >
-            <Settings2 className="h-3.5 w-3.5" />
-          </button>
+        <PopoverTrigger
+          render={
+            <button
+              className="absolute top-1.5 right-1 z-10 flex h-6 w-6 items-center justify-center rounded bg-gray-50 text-gray-400 shadow-sm transition-colors hover:bg-gray-200 hover:text-gray-700"
+              title="열 설정"
+            />
+          }
+        >
+          <Settings2 className="h-3.5 w-3.5" />
         </PopoverTrigger>
         <PopoverContent className="w-48 p-1" side="bottom" align="end">
           <div className="space-y-0.5">
@@ -270,23 +276,25 @@ const ColumnHeader = React.memo(function ColumnHeader({
 
             {/* 헤더 스타일 — 메뉴가 비대해지지 않도록 중첩 팝오버로 분리 */}
             <Popover>
-              <PopoverTrigger asChild>
-                <button
-                  type="button"
-                  aria-label="헤더 스타일"
-                  className={`${MENU_BUTTON_BASE} text-gray-600 hover:bg-gray-100`}
-                >
-                  <Palette className="h-3 w-3" /> 헤더 스타일
-                  {(column.backgroundColor || column.textColor) && (
-                    <span
-                      aria-hidden
-                      className="ml-auto flex h-3.5 w-3.5 items-center justify-center rounded-sm border border-gray-300 text-[8px] leading-none"
-                      style={{ ...getCellBackgroundStyle(column), ...getCellTextStyle(column) }}
-                    >
-                      가
-                    </span>
-                  )}
-                </button>
+              <PopoverTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label="헤더 스타일"
+                    className={`${MENU_BUTTON_BASE} text-gray-600 hover:bg-gray-100`}
+                  />
+                }
+              >
+                <Palette className="h-3 w-3" /> 헤더 스타일
+                {(column.backgroundColor || column.textColor) && (
+                  <span
+                    aria-hidden
+                    className="ml-auto flex h-3.5 w-3.5 items-center justify-center rounded-sm border border-gray-300 text-[8px] leading-none"
+                    style={{ ...getCellBackgroundStyle(column), ...getCellTextStyle(column) }}
+                  >
+                    가
+                  </span>
+                )}
               </PopoverTrigger>
               <PopoverContent className="w-80" side="right" align="start">
                 <CellStyleFields
@@ -294,6 +302,14 @@ const ColumnHeader = React.memo(function ColumnHeader({
                     onUpdateColumnStyle(columnIndex, style)
                   ))}
                 />
+                {onUpdateColumnRightBorder && (
+                  <div className="mt-4">
+                    <HeaderRightBorderField
+                      checked={column.hideRightBorder === true}
+                      onCheckedChange={(hidden) => onUpdateColumnRightBorder(columnIndex, hidden)}
+                    />
+                  </div>
+                )}
               </PopoverContent>
             </Popover>
 
@@ -389,6 +405,7 @@ export const TableHeaderSection = React.memo(function TableHeaderSection({
   onSetEditingColumnWidth,
   onColumnWidthChange,
   onUpdateColumnStyle,
+  onUpdateColumnRightBorder,
   onOpenColumnConditionModal,
   onUpdateColumnExportOmit,
   onUpdateColumnReveal,
@@ -429,6 +446,7 @@ export const TableHeaderSection = React.memo(function TableHeaderSection({
             onSetEditingColumnWidth={onSetEditingColumnWidth}
             onColumnWidthChange={onColumnWidthChange}
             onUpdateColumnStyle={onUpdateColumnStyle}
+            onUpdateColumnRightBorder={onUpdateColumnRightBorder}
             onOpenColumnConditionModal={onOpenColumnConditionModal}
             onUpdateColumnExportOmit={onUpdateColumnExportOmit}
             onUpdateColumnReveal={onUpdateColumnReveal}

@@ -8,12 +8,14 @@ import { contactTargets } from '@/db/schema/contacts';
 import { surveys } from '@/db/schema/surveys';
 import type { ProgressColumnScheme } from '@/shared/contracts/operations';
 import { normalizeContactColumnScheme } from '@/lib/operations/contacts-format';
+import { naturalTextSortExprs } from '@/lib/operations/contacts-filter-sql.server';
 import { isUnsubscribeResultCode } from '@/lib/operations/filter-shared';
 import {
   type OperationsDataScope,
   targetScopeCondition,
   testFlagForScope,
 } from '@/server/data-scope';
+import { type FieldworkShare, shareTargetSql } from '@/server/fieldwork-share-scope';
 import { type FilterCondition, buildFilterSql } from './progress-filters';
 import {
   formatProgressGroupKey,
@@ -25,8 +27,13 @@ import {
   type SortDir,
 } from '@/lib/operations/report-progress-format';
 import { buildNegativeCodeExists, getResultCodeStatuses } from '@/server/read-models/result-code-statuses';
+import { InternalFailure } from '@/server/internal-failure';
 
 const EMPTY_SCHEME: ProgressColumnScheme = { version: 1, columns: [] };
+
+// 담당 범위(`shareTargetSql(share, sql\`ct.id\`)`) — 진척 보고는 조사 대상(`ct`) 단위라 범위 밖 대상이
+// 행·합계·분모에서 함께 빠진다. 완료 판정(`buildClosingFilter`)은 대상에 매달려 있으므로 범위를 옮기면 끝난
+// 응답도 따라 옮겨 간다.
 
 /**
  * 클로징 정의 W∪A — 두 EXISTS 의 OR.
@@ -35,7 +42,7 @@ const EMPTY_SCHEME: ProgressColumnScheme = { version: 1, columns: [] };
  * contact_attempts.result_code = ANY(positive codes) (담당자 수동 마감).
  *
  * positive codes 는 `getResultCodeStatuses(surveyId).positive` 동적 추출.
- * DEFAULT 13개에서는 ['1.조사완료'] (기존 하드코딩과 일치).
+ * 기본 목록(DEFAULT_RESULT_CODES)에서는 ['1.조사완료'] (기존 하드코딩과 일치).
  *
  * `getProgressRows` / `getProgressTotals` 의 `COUNT(*) FILTER (...)` 절에서
  * 동일 정의를 사용하므로 모듈 private 헬퍼로 단일화. 클로징 정의 변경 시
@@ -155,6 +162,9 @@ export const getProgressColumnScheme = cache(
  * 못 찾으면 '그룹' fallback. 컨택 0건 / group_value NULL only 케이스도 동일.
  *
  * `cache()` 로 RSC pass dedupe — header / 표 등 다중 RSC 동시 호출 가능성 대비.
+ *
+ * 담당 범위로 거르지 않는다 — 대상 한 행으로 키를 역추론할 뿐 돌려주는 것은 컬럼 설정의 라벨이라
+ * 조사 대상 값이 화면에 실리지 않는다(외주 콘솔도 같은 제목을 본다).
  */
 export const getProgressGroupLabel = cache(
   async (surveyId: string, scope: OperationsDataScope): Promise<string> => {
@@ -205,6 +215,8 @@ export const getProgressGroupLabel = cache(
 export interface GetProgressRowsArgs {
   surveyId: string;
   scope: OperationsDataScope;
+  /** 담당 범위 — 나눈 외주 링크면 그 범위 대상만 센다(`server/fieldwork-share-scope`). */
+  share: FieldworkShare;
   condition: FilterCondition | null;
   page: number;
   size: number;
@@ -226,13 +238,15 @@ function groupKeyCount(groupByKeys: ProgressGroupKey[] | undefined): number {
 /**
  * 분류 기준 하나의 SQL 조각.
  * - value: base 서브쿼리(ctt)에서 그룹 키를 내는 식 — GROUP BY·행 식별의 기준
- * - label: 그룹 키 컬럼 → 표시 값 (null = 미분류 — 표가 nullLabel 로 그린다)
+ * - label: 그룹 키 컬럼 → 표시 값 (null = 값 없음 — 표가 줄표나 nullLabel 로 그린다)
  * - sort: 그룹 키 컬럼 → 정렬 값 (null 은 NULLS LAST 로 끝)
  */
 interface GroupKeySql {
   value: SQL;
   label: (col: SQL) => SQL;
   sort: (col: SQL) => SQL;
+  /** 정렬 값이 명단의 글자 값인가 — 글자로 올라온 숫자를 숫자순으로 세운다(자연 정렬). */
+  sortsAsText: boolean;
   nullLabel: string;
 }
 
@@ -245,6 +259,7 @@ function groupKeySql(key: ProgressGroupKey | null): GroupKeySql {
       value: sql`ctt.group_value`,
       label: (col) => col,
       sort: (col) => col,
+      sortsAsText: true,
       nullLabel: UNCLASSIFIED_LABEL,
     };
   }
@@ -254,6 +269,7 @@ function groupKeySql(key: ProgressGroupKey | null): GroupKeySql {
       value: sql`NULLIF(ctt.attrs->>${key.key}, '')`,
       label: (col) => col,
       sort: (col) => col,
+      sortsAsText: true,
       nullLabel: UNCLASSIFIED_LABEL,
     };
   }
@@ -268,11 +284,12 @@ function systemGroupKeySql(key: ProgressSystemGroupKey): GroupKeySql {
         value: sql`ctt.assignment_id`,
         label: (col) => sql`(SELECT ca.name FROM contact_assignments ca WHERE ca.id = ${col})`,
         sort: (col) => sql`(SELECT ca."order" FROM contact_assignments ca WHERE ca.id = ${col})`,
+        sortsAsText: false,
         nullLabel: '(배정 없음)',
       };
     default: {
       const unknownKey: never = key;
-      throw new Error(`알 수 없는 시스템 분류 기준: ${String(unknownKey)}`);
+      throw new InternalFailure(`알 수 없는 시스템 분류 기준: ${String(unknownKey)}`);
     }
   }
 }
@@ -334,7 +351,7 @@ const SORT_COL_MAP: Record<
  * 참조 (meta_0..meta_N) 만 raw 임베드 — 사용자 입력이 SQL 에 직접 박히지 않음.
  */
 export async function getProgressRows(args: GetProgressRowsArgs): Promise<ProgressRow[]> {
-  const { surveyId, scope, condition, page, size, sort, dir, metaKeys, groupByKeys } = args;
+  const { surveyId, scope, share, condition, page, size, sort, dir, metaKeys, groupByKeys } = args;
   const offset = Math.max(0, (page - 1) * size);
   const isTest = testFlagForScope(scope);
   const keyCount = groupKeyCount(groupByKeys);
@@ -349,23 +366,33 @@ export async function getProgressRows(args: GetProgressRowsArgs): Promise<Progre
     .map((k, i) => sql`MIN(ct.attrs->>${k}) AS ${sql.identifier(`meta_${i}`)}`)
     .reduce<ReturnType<typeof sql>>((acc, cur, i) => (i === 0 ? cur : sql`${acc}, ${cur}`), sql``);
 
-  let sortExpr;
+  // 정렬 식 — 명단의 글자 값(표시 열·명단 열 분류 기준)은 조사 대상 목록과 같은 자연 정렬로 세운다:
+  // 글자로 올라온 숫자는 숫자순(1, 2, 10), 숫자가 아닌 값은 그 뒤에 글자순. 글자순만 쓰면 1, 10, 11, 2 가 된다.
+  // 사용자 입력(키)은 SQL 에 직접 박히지 않는다 — 인덱스로 해석한 inner alias 만 raw 임베드.
+  const fallbackSort = [sql.raw(SORT_COL_MAP.responseRate)];
+  let sortExprs: SQL[];
   if (sort.startsWith('meta:')) {
-    const key = sort.slice(5);
-    const idx = metaKeys.indexOf(key);
-    sortExpr = idx >= 0 ? sql.raw(`meta_${idx}`) : sql.raw(SORT_COL_MAP.responseRate);
+    const idx = metaKeys.indexOf(sort.slice(5));
+    sortExprs = idx >= 0 ? naturalTextSortExprs(sql.raw(`meta_${idx}`)) : fallbackSort;
   } else if (sort.startsWith('group:')) {
-    // group:<분류 키> — 활성 기준 키를 인덱스로 해석 후 inner alias 만 raw 임베드.
-    // 사용자 입력(키)은 SQL 에 직접 박히지 않는다.
+    // group:<분류 키> — 활성 기준 키를 인덱스로 해석.
     const idx = (groupByKeys ?? []).map(formatProgressGroupKey).indexOf(sort.slice(6));
-    sortExpr =
-      idx >= 0 && idx < keyCount ? sql.raw(`group_sort_${idx}`) : sql.raw(SORT_COL_MAP.responseRate);
+    if (idx >= 0 && idx < keyCount) {
+      const col = sql.raw(`group_sort_${idx}`);
+      sortExprs = keySqls[idx]?.sortsAsText ? naturalTextSortExprs(col) : [col];
+    } else {
+      sortExprs = fallbackSort;
+    }
   } else {
     const mapped =
       SORT_COL_MAP[sort as Exclude<ProgressSortKey, `meta:${string}` | `group:${string}`>];
-    sortExpr = sql.raw(mapped ?? SORT_COL_MAP.responseRate);
+    sortExprs = [sql.raw(mapped ?? SORT_COL_MAP.responseRate)];
   }
   const dirSql = dir === 'asc' ? sql.raw('ASC') : sql.raw('DESC');
+  const orderBySql = sql.join(
+    sortExprs.map((expr) => sql`${expr} ${dirSql} NULLS LAST`),
+    sql`, `,
+  );
 
   const filterSql = buildFilterSql(condition);
 
@@ -380,10 +407,19 @@ export async function getProgressRows(args: GetProgressRowsArgs): Promise<Progre
   const groupLabelParts = keySqls
     .map((k, i) => sql`COALESCE(${k.label(groupKeyCol(i))}, ${k.nullLabel})`)
     .reduce((acc, cur) => sql`${acc}, ${cur}`);
-  // ORDER BY 안정 tiebreaker — 그룹 값 컬럼 전체 (동률 시 결정적 순서)
-  const tiebreaker = Array.from({ length: keyCount }, (_, i) =>
-    sql.raw(`group_sort_${i} NULLS LAST, group_raw_${i} NULLS LAST`),
-  ).reduce((acc, cur) => sql`${acc}, ${cur}`);
+  // ORDER BY 안정 tiebreaker — 그룹 값 컬럼 전체 (동률 시 결정적 순서). 명단의 글자 값은 여기서도
+  // 자연 정렬이다 — 응답률이 같은 그룹(0% 여럿 등)이 1, 10, 2 로 서지 않게.
+  const tiebreaker = sql.join(
+    keySqls.flatMap((k, i) => {
+      const sortCol = sql.raw(`group_sort_${i}`);
+      const sortExprsOfKey = k.sortsAsText ? naturalTextSortExprs(sortCol) : [sortCol];
+      return [
+        ...sortExprsOfKey.map((expr) => sql`${expr} NULLS LAST`),
+        sql.raw(`group_raw_${i} NULLS LAST`),
+      ];
+    }),
+    sql`, `,
+  );
 
   const result = await db.execute(sql`
     SELECT * FROM (
@@ -398,10 +434,11 @@ export async function getProgressRows(args: GetProgressRowsArgs): Promise<Progre
       FROM ${buildGroupedBase(keySqls)}
       WHERE ct.survey_id = ${surveyId}
         AND ct.is_test = ${isTest}
+        AND ${shareTargetSql(share, sql`ct.id`)}
         AND ${filterSql}
         GROUP BY ${buildGroupByClause(keyCount)}
     ) sub
-    ORDER BY ${sortExpr} ${dirSql} NULLS LAST, ${tiebreaker}
+    ORDER BY ${orderBySql}, ${tiebreaker}
     LIMIT ${size} OFFSET ${offset}
   `);
 
@@ -450,6 +487,7 @@ export async function getProgressRows(args: GetProgressRowsArgs): Promise<Progre
 export async function getProgressTotals(
   surveyId: string,
   scope: OperationsDataScope,
+  share: FieldworkShare,
   condition: FilterCondition | null,
   groupByKeys?: ProgressGroupKey[],
 ): Promise<ProgressTotals> {
@@ -466,6 +504,7 @@ export async function getProgressTotals(
         SELECT 1 FROM ${buildGroupedBase(groupKeySqls(groupByKeys))}
         WHERE ct.survey_id = ${surveyId}
           AND ct.is_test = ${isTest}
+          AND ${shareTargetSql(share, sql`ct.id`)}
           AND ${filterSql}
         GROUP BY ${buildGroupByClause(keyCount)}
       ) grouped) AS group_count,
@@ -476,6 +515,7 @@ export async function getProgressTotals(
     FROM contact_targets ct
     WHERE ct.survey_id = ${surveyId}
       AND ct.is_test = ${isTest}
+      AND ${shareTargetSql(share, sql`ct.id`)}
       AND ${filterSql}
   `);
   const r = (result as unknown as Array<Record<string, unknown>>)[0] ?? {};
@@ -493,10 +533,13 @@ export async function getProgressTotals(
 export async function countContactTargets(
   surveyId: string,
   scope: OperationsDataScope,
+  share: FieldworkShare,
 ): Promise<number> {
   const rows = await db
     .select({ ct: sql<number>`count(*)::int` })
     .from(contactTargets)
-    .where(sql`${contactTargets.surveyId} = ${surveyId} AND ${targetScopeCondition(scope)}`);
+    .where(
+      sql`${contactTargets.surveyId} = ${surveyId} AND ${targetScopeCondition(scope)} AND ${shareTargetSql(share)}`,
+    );
   return Number(rows[0]?.ct ?? 0);
 }

@@ -4,8 +4,10 @@ import { useEffect, useMemo, useState, useTransition } from 'react';
 
 import { useRouter } from 'next/navigation';
 
-import { AlertTriangle, Loader2, Send } from 'lucide-react';
+import { AlertTriangle, Send } from 'lucide-react';
 
+import { SkeletonBlock, SkeletonFrame } from '@/components/loading/skeleton-frame';
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -101,7 +103,7 @@ export function SendSingleMailDialog({
       if (!cancelled) setFetchState({ status: 'loading' });
     });
     client.mail.preview
-      .sample({ surveyId, contactTargetId })
+      .contactSample({ surveyId, contactTargetId })
       .then((sample) => {
         if (cancelled) return;
         setFetchState({ status: 'ready', sample });
@@ -187,23 +189,25 @@ export function SendSingleMailDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={(e) => {
-            // 이 버튼은 <summary>(details toggle) 안에 렌더링된다. 스펙상 클릭의 activation
-            // target 은 가장 가까운 activatable 조상(이 button 자신)으로 해석되므로 summary
-            // 의 접힘 토글 자체는 원래 발동하지 않는다 — stopPropagation 은 그 토글을 막기
-            // 위한 것이 아니라, summary/조상에 걸릴 수 있는 다른 커스텀 클릭 핸들러(위임 등)로
-            // 이벤트가 새는 것을 막는 방어용이다. DialogTrigger 자체의 open 토글(같은 엘리먼트,
-            // 버블링 이전에 실행됨)은 그대로 둔다.
-            e.stopPropagation();
-          }}
-        >
-          메일 보내기
-        </Button>
+      <DialogTrigger
+        render={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={(e) => {
+              // 이 버튼은 <summary>(details toggle) 안에 렌더링된다. 스펙상 클릭의 activation
+              // target 은 가장 가까운 activatable 조상(이 button 자신)으로 해석되므로 summary
+              // 의 접힘 토글 자체는 원래 발동하지 않는다 — stopPropagation 은 그 토글을 막기
+              // 위한 것이 아니라, summary/조상에 걸릴 수 있는 다른 커스텀 클릭 핸들러(위임 등)로
+              // 이벤트가 새는 것을 막는 방어용이다. DialogTrigger 자체의 open 토글(같은 엘리먼트,
+              // 버블링 이전에 실행됨)은 그대로 둔다.
+              e.stopPropagation();
+            }}
+          />
+        }
+      >
+        메일 보내기
       </DialogTrigger>
       <DialogContent className="flex max-h-[90vh] max-w-[720px] flex-col gap-0 p-0">
         <DialogHeader className="border-b border-gray-200 px-6 pt-6 pb-4">
@@ -235,10 +239,20 @@ export function SendSingleMailDialog({
           </div>
 
           {fetchState.status === 'loading' && (
-            <div className="flex items-center justify-center gap-2 py-10 text-sm text-gray-500">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>수신자 정보를 불러오는 중...</span>
-            </div>
+            // 다 불러온 뒤와 같은 자리 — 수신 줄 + 제목 띠가 달린 본문 상자.
+            <SkeletonFrame label="수신자 정보를 불러오는 중">
+              <SkeletonBlock className="mt-3 h-3 w-48" />
+              <div className="mt-4 overflow-hidden rounded-lg border border-gray-200">
+                <div className="border-b border-gray-200 bg-gray-50 px-4 py-2.5">
+                  <SkeletonBlock className="h-3.5 w-1/2" />
+                </div>
+                <div className="h-72 space-y-3 p-4">
+                  <SkeletonBlock className="h-3.5 w-full" />
+                  <SkeletonBlock className="h-3.5 w-11/12" />
+                  <SkeletonBlock className="h-3.5 w-3/4" />
+                </div>
+              </div>
+            </SkeletonFrame>
           )}
 
           {fetchState.status === 'error' && (
@@ -296,7 +310,7 @@ export function SendSingleMailDialog({
             <Button type="button" className="shrink-0" onClick={handleSend} disabled={!canSend}>
               {isPending ? (
                 <>
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  <Spinner aria-hidden className="mr-1.5 size-3.5" />
                   발송 중...
                 </>
               ) : (

@@ -2,7 +2,7 @@ import nextCoreWebVitals from "eslint-config-next/core-web-vitals";
 import nextTypescript from "eslint-config-next/typescript";
 import eslintConfigPrettier from "eslint-config-prettier/flat";
 
-// 조사 대상 필터의 하위 파서 — 저장된 ID 목록 읽기·컨택원 검증·게스트 가리기·해석 안 되는 조건
+// 조사 대상 필터의 하위 파서 — 저장된 ID 목록 읽기·컨택원 검증·외부 주체 가리기·해석 안 되는 조건
 // 거부를 모르는 단계라, 직접 부르면 그 단계가 빠져 조건이 조용히 넓어지거나 0건이 된다.
 // 입구는 contact-filter-resolution 이고, 응답 내역(다른 열을 보는 표면)과 테스트만 예외다.
 const CONTACT_FILTER_PARSE_PATTERN = {
@@ -30,6 +30,19 @@ const SERVER_LAYER_PATTERNS = [
     message: "서버는 features/(UI) 를 import 하지 않습니다.",
   },
 ];
+
+// no-restricted-syntax 항목 — 한 파일에 여러 블록이 걸리면 마지막 블록만 남으므로 상수로 두고 합쳐 싣는다.
+const NO_ANY_ARRAY_BINDING = {
+  selector:
+    "TaggedTemplateExpression[tag.name='sql'] > TemplateLiteral > TemplateElement[value.raw=/ANY\\s*\\(\\s*$/i]",
+  message:
+    "sql 템플릿에 ANY(${배열}) 바인딩을 쓰지 않습니다 — 길이 1 배열이 조용히 풀립니다. inArray 또는 sql.join 으로 값마다 바인딩하세요.",
+};
+const NO_PLAIN_ERROR_THROW = {
+  selector: "ThrowStatement > NewExpression[callee.name='Error']",
+  message:
+    "서버에서는 일반 Error 를 던지지 않습니다. 예상된 거부는 ORPCError(코드 + 문구), 내부 실패는 InternalFailure 로 던지세요 (src/server/internal-failure.ts).",
+};
 
 const eslintConfig = [
   {
@@ -114,6 +127,19 @@ const eslintConfig = [
     rules: {
       "@typescript-eslint/no-explicit-any": "off",
       "import/no-anonymous-default-export": "off",
+    },
+  },
+  {
+    // .scratch 의 일회성 스크립트(설문 조립·데이터 점검) — gitignore 대상이라 CI 에는 없고 로컬 lint 에만 잡힌다.
+    // 2026-11-11 실측: 경고 442건 중 441건이 여기서 나와 「오류 0건」을 확인하기 어려웠다. 디렉터리를 통째
+    // ignore 하지 않고(다른 규칙은 그대로 본다) 위 scripts 블록처럼 고칠 계획이 없는 세 규칙만 끈다.
+    files: [".scratch/**/*.{ts,mts,tsx,mjs,js,cjs}"],
+    // 위 규칙을 끄면 스크립트들이 달아 둔 eslint-disable 주석 170개가 「안 쓰는 주석」 경고로 바뀐다 — 그것도 끈다.
+    linterOptions: { reportUnusedDisableDirectives: "off" },
+    rules: {
+      "@typescript-eslint/no-explicit-any": "off",
+      "@typescript-eslint/no-unused-vars": "off",
+      "@typescript-eslint/no-unused-expressions": "off",
     },
   },
   {
@@ -318,6 +344,81 @@ const eslintConfig = [
     },
   },
   {
+    // 워크스페이스(사용자 관리·팀·재배치) — 독립. 기존 5묶음과 상호 참조하지 않는다.
+    files: ["src/features/workspace/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "@/features/*",
+                "@/features/*/**",
+                "**/features/*/**",
+                "!@/features/workspace",
+                "!@/features/workspace/**",
+                "!**/features/workspace/**",
+              ],
+              message:
+                "features/workspace 이 import 할 수 있는 다른 feature 는 없음 입니다. 양쪽이 쓰는 조각은 공용 구역(components/ui·hooks·utils·shared)으로 옮기고, 한쪽 전용이면 호출자가 props 로 주입하세요.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // 게스트 콘솔(홈·열람) — 독립. 기존 묶음과 상호 참조하지 않는다.
+    files: ["src/features/guest-console/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "@/features/*",
+                "@/features/*/**",
+                "**/features/*/**",
+                "!@/features/guest-console",
+                "!@/features/guest-console/**",
+                "!**/features/guest-console/**",
+              ],
+              message:
+                "features/guest-console 이 import 할 수 있는 다른 feature 는 없음 입니다. 양쪽이 쓰는 조각은 공용 구역(components/ui·hooks·utils·shared)으로 옮기고, 한쪽 전용이면 호출자가 props 로 주입하세요.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // 실사 콘솔(홈·조사 대상·대리 응답) — 독립. 기존 묶음과 상호 참조하지 않는다.
+    files: ["src/features/fieldwork-console/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "@/features/*",
+                "@/features/*/**",
+                "**/features/*/**",
+                "!@/features/fieldwork-console",
+                "!@/features/fieldwork-console/**",
+                "!**/features/fieldwork-console/**",
+              ],
+              message:
+                "features/fieldwork-console 이 import 할 수 있는 다른 feature 는 없음 입니다. 양쪽이 쓰는 조각은 공용 구역(components/ui·hooks·utils·shared)으로 옮기고, 한쪽 전용이면 호출자가 props 로 주입하세요.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     // 공용 구역은 feature 를 모른다 — shared 가 feature 를 import 하면 그 feature 가 사실상 공용이 된 것이다.
     files: [
       "src/components/**/*.{ts,tsx}",
@@ -406,6 +507,24 @@ const eslintConfig = [
         },
       ],
     },
+  },
+  {
+    // drizzle `sql` 템플릿에 배열을 ANY(${arr}) 로 바인딩하지 않는다 — 길이 1 배열이 조용히 스칼라로
+    // 풀려 PG 가 22P02 를 내거나 엉뚱한 행을 잡는다. inArray 또는 sql.join 으로 값마다 바인딩한다.
+    files: ["src/**/*.{ts,tsx}"],
+    rules: { "no-restricted-syntax": ["error", NO_ANY_ARRAY_BINDING] },
+  },
+  {
+    // 서버에서 일반 Error 를 던지지 않는다 — oRPC 는 비-ORPCError 의 문구를 운영에서
+    // 'Internal server error' 로 갈아 끼우고 Sentry 는 그것을 장애로 받는다(2026-11-11: 단건 메일의
+    // 「연락금지」 거부가 그렇게 묻혔고, 같은 모양이 144곳이었다). 던지는 쪽이 둘 중 하나를 고른다:
+    //   사용자가 이해하고 고칠 수 있는 거부  → new ORPCError('NOT_FOUND' | 'BAD_REQUEST' | 'CONFLICT' …, { message })
+    //   일어나면 안 되는 내부 실패            → new InternalFailure(...)  (src/server/internal-failure.ts)
+    // 이름 있는 도메인 오류 클래스(SurveyOwnershipError 등)는 그대로 쓴다.
+    // 같은 files 에 같은 규칙 블록이 둘이면 마지막이 덮어쓰므로, 위 블록의 ANY 금지를 여기서 다시 싣는다.
+    files: ["src/server/**/*.ts"],
+    ignores: ["src/server/**/*.test.ts"],
+    rules: { "no-restricted-syntax": ["error", NO_ANY_ARRAY_BINDING, NO_PLAIN_ERROR_THROW] },
   },
 ];
 

@@ -3,6 +3,7 @@ import {
   boolean,
   check,
   doublePrecision,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -15,6 +16,7 @@ import {
 } from 'drizzle-orm/pg-core';
 
 import type { ContactColumnScheme, ContactResultCode } from '@/shared/contracts/contacts';
+import type { PriorAnswerImportConfig } from '@/shared/contracts/contacts';
 import type { ProfileColumnScheme, ProgressColumnScheme } from '@/shared/contracts/operations';
 import type { QuotaConfig } from '@/shared/contracts/quota';
 import type {
@@ -31,18 +33,31 @@ import type {
   ResponseEditChange,
   ResponseStatus,
 } from '@/shared/contracts/survey-response';
-import { MOBILE_TABLE_DISPLAY_MODES } from '@/types/mobile-table-display';
+import type {
+  SurveyAssignmentStatus,
+  SurveyOwnershipAction,
+  SurveyOwnershipEventMetadata,
+  SurveyOwnershipStatus,
+  SurveyVisibility,
+} from '@/shared/contracts/workspace';
+import {
+  MOBILE_PIECE_COLUMNS_PER_VIEW_MAX,
+  MOBILE_PIECE_COLUMNS_PER_VIEW_MIN,
+  MOBILE_TABLE_DISPLAY_MODES,
+} from '@/types/mobile-table-display';
+import { SCALE_SLIDER_DIRECTIONS } from '@/types/scale-slider';
 import type {
   ChoiceGroup,
   DynamicRowGroupConfig,
   HeaderCell,
+  MaxSelectionsSource,
   NumberFormat,
   QuestionConditionGroup,
   QuestionOption,
   RankingConfig,
   RowRepeatConfig,
-  StagedRowsConfig,
   SelectLevel,
+  StagedRowsConfig,
   SumConstraint,
   SurveyLookup,
   TableCell,
@@ -50,9 +65,10 @@ import type {
   TableRow,
   TableValidationRule,
   TextValidation,
-  MaxSelectionsSource,
 } from '@/types/survey';
-import type { PriorAnswerImportConfig } from '@/shared/contracts/contacts';
+
+import { users } from './auth';
+import { surveyGroups, teams } from './workspace';
 
 // 설문 테이블
 export const surveys = pgTable(
@@ -60,6 +76,11 @@ export const surveys = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     title: text('title').notNull(),
+    /**
+     * 카드 제목 (0140) — 설문 목록 카드·운영 콘솔 머리에 보이는 관리용 이름. 응답자는 보지 않는다.
+     * NULL 이면 설문지 제목(title)을 쓴다(`surveyCardTitle`). 빈 문자열은 CHECK 가 막는다.
+     */
+    cardTitle: text('card_title'),
     description: text('description'),
     slug: text('slug').unique(),
     privateToken: uuid('private_token').defaultRandom(),
@@ -76,6 +97,8 @@ export const surveys = pgTable(
     endDate: timestamp('end_date', { withTimezone: true }),
     // 개인정보 보관기한 — 해당일 포함 보유, KST 익일 0시 timestamp 로 저장. 경과 시 pg_cron 파기 (ADR-0012)
     piiRetentionUntil: timestamp('pii_retention_until', { withTimezone: true }),
+    // 쓰지 않는 컬럼 — 아무 코드도 읽거나 쓰지 않는다. 설문 전체 완료 수의 목표는 쿼터 플랜의
+    // 「완료」 조건(quota_config.totalTarget, CONTEXT.md 「완료 조건」)이다. 컬럼 제거는 별도 마이그레이션.
     maxResponses: integer('max_responses'),
     thankYouMessage: text('thank_you_message').default('응답해주셔서 감사합니다!').notNull(),
     // 자격미달 종료 문구 — NULL/빈 값이면 thankYouMessage 로 폴백 (0110, CONTEXT.md 「자격미달 종료 문구」)
@@ -135,9 +158,12 @@ export const surveys = pgTable(
     forceWideLayout: boolean('force_wide_layout').default(false).notNull(),
 
     // 버전 관리
-    // 'draft' | 'published'. 'closed' 는 **미구현 어휘**다 — 레포 어디에도 이 값을 쓰는 경로가
-    // 없고 프로덕션에도 0건이다. 조사를 끝낼 때 실제로 쓰는 수단은 endDate(마감)와 isPaused(중단)다.
-    // 만들 자리가 아니라 지울지 판단할 자리 — 결정과 근거는 트래커 B-g 참조.
+    // 'draft' | 'published' | 'closed'. CHECK 없는 text 컬럼이고 어휘는 계약
+    // (`surveyStatusValues`)이 쥔다.
+    //  - published → 발행(`publishSurvey`)이 쓴다. 종료된 설문을 다시 발행하면 종료가 풀린다.
+    //  - closed → 설문 종료(ADR-0030, `operations.control.setClosed`). **새 응답만** 닫고 외부
+    //    링크를 닫는다. 중단(isPaused)과 독립인 축이며 버전 행은 건드리지 않는다 — 그래서
+    //    「발행된 적 있는가」는 이 컬럼이 아니라 currentVersionId 로 묻는다.
     status: text('status').notNull().default('draft'),
     currentVersionId: uuid('current_version_id'), // 현재 활성 배포 버전
     // 지금 테스트 버전 (0141) — 테스트 링크·대상자·관리자 미리보기가 보는 저장본 스냅샷.
@@ -148,6 +174,33 @@ export const surveys = pgTable(
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
 
     contactEmail: text('contact_email'),
+
+    // 워크스페이스 귀속 (0116 마이그레이션, 역할 모델 v2 티켓 07)
+    //
+    // 설문은 팀에 속하고 팀원은 자기 팀 설문만 본다(ADR-0006·0008). 팀을 아직 못 정한
+    // 설문은 가짜 기본 팀에 넣지 않고 teamId=NULL + assignmentStatus='assignment_pending'
+    // 으로 세운다 — 그 상태에서는 슈퍼어드민만 닿을 수 있고 재배치 센터(티켓 14)가 팀을
+    // 정해준다. 둘의 정합은 DB CHECK 가 강제한다.
+    teamId: uuid('team_id').references(() => teams.id, { onDelete: 'restrict' }),
+    visibility: text('visibility').$type<SurveyVisibility>().notNull().default('team'),
+    // ownerUserId·createdBy 는 앱이 채우는 값이라 2단계 배포다(주의사항 8) — 0116 는
+    // nullable 로 추가하고 백필만 한다. SET NOT NULL 은 앱 배포 후(티켓 29).
+    ownerUserId: uuid('owner_user_id').references(() => users.id, { onDelete: 'restrict' }),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'restrict' }),
+    // 소속 그룹 (NULL = 미분류, 0117). 그룹은 정리용 묶음이라 접근 판정에 쓰이지 않는다.
+    // 그룹 삭제는 이 값을 NULL 로 되돌릴 뿐 설문을 지우지 않는다(ON DELETE SET NULL).
+    surveyGroupId: uuid('survey_group_id').references(() => surveyGroups.id, {
+      onDelete: 'set null',
+    }),
+    ownershipStatus: text('ownership_status')
+      .$type<SurveyOwnershipStatus>()
+      .notNull()
+      .default('normal'),
+    assignmentStatus: text('assignment_status')
+      .$type<SurveyAssignmentStatus>()
+      .notNull()
+      .default('assignment_pending'),
+
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -155,7 +208,44 @@ export const surveys = pgTable(
     // 0069 마이그레이션의 surveys_preview_token_unique 와 이름을 맞춘다. nullable 컬럼이라
     // NULL 행은 제약에서 제외(다중 NULL 허용) — contact_targets.invite_code(0054)와 동일 패턴.
     unique('surveys_preview_token_unique').on(table.previewToken),
+    // 배치 상태와 팀은 한 몸이다 — 한쪽만 바꾸는 쓰기를 DB 가 거부한다.
+    check(
+      'surveys_assignment_check',
+      sql`(${table.assignmentStatus} = 'assigned' AND ${table.teamId} IS NOT NULL)
+        OR (${table.assignmentStatus} = 'assignment_pending' AND ${table.teamId} IS NULL)`,
+    ),
   ],
+);
+
+/**
+ * 설문 소유 팀·소유자 이동 감사 (append-only, 0118 — 티켓 14).
+ *
+ * 해산은 `surveys.team_id` 를 NULL 로 내리므로 설문 행만 봐서는 **출신 팀**을 알 수 없고,
+ * 팀 쪽 감사(dissolve)는 규모만 적을 뿐 어느 설문인지 적지 않는다. 배치 대기 설문이 어디서
+ * 왔는지 아는 유일한 경로가 이 테이블이다(.pen FLOW 8-4 의 「현재 소유 팀 · 해산됨」).
+ *
+ * survey_id 만 CASCADE 다 — 현행 설문 삭제가 하드 삭제라 RESTRICT 로 걸면 감사 행 하나가
+ * 설문 삭제를 영구히 막는다. 사람·팀은 하드 삭제되지 않으므로 RESTRICT 로 계보를 지킨다.
+ */
+export const surveyOwnershipEvents = pgTable(
+  'survey_ownership_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    surveyId: uuid('survey_id')
+      .notNull()
+      .references(() => surveys.id, { onDelete: 'cascade' }),
+    action: text('action').$type<SurveyOwnershipAction>().notNull(),
+    fromOwnerId: uuid('from_owner_id').references(() => users.id, { onDelete: 'restrict' }),
+    toOwnerId: uuid('to_owner_id').references(() => users.id, { onDelete: 'restrict' }),
+    fromTeamId: uuid('from_team_id').references(() => teams.id, { onDelete: 'restrict' }),
+    toTeamId: uuid('to_team_id').references(() => teams.id, { onDelete: 'restrict' }),
+    changedBy: uuid('changed_by')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    metadata: jsonb('metadata').$type<SurveyOwnershipEventMetadata>(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('survey_ownership_events_survey_idx').on(table.surveyId, table.createdAt)],
 );
 
 // 질문 그룹 테이블
@@ -262,6 +352,16 @@ export const questions = pgTable(
     collapseButtonLabel: text('collapse_button_label'),
     // 접어 둔 문항을 페이지에서 바로 앞 문항의 설명 밑에 붙인다 (0155). 버튼 글자가 있을 때만 의미가 있다
     collapseAttachToPrevious: boolean('collapse_attach_previous').notNull().default(false),
+    // 문항 사이의 중복 불가 묶음 이름 (0171). NULL·공백 = 없음. 같은 이름의 단일 선택 문항끼리 같은 보기를 못 고른다
+    distinctGroup: text('distinct_group'),
+    // 문항의 슬라이더 방향 (0173). NULL = 꺼짐. 값이 있으면 척도 슬라이더로 그리고 그 값이 긍정 방향이다.
+    // 보통 라디오 문항과 묶음 없는 보기 소스 표만 읽는다 — 묶음이 있는 표는 묶음(choice_groups) 설정만 본다.
+    // { enum } 은 타입 전용이라 아래 check() 와 마이그레이션 CHECK 가 따로 있다 (어휘 @/types/scale-slider)
+    scaleSlider: text('scale_slider', { enum: SCALE_SLIDER_DIRECTIONS }),
+    // 표 안 슬라이더 (0176). false = 꺼짐(기존 문항 전부). true 면 척도 슬라이더가 켜진 표를 넓은 화면에서 원본
+    // 표로 두고 척도 칸만 트랙으로, 좁은 화면은 척도 막대로 그린다. 표를 그리는 문항(표 · 표가 있는 라디오·
+    // 체크박스)이 읽고, 슬라이더로 그려지는 행이 없으면 아무 일도 없다. 끄기는 false 다(null 없음)
+    scaleSliderInTable: boolean('scale_slider_in_table').notNull().default(false),
 
     // 단답형·장문형 개인정보 암호화 토글 — 응답값을 encryptPii 암호문으로 저장 (ADR-0012)
     piiEncrypted: boolean('pii_encrypted').default(false).notNull(),
@@ -279,7 +379,7 @@ export const questions = pgTable(
     // 좌측 고정 열 개수 (표를 그리는 문항 전용). NULL = 자동 판정, 0~3 = 명시 지정
     stickyColumnCount: smallint('sticky_column_count'),
 
-    // 화면 폭에 맞춰 표 줄이기 (표를 그리는 문항 전용, 0146). false = 지정 px 고정(기존), true = 좁은 화면에서 비율로 줄임
+    // 화면 폭에 맞춰 표 줄이기 (표를 그리는 문항 전용, 0146). false = 지정 px 고정(기존), true = 패드 폭(768~1023px)에서 비율로 줄임
     fitTableToWidth: boolean('fit_table_to_width').notNull().default(false),
 
     // 평균 산출 (척도 평균, 0147). true = 운영 콘솔 척도 평균 표에 이 문항의 단일값 변수가 줄로 나온다.
@@ -305,6 +405,12 @@ export const questions = pgTable(
       'mobile_drilldown_repeat_header_start_row',
     ).default(0),
     mobileDrilldownRepeatHeaderEndRow: integer('mobile_drilldown_repeat_header_end_row').default(0),
+    // 조각 좌우 반전 · 조각 한 화면 칸 수 (0174) — 좁은 화면의 원본 표 조각에만 적용하는 표현 설정.
+    // 반전 false·칸 수 NULL = 꺼짐(기존 문항 전부). 칸 수 범위는 @/types/mobile-table-display 가 SSOT.
+    mobileDrilldownReverseColumns: boolean('mobile_drilldown_reverse_columns')
+      .notNull()
+      .default(false),
+    mobileDrilldownColumnsPerView: integer('mobile_drilldown_columns_per_view'),
     // 「항목 단위 카드」 블록 시작 열 (1부터). NULL = 블록 없음 (0131)
     mobileItemCardBlockColumns: jsonb('mobile_item_card_block_columns').$type<number[]>(),
 
@@ -335,6 +441,14 @@ export const questions = pgTable(
     check(
       'questions_mobile_table_display_mode_check',
       sql`${table.mobileTableDisplayMode} in ('auto', 'drilldown-original-row', 'row-wise-original', 'row-wise-scale', 'row-cards', 'row-group-cards', 'axis-cards', 'item-cards', 'original')`,
+    ),
+    check(
+      'questions_scale_slider_check',
+      sql`${table.scaleSlider} is null or ${table.scaleSlider} in ('positive-right', 'positive-left')`,
+    ),
+    check(
+      'questions_mobile_drilldown_columns_per_view_check',
+      sql`${table.mobileDrilldownColumnsPerView} is null or (${table.mobileDrilldownColumnsPerView} >= ${sql.raw(String(MOBILE_PIECE_COLUMNS_PER_VIEW_MIN))} and ${table.mobileDrilldownColumnsPerView} <= ${sql.raw(String(MOBILE_PIECE_COLUMNS_PER_VIEW_MAX))})`,
     ),
     check(
       'questions_input_rows_range',
@@ -400,6 +514,19 @@ export const surveyResponses = pgTable(
     // FK 는 0014 마이그레이션의 ALTER TABLE 로 생성됨 (순환 참조 회피).
     // drizzle 에서 .references() 추가하지 말 것 — contacts.ts 와 순환 import 발생.
     contactTargetId: uuid('contact_target_id'),
+
+    // 대리 응답 귀속 — 이 응답을 대신 입력한 실사 계정 (0122, 티켓 27).
+    // **NULL 이 응답자 직접 응답이다.** 실사가 조사 대상 화면의 「응답 대행」으로 들어온
+    // 세션에서만 채워지며, 그 판정은 pub 경로가 아니라 서버가 세션·초대 토큰·capability 를
+    // 함께 보고 한다(server/fieldwork-proxy). 화면이 보내는 값이 아니라 위조할 수 없다.
+    // FK 는 0122 마이그레이션이 만든다 — auth.ts 와 순환 import 를 피한다.
+    fieldworkUserId: uuid('fieldwork_user_id'),
+
+    // 이 응답을 대신 입력한 **외주 실사 링크** — 위 계정 칸과 배타다 (0127, ADR-0026).
+    // 계정이 없는 주체라 `fieldwork_user_id` 에 채울 값이 없다. 채우는 것은 대리 응답
+    // 경로(티켓 09)이고, 여기서도 화면이 보내는 값이 아니라 서버가 세션·초대 토큰을 함께
+    // 보고 정한다. FK 와 배타 CHECK 는 0127 마이그레이션이 만든다.
+    fieldworkLinkId: uuid('fieldwork_link_id'),
 
     // 응답 진행률 0~100. completed=100, 그 외=계산값, 첫 답변 전=NULL
     progressPct: smallint('progress_pct'),
@@ -517,13 +644,16 @@ export const responseEditLogs = pgTable('response_edit_logs', {
   editedBy: text('edited_by'),
   // 스냅샷 — 계정 삭제돼도 누구였는지 보존.
   editorEmail: text('editor_email'),
+  // 이 수정을 한 **외주 실사 링크** — edited_by 와 배타다 (0133, ADR-0027). 편집 이력 화면은
+  // 이 칸이 채워진 행을 「외주」로 읽는다. FK 와 배타 CHECK 는 0133 마이그레이션이 만든다.
+  fieldworkLinkId: uuid('fieldwork_link_id'),
   changedQuestions: jsonb('changed_questions').$type<ResponseEditChange[]>().notNull().default([]),
   changedCount: integer('changed_count').notNull().default(0),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
 // 이관 이력 — 배포 응답 하나가 버전을 옮겨 갈 때마다 한 줄 (CONTEXT.md 「이관 이력」, 0142).
-// 응답자 재개 이관·관리자 수정 이관이 이관과 같은 트랜잭션에서 쓴다. 실응답만 남긴다.
+// 응답자 재개 이관(`lifecycle.ts`)·관리자 수정 이관(`response-edit.ts`)이 이관과 같은 트랜잭션에서 쓴다. 실응답만 남긴다.
 // 답 두 벌은 암호문을 표식으로 바꾼 사본이다(withoutEncryptedAnswers) — 파기 스윕 대상이 아니다.
 // 가리키는 버전의 스냅샷은 정리하지 않는다(version-retention).
 export const responseMigrationHistory = pgTable(

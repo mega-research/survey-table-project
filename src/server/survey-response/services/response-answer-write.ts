@@ -1,4 +1,5 @@
 
+import { ORPCError } from '@orpc/server';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import 'server-only';
 
@@ -12,8 +13,10 @@ import {
   type QuestionPiiFlag,
 } from '@/lib/crypto/response-pii';
 import { logger } from '@/lib/logger';
+import { bindRequestLog } from '@/lib/logger/request-log-scope';
 import { collectPiiCellIds } from '@/lib/survey/pii-cells';
 import { getSurveyControlFlags } from '@/server/read-models/survey-control';
+import { responseResetError } from './response-reset';
 import {
   lockAndAssertResponseMutation,
 } from './test-target-attempt';
@@ -131,7 +134,7 @@ export async function assertQuestionBelongsToResponse(
  * 무가드 쓰기 경로가 다시 생긴다. 배치 UPDATE 쪽은 applyDraftAnswersUpdate 가 같은 규약을 진다.
  */
 export async function applyQuestionResponseUpdate(
-  executor: { update: typeof db.update },
+  executor: Pick<typeof db, 'update' | 'select'>,
   input: { responseId: string; questionId: string },
   storedValue: unknown,
 ): Promise<SurveyResponse> {
@@ -178,9 +181,28 @@ export async function applyQuestionResponseUpdate(
     .returning();
 
   if (!updated) {
-    throw new Error('응답을 수정할 수 없습니다.');
+    // 행을 읽은 뒤 쓰기 전에 지웠다(휴지통 · 초기화) — 응답 시작의 첫 답 병합이 여기로 온다. 일반 CONFLICT 로 두면 실패 보관함에
+    // 들어가고 화면은 초기화 안내를 못 받는다(Codex 리뷰). 살아 있는 행의 상태 충돌만 종전대로 CONFLICT.
+    if (await isResponseGone(responseId, executor)) throw responseResetError();
+    throw new ORPCError('CONFLICT', { message: '응답을 수정할 수 없습니다.' });
   }
   return updated;
+}
+
+/**
+ * 응답 행이 없거나 휴지통에 있는가 — 쓰기 0행의 사유를 가른다. 트랜잭션 안이면 그 연결로 읽는다 — 행 잠금을 쥔 채 풀에서
+ * 연결을 하나 더 기다리지 않게(운영 풀은 인스턴스당 5개, Codex 리뷰).
+ */
+export async function isResponseGone(
+  responseId: string,
+  executor: Pick<typeof db, 'select'> = db,
+): Promise<boolean> {
+  const [row] = await executor
+    .select({ deletedAt: surveyResponses.deletedAt })
+    .from(surveyResponses)
+    .where(eq(surveyResponses.id, responseId))
+    .limit(1);
+  return !row || row.deletedAt != null;
 }
 
 
@@ -263,7 +285,10 @@ type ResponseMutationRow = {
 };
 
 
-/** #5 변조 가드 2: 응답 행 조회. 미존재면 기존 에러 메시지를 그대로 던진다. */
+/**
+ * #5 변조 가드 2: 응답 행 조회. 없거나 지운 행이면 응답 초기화 신호를 던진다 — 소속 검증 · 설문 중단 판정보다 먼저다
+ * (지운 응답은 저장할 곳이 없다 — 중단 안내보다 「초기화」가 맞는 안내다, 12/04 사용자 결정).
+ */
 export async function loadResponseRowForMutation(responseId: string): Promise<ResponseMutationRow> {
   const row = await db.query.surveyResponses.findFirst({
     where: eq(surveyResponses.id, responseId),
@@ -273,12 +298,14 @@ export async function loadResponseRowForMutation(responseId: string): Promise<Re
       versionId: true,
       isTest: true,
       contactTargetId: true,
+      deletedAt: true,
     },
   });
-  if (!row) {
-    throw new Error('응답을 찾을 수 없습니다.');
-  }
-  return row;
+  if (!row || row.deletedAt != null) throw responseResetError();
+  // 저장 요청 입력에는 responseId 만 있다 — 요청 로그 한 줄이 어느 설문의 저장인지 여기서 싣는다.
+  bindRequestLog({ surveyId: row.surveyId });
+  const { deletedAt: _deletedAt, ...mutationRow } = row;
+  return mutationRow;
 }
 
 /**

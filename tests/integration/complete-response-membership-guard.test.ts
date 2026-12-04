@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { completeResponse } from '@/server/survey-response/services/response-completion';
+
 // ========================
 // 모듈 모킹
 // ========================
@@ -121,7 +123,6 @@ const PREFILL_QID = 'q-prefill';
 const ROGUE_QID = 'q-rogue-not-in-survey';
 
 // select 호출 순서(versionId=null, contactTargetId 있음):
-//   0) 가용성 게이트 완료 카운트 (countCompletedResponses)
 //   1) 유효 questionId 집합 (loadValidQuestionIds — questions 테이블 폴백)
 //   2) contactTargets attrs (prefill 재검증)
 //   3) contact_pii 행 (명단 값에 합칠 개인정보 열)
@@ -135,7 +136,6 @@ function queueSelects(opts: {
 }) {
   selectTerminalQueue.length = 0;
   selectTerminalQueue.push(
-    [{ total: 0 }],
     opts.validQuestionIds.map((id) => ({ id })),
     [{ attrs: opts.attrs }],
     // 개인정보 열 행(read-models/respondent-contact-attrs) — 없음
@@ -170,9 +170,6 @@ describe('completeResponse — JSONB 오염 가드 (멤버십/바이트 필터)'
   it('유효 집합에 없는 questionId 는 drop 한다', async () => {
     queueSelects({ validQuestionIds: [VALID_QID], attrs: {} });
 
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
-
     await completeResponse({
       responseId: RESPONSE_ID,
       data: {
@@ -191,9 +188,6 @@ describe('completeResponse — JSONB 오염 가드 (멤버십/바이트 필터)'
 
   it('단일 키 256KB 초과 값은 그 키만 drop 하고 나머지 정상 키는 보존한다', async () => {
     queueSelects({ validQuestionIds: [VALID_QID, 'q-huge'], attrs: {} });
-
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
 
     // 256KB 를 넘는 거대 문자열 (utf8 1바이트 문자 × 300KB)
     const huge = 'a'.repeat(300 * 1024);
@@ -221,9 +215,6 @@ describe('completeResponse — JSONB 오염 가드 (멤버십/바이트 필터)'
       prefillTemplate: '{{name}}',
       prefillQid: PREFILL_QID,
     });
-
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
 
     await completeResponse({
       responseId: RESPONSE_ID,

@@ -3,7 +3,8 @@ import * as z from 'zod';
 import { ORPCError } from '@orpc/server';
 
 import { smsTemplateIssueMessage } from '@/lib/sms/template-validation';
-import { assertSurveyWriteAccess, scoped } from '@/server/orpc';
+import { authed } from '@/server/orpc';
+import { assertSurveyCapabilityRpc } from '@/server/rpc-survey-access';
 
 import {
   CreateSmsTemplateInput,
@@ -12,7 +13,6 @@ import {
   UpdateSmsTemplateInput,
 } from '../domain/sms-template';
 import * as svc from '../services/templates';
-import { assertSmsNotGuest } from './guest-guard';
 
 /**
  * service throw 를 사용자 문구가 실린 ORPCError 로 바꾼다.
@@ -31,12 +31,11 @@ function mapServiceError(err: unknown): never {
   throw err;
 }
 
-const create = scoped
+const create = authed
   .input(CreateSmsTemplateInput)
   .output(SavedSmsTemplateOutput)
   .handler(async ({ context, input }) => {
-    assertSurveyWriteAccess(context.user.id, input.surveyId);
-    assertSmsNotGuest(context.user.id);
+    await assertSurveyCapabilityRpc(context.user, input.surveyId, 'mail.send');
     try {
       return await svc.createSmsTemplate(input);
     } catch (err) {
@@ -44,12 +43,11 @@ const create = scoped
     }
   });
 
-const update = scoped
+const update = authed
   .input(UpdateSmsTemplateInput)
   .output(SavedSmsTemplateOutput)
   .handler(async ({ context, input }) => {
-    assertSurveyWriteAccess(context.user.id, input.surveyId);
-    assertSmsNotGuest(context.user.id);
+    await assertSurveyCapabilityRpc(context.user, input.surveyId, 'mail.send');
     try {
       return await svc.updateSmsTemplate(input);
     } catch (err) {
@@ -57,12 +55,11 @@ const update = scoped
     }
   });
 
-const remove = scoped
+const remove = authed
   .input(DeleteSmsTemplateInput)
   .output(z.object({ ok: z.literal(true) }))
   .handler(async ({ context, input }) => {
-    assertSurveyWriteAccess(context.user.id, input.surveyId);
-    assertSmsNotGuest(context.user.id);
+    await assertSurveyCapabilityRpc(context.user, input.surveyId, 'mail.send');
     try {
       await svc.deleteSmsTemplate(input);
       return { ok: true as const };

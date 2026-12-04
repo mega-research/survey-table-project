@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { ORPCError } from '@orpc/client';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -23,6 +24,7 @@ const rpc = vi.hoisted(() => ({
   createWithFirstAnswer: vi.fn(),
   saveDraft: vi.fn(),
   quotaCheck: vi.fn(),
+  complete: vi.fn(),
 }));
 vi.mock('@/shared/lib/rpc', () => ({
   client: {
@@ -46,7 +48,7 @@ vi.mock('@/shared/lib/rpc', () => ({
         createWithFirstAnswer: (...a: unknown[]) => rpc.createWithFirstAnswer(...a),
         createBlank: vi.fn(),
         saveDraft: (...a: unknown[]) => rpc.saveDraft(...a),
-        complete: vi.fn(),
+        complete: (...a: unknown[]) => rpc.complete(...a),
       },
       duplicate: { checkOnEntry: vi.fn().mockResolvedValue({ blocked: false }) },
     },
@@ -222,7 +224,11 @@ describe('응답 화면의 현재 언어', () => {
   it('언어를 고르기 전에는 lang 을 달지 않고, 고르면 그 언어가 된다', async () => {
     const { container } = renderMultilingualFlow();
     await screen.findByText('언어를 선택해 주세요');
-    expect(container.querySelector('[lang]')).toBeNull();
+    // 감싸는 요소에는 언어가 없다 — 언어 보기 라벨만 제 언어를 단다
+    expect(container.querySelector('[data-locale-undetermined]')).not.toBeNull();
+    expect(container.querySelector('[data-locale-undetermined]')?.hasAttribute('lang')).toBe(false);
+    expect(screen.getByText('中文')).toHaveAttribute('lang', 'zh');
+    expect(screen.getByText('한국어')).toHaveAttribute('lang', 'ko');
 
     fireEvent.click(screen.getByText('中文'));
     await screen.findByPlaceholderText('zh-1 입력');
@@ -418,6 +424,50 @@ describe('응답 화면의 현재 언어', () => {
       );
       await screen.findByText('첫 질문');
       expect(screen.getAllByText('통계법 제33조(비밀의 보호)').length).toBeGreaterThan(0);
+    });
+  });
+
+  describe('베트남어 (한·영·베트남어 설문)', () => {
+    const VI_LANG_QUESTION: Question = {
+      ...LANG_QUESTION,
+      options: [
+        { id: 'o-ko', label: '한국어', value: '1', locale: 'ko' },
+        { id: 'o-en', label: 'English', value: '2', locale: 'en' },
+        { id: 'o-vi', label: 'Tiếng Việt', value: '3', locale: 'vi' },
+      ],
+    };
+    const VI_SETS: QuestionGroup[] = [
+      { id: 'g-lang', surveyId: 'lang-survey', name: '언어', order: 0 },
+      languageSet('g-ko', 1, '1'),
+      languageSet('g-vi', 2, '3'),
+    ];
+    const VI_QUESTIONS: Question[] = [
+      { ...VI_LANG_QUESTION, groupId: 'g-lang' },
+      pageQuestion('ko-1', 'g-ko', 1),
+      pageQuestion('vi-1', 'g-vi', 2),
+      pageQuestion('vi-2', 'g-vi', 3),
+    ];
+
+    it('베트남어를 고르면 lang 이 vi 이고 이동 버튼이 베트남어다', async () => {
+      const { container } = renderFlow(VI_QUESTIONS, null, null, VI_SETS);
+      await screen.findByText('언어를 선택해 주세요');
+
+      fireEvent.click(screen.getByText('Tiếng Việt'));
+      await screen.findByPlaceholderText('vi-1 입력');
+      expect(container.querySelector('[lang]')?.getAttribute('lang')).toBe('vi');
+      expect(screen.getByRole('button', { name: /Tiếp theo/ })).toBeInTheDocument();
+      expect(screen.queryByPlaceholderText('ko-1 입력')).toBeNull();
+    });
+
+    it('「언어 변경」 글자는 이 설문이 제공하는 언어만 쓴다 — 중국어가 없다', async () => {
+      renderFlow(VI_QUESTIONS, null, null, VI_SETS);
+      await screen.findByText('언어를 선택해 주세요');
+      fireEvent.click(screen.getByText('Tiếng Việt'));
+      await screen.findByPlaceholderText('vi-1 입력');
+      expect(
+        screen.getByRole('button', { name: '언어 변경 · Language · Ngôn ngữ' }),
+      ).toBeInTheDocument();
+      expect(languageSwitch()).toBeNull();
     });
   });
 
@@ -735,6 +785,130 @@ describe('응답 화면의 현재 언어', () => {
         answers: Record<string, unknown>;
       };
       expect(lastCall.answers['lang']).toBe('1');
+    });
+
+    it('판정을 기다리는 사이 다른 언어를 골라도 첫 판정이 마감이면 마감 화면이다 — 서버가 이미 쿼터마감으로 기록했다', async () => {
+      window.localStorage.clear();
+      useSurveyResponseStore.getState().resetResponseState();
+      const survey = {
+        ...buildSurvey(MULTILINGUAL_QUESTIONS, null, LANGUAGE_SETS),
+        quotaGate: { questionIds: [], checkWithoutQuestions: true },
+      } as Survey;
+      rpc.forResponse.mockResolvedValue({
+        survey,
+        versionId: 'version-1',
+        control: { isPaused: false, pausedMessage: null, testSession: 'none', testSessionKind: null },
+      });
+      rpc.attrsLookup.mockResolvedValue({});
+      rpc.createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-1', contactTargetId: null });
+      rpc.saveDraft.mockResolvedValue({ ok: true });
+      let resolveFirst!: (v: { blocked: boolean; closedMessage: string | null }) => void;
+      rpc.quotaCheck.mockReset();
+      rpc.quotaCheck
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveFirst = resolve;
+            }),
+        )
+        // 다시 보낸 판정이 실패하면 통과(fail-open)라, 첫 마감을 버리면 다음 쪽이 열린다
+        .mockRejectedValue(new Error('network'));
+
+      render(<SurveyResponseFlow surveyIdentifier="lang-survey" inviteToken={null} testToken={null} />);
+      fireEvent.click(await screen.findByText('中文'));
+      await waitFor(() => expect(rpc.quotaCheck).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByText('한국어'));
+      await act(async () => {});
+      await act(async () => {
+        resolveFirst({ blocked: true, closedMessage: '모집 마감' });
+      });
+
+      expect(await screen.findByText('모집 마감')).toBeInTheDocument();
+      expect(screen.queryByPlaceholderText('ko-1 입력')).toBeNull();
+      expect(rpc.quotaCheck).toHaveBeenCalledTimes(1);
+    });
+
+    it('일반 쪽의 판정을 기다리는 사이 「언어 변경」으로 가서 고른 언어는 판정이 끝나면 그 언어판으로 넘어간다', async () => {
+      window.localStorage.clear();
+      useSurveyResponseStore.getState().resetResponseState();
+      const survey = {
+        ...buildSurvey(MULTILINGUAL_QUESTIONS, null, LANGUAGE_SETS),
+        // 중국어판 첫 쪽의 답이 있어야 판정한다 — 첫 판정은 그 쪽의 「다음」이다
+        quotaGate: { questionIds: ['zh-1'] },
+      } as Survey;
+      rpc.forResponse.mockResolvedValue({
+        survey,
+        versionId: 'version-1',
+        control: { isPaused: false, pausedMessage: null, testSession: 'none', testSessionKind: null },
+      });
+      rpc.attrsLookup.mockResolvedValue({});
+      rpc.createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-1', contactTargetId: null });
+      rpc.saveDraft.mockResolvedValue({ ok: true });
+      let resolveFirst!: (v: { blocked: boolean; closedMessage: string | null }) => void;
+      rpc.quotaCheck.mockReset();
+      rpc.quotaCheck
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveFirst = resolve;
+            }),
+        )
+        .mockResolvedValue({ blocked: false, closedMessage: null });
+
+      render(<SurveyResponseFlow surveyIdentifier="lang-survey" inviteToken={null} testToken={null} />);
+      fireEvent.click(await screen.findByText('中文'));
+      fireEvent.change(await screen.findByPlaceholderText('zh-1 입력'), { target: { value: '답' } });
+      await waitFor(() => expect(rpc.createWithFirstAnswer).toHaveBeenCalled());
+      fireEvent.click(nextButton()!);
+      await waitFor(() => expect(rpc.quotaCheck).toHaveBeenCalledTimes(1));
+
+      fireEvent.click(languageSwitch()!);
+      fireEvent.click(await screen.findByText('한국어'));
+      await act(async () => {});
+      await act(async () => {
+        resolveFirst({ blocked: false, closedMessage: null });
+      });
+
+      expect(await screen.findByPlaceholderText('ko-1 입력')).toBeInTheDocument();
+      // 한국어판 첫 쪽의 「이전」은 언어 페이지 — 숨은 중국어판 쪽으로 가지 않는다
+      fireEvent.click(screen.getByRole('button', { name: /이전/ }));
+      await screen.findByText('언어를 선택해 주세요');
+      expect(screen.getByRole('button', { name: /이전/ })).toBeDisabled();
+    });
+  });
+
+  describe('언어 변경이 곧바로 제출로 이어질 때', () => {
+    it('제출이 실패해 언어 페이지에 남으면 「이전」이 숨은 이전 언어판 쪽을 가리키지 않는다', async () => {
+      window.localStorage.clear();
+      useSurveyResponseStore.getState().resetResponseState();
+      // 영어판은 쪽이 없다 — 영어를 고르면 언어 페이지가 마지막 쪽이라 곧바로 제출이다
+      const survey = buildSurvey(
+        [{ ...LANG_QUESTION, groupId: 'g-lang' }, pageQuestion('ko-1', 'g-ko', 1)],
+        null,
+        [{ id: 'g-lang', surveyId: 'lang-survey', name: '언어', order: 0 }, languageSet('g-ko', 1, '1')],
+      );
+      rpc.forResponse.mockResolvedValue({
+        survey,
+        versionId: 'version-1',
+        control: { isPaused: false, pausedMessage: null, testSession: 'none', testSessionKind: null },
+      });
+      rpc.attrsLookup.mockResolvedValue({});
+      rpc.createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-1', contactTargetId: null });
+      rpc.saveDraft.mockResolvedValue({ ok: true });
+      rpc.complete.mockReset();
+      rpc.complete.mockRejectedValue(new ORPCError('BAD_REQUEST', { status: 400 }));
+
+      render(<SurveyResponseFlow surveyIdentifier="lang-survey" inviteToken={null} testToken={null} />);
+      fireEvent.click(await screen.findByText('한국어'));
+      await screen.findByPlaceholderText('ko-1 입력');
+      fireEvent.click(languageSwitch()!);
+      fireEvent.click(await screen.findByText('English'));
+      await waitFor(() => expect(rpc.complete).toHaveBeenCalledTimes(1));
+
+      await screen.findByText('언어를 선택해 주세요');
+      for (const previous of screen.queryAllByRole('button', { name: /이전|Previous|Back/ })) {
+        expect(previous).toBeDisabled();
+      }
     });
   });
 });

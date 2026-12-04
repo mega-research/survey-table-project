@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Param } from 'drizzle-orm';
 
+import { completeResponse } from '@/server/survey-response/services/response-completion';
+
 // ========================
 // 모듈 모킹
 // ========================
@@ -81,6 +83,12 @@ vi.mock('@/db', () => {
   return { db };
 });
 
+// 다국어 언어판 다리 — 이 스위트의 설문은 다국어가 아니다. 다리 조회가 db 목의 질의 순서를 밀지 않게 비운다
+// (다리 자체는 lib/quota/language-bridge.test.ts 가 본다).
+vi.mock('@/server/read-models/quota-language', () => ({
+  loadQuotaLanguageBridge: vi.fn(async () => null),
+}));
+
 vi.mock('next/cache', () => ({
   revalidatePath: vi.fn(),
 }));
@@ -117,14 +125,12 @@ const QUOTA_CONFIG = {
 };
 
 // select 호출 순서(versionId=null, contactTargetId=null, quota enabled):
-//   0) 가용성 게이트 완료 카운트 (countCompletedResponses)
 //   1) 유효 questionId 집합 (loadValidQuestionIds)
 //   2·3) 응답 확정 재료의 loadPiiTargets — 질문 단위·셀 단위 (레거시 폴백, 빈 결과)
 //   4) detectQuotaOverflow 완료 응답 로드 (quota 미설정이면 소비되지 않음)
 function queueSelects(completedAnswersRows: Record<string, unknown>[]) {
   selectTerminalQueue.length = 0;
   selectTerminalQueue.push(
-    [{ total: 0 }],
     [{ id: GATE_QID }],
     [],
     [],
@@ -186,9 +192,6 @@ describe('completeResponse — soft quota 초과 플래그', () => {
     // 완료 2건이 이미 같은 셀(남) — target 2 충족 → 이번 완료는 초과분.
     queueSelects([{ [GATE_QID]: '남' }, { [GATE_QID]: '남' }]);
 
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
-
     await completeResponse({
       responseId: RESPONSE_ID,
       data: { questionResponses: { [GATE_QID]: '남' } },
@@ -211,9 +214,6 @@ describe('completeResponse — soft quota 초과 플래그', () => {
     // migratedFromVersionId 등 기존 키가 통째로 사라진다.
     queueSelects([{ [GATE_QID]: '남' }, { [GATE_QID]: '남' }]);
 
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
-
     await completeResponse({
       responseId: RESPONSE_ID,
       data: { questionResponses: { [GATE_QID]: '남' } },
@@ -233,9 +233,6 @@ describe('completeResponse — soft quota 초과 플래그', () => {
   it('셀에 여유가 있으면 플래그를 남기지 않는다', async () => {
     queueSelects([{ [GATE_QID]: '남' }]); // 완료 1건 < target 2
 
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
-
     await completeResponse({
       responseId: RESPONSE_ID,
       data: { questionResponses: { [GATE_QID]: '남' } },
@@ -251,10 +248,7 @@ describe('completeResponse — soft quota 초과 플래그', () => {
     surveysRowHolder.row = { ...OPEN_SURVEY_ROW };
     // quota 비활성이면 완료 응답 로드 select 가 소비되지 않는다 — 큐는 앞 2개만 필요.
     selectTerminalQueue.length = 0;
-    selectTerminalQueue.push([{ total: 0 }], [{ id: GATE_QID }]);
-
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
+    selectTerminalQueue.push([{ id: GATE_QID }]);
 
     await completeResponse({
       responseId: RESPONSE_ID,

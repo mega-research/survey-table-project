@@ -41,7 +41,7 @@ interface Props {
 /**
  * 조사 대상 상세의 「컨택원」 드롭다운 — 고르면 바로 저장된다(저장 버튼 없음).
  * 「(배정 없음)」으로 배정을 풀고, 「+ 새 컨택원」으로 이름만 적어 만들고 곧바로 배정한다.
- * 게스트 화면에는 그리지 않는다(호출부가 options 를 내리지 않는다).
+ * 외부 주체 화면에는 그리지 않는다(호출부가 options 를 내리지 않는다).
  */
 export function ContactAssignmentSelect({
   surveyId,
@@ -115,7 +115,18 @@ export function ContactAssignmentSelect({
     <div className="flex items-start gap-3">
       <div className="w-40 shrink-0 pt-2 text-xs text-slate-600">컨택원</div>
       <div className="flex-1">
-        <Select value={value} onValueChange={handleChange} disabled={isPending}>
+        <Select
+          items={[
+            ...options.map((o) => ({ value: o.id, label: o.name })),
+            { value: NONE_VALUE, label: ASSIGNMENT_NONE_LABEL },
+            { value: NEW_VALUE, label: '+ 새 컨택원' },
+          ]}
+          value={value || null}
+          onValueChange={(value) => {
+            if (value !== null) handleChange(value);
+          }}
+          disabled={isPending}
+        >
           <SelectTrigger className="h-9 w-[240px]" aria-label="컨택원">
             <SelectValue />
           </SelectTrigger>

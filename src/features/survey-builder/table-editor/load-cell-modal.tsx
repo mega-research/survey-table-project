@@ -9,7 +9,6 @@ import {
   Circle,
   Download,
   ListOrdered,
-  Loader2,
   PenLine,
   Search,
   Trash2,
@@ -17,6 +16,7 @@ import {
   Video,
 } from 'lucide-react';
 
+import { SkeletonBlock, SkeletonFrame } from '@/components/loading/skeleton-frame';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -125,9 +125,13 @@ export function LoadCellModal({
           {/* 리스트 */}
           <div className="max-h-[360px] space-y-1 overflow-y-auto">
             {isLoading ? (
-              <div className="flex items-center justify-center py-8">
-                <Loader2 className="h-5 w-5 animate-spin text-gray-400" />
-              </div>
+              <SkeletonFrame label="저장된 셀을 불러오는 중">
+                <div className="space-y-1">
+                  {Array.from({ length: 5 }, (_, index) => (
+                    <SkeletonBlock key={index} className="h-12 w-full rounded-lg" />
+                  ))}
+                </div>
+              </SkeletonFrame>
             ) : displayCells.length === 0 ? (
               <div className="py-8 text-center text-sm text-gray-400">
                 {searchQuery ? '검색 결과가 없습니다' : '저장된 셀이 없습니다'}

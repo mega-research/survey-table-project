@@ -1,7 +1,7 @@
 /**
- * 보관기한이 지난 설문의 문자 수신자 번호 파기 — sweep_expired_pii() 의 문자 단계(0160) (real local DB).
+ * 보관기한이 지난 설문의 문자 수신자 번호 파기 — sweep_expired_pii() 의 문자 단계(0184) (real local DB).
  *
- * 0160 이 빈 DB 에서 재생된 뒤(`pnpm db:isolated sms_21`) 스윕 함수가 `sms_recipients` 의 번호 세 열
+ * 0184 이 빈 DB 에서 재생된 뒤(`pnpm db:isolated sms_21`) 스윕 함수가 `sms_recipients` 의 번호 세 열
  * (암호문 · blind index · 가린 표시)을 파기 표식으로 바꾸고, 나머지(보낸 본문 · 상태 · 결과)는 남기는지 고정한다.
  *
  * 실행 조건: RUN_REALDB=1 + 로컬 DATABASE_URL. 일반 pnpm test 에서는 스킵.

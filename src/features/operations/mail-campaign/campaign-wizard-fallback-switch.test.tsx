@@ -33,7 +33,6 @@ const row: CampaignCandidateRow = {
   resid: 1,
   email: '',
   emailMasked: 'lsj...@meg...',
-  groupValue: null,
   attrs: {},
   piiMasks: {},
   assignmentName: null,
@@ -42,6 +41,7 @@ const row: CampaignCandidateRow = {
   progressPct: null,
   latestResultCode: null,
   latestMailStatus: null,
+  linkClick: null,
 };
 
 const template = { id: 'tpl-1', name: '기본 템플릿', subject: '설문 안내' } as MailTemplate;

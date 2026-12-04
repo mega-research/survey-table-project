@@ -1,6 +1,7 @@
 import { ORPCError } from '@orpc/server';
 
-import { assertSurveyAccess, assertSurveyWriteAccess, scoped } from '@/server/orpc';
+import { authed } from '@/server/orpc';
+import { assertSurveyCapabilityRpc } from '@/server/rpc-survey-access';
 
 import {
   createSmsCampaignInputSchema,
@@ -12,7 +13,6 @@ import {
   resendSmsCampaignInputSchema,
 } from '../domain/sms-campaign';
 import * as svc from '../services/campaigns';
-import { assertSmsNotGuest } from './guest-guard';
 
 /**
  * service throw 를 사용자 문구가 실린 ORPCError 로 바꾼다.
@@ -33,12 +33,11 @@ export function mapServiceError(err: unknown): never {
   throw err;
 }
 
-const create = scoped
+const create = authed
   .input(createSmsCampaignInputSchema)
   .output(createSmsCampaignResultSchema)
   .handler(async ({ context, input }) => {
-    assertSurveyWriteAccess(context.user.id, input.surveyId);
-    assertSmsNotGuest(context.user.id);
+    await assertSurveyCapabilityRpc(context.user, input.surveyId, 'mail.send');
     try {
       return await svc.createSmsCampaign(input, context.user.id);
     } catch (err) {
@@ -46,22 +45,20 @@ const create = scoped
     }
   });
 
-const fetchCandidateIds = scoped
+const fetchCandidateIds = authed
   .input(fetchSmsCandidateIdsInputSchema)
   .output(fetchSmsCandidateIdsResultSchema)
-  .handler(({ context, input }) => {
-    assertSurveyAccess(context.user.id, input.surveyId);
-    assertSmsNotGuest(context.user.id);
+  .handler(async ({ context, input }) => {
+    await assertSurveyCapabilityRpc(context.user, input.surveyId, 'mail.send');
     return svc.fetchSmsCandidateIds(input);
   });
 
 /** 발송 확인 창의 사전 점검 — 읽기만 한다(보낼 인원 · 이유별 제외 건수). */
-const preflight = scoped
+const preflight = authed
   .input(preflightSmsCampaignInputSchema)
   .output(preflightSmsCampaignResultSchema)
   .handler(async ({ context, input }) => {
-    assertSurveyAccess(context.user.id, input.surveyId);
-    assertSmsNotGuest(context.user.id);
+    await assertSurveyCapabilityRpc(context.user, input.surveyId, 'mail.send');
     try {
       return await svc.preflightSmsCampaign(input);
     } catch (err) {
@@ -70,12 +67,11 @@ const preflight = scoped
   });
 
 /** 접수 실패한 회차의 「같은 대상으로 다시 보내기」 — 새 단체 회차를 만든다(쓰기). */
-const resend = scoped
+const resend = authed
   .input(resendSmsCampaignInputSchema)
   .output(createSmsCampaignResultSchema)
   .handler(async ({ context, input }) => {
-    assertSurveyWriteAccess(context.user.id, input.surveyId);
-    assertSmsNotGuest(context.user.id);
+    await assertSurveyCapabilityRpc(context.user, input.surveyId, 'mail.send');
     try {
       return await svc.resendSmsCampaign(input, context.user.id);
     } catch (err) {

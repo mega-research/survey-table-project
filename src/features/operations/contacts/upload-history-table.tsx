@@ -1,10 +1,11 @@
 import Link from 'next/link';
 
-import { Button } from '@/components/ui/button';
+import { buttonVariants } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { LocalDateTime } from '@/components/ui/local-date-time';
 import { EmptyState } from '@/features/operations/empty-state';
 import type { ContactUploadRow } from '@/shared/contracts/contacts-io';
+import { internalOperationsPaths } from '@/utils/operations-paths';
 
 const MODE_LABEL: Record<string, string> = { replace: '교체', merge: '병합', append: '추가' };
 const MODE_TONE: Record<string, string> = {
@@ -28,11 +29,9 @@ export function UploadHistoryTable({ surveyId, rows }: UploadHistoryTableProps) 
             description="엑셀 파일을 업로드해 조사 대상 명단을 적재하세요."
           />
           <div className="mt-4 flex justify-center">
-            <Button asChild>
-              <Link href={`/admin/surveys/${surveyId}/operations/contacts/upload/new`}>
+            <Link href={internalOperationsPaths(surveyId).contactsUploadNew} className={buttonVariants()}>
                 엑셀 업로드
               </Link>
-            </Button>
           </div>
         </CardContent>
       </Card>

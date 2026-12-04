@@ -1,7 +1,7 @@
 /**
  * 단체 문자 한 번을 가짜 발송으로 끝까지 — 회차 만들기 → 발송 잡 → 재조정 (real local DB).
  *
- * 0158(`sms_campaigns` · `sms_send_batches` · `sms_recipients`)이 빈 DB 에서 재생된 뒤
+ * 0182(`sms_campaigns` · `sms_send_batches` · `sms_recipients`)이 빈 DB 에서 재생된 뒤
  * (`pnpm db:isolated sms_11`) 흐름 전체가 실제 표에서 도는지 고정한다.
  *
  * 실행 조건: RUN_REALDB=1 + 로컬 DATABASE_URL. 일반 pnpm test 에서는 스킵.
@@ -21,7 +21,7 @@ vi.mock('next/headers', () => ({
   }),
 }));
 // 실DB 테스트에는 요청 세션이 없어 담당자(게스트 아님)로 고정한다.
-vi.mock('@/lib/auth/guest-viewer', () => ({ isGuestViewer: () => Promise.resolve(false) }));
+vi.mock('@/lib/auth/external-viewer', () => ({ isExternalViewer: () => Promise.resolve(false) }));
 
 import { db } from '@/db';
 import { contactPii, contactTargets, surveys as surveysTable } from '@/db/schema';

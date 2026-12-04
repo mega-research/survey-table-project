@@ -1,10 +1,15 @@
+/**
+ * Raw 내보내기 모수 로더 — `loadRawExportRows`·`countRawExportPopulation`(CONTEXT.md 「Raw 내보내기 모수」).
+ * 순수 조각(미응답 행·정렬·명단 값 조립)은 `lib/analytics/raw-export-rows.ts` 다. 두 파일이 같은 이름이라
+ * 문장 안에서 구분되지 않던 것을 2026-09-16 에 이쪽을 개명해 갈랐다.
+ */
 import 'server-only';
 
 import { and, asc, count, eq, inArray, notExists, sql, type SQL } from 'drizzle-orm';
 
 import { db } from '@/db';
 import { contactTargets, surveyResponses, surveyVersions } from '@/db/schema';
-import { completedResponse, notDeletedResponse } from '@/server/response-filters';
+import { notDeletedResponse } from '@/server/response-filters';
 import { loadEditedSources, loadLatestResultCodes } from '@/server/read-models/contact-export-marks';
 import { loadRespondentContactAttrsMany } from '@/server/read-models/respondent-contact-attrs';
 import { getQuestionGroupsBySurvey, mapGroupRow } from '@/server/read-models/survey-structure';
@@ -13,6 +18,7 @@ import {
   loadPriorAnswersByContactTargets,
 } from '@/server/contacts/services/contact-prior-answers';
 import { decryptQuestionResponses, isEncryptedAnswerValue } from '@/lib/crypto/response-pii';
+import { OPT_TEXTS_KEY } from '@/lib/option-text-read';
 import { getSurveyContactStats } from '@/server/operations/services/contact-stats';
 import { getContactResultCodes } from '@/server/read-models/contacts';
 import { latestResultCodeExpr } from '@/lib/operations/contacts-filter-sql.server';
@@ -25,9 +31,7 @@ import {
   type OperationsDataScope,
 } from '@/server/data-scope';
 import type { SurveyVersionSnapshot } from '@/shared/contracts/survey';
-import type { Question } from '@/types/survey';
-import type { SurveyLocale } from '@/types/survey-locale';
-import { resolveLanguageSetLocales } from '@/utils/survey-language';
+import type { Question, QuestionGroup } from '@/types/survey';
 
 import { type AnswerableScopeMaterial, scopeMaterialFromSnapshot } from '@/lib/survey/answerable-scope';
 import { buildQuestionMetaMap, buildStepLabelMap } from '@/lib/analytics/raw-export-helpers';
@@ -61,11 +65,18 @@ export interface RawExportContextOptions {
   contactColumns?: readonly RawExportContactColumn[];
   /** 이어 넘길 값 열 — 종료 후 이동 주소 설정의 passParams. 없으면 열이 없다. */
   entryParamNames?: readonly string[];
-  /** 문항 id → 언어 묶음의 언어 — 공유 변수명을 한 열로 합친다(`loadLanguageSetLocales`). */
-  languageSetLocales?: ReadonlyMap<string, SurveyLocale>;
 }
 
 export interface RawExportLoadOptions extends RawExportContextOptions {
+  /**
+   * 내보내는 답을 가린다 — 게스트가 받는 파일용(`lib/crypto/export-pii-mask`). 행마다 마지막에 한 번
+   * 부른다: 숨은 문항 strip·이월 병합을 평문으로 끝낸 `plain` 과, 그 응답의 저장된 모양 `stored`
+   * (복호화 전 — 암호문이던 자리를 가리는 근거, 미응답 행은 null). 없으면 평문 그대로 나간다.
+   */
+  maskAnswers?: (
+    plain: Record<string, unknown>,
+    stored: Record<string, unknown> | null,
+  ) => Record<string, unknown>;
   /** 「조사 대상 중 미응답자 포함」 — 응답이 없는 스코프 파티션 조사 대상을 미응답 행으로 넣는다 */
   includeNonRespondents: boolean;
   /**
@@ -292,11 +303,21 @@ function stripCandidates(rows: readonly StripCandidate[]): StripCandidate[] {
  * 멀쩡한 하류 답까지 지워진다. 복호화 장애 한 건이 다른 답의 손실로 번지지 않게 막는다.
  */
 function hasResidualCiphertext(answers: Record<string, unknown>): boolean {
-  for (const value of Object.values(answers)) {
+  for (const [key, value] of Object.entries(answers)) {
     if (isEncryptedAnswerValue(value)) return true;
     if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
       for (const cellValue of Object.values(value as Record<string, unknown>)) {
         if (isEncryptedAnswerValue(cellValue)) return true;
+        // 기타 기재 사이드카는 한 단계 더 — 보기형 표의 개인정보 입력 칸이 그 아래에 암호문으로 있다.
+        if (
+          key === OPT_TEXTS_KEY &&
+          cellValue !== null &&
+          typeof cellValue === 'object' &&
+          !Array.isArray(cellValue) &&
+          Object.values(cellValue as Record<string, unknown>).some(isEncryptedAnswerValue)
+        ) {
+          return true;
+        }
       }
     }
   }
@@ -520,8 +541,25 @@ export async function loadRawExportRows(
       )
     : strippedRows;
 
+  // 게스트용 가리기 — 여기까지의 판정(strip·이월 병합)은 평문으로 끝났다. 저장된 모양은 응답 id 로 찾는다.
+  const maskAnswers = options.maskAnswers;
+  const storedById = maskAnswers
+    ? new Map(
+        rawResponses.map((r) => [r.id, (r.questionResponses ?? {}) as Record<string, unknown>]),
+      )
+    : null;
+  const maskRow = (row: RawExportResponseRow): RawExportResponseRow =>
+    maskAnswers
+      ? {
+          ...row,
+          questionResponses: maskAnswers(row.questionResponses, storedById?.get(row.id) ?? null),
+        }
+      : row;
+
   // 미응답 행을 하나도 넣지 않는 경우만 응답 순서 그대로 — 넣으면(실사완료 코드 대상뿐이어도) 시스템ID 순
-  if (nonRespondentScope === null) return { kind: 'ok', rows: mergedRows, ...population };
+  if (nonRespondentScope === null) {
+    return { kind: 'ok', rows: maskAnswers ? mergedRows.map(maskRow) : mergedRows, ...population };
+  }
 
   // 미응답 행은 이번 회차 답이 없으므로 이월값이 통째로 실린다.
   const nonRespondentRows = nonRespondents.map((t) => {
@@ -532,7 +570,7 @@ export async function loadRawExportRows(
     return attachContactValues(withPrior, contactValues?.get(t.id), t.id, marks);
   });
   const rows = sortRowsForContactPopulation([...mergedRows, ...nonRespondentRows]);
-  return { kind: 'ok', rows, ...population };
+  return { kind: 'ok', rows: maskAnswers ? rows.map(maskRow) : rows, ...population };
 }
 
 /**
@@ -559,10 +597,6 @@ export async function buildRawExportContext(
   const { hasContacts } = await getSurveyContactStats(surveyId, scope);
   // 결과코드 열의 숫자·코딩북 값 라벨 — 조사 대상이 있을 때만 읽는다(기본값 폴백 포함).
   const resultCodes = hasContacts ? await getContactResultCodes(surveyId) : undefined;
-  // 추적조사 — 이월 응답도 raw export 모수와 같은 스코프 파티션만 본다.
-  const changeConfirmQuestionIds = await loadChangeConfirmQuestionIds(surveyId, {
-    isTest: testFlagForScope(scope),
-  });
   const stepQs = questions.map((q) => ({
     id: q.id,
     order: q.order,
@@ -578,106 +612,23 @@ export async function buildRawExportContext(
     hasContacts,
     ...(resultCodes ? { resultCodes } : {}),
     questionMeta: buildQuestionMetaMap(questions),
-    changeConfirmQuestionIds,
     ...(options.contactColumns ? { contactColumns: options.contactColumns } : {}),
     ...(options.entryParamNames?.length ? { entryParamNames: options.entryParamNames } : {}),
-    ...(options.languageSetLocales?.size
-      ? { languageSetLocales: options.languageSetLocales }
-      : {}),
   };
 }
 
 /**
- * 문항 id → 언어 묶음의 언어 — 공유 변수명(ADR 0034)을 한 열로 합치는 판정 재료.
- * 모든 내보내기 형식(Raw·분할·.sav·.sps·분할 미리보기)이 같은 맵을 넘겨야 변수 집합이 같다.
- * 다국어 설문이 아니면 빈 맵이라 열 구성이 그대로다.
+ * 내보내기 변수 계획에 넘길 이 설문의 사실 한 벌 — 문항 그룹(계획이 언어 묶음을 푸는 재료)과 변동 확인 대상.
+ * 계획은 DB 를 읽지 않으므로 라우트 층이 읽어 넘긴다. 변동 확인은 내보내기 모수와 같은 스코프 파티션의
+ * 이월 응답을 본다(테스트 모드면 테스트 이월만). 사용 벌 · 안 쓴 열은 행을 읽은 뒤 계획이 판정한다.
  */
-export async function loadLanguageSetLocales(
-  surveyId: string,
-  questions: readonly Question[],
-): Promise<Map<string, SurveyLocale>> {
-  const groups = await getQuestionGroupsBySurvey(surveyId);
-  return resolveLanguageSetLocales(questions, groups.map(mapGroupRow));
-}
-
-// ============================================================
-// 행 반복 사용 벌 · 안 쓴 열 스캔 — .sps 라우트 전용
-// ============================================================
-
-/**
- * 반복 블록별 "실제로 쓰인 벌" — 모수는 .sav 와 같은 완료 전용이라 raw 모수와 다르다.
- * 응답을 로드하지 않는 .sps 경로가 부르므로 셀 값 판정에 필요한 조각만 따로 읽는다
- * (복호화는 불필요 — 암호문도 "값이 있음"으로 세면 충분하다).
- *
- * 이 경로는 다른 내보내기 형식과 달리 응답 수 상한 가드를 타지 않고 maxDuration 이 30초다.
- * 그래서 (1) 반복을 쓰지 않는 설문은 질의 자체를 건너뛰고, (2) 읽는 것은 반복 문항의
- * 응답 조각뿐이며, (3) 상한을 넘는 모수에서는 판정을 포기하고 빈 맵을 준다 — 호출측이
- * 전 벌을 내게 되어 변수 목록이 넓어질 뿐 문법은 유효하다.
- */
-export async function loadUsedRepeatCounts(
+export async function loadExportVariableFacts(
   surveyId: string,
   scope: OperationsDataScope,
-  questions: readonly Question[],
-): Promise<Map<string, number>> {
-  const { collectUsedRepeatCounts, repeatQuestionIds } = await import(
-    '@/lib/analytics/row-repeat-usage'
-  );
-  const rows = await loadCompletedAnswerSlices(surveyId, scope, repeatQuestionIds(questions));
-  return rows === null ? new Map() : collectUsedRepeatCounts(questions, rows);
-}
-
-/**
- * 안 쓴 열 빼기 — 아무도 채우지 않은 「안 쓰면 뺀다」 열(질문 id → 열 id). 행 반복 스캔과
- * 같은 모수·같은 가드다(표시 열이 없으면 질의 없음, 상한 초과면 빈 맵 = 전 열을 낸다).
- */
-export async function loadUnusedColumnIds(
-  surveyId: string,
-  scope: OperationsDataScope,
-  questions: readonly Question[],
-): Promise<Map<string, Set<string>>> {
-  const { collectUnusedColumnIds, omittableColumnQuestionIds } = await import(
-    '@/lib/analytics/unused-column-usage'
-  );
-  const rows = await loadCompletedAnswerSlices(surveyId, scope, omittableColumnQuestionIds(questions));
-  return rows === null ? new Map() : collectUnusedColumnIds(questions, rows);
-}
-
-/**
- * 완료 응답에서 지정 문항의 응답 조각만 읽는다. 대상 문항이 없거나 모수가 상한을 넘으면 null
- * (판정 포기 — 호출측이 전 열을 낸다).
- */
-async function loadCompletedAnswerSlices(
-  surveyId: string,
-  scope: OperationsDataScope,
-  scanQuestionIds: readonly string[],
-): Promise<Array<{ questionResponses: Record<string, unknown> }> | null> {
-  if (scanQuestionIds.length === 0) return null;
-
-  const scanScope = and(
-    eq(surveyResponses.surveyId, surveyId),
-    notDeletedResponse,
-    completedResponse,
-    responseScopeCondition(scope),
-  );
-  const scanTotalRows = await db
-    .select({ total: count() })
-    .from(surveyResponses)
-    .where(scanScope);
-  if ((scanTotalRows[0]?.total ?? 0) > MAX_EXPORT_RESPONSES) return null;
-
-  // 문항 조각만 뽑는다 — 응답 JSONB 를 통째로 메모리에 올리지 않는다.
-  const slice = sql<Record<string, unknown>>`jsonb_build_object(${sql.join(
-    scanQuestionIds.flatMap((id) => [
-      sql`${id}`,
-      sql`${surveyResponses.questionResponses} -> ${id}`,
-    ]),
-    sql`, `,
-  )})`;
-  const scanRows = await db
-    .select({ questionResponses: slice })
-    .from(surveyResponses)
-    .where(scanScope);
-  return scanRows.map((r) => ({
-    questionResponses: (r.questionResponses ?? {}) as Record<string, unknown>,
-  }));
+): Promise<{ groups: QuestionGroup[]; changeConfirmQuestionIds: ReadonlySet<string> }> {
+  const [groups, changeConfirmQuestionIds] = await Promise.all([
+    getQuestionGroupsBySurvey(surveyId),
+    loadChangeConfirmQuestionIds(surveyId, { isTest: testFlagForScope(scope) }),
+  ]);
+  return { groups: groups.map(mapGroupRow), changeConfirmQuestionIds };
 }

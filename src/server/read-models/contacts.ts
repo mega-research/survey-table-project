@@ -14,7 +14,7 @@ import {
 } from 'drizzle-orm';
 import 'server-only';
 
-import { db } from '@/db';
+import { type DbOrTx, db } from '@/db';
 import {
   contactTargets,
   contactUploads,
@@ -30,7 +30,11 @@ import {
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { contactAttempts } from '@/db/schema';
-import { decryptForTarget, getMaskHintsForTargets } from '@/lib/crypto/contact-pii-repo';
+import {
+  decryptForTarget,
+  decryptPiiForTargets,
+  getMaskHintsForTargets,
+} from '@/lib/crypto/contact-pii-repo';
 import type { PiiFieldType } from '@/lib/crypto/pii-fields';
 import {
   type ContactsSortDir,
@@ -41,20 +45,25 @@ import {
 } from '@/lib/operations/contacts-format';
 import {
   attrsNaturalSortExprs,
-  buildContactsFilterSql,
+  naturalTextSortExprs,
   effectiveMailStatusExpr,
+  linkClickStateExpr,
   latestResultCodeExpr,
   mailStatusRankExpr,
   matchedResponseSubquery,
 } from '@/lib/operations/contacts-filter-sql.server';
-import { type ColumnCandidateWithPii, FILTER_SOURCE } from '@/lib/operations/filter-shared';
+import {
+  type ColumnCandidateWithPii,
+  FILTER_SOURCE,
+  contactColumnDefinitionOf,
+} from '@/lib/operations/filter-shared';
 import { mergeChangeLabels } from '@/lib/operations/response-edit-diff';
 import {
   type OperationsDataScope,
   responseScopeCondition,
   targetScopeCondition,
 } from '@/server/data-scope';
-import type { ContactColumnScheme } from '@/shared/contracts/contacts';
+import { type ContactColumnScheme, linkEditorLabel } from '@/shared/contracts/contacts';
 import {
   CONTACT_METHOD_LABEL,
   type ContactMethod,
@@ -69,8 +78,15 @@ import type {
   ResponseEditLogRow,
 } from '@/shared/contracts/contacts-io';
 import type { MailRecipientStatus } from '@/shared/contracts/mail';
+import type { LinkClickState } from '@/shared/contracts/mail-io';
 
-import type { ResolvedContactFilter } from './contact-filter-resolution';
+import {
+  type FieldworkShare,
+  shareTargetCondition,
+  withoutShareAttr,
+} from '../fieldwork-share-scope';
+import { type ResolvedContactFilter, resolvedContactFilterSql } from './contact-filter-resolution';
+import type { FieldworkLinkNames } from './fieldwork-link-names';
 
 // 표가 props 로 받는 행 모양은 계약(@/shared/contracts/contacts-io) 소관 — 여기서 다시 내보내
 // 기존 호출부(RSC·서비스)의 import 경로를 유지한다.
@@ -92,10 +108,24 @@ export interface ListContactsArgs {
   dir: ContactsSortDir;
   pageSize: number;
   /**
-   * 컨택원(지금 맡은 배정)을 행에 싣는가. 게스트 목록은 false — 내부 실사 운영 정보라
-   * 열·값 모두 게스트에게 보내지 않는다. 기본 true.
+   * 그룹(업로드 시점의 `group_value`) 한 값으로 좁힌다 — 필터 DSL 밖의 축이다 (티켓 26).
+   *
+   * DSL(`FILTER_SOURCE`)에 넣지 않은 이유는 그쪽이 **컬럼 스킴 위에** 서 있기 때문이다:
+   * 소스는 `attrs.*`·`pii.*`·system 넷이고 전부 스킴이 그리는 열이다. 그룹은 열이 아니라
+   * 컨택 행 자체의 속성이라 후보 목록에도 헤더 팝오버에도 자리가 없다. 실사 화면의
+   * 「그룹 · 전체」 드롭다운(.pen 10-2)이 첫 소비자다.
+   */
+  groupValue?: string;
+  /**
+   * 컨택원(지금 맡은 배정)을 행에 싣는가. 외부 계정·링크 목록은 false — 내부 실사 운영 정보라
+   * 열·값 모두 외부 주체에게 보내지 않는다. 기본 true.
    */
   includeAssignment?: boolean;
+  /**
+   * 평문으로 실을 개인정보 열(column_key). 조사 대상 목록 화면만 표시 중인 열을 넘긴다
+   * (`visiblePiiColumnKeys`). 넘기지 않거나 비면 평문을 싣지 않는다 — 기본은 마스킹 힌트뿐.
+   */
+  plainPiiKeys?: readonly string[];
 }
 
 export interface ListContactsResult {
@@ -157,17 +187,31 @@ function orderExpr(col: AnyColumn | SQL, direction: ContactsSortDir): SQL {
  * - contact_targets 베이스 + 최신 contact_attempts (correlated subquery) 조인
  * - 조사 대상 필터 해석 결과의 다중 조건 필터 (buildContactsFilterSql)
  * - page 클램프 (profiles.server.ts 패턴)
- * - PII 마스킹 (email/biz)
+ * - 개인정보 열은 마스킹 힌트가 기본, `plainPiiKeys` 를 받으면 그 열만 이 쪽 행에 한해 복호화해 함께 싣는다
  *
  * 인덱스: idx_contact_attempts_target (contact_target_id, attempt_no DESC) INCLUDE (result_code)
  *   덕분에 latestResultCode subquery 가 index-only scan 으로 동작.
  */
 export async function listContactsForSurvey(args: ListContactsArgs): Promise<ListContactsResult> {
-  const { surveyId, scope, page, pageSize, filter, sort, dir, includeAssignment = true } = args;
+  const {
+    surveyId,
+    scope,
+    page,
+    pageSize,
+    filter,
+    sort,
+    dir,
+    groupValue,
+    includeAssignment = true,
+    plainPiiKeys = [],
+  } = args;
 
   const whereParts: SQL[] = [eq(contactTargets.surveyId, surveyId), targetScopeCondition(scope)];
 
-  whereParts.push(buildContactsFilterSql(filter.clauses));
+  if (groupValue !== undefined) whereParts.push(eq(contactTargets.groupValue, groupValue));
+
+  // 사용자 조건 + 강제 절(담당 범위) — 강제 절은 화면이 지울 수 없다.
+  whereParts.push(resolvedContactFilterSql(filter));
 
   const whereClause = and(...whereParts)!;
 
@@ -195,8 +239,10 @@ export async function listContactsForSurvey(args: ListContactsArgs): Promise<Lis
   // 오름차순 = 처음 응답 순. 응답없음은 NULL(NULLS LAST) 이라 방향과 무관하게
   // 항상 마지막. 같은 시각(응답없음 블록 등)은 기본 순서(시스템ID 오름차순) 유지.
   const attrsKey = attrsSortKey(sort);
+  // attrs 값이 같거나 빈 대상끼리는 시스템ID 순 — 기본 정렬 열(컬럼 설정)로 목록 첫 화면이 이 정렬을
+  // 타므로, 자체 ID 가 겹치는 대상(공장이 여럿인 업체 등)이 페이지마다 같은 차례로 나와야 한다.
   const orderExprs: SQL[] = attrsKey
-    ? attrsNaturalSortExprs(attrsKey).map((c) => orderExpr(c, dir))
+    ? [...attrsNaturalSortExprs(attrsKey).map((c) => orderExpr(c, dir)), asc(contactTargets.resid)]
     : sort === 'webActivity'
       ? [orderExpr(responseActivityAtExpr, dir), asc(contactTargets.resid)]
       : sort === 'mailStatus'
@@ -210,12 +256,15 @@ export async function listContactsForSurvey(args: ListContactsArgs): Promise<Lis
               orderExpr(assignmentNameExpr, dir),
               asc(contactTargets.resid),
             ]
-          : [
-              orderExpr(
-                SYSTEM_SORT_MAP[sort as keyof typeof SYSTEM_SORT_MAP] ?? contactTargets.resid,
-                dir,
-              ),
-            ];
+          : sort === 'group'
+            ? // 그룹도 명단에서 온 글자 값이다 — 명단 열과 같은 자연 정렬(숫자로 된 그룹명은 숫자순).
+              naturalTextSortExprs(sql`${contactTargets.groupValue}`).map((c) => orderExpr(c, dir))
+            : [
+                orderExpr(
+                  SYSTEM_SORT_MAP[sort as keyof typeof SYSTEM_SORT_MAP] ?? contactTargets.resid,
+                  dir,
+                ),
+              ];
 
   const dataRows = await db
     .select({
@@ -231,6 +280,8 @@ export async function listContactsForSurvey(args: ListContactsArgs): Promise<Lis
       progressPct: progressPctExpr.as('progress_pct'),
       responseStatus: responseStatusExpr.as('response_status'),
       latestMailStatus: effectiveMailStatusExpr.as('latest_mail_status'),
+      unsubscribedAt: contactTargets.unsubscribedAt,
+      linkClick: linkClickStateExpr.as('link_click'),
       assignmentId: contactTargets.assignmentId,
       assignmentName: assignmentNameExpr.as('assignment_name'),
     })
@@ -240,21 +291,30 @@ export async function listContactsForSurvey(args: ListContactsArgs): Promise<Lis
     .limit(pageSize)
     .offset(offset);
 
-  // PII 마스킹 힌트 일괄 조회 (cipher 미포함, 비용 낮음)
-  const maskHintsMap = await getMaskHintsForTargets(dataRows.map((r) => r.id));
+  // PII 마스킹 힌트 일괄 조회 (cipher 미포함, 비용 낮음). 평문은 요청한 열만, 이 쪽 행(pageSize)만 복호화한다 —
+  // 복호화에 실패한 칸은 결과에서 빠져 표가 힌트로 그린다.
+  const targetIds = dataRows.map((r) => r.id);
+  const [maskHintsMap, plainMap] = await Promise.all([
+    getMaskHintsForTargets(targetIds),
+    plainPiiKeys.length > 0 ? decryptPiiForTargets(targetIds, plainPiiKeys) : null,
+  ]);
 
   const rows: ContactsRow[] = dataRows.map((r) => ({
     id: r.id,
     resid: r.resid,
     groupValue: r.groupValue,
-    attrs: (r.attrs ?? {}) as Record<string, string>,
+    // 범위를 가르는 열의 값은 범위 게스트의 화면에 싣지 않는다(열도 스킴에서 빠져 있다).
+    attrs: withoutShareAttr((r.attrs ?? {}) as Record<string, string>, filter.share),
     piiMaskHints: maskHintsMap.get(r.id) ?? {},
+    ...(plainMap ? { piiPlain: plainMap.get(r.id) ?? {} } : {}),
     latestResultCode: r.latestResultCode,
     latestAttemptNo: r.latestAttemptNo,
     respondedAt: r.respondedAt,
     progressPct: r.progressPct,
     responseStatus: r.responseStatus,
     latestMailStatus: r.latestMailStatus,
+    unsubscribedAt: r.unsubscribedAt,
+    linkClick: r.linkClick,
     inviteToken: r.inviteToken,
     createdAt: r.createdAt,
     assignment:
@@ -279,6 +339,7 @@ export interface ContactExportSourceRow {
   progressPct: number | null;
   responseStatus: string | null;
   latestMailStatus: MailRecipientStatus | null;
+  linkClick: LinkClickState | null;
 }
 
 /**
@@ -289,6 +350,11 @@ export interface ContactExportSourceRow {
 export async function listContactsForExport(
   surveyId: string,
   scope: OperationsDataScope,
+  /**
+   * 담당 범위 — **필수다**(빠뜨리면 열리는 쪽이라 tsc 가 잡게 한다). 외주 링크 다운로드는
+   * `resolveFieldworkShare(actor, surveyId)`, 내부 계정 다운로드는 `FIELDWORK_SHARE_ALL`.
+   */
+  share: FieldworkShare,
 ): Promise<ContactExportSourceRow[]> {
   const rows = await db
     .select({
@@ -301,9 +367,16 @@ export async function listContactsForExport(
       progressPct: progressPctExpr.as('progress_pct'),
       responseStatus: responseStatusExpr.as('response_status'),
       latestMailStatus: effectiveMailStatusExpr.as('latest_mail_status'),
+      linkClick: linkClickStateExpr.as('link_click'),
     })
     .from(contactTargets)
-    .where(and(eq(contactTargets.surveyId, surveyId), targetScopeCondition(scope)))
+    .where(
+      and(
+        eq(contactTargets.surveyId, surveyId),
+        targetScopeCondition(scope),
+        shareTargetCondition(share),
+      ),
+    )
     .orderBy(asc(contactTargets.resid))
     .limit(MAX_CONTACT_EXPORT_ROWS + 1);
 
@@ -334,13 +407,17 @@ export async function listContactUploads(surveyId: string): Promise<ContactUploa
 /**
  * surveys.contact_columns 캐시 (RSC pass 내 dedupe).
  * NULL 이면 null 반환 — 호출자가 디폴트 스킴 생성.
+ *
+ * `executor` 는 트랜잭션 안에서 부를 때 그 tx 를 넘긴다 — 공용 db 로 읽으면 연결을 쥔 트랜잭션이
+ * 풀에서 연결을 하나 더 기다린다(운영 풀 5개, 동시 적용 다섯이면 서로를 기다린다).
  */
 export const getContactColumnScheme = cache(
   async (
     surveyId: string,
     scope: OperationsDataScope,
+    executor: DbOrTx = db,
   ): Promise<NormalizedContactColumnScheme | null> => {
-    const [row] = await db
+    const [row] = await executor
       .select({
         scheme: scope === 'test' ? surveys.testContactColumns : surveys.contactColumns,
       })
@@ -355,26 +432,27 @@ export const getContactColumnScheme = cache(
 
 /**
  * 필터 컬럼 후보 생성 — 조사대상목록·단체 메일 마법사 공유.
- * 맨 앞 "전체"(system.all) + system.resid / contact_result / web / email_count + attrs.* + pii.*.
+ * 맨 앞 "전체"(system.all) + system.resid / contact_result / web / email_count / link_click + attrs.* + pii.*.
  *
+ * 「링크 클릭」(system.link_click)은 includeLinkClick 을 켠 표면(조사 대상 목록·단체 메일 위저드)만 받는다 —
+ * 컨택원 교체 적용 조건과 응답 내역은 받지 않는다(범위 밖). 켜지 않으면 빠지는 쪽이 기본이다.
  * 「현재 컨택원」(system.contact_owner)은 includeContactOwner 를 켠 표면(조사 대상 목록·컨택원
- * 수정·단체 메일 위저드)만 받는다 — 셋 다 게스트에게는 끈다. 응답 내역은 받지 않는다.
+ * 수정·단체 메일 위저드)만 받는다 — 셋 다 외부 주체에게는 끈다. 응답 내역은 받지 않는다.
  */
 export function buildColumnCandidates(
   scheme: ContactColumnScheme | null,
-  opts: { includeContactOwner?: boolean } = {},
+  opts: { includeContactOwner?: boolean; includeLinkClick?: boolean } = {},
 ): ColumnCandidateWithPii[] {
   const columns = (scheme?.columns ?? [])
-    .filter(
-      (c) =>
-        c.source === FILTER_SOURCE.RESID ||
-        c.source === FILTER_SOURCE.CONTACT_RESULT ||
-        c.source === FILTER_SOURCE.WEB ||
-        c.source === FILTER_SOURCE.EMAIL ||
-        (opts.includeContactOwner === true && c.source === FILTER_SOURCE.CONTACT_OWNER) ||
-        c.source.startsWith(FILTER_SOURCE.ATTRS_PREFIX) ||
-        c.source.startsWith(FILTER_SOURCE.PII_PREFIX),
-    )
+    .filter((c) => {
+      // 켜는 조건은 열 정의 표가 답한다 — 내부 전용 열(컨택원)은 includeContactOwner,
+      // 컨택원 수정 화면이 받지 않는 열(링크 클릭)은 includeLinkClick 을 켠 표면만 받는다.
+      const def = contactColumnDefinitionOf(c.source);
+      if (!def) return false;
+      if (def.internalOnly && opts.includeContactOwner !== true) return false;
+      if (!def.inAssignmentEditor && opts.includeLinkClick !== true) return false;
+      return true;
+    })
     .map((c) => ({
       source: c.source,
       label: c.label,
@@ -404,7 +482,7 @@ export interface ContactDetailRow {
   respondedAt: Date | null;
   unsubscribedAt: Date | null;
   responseId: string | null;
-  /** 지금 맡은 컨택원 id (배정 없음이면 null). 게스트 화면에는 내리지 않는다. */
+  /** 지금 맡은 컨택원 id (배정 없음이면 null). 외부 주체 화면에는 내리지 않는다. */
   assignmentId: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -417,11 +495,30 @@ export interface ContactDetailResult {
 
 /**
  * 컨택 단건 편집 페이지용 — 컨택 본체 + 회차 이력 (최근순).
- * 본인 survey 의 컨택만 조회 (surveyId guard 호출자가 책임).
  */
 export async function getContactDetailById(
   id: string,
+  /**
+   * 이 컨택이 속해야 하는 설문 — **조회 조건이지 사후 확인이 아니다** (티켓 15).
+   *
+   * 예전에는 id 로만 찾은 뒤 호출측이 `detail.contact.surveyId !== surveyId` 를 봤다.
+   * 그 사이에 `decryptForTarget` 이 이미 돌아 **타 팀 컨택의 PII 가 복호화**됐다 —
+   * 화면에는 안 나가지만 서버 안에서 팀 경계를 넘은 것이고, "권한 확인 후에만 복호화"
+   * 라는 contact-pii-repo 의 전제가 깨진다. 조건을 WHERE 로 내려 아예 못 찾게 한다.
+   */
+  surveyId: string,
   scope: OperationsDataScope,
+  /**
+   * 주체의 담당 범위 — 설문처럼 **조회 조건이다** (fieldwork-multi-company 티켓 05). 범위 밖 대상은 없는
+   * 대상과 같은 null 이라 화면이 notFound 로 접고, PII 복호화·회차 조회까지 가지 않는다. 내부 콘솔은
+   * `FIELDWORK_SHARE_ALL`, `/fw` 는 `resolveFieldworkShare(actor, surveyId)`.
+   */
+  share: FieldworkShare,
+  /**
+   * 내부 콘솔만 넘긴다 — 외주 링크가 남긴 회차의 기록자를 「외주 · <링크 이름>」으로 읽는다
+   * (fieldwork-multi-company 티켓 02). 없으면 저장된 글자(「외주」) 그대로다.
+   */
+  linkNames?: FieldworkLinkNames,
 ): Promise<ContactDetailResult | null> {
   const [contact] = await db
     .select({
@@ -442,12 +539,19 @@ export async function getContactDetailById(
       updatedAt: contactTargets.updatedAt,
     })
     .from(contactTargets)
-    .where(and(eq(contactTargets.id, id), targetScopeCondition(scope)))
+    .where(
+      and(
+        eq(contactTargets.id, id),
+        eq(contactTargets.surveyId, surveyId),
+        targetScopeCondition(scope),
+        shareTargetCondition(share),
+      ),
+    )
     .limit(1);
 
   if (!contact) return null;
 
-  const [piiDecrypted, attempts] = await Promise.all([
+  const [piiDecrypted, attemptRows] = await Promise.all([
     decryptForTarget(id),
     db
       .select({
@@ -456,17 +560,25 @@ export async function getContactDetailById(
         resultCode: contactAttempts.resultCode,
         note: contactAttempts.note,
         createdByEmail: contactAttempts.createdByEmail,
+        fieldworkLinkId: contactAttempts.fieldworkLinkId,
         createdAt: contactAttempts.createdAt,
       })
       .from(contactAttempts)
       .where(eq(contactAttempts.contactTargetId, id))
       .orderBy(desc(contactAttempts.attemptNo)),
   ]);
+  // 링크 id 는 행 모양에 싣지 않는다 — 이름으로 바꾸는 데만 쓴다(외주 콘솔에 다른 링크 id 가 실리지 않게).
+  const attempts = attemptRows.map(({ fieldworkLinkId, ...row }) => ({
+    ...row,
+    createdByEmail:
+      linkNames && fieldworkLinkId ? linkEditorLabel(linkNames.get(fieldworkLinkId)) : row.createdByEmail,
+  }));
 
   return {
     contact: {
       ...contact,
-      attrs: (contact.attrs ?? {}) as Record<string, string>,
+      // 범위를 가르는 열의 값은 범위 게스트에게 내리지 않는다 — 저장 때 서비스가 다시 찍는다(`withShareStamp`).
+      attrs: withoutShareAttr((contact.attrs ?? {}) as Record<string, string>, share),
       piiDecrypted,
       contactMethod: contact.contactMethod as ContactMethod | null,
     },
@@ -503,11 +615,11 @@ export async function getEditableResponseIdForTarget(
 
 /**
  * 결과코드 조회 — surveys.contact_result_codes 가 NULL 이면 DEFAULT_RESULT_CODES 반환.
- * RSC dedupe 위해 React.cache 적용.
+ * RSC dedupe 위해 React.cache 적용. `executor` 는 `getContactColumnScheme` 와 같은 이유다.
  */
 export const getContactResultCodes = cache(
-  async (surveyId: string): Promise<ContactResultCode[]> => {
-    const [row] = await db
+  async (surveyId: string, executor: DbOrTx = db): Promise<ContactResultCode[]> => {
+    const [row] = await executor
       .select({ codes: surveys.contactResultCodes })
       .from(surveys)
       .where(eq(surveys.id, surveyId))
@@ -563,6 +675,8 @@ export async function getMailRecipientsForTarget(
 export async function getResponseEditLogs(
   responseId: string | null,
   contactTargetId?: string | null,
+  /** 내부 콘솔만 넘긴다 — 링크가 고친 행의 기록자를 「외주 · <링크 이름>」으로 읽는다(티켓 02). */
+  linkNames?: FieldworkLinkNames,
 ): Promise<ResponseEditLogRow[]> {
   const conds: SQL[] = [];
   if (responseId) conds.push(eq(responseEditLogs.responseId, responseId));
@@ -574,6 +688,7 @@ export async function getResponseEditLogs(
       action: responseEditLogs.action,
       surveyId: responseEditLogs.surveyId,
       editorEmail: responseEditLogs.editorEmail,
+      fieldworkLinkId: responseEditLogs.fieldworkLinkId,
       changedQuestions: responseEditLogs.changedQuestions,
       changedCount: responseEditLogs.changedCount,
       createdAt: responseEditLogs.createdAt,
@@ -604,7 +719,9 @@ export async function getResponseEditLogs(
   return rows.map((r) => ({
     id: r.id,
     action: r.action,
-    editorEmail: r.editorEmail,
+    editorEmail:
+      linkNames && r.fieldworkLinkId ? linkEditorLabel(linkNames.get(r.fieldworkLinkId)) : r.editorEmail,
+    byFieldworkLink: r.fieldworkLinkId !== null,
     changedQuestions: mergeChangeLabels(r.changedQuestions, labelMap),
     changedCount: r.changedCount,
     createdAt: r.createdAt,

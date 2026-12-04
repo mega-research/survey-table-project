@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 
 import { AlertCircle, CheckCircle2 } from 'lucide-react';
 
+import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 
 import type { BlockReason } from '@/lib/duplicate-detection/types';
@@ -12,13 +13,18 @@ import { DEFAULT_PAUSED_MESSAGE } from '@/shared/lib/survey-control';
 import { DEFAULT_SURVEY_LOCALE, type SurveyLocale } from '@/types/survey-locale';
 import type { SystemStringKey } from '@/utils/system-strings';
 
-import { SystemText } from './system-text';
+import { SystemText, screenLang } from './system-text';
 
 /**
  * 세션 도중 이 응답이 (다른 화면 또는 재시도로) 이미 완료된 것을 발견했을 때의 안내 —
  * 서버 BlockReason 에는 없는 클라이언트 전용 사유라 여기서 union 을 넓힌다.
  */
-export type NoticeReason = BlockReason | 'response_concluded' | 'test_version_republished';
+export type NoticeReason =
+  | BlockReason
+  | 'response_concluded'
+  | 'test_version_republished'
+  // 쓰던 응답을 운영자가 지웠다(휴지통 · 초기화) — 확인을 누르면 처음 화면으로(`onConfirm`).
+  | 'response_reset';
 
 interface Props {
   reason: NoticeReason;
@@ -29,10 +35,12 @@ interface Props {
   /** 카드 맨 아래 — 종료 후 이동 안내(EndRedirectNotice) 자리. */
   footer?: ReactNode;
   /**
-   * 시스템 문장의 언어 (CONTEXT.md 「다국어 설문」). 미정(`null`)이면 세 언어를 함께 보인다 —
+   * 시스템 문장의 언어 (CONTEXT.md 「다국어 설문」). 미정(`null`)이면 그 설문이 제공하는 언어를 함께 보인다 —
    * 응답 행이 없어 언어 문항의 답을 읽지 못한 재진입. 저작자 문구(customBody)·설문 제목은 그대로.
    */
   locale?: SurveyLocale | null;
+  /** 안내 아래 「확인」 버튼 — 있을 때만 그린다(응답 초기화: 처음 화면으로 다시 연다). */
+  onConfirm?: () => void;
 }
 
 interface MessageDef {
@@ -43,6 +51,12 @@ interface MessageDef {
 }
 
 const MESSAGES: Record<NoticeReason, MessageDef> = {
+  response_reset: {
+    // 응답 화면이 쓰던 응답 행이 지워졌다(서버 RESPONSE_RESET). 기기 사본 · 세션은 이미 지웠고 확인이 처음 화면으로 간다.
+    title: 'notice.responseReset.title',
+    body: 'notice.responseReset.body',
+    tone: 'info',
+  },
   test_version_republished: {
     // 테스트 응답 전용 — 실응답은 버전 정리가 보존해 이 사유에 오지 않는다. 테스트 중 저장본이 바뀌어
     // 새 테스트 버전이 생기면 옛 테스트 버전 위의 저장이 여기로 온다(CONTEXT.md 「테스트 버전」).
@@ -90,7 +104,7 @@ const MESSAGES: Record<NoticeReason, MessageDef> = {
     tone: 'error',
   },
   not_accepting: {
-    // 미배포·마감·정원·버전 불일치를 하나로 접은 사유. 응답자에게 내부 상태를 세분해
+    // 미배포·마감·버전 불일치를 하나로 접은 사유. 응답자에게 내부 상태를 세분해
     // 알리지 않는다 — 어느 쪽이든 지금 응답할 수 없다는 사실은 같다.
     title: 'notice.notAccepting.title',
     body: 'notice.notAccepting.body',
@@ -117,6 +131,7 @@ export function AlreadyRespondedView({
   customBody,
   footer,
   locale = DEFAULT_SURVEY_LOCALE,
+  onConfirm,
 }: Props) {
   const msg = MESSAGES[reason];
   const Icon = msg.tone === 'error' ? AlertCircle : CheckCircle2;
@@ -124,7 +139,7 @@ export function AlreadyRespondedView({
   const customText = resolveCustomBody(reason, customBody);
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gray-50">
+    <div lang={screenLang(locale)} className="flex min-h-screen items-center justify-center bg-gray-50">
       <Card className="mx-auto max-w-md">
         <CardContent className="p-8 text-center">
           {/* 제목 없는 케이스(quota_closed)는 에디터 미리보기와 동일한 배지 아이콘 + 문구만 */}
@@ -159,6 +174,11 @@ export function AlreadyRespondedView({
               </p>
               <p className="mt-1 font-medium break-all text-gray-900">{contactEmail}</p>
             </div>
+          )}
+          {onConfirm && (
+            <Button type="button" className="mt-6 w-full" onClick={onConfirm}>
+              <SystemText k="notice.responseReset.confirm" locale={locale} />
+            </Button>
           )}
           {footer}
         </CardContent>

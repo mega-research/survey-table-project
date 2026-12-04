@@ -3,11 +3,12 @@
 import type { ContactResultCode } from '@/shared/contracts/contacts';
 import type { ContactAssignmentOption } from '@/shared/contracts/contacts-io';
 import {
-  FILTER_SOURCE,
+  defaultFilterValueForSource,
   formatIdListToken,
+  type ClientFilterClause,
   type ColumnCandidate,
 } from '@/lib/operations/filter-shared';
-import { describeIdListValue, expandRangesToIds } from '@/lib/operations/id-list-paste';
+import { describeIdListValue, expandRangesToIds } from './id-list-paste';
 import {
   MAX_STORED_ID_LIST,
   parseIdListDetailed,
@@ -15,7 +16,6 @@ import {
 } from '@/lib/operations/range-list';
 import { client } from '@/shared/lib/rpc';
 
-import type { ClientFilterClause } from '@/features/operations/filters/filter-bar-core';
 import { UrlFilterBar } from '@/features/operations/filters/url-filter-bar';
 
 import { ValueWidget } from './value-widget';
@@ -72,14 +72,8 @@ export function ContactsFilterBar({
         />
       )}
       // 상태 dropdown 컬럼은 기본값으로 초기화 (빈 value 면 silent drop 함정) —
-      // web 은 completed, 메일은 delivered. 레거시 'true' 는 구 URL 복원 전용.
-      defaultValueForSource={(source) =>
-        source === FILTER_SOURCE.WEB
-          ? 'completed'
-          : source === FILTER_SOURCE.EMAIL
-            ? 'delivered'
-            : ''
-      }
+      // 열마다의 기본값은 defaultFilterValueForSource 한 곳이다.
+      defaultValueForSource={defaultFilterValueForSource}
     />
   );
 }

@@ -11,10 +11,19 @@ import {
   mailTemplates,
 } from '@/db/schema/mail';
 import { resolveMailEmailOrder } from '@/lib/contacts/mail-email-order';
-import { inngest } from '@/lib/inngest/client';
+import { campaignQueuedEvent, inngest } from '@/lib/inngest/client';
+import { logger } from '@/lib/logger';
 import { resolveSendAddress } from '@/lib/mail/send-address';
+import { dispatchLaneFor } from './campaign-dispatch-pace';
 import { withTestPrefix } from './test-campaign';
 import { loadOperationsDataScope, lockWriteScope } from '@/server/data-scope';
+import type { ActorAttribution } from '@/server/survey-access';
+import {
+  FIELDWORK_SHARE_ALL,
+  type FieldworkShare,
+  isShareRestricted,
+  shareTargetCondition,
+} from '@/server/fieldwork-share-scope';
 import {
   NO_BOUNCED_ADDRESSES,
   decryptSendAddressCells,
@@ -23,6 +32,8 @@ import {
   loadBouncedAddresses,
 } from '@/server/read-models/send-address';
 import type { CampaignFilterSnapshot } from '@/shared/contracts/mail';
+import type { BillingForecast } from '@/shared/contracts/mail-io';
+import { InternalFailure } from '@/server/internal-failure';
 
 import type {
   CancelCampaignInput,
@@ -35,6 +46,8 @@ import type {
   ResyncCampaignInput,
   ResyncCampaignResult,
 } from '../domain/mail-campaign';
+import { forecastSend, type SendForecastBasis } from '../domain/send-forecast';
+import { loadSendForecastBasis } from './send-forecast';
 
 /**
  * 단체 메일 생성 + 발송 큐잉.
@@ -52,15 +65,22 @@ import type {
  *     실패 시 campaign status → 'draft' 보상 롤백 (비-트랜잭션 db.update).
  *
  * 인증/캐시 갱신은 procedure(scoped) + 소비처 router.push 가 담당.
- * userId 는 인증된 context.user.id 를 procedure 가 주입. isGuest 도 procedure 가
- * context.user.id 에서 파생해 주입 — 서비스는 auth 를 재조회하지 않는다.
+ * creator 는 인증된 주체에서 procedure 가 파생해 주입한다 — 계정이면 created_by, 외주 실사
+ * 링크(단건 발송, ADR-0027)면 fieldwork_link_id 가 채워진다(0133 배타 CHECK). isExternal 도
+ * procedure 가 주체에서 파생해 주입 — 서비스는 auth 를 재조회하지 않는다.
+ *
+ * `opts.share` 는 발송자의 담당 범위다 — **필수**. 단체 발송은 계정만 지나는 표면이라 `FIELDWORK_SHARE_ALL`
+ * 이고, 단건 발송(`sendSingleCampaign`)이 발송자의 범위를 넘긴다. 범위는 **설문 행 잠금 아래에서** 다시 본다 —
+ * 단건 발송의 사전 확인과 이 트랜잭션 사이에 대상이 다른 범위로 옮겨지면 여기서 걸린다. 범위 밖 대상은 주소를
+ * 복호화하기 전에 NOT_FOUND 로 끝난다.
  */
 export async function createCampaign(
   input: CreateCampaignInput,
-  userId: string,
-  isGuest: boolean,
-  opts: { kind?: MailCampaignKind } = {},
+  creator: ActorAttribution,
+  isExternal: boolean,
+  opts: { kind?: MailCampaignKind; share: FieldworkShare },
 ): Promise<CreateCampaignResult> {
+  const { share } = opts;
   const kind: MailCampaignKind = opts.kind ?? 'bulk';
   const filterSnapshot: CampaignFilterSnapshot = (input.filterSnapshot ??
     {}) as CampaignFilterSnapshot;
@@ -73,12 +93,12 @@ export async function createCampaign(
   const result = await db.transaction(async (tx) => {
     // a. 현재 운영 scope 잠금. 모드 전환과 캠페인 생성을 직렬화하고 클라이언트 값은 신뢰하지 않는다.
     //    같은 잠금으로 컬럼 설정도 읽는다 — 발송 주소 순서가 캠페인 생성 도중 바뀌지 않는다.
-    const locked = await lockWriteScope(tx, input.surveyId, isGuest, {
+    const locked = await lockWriteScope(tx, input.surveyId, isExternal, {
       lock: 'share',
       columns: ['contactColumns', 'testContactColumns'],
     });
     if (!locked) {
-      throw new Error('설문을 찾을 수 없습니다.');
+      throw new ORPCError('NOT_FOUND', { message: '설문을 찾을 수 없습니다.' });
     }
     const { isTest } = locked;
     const emailOrder = resolveMailEmailOrder(
@@ -94,10 +114,17 @@ export async function createCampaign(
           eq(contactTargets.surveyId, input.surveyId),
           eq(contactTargets.isTest, isTest),
           inArray(contactTargets.id, uniqueTargetIds),
+          shareTargetCondition(share),
         ),
       );
     if (selectedTargets.length !== uniqueTargetIds.length) {
-      throw new Error('운영 모드가 변경되었습니다. 화면을 새로고침한 뒤 다시 시도하세요.');
+      // 범위에 묶인 발송자 — 범위 밖(또는 그 사이 범위가 옮겨진) 대상은 없는 대상과 같다.
+      if (isShareRestricted(share)) {
+        throw new ORPCError('NOT_FOUND', { message: '조사 대상을 찾을 수 없습니다.' });
+      }
+      throw new ORPCError('CONFLICT', {
+        message: '운영 모드가 변경되었습니다. 화면을 새로고침한 뒤 다시 시도하세요.',
+      });
     }
 
     // b. 템플릿 fetch — 실제/테스트 캠페인이 같은 템플릿을 공유한다.
@@ -113,7 +140,7 @@ export async function createCampaign(
       )
       .limit(1);
     if (!template) {
-      throw new Error('선택한 메일 템플릿을 찾을 수 없습니다.');
+      throw new ORPCError('NOT_FOUND', { message: '선택한 메일 템플릿을 찾을 수 없습니다.' });
     }
 
     // c. scope별 next run number — 단건은 1000001+ 대역으로 격리
@@ -124,7 +151,7 @@ export async function createCampaign(
     );
     const runNumber = Number(runRows[0]?.next_id ?? 0);
     if (!runNumber) {
-      throw new Error('회차 번호 발급에 실패했습니다.');
+      throw new InternalFailure('회차 번호 발급에 실패했습니다.');
     }
 
     // d. campaign insert (스냅샷 explicit field set — spread 금지)
@@ -144,14 +171,15 @@ export async function createCampaign(
         replyToSnapshot: template.replyTo,
         attachmentsSnapshot: template.attachments,
         filterSnapshot,
-        createdBy: userId,
+        createdBy: creator.accountUserId,
+        fieldworkLinkId: creator.fieldworkLinkId,
         status: 'queued',
         // 다음 순위로 보내기 — 요청에 없으면 켜짐(스위치가 생기기 전 동작).
         fallbackEnabled: input.fallbackEnabled ?? true,
       })
       .returning({ id: mailCampaigns.id });
     if (!campaign) {
-      throw new Error('단체 메일 생성에 실패했습니다.');
+      throw new InternalFailure('단체 메일 생성에 실패했습니다.');
     }
 
     // e. valid contact 재페치 — contact_pii 에서 발송 주소 후보 칸까지 같이 가져온다.
@@ -191,6 +219,7 @@ export async function createCampaign(
           eq(contactTargets.surveyId, input.surveyId),
           eq(contactTargets.isTest, isTest),
           inArray(contactTargets.id, uniqueTargetIds),
+          shareTargetCondition(share),
           isNull(contactTargets.unsubscribedAt),
           // 최근 결과코드 수신거부 — status(negative) 무관하게 발송 제외 (수신거부 3축).
           sql`NOT (${latestResultUnsubscribedSql})`,
@@ -224,9 +253,10 @@ export async function createCampaign(
     const skippedCount = uniqueTargetIds.length - validCount;
 
     if (validCount === 0) {
-      throw new Error(
-        '발송 가능한 수신자가 없습니다. 수신거부, 반송 이력 또는 이메일 누락 확인이 필요합니다.',
-      );
+      throw new ORPCError('BAD_REQUEST', {
+        message:
+          '발송 가능한 수신자가 없습니다. 수신거부, 반송 이력 또는 이메일 누락 확인이 필요합니다.',
+      });
     }
 
     // f. mail_recipients 벌크 insert (queued)
@@ -266,17 +296,20 @@ export async function createCampaign(
 
   // 트랜잭션 commit 후 Inngest event emit. 실패 시 status='draft' 보상 롤백.
   try {
-    await inngest.send({
-      name: 'mail/campaign.queued',
-      data: { campaignId: result.campaignId, surveyId: input.surveyId },
-    });
+    await inngest.send(
+      campaignQueuedEvent({
+        campaignId: result.campaignId,
+        surveyId: input.surveyId,
+        lane: dispatchLaneFor(result.queuedCount),
+      }),
+    );
   } catch (err) {
     await db
       .update(mailCampaigns)
       .set({ status: 'draft', updatedAt: new Date() })
       .where(eq(mailCampaigns.id, result.campaignId));
     const message = err instanceof Error ? err.message : '발송 큐 등록에 실패했습니다.';
-    throw new Error(
+    throw new InternalFailure(
       `단체 메일은 저장됐지만 발송 큐 등록에 실패했습니다 — ${message}. Inngest dev 서버 가 실행 중인지 확인하세요.`,
     );
   }
@@ -289,14 +322,14 @@ export async function createCampaign(
  * 'sending' 진행 중 단체 메일은 Inngest dispatcher 가 status='queued' 가드로 이미
  * 발송된 row 는 그대로 두고 미발송 row 만 영향. 단순화를 위해 sending 이후는 취소 불가.
  *
- * isGuest 는 procedure 가 인증된 context.user.id 에서 파생해 전달한다 — 게스트는 전역
+ * isExternal 는 procedure 가 인증된 context.user.id 에서 파생해 전달한다 — 외부 계정은 전역
  * 테스트 모드 플래그와 무관하게 항상 real 파티션만 쓴다. UPDATE WHERE 에 isTest 조건을
  * 넣어, 게스트가 테스트 파티션 campaignId 를 알아내도 취소가 닿지 않게 한다 — 파티션이
  * 안 맞으면 상태가 안 맞는 캠페인과 동일하게 처리(별도 에러 계약을 만들지 않는다).
  */
-export async function cancelCampaign(input: CancelCampaignInput, isGuest: boolean): Promise<void> {
+export async function cancelCampaign(input: CancelCampaignInput, isExternal: boolean): Promise<void> {
   // createCampaign(a단계)과 동일한 최소 조회 — 쓰기 파티션 산정을 위해서만 필요.
-  const locked = await lockWriteScope(db, input.surveyId, isGuest, { lock: 'none' });
+  const locked = await lockWriteScope(db, input.surveyId, isExternal, { lock: 'none' });
   const isTest = locked?.isTest ?? false;
 
   const updated = await db
@@ -313,7 +346,7 @@ export async function cancelCampaign(input: CancelCampaignInput, isGuest: boolea
     .returning({ id: mailCampaigns.id });
 
   if (updated.length === 0) {
-    throw new Error('발송 시작 후에는 취소할 수 없습니다.');
+    throw new ORPCError('CONFLICT', { message: '발송 시작 후에는 취소할 수 없습니다.' });
   }
 }
 
@@ -333,7 +366,7 @@ export async function resyncCampaign(input: ResyncCampaignInput): Promise<Resync
     .where(and(eq(mailCampaigns.id, input.campaignId), eq(mailCampaigns.surveyId, input.surveyId)))
     .limit(1);
 
-  if (!campaign) throw new Error('단체 메일을 찾을 수 없습니다.');
+  if (!campaign) throw new ORPCError('NOT_FOUND', { message: '단체 메일을 찾을 수 없습니다.' });
 
   const { reconcileCampaignRecipients } = await import('./campaign-reconcile');
   return reconcileCampaignRecipients(input.campaignId);
@@ -345,7 +378,7 @@ export async function resyncCampaign(input: ResyncCampaignInput): Promise<Resync
  */
 export async function fetchCandidateIds(
   input: FetchCandidateIdsInput,
-  isGuest: boolean,
+  isExternal: boolean,
 ): Promise<FetchCandidateIdsResult> {
   const { surveyId, filter } = input;
 
@@ -359,7 +392,12 @@ export async function fetchCandidateIds(
   // 마법사 페이지와 같은 컨텍스트·같은 해석 — 어긋나면 "필터 결과 전체 선택"이 화면에 보이는
   // 명단과 다른 집합을 고른다. 화면을 연 뒤 조건의 컨택원이 지워지는 등으로 해석되지 않는
   // 조건이 생기면 write 해석이 거부한다 — 버리면 화면보다 넓은 명단(빈 조건이면 전체)을 고른다.
-  const filterCtx = await loadContactFilterContext(surveyId, scope, { isGuest, surface: 'mail' });
+  const filterCtx = await loadContactFilterContext(surveyId, scope, {
+    isExternal,
+    surface: 'mail',
+    // 위저드 후보 고르기는 메일 탭(mail.view) 표면이라 외주 링크가 지나지 않는다.
+    share: FIELDWORK_SHARE_ALL,
+  });
   const resolved = await resolveContactFilter(filterCtx, filter, { mode: 'write' });
   const unrespondedOnly = filter.unrespondedOnly ?? false;
 
@@ -393,13 +431,37 @@ export async function fetchCandidateIds(
   };
 }
 
+function safeForecast(
+  basis: SendForecastBasis,
+  sendCount: number,
+  surveyId: string,
+): BillingForecast | null {
+  try {
+    return forecastSend(basis, sendCount);
+  } catch (err) {
+    logger.warn({ err, surveyId }, '[mail-preflight] 발송 확인 창 정산 예측 실패 — 블록 없이 진행');
+    return null;
+  }
+}
+
 /**
  * 마법사 ⑤ preflight — campaigns-read 의 preflightRecipients 를 한 번 더 노출.
+ *
+ * `billingForecast` 를 켜면(내부 계정만 — procedure 가 정한다) 지금 주기 정산 재료를 수신자 판정과 함께 읽어
+ * 이번 발송 `validCount` 를 더한 예측을 싣는다. 예측이 실패해도 preflight 는 성공한다(블록만 빠진다).
  */
 export async function previewPreflight(
   input: PreviewPreflightInput,
+  opts: { billingForecast: boolean },
 ): Promise<PreviewPreflightResult> {
   const { surveyId, selectedContactIds } = input;
+
+  const forecastBasis = opts.billingForecast
+    ? loadSendForecastBasis({ surveyId }).catch((err: unknown) => {
+        logger.warn({ err, surveyId }, '[mail-preflight] 발송 확인 창 정산 예측 실패 — 블록 없이 진행');
+        return null;
+      })
+    : Promise.resolve(null);
 
   const { preflightRecipients } = await import('./campaigns-read');
   const [scope, bounced] = await Promise.all([
@@ -412,7 +474,9 @@ export async function previewPreflight(
     selectedContactIds,
     bounced,
   });
+  const basis = await forecastBasis;
   return {
+    billingForecast: basis ? safeForecast(basis, result.validIds.length, surveyId) : null,
     validCount: result.validIds.length,
     unsubscribedCount: result.unsubscribedIds.length,
     excludedByCodeCount: result.excludedByCodeIds.length,

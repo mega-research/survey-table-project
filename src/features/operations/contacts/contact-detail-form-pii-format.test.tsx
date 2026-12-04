@@ -28,7 +28,10 @@ vi.mock('@/shared/lib/rpc', () => ({
   },
 }));
 
+import { surveyCapabilityValues } from '@/shared/contracts/workspace';
+
 import { ContactDetailForm } from './contact-detail-form';
+import { contactDetailPermissions } from './contact-detail-permissions';
 
 const scheme: ContactColumnScheme = {
   version: 1,
@@ -44,8 +47,11 @@ function renderForm(email: string) {
   render(
     <ContactDetailForm
       surveyId="sv-1"
+      basePath="/surveys/sv-1/operations"
       scheme={scheme}
       resultCodes={[]}
+      // 명단 수정이 열린 주체(내부 계정)의 화면이다 — 저장 선차단은 고칠 수 있는 사람에게만 뜻이 있다.
+      permissions={contactDetailPermissions(new Set(surveyCapabilityValues), { proxyRespond: true })}
       initial={{
         id: 'ct-1',
         resid: 8993,
@@ -57,7 +63,6 @@ function renderForm(email: string) {
         memo: null,
         contactMethod: null,
         respondedAt: null,
-        inviteToken: 'tok',
         inviteCode: 'code',
         responseId: null,
         attempts: [],

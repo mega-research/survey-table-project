@@ -31,7 +31,9 @@ import { FilterResetButton } from '@/features/operations/filters/filter-reset-bu
 import { HeaderFilterPopover } from '@/features/operations/filters/header-filter-popover';
 import { StatusPill } from '@/features/operations/profiles/status-pill';
 import { FallbackEnabledCheckbox } from '@/features/operations/mail-campaign/fallback-enabled-checkbox';
+import { LinkClickMark } from '@/features/operations/link-click-mark';
 import { RecipientStatusBadge } from '@/features/operations/mail-campaign/recipient-status-badge';
+import { SendBillingForecast } from '@/features/operations/mail-campaign/send-billing-forecast';
 import {
   PAGER_ELLIPSIS_CLASS,
   PAGER_ITEM_CLASS,
@@ -55,16 +57,19 @@ import type { ContactResultCode } from '@/shared/contracts/contacts';
 import type { ContactAssignmentOption } from '@/shared/contracts/contacts-io';
 import type { CampaignFilterSnapshot } from '@/shared/contracts/mail';
 import type {
+  BillingForecast,
   CampaignCandidateRow,
   CampaignExclusionCounts,
   CampaignSortDir,
-  CampaignSortKey,
+  CampaignListSortKey,
 } from '@/shared/contracts/mail-io';
 import {
   CAMPAIGN_HEADER_FILTER_COLUMNS,
   FILTER_SOURCE,
-  MAIL_FILTER_OPTIONS,
+  HEADER_FILTER_VALUE_MAX_LENGTH,
+  LINK_CLICK_COLUMN_LABEL,
 } from '@/lib/operations/filter-shared';
+import { internalOperationsPaths } from '@/utils/operations-paths';
 
 interface Props {
   surveyId: string;
@@ -80,7 +85,7 @@ interface Props {
   initialTemplateId: string | null;
   columnCandidates: ColumnCandidate[];
   resultCodeOptions: ContactResultCode[];
-  /** 「현재 컨택원」 값 선택지 — 게스트에게는 빈 배열(후보에도 열이 없다). */
+  /** 「현재 컨택원」 값 선택지 — 외부 주체에게는 빈 배열(후보에도 열이 없다). */
   assignmentOptions: ContactAssignmentOption[];
   /**
    * 주소에 실렸지만 지금 해석되지 않아 빠진 조건 수(지워진 컨택원 등). 0 보다 크면 명단이
@@ -88,8 +93,13 @@ interface Props {
    */
   unresolvedClauseCount: number;
   initialClauses: { op: 'AND' | 'OR' | null; source: string; value: string }[];
-  sort: CampaignSortKey;
+  sort: CampaignListSortKey;
   dir: CampaignSortDir;
+  /**
+   * 컬럼 설정의 기본 정렬 열(`attrs.<key>`, 지정이 없으면 'resid') — 주소에 정렬이 없으면 이 순서로 열린다.
+   * 그 열이 메일 표시 열이면 머리글을 눌러 이 정렬로 돌아오거나 방향을 뒤집을 수 있다.
+   */
+  defaultSortKey?: CampaignListSortKey;
   /** 컬럼 설정에서 "메일 표시" 를 켠 attrs 컬럼 — 시스템ID 다음에 붙는다. */
   mailColumns: MailDisplayColumn[];
   /** 맨 앞 시스템ID 열을 그리는가 — 컬럼 설정의 메일 표시 스위치 */
@@ -109,6 +119,7 @@ export function CampaignWizard({
   initialClauses,
   sort,
   dir,
+  defaultSortKey,
   mailColumns,
   showResid,
 }: Props) {
@@ -136,6 +147,8 @@ export function CampaignWizard({
     emailMissing: number;
     bounced: number;
     notFound: number;
+    /** 관리자에게만 오는 정산 예측 — 게스트·예측 실패면 null 이고 블록을 그리지 않는다 */
+    billingForecast: BillingForecast | null;
   } | null>(null);
 
   // "미응답자만" 토글 (별도 체크박스) — 변경 시 URL 로 push
@@ -170,7 +183,7 @@ export function CampaignWizard({
     router.push(`?${next.toString()}`);
   }
 
-  function changeSort(key: CampaignSortKey) {
+  function changeSort(key: CampaignListSortKey) {
     // 같은 컬럼 재클릭 → 방향 토글, 다른 컬럼 → asc 부터.
     const nextDir: CampaignSortDir = sort === key && dir === 'asc' ? 'desc' : 'asc';
     const next = new URLSearchParams(searchParams?.toString() ?? '');
@@ -298,6 +311,7 @@ export function CampaignWizard({
           emailMissing: result.emailMissingCount,
           bounced: result.bouncedCount,
           notFound: result.notFoundCount,
+          billingForecast: result.billingForecast,
         });
         setConfirmOpen(true);
       } catch (err) {
@@ -317,7 +331,7 @@ export function CampaignWizard({
           filterSnapshot: buildFilterSnapshot(currentFilter),
           fallbackEnabled,
         });
-        router.push(`/admin/surveys/${surveyId}/operations/mail/campaigns/${result.campaignId}`);
+        router.push(internalOperationsPaths(surveyId).mailCampaign(result.campaignId));
       } catch (err) {
         toast.error(getErrorMessage(err, '단체 메일 생성 실패'));
       }
@@ -333,7 +347,13 @@ export function CampaignWizard({
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div className="space-y-2">
             <Label htmlFor="template">메일 템플릿</Label>
-            <Select value={templateId} onValueChange={changeTemplate}>
+            <Select
+              items={[...templates.map((t) => ({ value: t.id, label: t.name }))]}
+              value={templateId || null}
+              onValueChange={(value) => {
+                if (value !== null) changeTemplate(value);
+              }}
+            >
               <SelectTrigger id="template">
                 <SelectValue placeholder="템플릿 선택" />
               </SelectTrigger>
@@ -478,13 +498,34 @@ export function CampaignWizard({
                     />
                   </th>
                 ) : null}
-                {mailColumns.map((c) => (
-                  <th key={`${c.kind}.${c.key}`} className="px-3 py-2">
-                    {c.label}
-                  </th>
-                ))}
+                {mailColumns.map((c) => {
+                  const columnSortKey = c.kind === 'attrs' ? (`attrs.${c.key}` as const) : null;
+                  return (
+                    <th key={`${c.kind}.${c.key}`} className="px-3 py-2">
+                      <span className="inline-flex items-center gap-1">
+                        {columnSortKey !== null && columnSortKey === defaultSortKey ? (
+                          <SortHeader
+                            label={c.label}
+                            sortKey={columnSortKey}
+                            activeSort={sort}
+                            dir={dir}
+                            onSort={changeSort}
+                          />
+                        ) : (
+                          c.label
+                        )}
+                        <PreviewHeaderFilter
+                          surveyId={surveyId}
+                          source={c.source}
+                          label={c.label}
+                          resultCodeOptions={resultCodeOptions}
+                          assignmentOptions={assignmentOptions}
+                        />
+                      </span>
+                    </th>
+                  );
+                })}
                 <th className="px-3 py-2">이메일</th>
-                <th className="px-3 py-2">그룹</th>
                 <th className="px-3 py-2">
                   <span className="inline-flex items-center gap-1">
                     <SortHeader label="응답" sortKey="responded" activeSort={sort} dir={dir} onSort={changeSort} />
@@ -507,6 +548,19 @@ export function CampaignWizard({
                     <PreviewHeaderFilter
                       surveyId={surveyId}
                       source={FILTER_SOURCE.EMAIL}
+                      resultCodeOptions={resultCodeOptions}
+                    />
+                  </span>
+                </th>
+                <th
+                  className="px-3 py-2"
+                  title="어느 발송 회차에서든 메일의 설문 링크를 눌렀는가 — 눌렀다는 것이지 응답했다는 것은 아닙니다"
+                >
+                  <span className="inline-flex items-center gap-1">
+                    {LINK_CLICK_COLUMN_LABEL}
+                    <PreviewHeaderFilter
+                      surveyId={surveyId}
+                      source={FILTER_SOURCE.LINK_CLICK}
                       resultCodeOptions={resultCodeOptions}
                     />
                   </span>
@@ -558,7 +612,6 @@ export function CampaignWizard({
                       </td>
                     ))}
                     <td className="px-3 py-2 text-slate-900">{r.emailMasked}</td>
-                    <td className="px-3 py-2 text-slate-600">{r.groupValue ?? '—'}</td>
                     <td className="px-3 py-2 text-xs">
                       <ResponseCell status={r.responseStatus} progressPct={r.progressPct} />
                     </td>
@@ -568,6 +621,9 @@ export function CampaignWizard({
                       ) : (
                         <span className="text-slate-400">—</span>
                       )}
+                    </td>
+                    <td className="px-3 py-2 text-xs">
+                      <LinkClickMark state={r.linkClick} />
                     </td>
                     <td className="px-3 py-2 text-xs text-slate-600">
                       {r.latestResultCode ?? '—'}
@@ -660,6 +716,9 @@ export function CampaignWizard({
                   {preflightSummary.valid.toLocaleString('ko-KR')}명
                 </span>
               </div>
+              {preflightSummary.billingForecast ? (
+                <SendBillingForecast forecast={preflightSummary.billingForecast} />
+              ) : null}
               {preflightSummary.unsubscribed > 0 ? (
                 <div className="text-rose-600">
                   수신거부로 제외: {preflightSummary.unsubscribed.toLocaleString('ko-KR')}명
@@ -721,10 +780,10 @@ function SortHeader({
   onSort,
 }: {
   label: string;
-  sortKey: CampaignSortKey;
-  activeSort: CampaignSortKey;
+  sortKey: CampaignListSortKey;
+  activeSort: CampaignListSortKey;
   dir: CampaignSortDir;
-  onSort: (key: CampaignSortKey) => void;
+  onSort: (key: CampaignListSortKey) => void;
 }) {
   const active = activeSort === sortKey;
   return (
@@ -768,31 +827,36 @@ function ResponseCell({
 
 /**
  * 미리보기 표 헤더의 깔때기 필터 — 조사 대상 목록과 같은 HeaderFilterPopover 를
- * 그대로 쓴다 (URL hcol/hm/hv 직렬화·빌더 상호배타 경고 포함). 라벨은 서버 파싱
- * 후보와 같은 목록(CAMPAIGN_HEADER_FILTER_COLUMNS)에서 가져와 한 곳에서만 관리한다.
+ * 그대로 쓴다 (URL hcol/hm/hv 직렬화·빌더 상호배타 경고 포함). 고정 열의 라벨은 서버 파싱
+ * 후보와 같은 목록(CAMPAIGN_HEADER_FILTER_COLUMNS)에서 가져오고, 메일 표시 열은 그 열의 라벨을 넘긴다.
  */
 function PreviewHeaderFilter({
   surveyId,
   source,
+  label: labelOverride,
   resultCodeOptions,
+  assignmentOptions = [],
 }: {
   surveyId: string;
   source: string;
+  label?: string;
   resultCodeOptions: ContactResultCode[];
+  assignmentOptions?: ContactAssignmentOption[];
 }) {
-  const label = CAMPAIGN_HEADER_FILTER_COLUMNS.find((c) => c.source === source)?.label ?? source;
+  const label =
+    labelOverride ??
+    CAMPAIGN_HEADER_FILTER_COLUMNS.find((c) => c.source === source)?.label ??
+    source;
   return (
     <HeaderFilterPopover
       surveyId={surveyId}
       source={source}
       label={label}
-      // system.email_count 는 popover 의 kind 분기에 없어 고정 옵션 주입이 필요하다.
-      {...(source === FILTER_SOURCE.EMAIL
-        ? {
-            fixedOptions: MAIL_FILTER_OPTIONS.map((o) => ({ value: o.value, label: o.label })),
-          }
-        : {})}
+      // 이 화면의 조건은 캠페인 스냅샷으로 다시 나간다(필터 결과 전체 선택·발송) — 스냅샷이 받는 길이까지만.
+      maxValueLength={HEADER_FILTER_VALUE_MAX_LENGTH}
+      // 선택지는 열 정의 표가 정한다(조사 대상 목록과 같은 깔때기) — 재료만 넘긴다.
       resultCodeOptions={resultCodeOptions}
+      assignmentOptions={assignmentOptions}
     />
   );
 }

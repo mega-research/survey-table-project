@@ -2,9 +2,10 @@ import 'server-only';
 
 import { inArray, sql, type SQL } from 'drizzle-orm';
 
-import { db } from '@/db';
+import { db, type DbOrTx } from '@/db';
 import { surveys } from '@/db/schema';
 import { extractResultCodeStatuses } from '@/lib/contacts/result-code-statuses-normalize';
+import { type FieldworkShare, shareTargetSql } from '@/server/fieldwork-share-scope';
 import type { ContactResultCode } from '@/shared/contracts/contacts';
 
 /**
@@ -17,15 +18,22 @@ import type { ContactResultCode } from '@/shared/contracts/contacts';
  * 기록했으면 센다(any-time).
  *
  * 파티션은 조사 대상과 응답이 같은 `is_test` 다. 반환은 surveyId → 수, 0건인 설문은 키가 없다.
+ *
+ * `share` 는 담당 범위(`server/fieldwork-share-scope`) — 나눈 외주 링크의 응답 현황이 자기 범위 대상만 센다.
+ * 범위는 한 설문의 링크 것이라 설문 하나를 물을 때만 의미가 있다. 여러 설문을 한꺼번에 세는 내부
+ * 목록은 `FIELDWORK_SHARE_ALL` 을 명시한다 — 기본값을 두지 않는다(빠뜨리면 열리는 쪽이라 tsc 가 잡게).
  */
 export async function getFieldworkCompletedCounts(
   surveyIds: readonly string[],
   isTest: boolean,
+  share: FieldworkShare,
+  /** 쿼터 「완료」 조건의 제출 판정이 잠금을 쥔 트랜잭션을 넘긴다 — 전역 db 로 새면 풀을 잡아먹는다. */
+  executor: DbOrTx = db,
 ): Promise<Map<string, number>> {
   const result = new Map<string, number>();
   if (surveyIds.length === 0) return result;
 
-  const codeRows = await db
+  const codeRows = await executor
     .select({ id: surveys.id, codes: surveys.contactResultCodes })
     .from(surveys)
     .where(inArray(surveys.id, [...surveyIds]));
@@ -39,16 +47,17 @@ export async function getFieldworkCompletedCounts(
     sql`, `,
   );
 
-  const rows = await db.execute<{ survey_id: string; count: number }>(sql`
+  // 결과코드 기록(contact_attempts)에서 출발한다 — 조사 대상 전체에서 출발해 사람마다 기록을 찾으면
+  // 설문 id 로 좁히지 않아 모든 설문의 대상(스테이징 7.3만)을 훑었다(설문 목록 한 번에 ~0.25초, 11/30).
+  // 기록은 실사를 한 대상에만 있어 훨씬 적다. 한 사람에게 완료 기록이 여럿이면 DISTINCT 가 한 번만 센다.
+  const rows = await executor.execute<{ survey_id: string; count: number }>(sql`
     WITH positive_codes (survey_id, code) AS (VALUES ${pairValues})
-    SELECT ct.survey_id, count(*)::int AS count
-      FROM contact_targets ct
+    SELECT ct.survey_id, count(DISTINCT ct.id)::int AS count
+      FROM contact_attempts ca
+      JOIN contact_targets ct ON ct.id = ca.contact_target_id
+      JOIN positive_codes pc ON pc.survey_id = ct.survey_id AND pc.code = ca.result_code
      WHERE ct.is_test = ${isTest}
-       AND EXISTS (SELECT 1
-                     FROM contact_attempts ca
-                     JOIN positive_codes pc
-                       ON pc.survey_id = ct.survey_id AND pc.code = ca.result_code
-                    WHERE ca.contact_target_id = ct.id)
+       AND ${shareTargetSql(share, sql`ct.id`)}
        AND NOT EXISTS (SELECT 1
                          FROM survey_responses sr
                         WHERE sr.contact_target_id = ct.id

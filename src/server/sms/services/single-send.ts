@@ -53,6 +53,7 @@ import {
   preloadSmsSendFunds,
   resolveSmsSendAvailability,
 } from './send-availability';
+import { InternalFailure } from '@/server/internal-failure';
 
 /**
  * 단건 문자 — 조사 대상 한 명에게 문자 한 통.
@@ -238,7 +239,7 @@ async function insertSingleCampaign(
       sql`SELECT next_sms_campaign_run_number(${input.surveyId}, ${isTest}, 'single') AS next_id`,
     );
     const runNumber = Number(runRows[0]?.next_id ?? 0);
-    if (!runNumber) throw new Error('문자 회차 번호 발급에 실패했습니다.');
+    if (!runNumber) throw new InternalFailure('문자 회차 번호 발급에 실패했습니다.');
 
     // c. 같은 요청이 먼저 만든 회차가 있으면 그것을 돌려준다(버튼 연타 · 재시도). 발송 가능
     //    판정보다 먼저 본다 — 이미 만든 회차를 그사이 바뀐 사정으로 막지 않는다.
@@ -303,13 +304,13 @@ async function insertSingleCampaign(
         estimatedCost,
       })
       .returning({ id: smsCampaigns.id });
-    if (!campaign) throw new Error('문자 회차 생성에 실패했습니다.');
+    if (!campaign) throw new InternalFailure('문자 회차 생성에 실패했습니다.');
 
     const [batch] = await tx
       .insert(smsSendBatches)
       .values({ campaignId: campaign.id, stage: 'created' })
       .returning({ id: smsSendBatches.id });
-    if (!batch) throw new Error('발송 묶음 생성에 실패했습니다.');
+    if (!batch) throw new InternalFailure('발송 묶음 생성에 실패했습니다.');
 
     await tx.insert(smsRecipients).values({
       campaignId: campaign.id,

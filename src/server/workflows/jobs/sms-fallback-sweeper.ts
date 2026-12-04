@@ -112,7 +112,11 @@ export async function runSmsFallbackSweep(
 }
 
 /**
- * 문자 대체 발송 정기 점검 — 10분마다 (KST).
+ * 문자 대체 발송 정기 점검 — 한국 시간 8~21시 매시 정각(하루 14번).
+ *
+ * 2026-12-04 사용자 결정 — Inngest 실행 수를 줄이려고 메일(9~18시 매시)처럼 줄였다. 문자는 밤 9시 ~ 아침 8시
+ * 발송이 막혀 그 시간에 할 일이 거의 없다. 대가: 멈춘 묶음 복구 · 보류된 대체 발송이 최대 1시간 늦고, 밤사이
+ * 남은 것은 8시에 처리된다.
  *
  * 메일의 `mailFallbackSweeper` 와 따로 돈다 — 문자 발송 서비스의 장애가 메일 대체 발송을 멈추지
  * 않게(ADR-0037). 단계는 전부 다시 불려도 같은 결과다 — 처리 대기 표식이 한 번만 처리되게 하고,
@@ -122,6 +126,6 @@ export async function runSmsFallbackSweep(
  * 운영: Inngest 자동 sync 가 끊겨 있어 배포 후 대시보드 수동 Resync 필수.
  */
 export const smsFallbackSweeper = inngest.createFunction(
-  { id: FUNCTION_ID, triggers: [{ cron: 'TZ=Asia/Seoul */10 * * * *' }], retries: 2 },
+  { id: FUNCTION_ID, triggers: [{ cron: 'TZ=Asia/Seoul 0 8-21 * * *' }], retries: 2 },
   async (fnCtx) => runSmsFallbackSweep(fnCtx.step as SmsSweepStep, ctxLogger(fnCtx)),
 );

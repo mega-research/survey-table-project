@@ -24,6 +24,7 @@ import {
 } from '@/server/read-models/contact-filter-resolution';
 
 import { resolvedFilterForTest } from '../helpers/resolved-contact-filter';
+import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 
 const run = process.env['RUN_REALDB'] === '1' ? describe : describe.skip;
 
@@ -41,7 +42,7 @@ run('캠페인 필터 실 DB 왕복', () => {
     await db.delete(surveys).where(eq(surveys.id, surveyId));
   });
 
-  it('그룹·최근 결과코드·메모 깔때기가 실제 PG 에서 실행된다 (count 포함)', async () => {
+  it('최근 결과코드·메모 깔때기가 실제 PG 에서 실행된다 (count 포함)', async () => {
     const campaignId = randomUUID();
     const targetA = randomUUID();
     const targetB = randomUUID();
@@ -88,17 +89,6 @@ run('캠페인 필터 실 DB 왕복', () => {
     ]);
 
     const base = { surveyId, campaignId, scope: 'real' as const };
-
-    const byGroup = await listCampaignRecipients({ ...base, groupValues: ['모바일'] });
-    expect(byGroup.total).toBe(1);
-    expect(byGroup.rows.map((r) => r.contactResid)).toEqual([1]);
-
-    const byEmptyGroup = await listCampaignRecipients({
-      ...base,
-      groupValues: [FILTER_NONE_VALUE],
-    });
-    expect(byEmptyGroup.total).toBe(1);
-    expect(byEmptyGroup.rows.map((r) => r.contactResid)).toEqual([2]);
 
     const byResult = await listCampaignRecipients({ ...base, resultCodes: ['1.조사완료'] });
     expect(byResult.total).toBe(1);
@@ -219,8 +209,9 @@ run('캠페인 필터 실 DB 왕복', () => {
 
     // 단체 메일 깔때기의 응답 열은 스킴과 무관한 고정 열이다(surface: 'mail').
     const filterCtx = await loadContactFilterContext(surveyId, 'real', {
-      isGuest: false,
+      isExternal: false,
       surface: 'mail',
+      share: FIELDWORK_SHARE_ALL,
     });
     const filter = await resolveContactFilter(
       filterCtx,

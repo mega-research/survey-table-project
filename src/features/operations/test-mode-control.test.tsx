@@ -73,6 +73,13 @@ const COOKIE_NAME = `ops-test-view-${SURVEY_ID}`;
 /** 헤더의 테스트 모드 버튼 — 상태에 따라 「테스트 모드」 또는 「테스트 데이터 보는 중」이다. */
 const trigger = () => screen.getByRole('button', { name: /테스트 (모드|데이터 보는 중)/ });
 
+/** 한 프레임을 넘긴다 — Base UI 메뉴 버튼의 누름(requestAnimationFrame 으로 미룸)이 적용된 뒤를 본다. */
+async function nextFrame() {
+  await act(async () => {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  });
+}
+
 /** 메뉴 항목을 순서대로 — 일반 항목과 켜고 끄는 항목(menuitemcheckbox)을 함께. */
 function menuEntries(menu: HTMLElement) {
   return [...menu.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')].map((el) => ({
@@ -446,6 +453,10 @@ describe('TestModeControl global state sync', () => {
 });
 
 describe('TestModeControl 브라우저별 테스트 데이터 보기', () => {
+  // Base UI 1.9 메뉴 버튼의 누름은 한 프레임 뒤(requestAnimationFrame)에 적용된다. 호버로 열린 메뉴에서
+  // 누름은 메뉴를 닫지 않고 「클릭으로 연 메뉴」로 올릴 뿐이고, 그다음 누름이 닫는다(보통 토글).
+  // 예전 테스트는 두 번 누른 뒤에도 열려 있다고 적어, 두 누름이 한 프레임 안에 들어온 실행에서만 통과했다
+  // (2026-12-04 — 단독에서도 몇 번에 한 번 실패). 그래서 누를 때마다 그 프레임을 넘긴 뒤 본다.
   it('버튼은 눌러도 아무것도 바꾸지 않고 메뉴만 연다 — 호버로 열린 메뉴를 클릭이 닫지 않는다', async () => {
     const user = userEvent.setup();
     render(
@@ -455,11 +466,19 @@ describe('TestModeControl 브라우저별 테스트 데이터 보기', () => {
       />,
     );
 
-    await user.click(trigger());
-
+    await user.hover(trigger());
     expect(await screen.findByRole('menu')).toBeInTheDocument();
+
     await user.click(trigger());
+    await nextFrame();
     expect(screen.getByRole('menu')).toBeInTheDocument();
+    expect(controlSetTestModeMock).not.toHaveBeenCalled();
+    expect(refreshMock).not.toHaveBeenCalled();
+
+    // 클릭으로 연 메뉴가 되었으니 다시 누르면 닫힌다 — 그래도 아무것도 바꾸지 않는다.
+    await user.click(trigger());
+    await nextFrame();
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
     expect(controlSetTestModeMock).not.toHaveBeenCalled();
     expect(refreshMock).not.toHaveBeenCalled();
   });

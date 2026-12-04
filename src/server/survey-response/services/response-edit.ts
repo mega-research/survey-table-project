@@ -9,10 +9,11 @@ import {
   surveyResponses,
   surveys,
 } from '@/db/schema';
-import { SurveyOwnershipError } from '@/lib/auth/require-survey-ownership';
+import { SurveyAccessError, type ActorAttribution } from '@/server/survey-access';
 import { decryptQuestionResponses, withoutEncryptedAnswers } from '@/lib/crypto/response-pii';
 import { logger } from '@/lib/logger';
 import { readBrowserTestView, resolveWriteScopeIsTest } from '@/server/data-scope';
+import { type FieldworkShare, shareTargetCondition, shareTargetSql } from '@/server/fieldwork-share-scope';
 import { buildChangedQuestions, diffQuestionResponses } from '@/lib/operations/response-edit-diff';
 import { pinnedVersionId } from '@/shared/contracts/survey';
 import { calculateProgressPct, getProgressSnapshot } from './response-progress';
@@ -20,8 +21,6 @@ import { calculateProgressPct, getProgressSnapshot } from './response-progress';
 import type { SaveAdminEditInput } from '../domain/response-edit';
 import { finalizeAnswers, loadFinalizationMaterial } from './answer-finalization';
 import { assertAnswerValueSize, detectQuotaOverflow } from './submitted-answers';
-
-export { SurveyOwnershipError };
 
 /** 응답 편집 거부 사유. */
 export type ResponseEditErrorReason =
@@ -83,34 +82,53 @@ function buildMigrationMetadataSql(fromVersionId: string | null) {
  *
  * spread 사용 금지 — 명시적 set 만.
  *
- * 인증은 authed 미들웨어가 담당. 단 소유권 검증(surveys row 존재 확인)은 인증과
- * 별개이므로 service 안에 보존한다 — 없는 설문이면 SurveyOwnershipError('not_found').
- * 캐시 갱신(revalidatePath)은 소비처 router.push 로 대체한다.
+ * 인증·설문 접근은 procedure 관문이 담당한다. 단 존재 확인(surveys row)은 service 안에
+ * 보존한다 — env grant 게스트 경로는 관문이 DB 를 안 보므로 여기가 유일한 확인이고,
+ * 없는 설문이면 SurveyAccessError('not_found'). 캐시 갱신은 소비처 router.push 로 대체한다.
  *
- * isGuest 는 procedure 가 이미 인증한 context.user.id 에서 파생해 전달한다(다른
- * feature 의 scoped 절차와 동일 패턴) — 게스트는 전역 테스트 모드 플래그와 무관하게
+ * isExternal 는 procedure 가 이미 인증한 context.user.id 에서 파생해 전달한다(다른
+ * feature 의 scoped 절차와 동일 패턴) — 외부 계정은 전역 테스트 모드 플래그와 무관하게
  * 항상 real 파티션만 읽고 쓴다. select/UPDATE 모두 resolveWriteScopeIsTest 로 확정한
  * isTest 값으로 스코프를 좁혀, 테스트 파티션 responseId 를 알아내도 편집이 닿지 않게
  * 한다 — 파티션이 안 맞으면 존재하지 않는 응답과 동일하게 response_not_found 로 처리.
  */
+/**
+ * 편집 이력에 남길 「누가 고쳤는가」 — 계정 칸과 링크 칸 중 하나만 채워진다(0133, ADR-0027).
+ *
+ * 이메일은 계정 주체일 때만 있다. 링크에는 계정이 없어 이력 화면은 그 행을 「외주」로 읽는다.
+ */
+export interface ResponseEditor {
+  attribution: ActorAttribution;
+  email: string | null;
+}
+
 export async function saveAdminEdit(
   input: SaveAdminEditInput,
-  editor: { id: string | null; email: string | null },
-  isGuest: boolean,
+  editor: ResponseEditor,
+  isExternal: boolean,
+  /**
+   * 담당 범위(ADR-0035, fieldwork-multi-company 티켓 06) — **필수**. 범위 밖 응답(나눈 링크에서는 대상 없는
+   * 공개 응답 포함)은 존재하지 않는 응답과 같이 `response_not_found` 다. 조회와 UPDATE 둘 다에 건다 —
+   * 그 사이 연구원이 범위를 옮기면 UPDATE 가 0행이 되어 옮겨 간 응답을 고치지 못한다.
+   */
+  share: FieldworkShare,
 ): Promise<{ ok: true }> {
+  const shareCondition = shareTargetCondition(share, surveyResponses.contactTargetId);
   const { surveyId, responseId, questionResponses } = input;
 
-  // 소유권 검증 — surveys row 존재 확인 (require-survey-ownership.ts 패턴 인라인 복제)
-  // testModeEnabled 도 함께 읽어 쓰기 파티션 산정에 재사용 — 별도 쿼리를 추가하지 않는다.
+  // 존재 확인 — 관문(assertScopedSurveyCapabilityRpc)이 앞서지만, env grant 게스트
+  // 경로는 관문이 DB 를 안 보므로 여기 확인이 유일한 존재 확인이다(티켓 11 — 구
+  // SurveyOwnershipError 를 코어 SurveyAccessError 로 흡수). 이 쿼리는 검증 전용이
+  // 아니다: testModeEnabled(쓰기 파티션)·currentVersionId(낙관 버전 가드)도 함께 읽는다.
   const ownerRow = await db.query.surveys.findFirst({
     where: eq(surveys.id, surveyId),
     columns: { id: true, testModeEnabled: true, currentVersionId: true, testVersionId: true },
   });
-  if (!ownerRow) throw new SurveyOwnershipError('not_found');
+  if (!ownerRow) throw new SurveyAccessError('not_found');
 
   const isTest = resolveWriteScopeIsTest(
     ownerRow.testModeEnabled,
-    isGuest,
+    isExternal,
     await readBrowserTestView(surveyId),
   );
 
@@ -119,6 +137,7 @@ export async function saveAdminEdit(
       eq(surveyResponses.id, responseId),
       eq(surveyResponses.surveyId, surveyId),
       eq(surveyResponses.isTest, isTest),
+      shareCondition,
     ),
   });
   if (!existing) throw new ResponseEditError('response_not_found');
@@ -308,6 +327,7 @@ export async function saveAdminEdit(
           eq(surveyResponses.surveyId, surveyId),
           eq(surveyResponses.isTest, isTest),
           isNull(surveyResponses.deletedAt),
+          shareCondition,
           // 종결 상태를 쓰는 저장은 조회 당시 상태가 그대로일 때만 통과한다. terminalStatusSet 은
           // 트랜잭션 밖에서 읽은 existing.status 로 정해지므로, 그 사이 재응답 허용이
           // in_progress 로 되돌렸다면 이 UPDATE 가 completed·screened_out 을 다시 덮어쓴다 —
@@ -320,11 +340,16 @@ export async function saveAdminEdit(
       .returning({ id: surveyResponses.id });
 
     if (updated.length === 0) {
-      // 0행의 원인은 둘이다 — 동시 삭제, 또는 위 상태 가드. 삭제가 아니면 상태 충돌이다.
+      // 0행의 원인은 셋이다 — 동시 삭제, 위 상태 가드, 그 사이 담당 범위가 옮겨 감. 범위 밖이면 없음,
+      // 삭제가 아니면 상태 충돌이다.
       const [current] = await tx
-        .select({ deletedAt: surveyResponses.deletedAt })
+        .select({
+          deletedAt: surveyResponses.deletedAt,
+          inShare: sql<boolean>`${shareTargetSql(share, surveyResponses.contactTargetId)}`,
+        })
         .from(surveyResponses)
         .where(and(eq(surveyResponses.id, responseId), eq(surveyResponses.surveyId, surveyId)));
+      if (current?.inShare === false) throw new ResponseEditError('response_not_found');
       throw new ResponseEditError(
         current && current.deletedAt === null ? 'status_conflict' : 'response_deleted',
       );
@@ -340,7 +365,8 @@ export async function saveAdminEdit(
         answersBefore: migrationHistoryBefore.answersBefore,
         answersAfter: withoutEncryptedAnswers(storedResponses),
         actor: 'admin',
-        editedBy: editor.id,
+        // 외주 링크(ADR-0027)가 옮긴 줄은 계정이 없어 비어 있다 — 이력 표에는 링크 칸이 없다.
+        editedBy: editor.attribution.accountUserId,
         editorEmail: editor.email,
       });
     }
@@ -349,7 +375,8 @@ export async function saveAdminEdit(
       await tx.insert(responseEditLogs).values({
         responseId,
         surveyId,
-        editedBy: editor.id,
+        editedBy: editor.attribution.accountUserId,
+        fieldworkLinkId: editor.attribution.fieldworkLinkId,
         editorEmail: editor.email,
         changedQuestions,
         changedCount: changedQuestions.length,

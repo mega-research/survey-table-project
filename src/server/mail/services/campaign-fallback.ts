@@ -4,7 +4,7 @@ import 'server-only';
 import { type DbTransaction, db } from '@/db';
 import { contactTargets } from '@/db/schema/contacts';
 import { mailCampaigns, mailRecipients } from '@/db/schema/mail';
-import { inngest } from '@/lib/inngest/client';
+import { campaignQueuedEvent, inngest } from '@/lib/inngest/client';
 import { logger } from '@/lib/logger';
 import { fallbackCampaignTitle, pickFallbackAddress } from '@/lib/mail/fallback-address';
 import { latestResultUnsubscribedSql } from '@/lib/operations/contacts-filter-sql.server';
@@ -18,6 +18,7 @@ import {
   getResultCodeStatuses,
 } from '@/server/read-models/result-code-statuses';
 import type { MailRecipientStatus } from '@/shared/contracts/mail';
+import { InternalFailure } from '@/server/internal-failure';
 
 import { triggersFallback } from './recipient-status-transition';
 
@@ -32,6 +33,42 @@ import { triggersFallback } from './recipient-status-transition';
  * 전이가 처리 대기 표식부터 남기지 않는다), 그사이 응답을 마쳤거나, 수신거부·스팸 신고(신고는 수신거부로
  * 수렴)했거나, 연락 금지 결과코드가 붙었거나, 회차가 취소·보관됐거나, 다음 순위 주소가 없을 때. 같은 수신자로 여러 번 불려도
  * 대체 회차에 한 줄만 생긴다(유일 제약 + ON CONFLICT) — webhook 재전송·dispatch 재시도에 안전하다.
+ *
+ * ── 배선과 규칙 ──
+ * - **메일 대체 발송** (2026-10-16, 0135): 수신자가 **반송**(webhook·reconcile)되거나 메일 서비스가 주소를
+ *   **거부**(발송 시 영구 실패)하면, 발송 주소 순서의 **다음 이메일 열**로 자동으로 한 통을 더 보낸다.
+ * - 원래 회차 아래 `kind='fallback'` 회차를 하나 붙여 그 수신자로 넣고 `mail/campaign.queued` 를 다시 낸다 —
+ *   발송·lease·webhook·집계는 기존 장치 그대로(새 Inngest 함수 없음).
+ * - 대체 발송이 또 반송되면 그 대체 회차의 자식 회차(「· 대체 발송 2차」)로 3순위 ….
+ * - 수신자 한 줄 = (회차, 조사 대상) 유일 제약 때문에 같은 회차에 쌓지 않는다.
+ * - 다음 주소 판정은 `lib/mail/fallback-address.ts` 의 `pickFallbackAddress`(쓴 열의 다음 열 · 사슬에서 보낸
+ *   주소와 이 설문 반송 주소는 건너뜀 · 쓴 열을 모르면 값으로 찾음), 서비스는
+ *   `server/mail/services/campaign-fallback.ts` 의 `requestRecipientFallbacks` 이고 **상태 전이가 커밋된 뒤**
+ *   webhook·reconcile·dispatch(영구 실패 settle 직후) 세 곳이 부른다.
+ * - 응답 완료·수신거부·스팸 신고(complained — 수신거부로 수렴)·연락 금지 결과코드·회차 취소/보관이면 보내지
+ *   않는다.
+ * - 끝난 대체 회차에 늦은 반송이 오면 회차를 `queued` 로 다시 연다.
+ * - 단건 발송도 같다.
+ * - 대기 중에 응답을 마치면 발송 직전 확인(claim)이 대체 회차에 한해 건너뛴다(`skipped_unsubscribed` + 사유
+ *   「응답 완료로 대체 발송 생략」 — 단체·단건은 응답자에게 일부러 보내는 경우가 있어 거르지 않는다).
+ * - **대체 발송 등록 자체가 빠지는 경우**(전이 커밋 뒤 DB 오류·프로세스 종료 — webhook 은 중복 제거로 다시 오지
+ *   않는다)는 0137 `fallback_pending_at` 이 막는다: 반송·거부 전이(`applyRecipientTransition`·dispatch 영구
+ *   실패 settle)와 **같은 트랜잭션**에서 표식을 찍고, `queueRecipientFallback` 이 대체 회차에 넣거나 보내지
+ *   않기로 판정하면서 같은 트랜잭션에서 지운다(표식이 없으면 아무것도 안 한다 — 즉시 경로와 점검이 겹쳐도 한
+ *   번).
+ * - 표식이 2분 넘게 남은 수신자는 `mailFallbackSweeper` 가 `retryPendingRecipientFallbacks` 로 다시 처리하고,
+ *   3일이 넘은 표식은 늦은 발송이 되므로 건너뛴다.
+ * - 대체 수신자를 커밋한 뒤 큐 발행이 실패해도 Inngest cron `mailFallbackSweeper`(한국 시간 9~18시 매시)가 대기 수신자가 2분
+ *   넘게 그대로인 대체 회차를 다시 큐에 올린다 — **새 함수라 배포 뒤 Inngest 대시보드 수동 Resync 필요**.
+ * - 반송·이미 보낸 주소 비교는 칸이 아니라 **주소 하나하나**로 한다(`lib/mail/send-address` 의
+ *   `remainingSendValue`) — 「a / b」 칸이면 반송된 a 만 빼고 b 로 보낸다.
+ * - 반송 주소로 확정하는 것은 주소 하나로 보낸 메일의 반송뿐이다(여러 주소 한 통의 반송은 어느 주소인지 몰라 칸
+ *   값 통째로만 막는다).
+ * - 한 통에 담기는 주소는 `lib/mail/split-email-addresses.ts` 가 칸 하나의 여러 주소(`/` `,` `;` 줄바꿈)를 나눈
+ *   것이다.
+ * - 같은 날 **반송 제외 규칙**도 바꿨다 — `listBouncedContactIds` 는 후보 이메일 열이 **전부** 반송 주소인
+ *   컨택만 빼고, `createCampaign`(bulk)은 반송된 열을 건너뛰고 다음 순위 열을 쓴다(전에는 1순위 열이 반송이면
+ *   컨택을 통째로 뺐다).
  */
 
 /** 대체 발송 사슬을 거슬러 올라가는 깊이 상한 — 이메일 열 수보다 넉넉하게. */
@@ -49,6 +86,21 @@ interface QueuedFallback {
  * 도중에 실패하면 트랜잭션째 되돌려져 표식이 남고, 정기 점검이 다시 부른다.
  */
 async function queueRecipientFallback(sourceRecipientId: string): Promise<QueuedFallback | null> {
+  // 결과코드·반송 주소는 잠그기 전에 읽는다 — 아래 트랜잭션은 회차 행을 잠근 채로 전역 db 에 연결을 하나 더
+  // 요청하면 안 된다. 같은 회차를 기다리는 발송 작업자(청크 안 동시 4건)·웹훅이 운영 풀(5)을 다 쥐고 있으면
+  // 잠금을 쥔 쪽이 연결을 못 얻어 서로 기다린다(2026-11-30 Codex 리뷰). 미리 읽은 값이 잠금 순간과 몇 ms
+  // 어긋날 수 있지만, 그 사이 새로 반송된 주소는 그 반송의 대체 처리가 따로 다룬다.
+  const [pre] = await db
+    .select({ surveyId: mailCampaigns.surveyId })
+    .from(mailRecipients)
+    .innerJoin(mailCampaigns, eq(mailCampaigns.id, mailRecipients.campaignId))
+    .where(eq(mailRecipients.id, sourceRecipientId));
+  if (!pre) return null;
+  const [{ negative: negativeCodes }, bounced] = await Promise.all([
+    getResultCodeStatuses(pre.surveyId),
+    loadBouncedAddresses(pre.surveyId),
+  ]);
+
   return db.transaction(async (tx) => {
     const [ref] = await tx
       .select({ campaignId: mailRecipients.campaignId })
@@ -79,9 +131,10 @@ async function queueRecipientFallback(sourceRecipientId: string): Promise<Queued
       .where(eq(mailRecipients.id, sourceRecipientId))
       .for('update');
     if (!parent || !source || source.campaignId !== parent.id) return null;
+    if (parent.surveyId !== pre.surveyId) return null;
     if (source.fallbackPendingAt === null) return null;
 
-    const queued = await planRecipientFallback(tx, parent, source);
+    const queued = await planRecipientFallback(tx, parent, source, { negativeCodes, bounced });
     await tx
       .update(mailRecipients)
       .set({ fallbackPendingAt: null })
@@ -105,6 +158,8 @@ async function planRecipientFallback(
   tx: DbTransaction,
   parent: typeof mailCampaigns.$inferSelect,
   source: FallbackSource,
+  /** 잠그기 전에 읽은 값 — 이 함수는 `tx` 밖의 연결을 쓰지 않는다(queueRecipientFallback 주석). */
+  preread: { negativeCodes: string[]; bounced: Awaited<ReturnType<typeof loadBouncedAddresses>> },
 ): Promise<QueuedFallback | null> {
   if (!source.contactTargetId || source.archivedAt !== null) return null;
   if (!triggersFallback(source.status as MailRecipientStatus)) return null;
@@ -113,7 +168,7 @@ async function planRecipientFallback(
   // 표식이 남아 있어도(손으로 고친 행 등) 보내지 않고, 호출부가 표식을 지운다.
   if (!parent.fallbackEnabled) return null;
 
-  const { negative: negativeCodes } = await getResultCodeStatuses(parent.surveyId);
+  const { negativeCodes, bounced } = preread;
   const [contact] = await tx
     .select({
       id: contactTargets.id,
@@ -153,10 +208,7 @@ async function planRecipientFallback(
 
   // 다음 순위 주소 — 발송(createCampaign)과 같은 순서·같은 후보 칸·같은 규칙(복호화 실패·반송 칸 건너뜀).
   const order = await loadMailEmailOrder(parent.surveyId, parent.isTest, tx);
-  const [candidates, bounced] = await Promise.all([
-    loadSendAddressCells(tx, contact.id, order),
-    loadBouncedAddresses(parent.surveyId),
-  ]);
+  const candidates = await loadSendAddressCells(tx, contact.id, order);
   const next = pickFallbackAddress({
     candidates,
     usedColumnKey: source.emailColumnKey,
@@ -182,7 +234,7 @@ async function planRecipientFallback(
       sql`SELECT next_fallback_run_number(${parent.surveyId}, ${parent.isTest}) AS next_id`,
     );
     const runNumber = Number(runRows[0]?.next_id ?? 0);
-    if (!runNumber) throw new Error('대체 발송 회차 번호 발급에 실패했습니다.');
+    if (!runNumber) throw new InternalFailure('대체 발송 회차 번호 발급에 실패했습니다.');
     [fallback] = await tx
       .insert(mailCampaigns)
       .values({
@@ -209,7 +261,7 @@ async function planRecipientFallback(
         status: mailCampaigns.status,
         archivedAt: mailCampaigns.archivedAt,
       });
-    if (!fallback) throw new Error('대체 발송 회차 생성에 실패했습니다.');
+    if (!fallback) throw new InternalFailure('대체 발송 회차 생성에 실패했습니다.');
   }
   if (fallback.archivedAt !== null || fallback.status === 'cancelled') return null;
 
@@ -260,7 +312,8 @@ export async function requestRecipientFallbacks(recipientIds: readonly string[])
   }
   for (const { campaignId, surveyId } of queued.values()) {
     try {
-      await inngest.send({ name: 'mail/campaign.queued', data: { campaignId, surveyId } });
+      // 대체 회차는 언제나 큰 회차 줄이다 — 부모 회차의 반송이 몇 건 쌓일지 발행 시점에 모른다.
+      await inngest.send(campaignQueuedEvent({ campaignId, surveyId, lane: 'bulk' }));
     } catch (err) {
       // 수신자는 queued 로 남는다 — 같은 대체 회차에 다음 수신자가 들어올 때 다시 깨운다.
       logger.error({ err, campaignId }, '[mail-fallback] 대체 발송 큐 등록 실패');

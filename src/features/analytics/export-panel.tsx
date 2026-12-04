@@ -2,9 +2,10 @@
 
 import { useMutation } from '@tanstack/react-query';
 import { Button, Card } from '@tremor/react';
-import { Download, FileJson, FileSpreadsheet, Loader2 } from 'lucide-react';
+import { Download, FileJson, FileSpreadsheet} from 'lucide-react';
 import { toast } from 'sonner';
 
+import { Spinner } from '@/components/ui/spinner';
 import { buildSafeFilename, downloadText } from '@/features/analytics/export-download';
 import { client } from '@/shared/lib/rpc';
 
@@ -62,20 +63,18 @@ export function ExportPanel({ surveyId, surveyTitle = 'survey' }: ExportPanelPro
           <Button
             size="sm"
             variant="secondary"
-            icon={isExporting === 'csv' ? Loader2 : FileSpreadsheet}
+            icon={isExporting === 'csv' ? ExportingSpinner : FileSpreadsheet}
             onClick={() => handleExport('csv')}
             disabled={isExporting !== null}
-            className={isExporting === 'csv' ? 'animate-pulse' : ''}
           >
             CSV
           </Button>
           <Button
             size="sm"
             variant="secondary"
-            icon={isExporting === 'json' ? Loader2 : FileJson}
+            icon={isExporting === 'json' ? ExportingSpinner : FileJson}
             onClick={() => handleExport('json')}
             disabled={isExporting !== null}
-            className={isExporting === 'json' ? 'animate-pulse' : ''}
           >
             JSON
           </Button>
@@ -83,4 +82,9 @@ export function ExportPanel({ surveyId, surveyTitle = 'survey' }: ExportPanelPro
       </div>
     </Card>
   );
+}
+
+/** Tremor 버튼 아이콘 자리의 공식 Spinner — 버튼 글자(CSV·JSON)가 있으니 낭독에서 숨긴다. */
+function ExportingSpinner({ className }: { className?: string }) {
+  return <Spinner aria-hidden {...(className ? { className } : {})} />;
 }

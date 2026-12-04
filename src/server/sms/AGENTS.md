@@ -13,14 +13,17 @@
 - **번호 재료 `server/read-models/sms-send-number.ts`** — 순서 · 수신거부 번호 · 없는 번호를 읽는 유일한 얼굴(`loadSendNumberMaterials`).
 - **잡 넷 `server/workflows/jobs/sms-*.ts`** — 루트 「백그라운드 잡」 표. 넷 다 새 Inngest 함수라 **배포 뒤 대시보드 수동 Resync**.
 - **웹훅** `POST /api/webhooks/solapi`(`services/solapi-webhook.ts`).
-- **화면** — 설문 안은 전부 `app/admin/surveys/[id]/operations/sms/**`(그 폴더의 `layout.tsx` 가 게스트를 막고 연결 전 안내를 붙인다), 전사 수신거부 목록은 `/admin/sms-optout`. 컴포넌트는 `features/operations/sms-{template,campaign,optout}` 와 조사 대상 상세의 `contacts/send-single-sms-dialog` · `contact-sms-history-card`.
-- **표** — `sms_templates`(0156) · `sms_campaigns` · `sms_send_batches` · `sms_recipients`(0158) · `sms_optout_numbers`(0159) + 파기 스윕(0160). 열은 `src/db/schema/AGENTS.md`.
+- **화면** — 설문 안은 전부 `app/(internal)/surveys/(survey)/[id]/operations/sms/**`(그 폴더의 `layout.tsx` 는 연결 전 안내만 붙인다), 전사 수신거부 목록은 `/sms-optout`(`app/(internal)/sms-optout`). 주소는 `utils/operations-paths` 의 `sms*` · `smsOptoutPath()` 로만 만든다. 컴포넌트는 `features/operations/sms-{template,campaign,optout}` 와 조사 대상 상세의 `contacts/send-single-sms-dialog` · `contact-sms-history-card`.
+- **표** — `sms_templates`(0180) · `sms_campaigns` · `sms_send_batches` · `sms_recipients`(0182) · `sms_optout_numbers`(0183) + 파기 스윕(0184). 열은 아래 「표와 열」.
+
+- **env** — `SOLAPI_API_KEY` · `SOLAPI_API_SECRET` · `SOLAPI_SENDER_NUMBER`(전사 발신번호 한 개) · `SOLAPI_WEBHOOK_SECRET`(결과 webhook 의 secret 헤더 — 없으면 webhook 은 401, 발송도 열리지 않는다) 넷이 다 있어야 실제로 나간다. 하나라도 비면 「연결 전」(운영 실 파티션은 막힘, 그 밖은 가짜 발송). `SOLAPI_RCS_BRAND_ID`(선택)가 있으면 RCS LMS + LMS 대체, 없으면 LMS. `SMS_FAKE_*`(QUOTA_REMAINING · BALANCE · UNIT_PRICE · NIGHT)는 가짜 발송의 막힘 화면 연습 값이다.
 
 ## 권한
 
-- 설문 안 RPC(`sms.templates` · `sms.campaigns` · `sms.single`)는 **`scoped` + 접근 단언 + 그다음 줄에서 `assertSmsNotGuest(userId)`** 다. `authed` 로 바꾸지 않는다 — `scoped` 가 주는 파티션(테스트 모드) 판정이 문자 회차에 필요하다. 읽기는 `orpc-scoped-write-guard.test.ts` 의 `READ_ONLY` 에 등재한다.
-- `sms.optout.{list, import, remove}` 는 설문에 묶이지 않아 `authed`(게스트 거부)이고 페이지도 같은 판정이다.
-- RSC 는 서비스를 직접 부르므로 procedure 의 권한 확인을 거치지 않는다 — **문자 화면은 전부 `operations/sms/` 아래에 둔다**(레이아웃이 그 자리다). 조사 대상 상세의 문자 기록 · 단건 창은 그 페이지가 게스트에게 내리지 않는다.
+- **문자는 메일 탭의 capability 를 함께 쓴다**(2026-12-04 사용자 결정 — 따로 칸을 두지 않았다): 보기 `mail.view` · 쓰기(템플릿 · 회차 · 사전 점검 · 대상 고르기 · 단건) `mail.send`. 그래서 소유자 · 소유 팀 팀장 · 슈퍼어드민 · 정식 참여자가 보내고, 팀원 · 제한 참여자는 못 보낸다. 문자만 좁히고 싶어지면 그때 `sms.*` 칸을 새로 세운다.
+- 설문 안 RPC(`sms.templates` · `sms.campaigns` · `sms.single`)는 **`authed`(내부 계정 전용) + 핸들러 첫 줄 `assertSurveyCapabilityRpc(context.user, surveyId, 'mail.send')`** 다. 외주 링크는 `mail.sendSingle` 이 있어도 문자에 닿지 않는다 — 베이스가 링크 세션을 들이지 않고, 링크 열에 `mail.send` 가 없다. 파티션(실 / 테스트)은 베이스가 아니라 서비스의 `lockWriteScope` · `loadOperationsDataScope`(브라우저 쿠키)가 정한다. 전부 IDOR 인벤토리(`tests/integration/cross-team-idor-rpc.test.ts`)에 올라 있다.
+- `sms.optout.{list, import, remove}` 는 설문에 묶이지 않아 `authed` 만이다 — **내부 계정이면 누구나**(2026-12-04 사용자 결정). 페이지 `/sms-optout` 도 `requireAdminPage`(같은 판정)이고, 1차 게이트 루트 목록(`lib/auth/protected-paths` · `proxy.ts` matcher)에 올라 있다.
+- RSC 는 서비스를 직접 부르므로 procedure 의 권한 확인을 거치지 않는다 — **문자 페이지마다 `assertSurveyConsolePageAccess(surveyId, 'mail.view' | 'mail.send')`** 를 둔다(레이아웃은 소프트 내비게이션에서 다시 돌지 않는다). 조사 대상 상세의 문자 기록 · 단건 창은 공용 본문 `app/_operations/contact-detail-screen` 이 `permissions.sms`(`mail.send`)일 때만 읽고 내린다 — 외주 링크 트리도 그 본문을 쓰지만 그 칸이 없다.
 
 ## 한 통의 모양
 
@@ -65,8 +68,8 @@
 - 없는 번호로 확정되고 회차의 스위치(`fallback_enabled`, 기본 켜짐)가 켜져 있으면 전이가 수신자에 `fallback_pending_at` 표식을 찍고, **커밋 뒤** `services/campaign-fallback.ts` 가 부모 아래 `kind='fallback'` 회차(부모당 하나 — 부분 유일 인덱스, 스냅샷 · 스위치 · 가짜 표식을 물려받음)에 수신자를 넣고 요청마다 묶음 하나를 만든다.
 - **대체 발송은 조회로 확인된 없는 번호에만 낸다.** 웹훅은 본문 서명이 없는 공유 토큰이라 웹훅만으로 정해진 없는 번호는 표식만 남는다 — **웹훅 처리에서 대체 발송을 부르지 말 것.**
 - 다음 번호(`lib/sms/fallback-number.ts`)는 쓴 열의 다음 순위 열 — 사슬에서 이미 보낸 번호 · 같은 번호 · 수신거부 번호 · 없는 번호는 건너뛴다. 시간초과 · 수신거부 · 우리 쪽 문제는 대체 발송을 일으키지 않는다.
-- **스위퍼**(`services/fallback-sweep.ts`, 10분마다)가 넷을 메운다 — 표식이 남은 수신자의 묶음을 한 번 조회 · 「만듦」에 2분 ~ 24시간 머문 묶음을 다시 큐에 · 「메시지 넣음」에 10분 넘게 머문 묶음을 다시 큐에(그룹 확인과 닫기는 발송 잡의 발송 단계가 한다 — 위 「발송」) · 75시간이 지났는데 결과를 기다리는 묶음을 한 번 조회한 뒤 「결과 미확인」으로 닫기(조회하지 못하면 닫지 않는다)와 수신자는 다 정해졌는데 실제 비용이 미확정인 묶음의 비용 확정.
-- 메일 쪽 스위치는 `mail_campaigns.fallback_enabled`(0157) — 메일 영역 문서.
+- **스위퍼**(`services/fallback-sweep.ts`, 한국 시간 8~21시 매시 — 2026-12-04 Inngest 한도로 10분마다에서 줄였다)가 넷을 메운다 — 표식이 남은 수신자의 묶음을 한 번 조회 · 「만듦」에 2분 ~ 24시간 머문 묶음을 다시 큐에 · 「메시지 넣음」에 10분 넘게 머문 묶음을 다시 큐에(그룹 확인과 닫기는 발송 잡의 발송 단계가 한다 — 위 「발송」) · 75시간이 지났는데 결과를 기다리는 묶음을 한 번 조회한 뒤 「결과 미확인」으로 닫기(조회하지 못하면 닫지 않는다)와 수신자는 다 정해졌는데 실제 비용이 미확정인 묶음의 비용 확정.
+- 메일 쪽 스위치는 `mail_campaigns.fallback_enabled`(0181) — 메일 영역 문서.
 
 ## 문자 수신거부 번호
 
@@ -77,13 +80,109 @@
 ## 개인정보
 
 - 번호 평문 열은 없다 — 수신자 · 수신거부 번호 모두 암호문 + blind index + 가린 표시(`010-****-5678`). 평문은 발송 직전 메모리에만 있다. **RSC props · RPC 응답 · 로그 · 테스트 스냅샷에 번호 평문 · 보낸 본문 · 개인 링크를 싣지 않는다** — 로그는 회차 · 묶음 · 수신자 id · 솔라피 메시지 id · 상태코드 · 건수만.
-- 파기 스윕 `sweep_expired_pii()`(현행 본문 0160)이 보관기한이 지난 설문의 `sms_recipients` 번호 세 열을 표식으로 바꾼다(암호문 · 가린 표시 = `'[개인정보 파기됨]'`, blind index = NULL). 보낸 글자 · 결과는 남는다. 가린 번호를 그리는 자리는 `lib/sms/phone-redaction` 의 `smsPhoneDisplay` 를 거치고, 표식을 `decryptPii` 에 넣지 않는다(던진다).
+- 파기 스윕 `sweep_expired_pii()`(현행 본문 0184)이 보관기한이 지난 설문의 `sms_recipients` 번호 세 열을 표식으로 바꾼다(암호문 · 가린 표시 = `'[개인정보 파기됨]'`, blind index = NULL). 보낸 글자 · 결과는 남는다. 가린 번호를 그리는 자리는 `lib/sms/phone-redaction` 의 `smsPhoneDisplay` 를 거치고, 표식을 `decryptPii` 에 넣지 않는다(던진다).
 - 파기 뒤에는 그 설문의 「없는 번호」 재료가 없다 — 그래서 보관기한이 지난 설문은 발송 자체를 막는다(회차 만들기의 판정 + 발송 잡의 문지기). 파기된 뒤 기한을 다시 늘려도 번호는 돌아오지 않아 그 수신자는 「번호를 읽지 못함」 실패로 닫힌다.
 
 ## 테스트
 
+- 테스트 조사 대상자 생성은 받는 이메일에 더해 **받는 휴대폰 번호**(선택, `GenerateTestContactsInput.recipientMobile`)를 받는다 — 테스트 대상 전원의 휴대폰 열(문자 발송 순서의 첫 열, `resolveTestContactFieldBindings` 의 `mobile`)에 같은 번호가 들어가 테스트 회차 문자를 담당자 폰으로 받는다. 가짜 전화번호는 일반 전화 열에만 넣는다. **테스트 회차의 문자도 연결된 뒤에는 실제로 나가고 요금이 든다**(제목 머리 `[TEST]`) — `src/server/sms/AGENTS.md`.
 - 실DB 스위트는 `tests/integration/sms-*.realdb.test.ts`. **`sms_optout_numbers` 는 전사 공통이라 같은 DB 의 다른 스위트와 섞인다** — 스위트마다 자기 번호 대역(`010-00NN-NNNN`)을 쓰고 넣은 번호를 지울 것. 다른 스위트의 대상 번호를 넣으면 그 대상이 발송에서 빠진다.
 - 실제 회차를 발송 잡으로 돌리는 테스트는 시각을 넘긴다(`prepareSmsBatchDispatch(batchId, { now })` · `addSmsBatchMessages(batchId, { gateway, now })` · `sendSmsBatch(batchId, { gateway, now })`) — 안 그러면 밤에 빨갛다. 오래 멈춘 묶음은 묶음의 시각 열을 되돌려 만든다(JS 시계만 돌리면 DB 가 찍은 시각과 어긋난다). 스위트의 `dispatchOps` 가 그 자리다.
 - 게이트웨이는 `tests/helpers/in-memory-sms-gateway.ts`(호출 기록), 솔라피 HTTP 계약은 MSW(`msw/node`, `onUnhandledRequest: 'error'`) + `tests/fixtures/solapi/api-fixtures.ts` — **픽스처는 문서 기준이고 실측 전이다**(`.scratch/sms-channel/issues/23-live-solapi-trial.md`). 계정이 열려도 실측 전에는 운영에 env 넷을 넣지 않는다.
 - 어휘(상태 · kind · 실패 분류 · 받은 방식 · 출처)를 늘리면 배열 · 스키마 `check()` · 새 마이그레이션 · `sms-vocabulary.test.ts` 의 `LATEST_CHECK_MIGRATION` 을 같이 고친다(루트 주의사항 1).
 - 로컬에서 `pnpm inngest` 없이 보내면 회차가 「대기」에 머문다(발송 잡이 돌지 않는다).
+
+## 표와 열 (`src/db/schema/sms.ts`)
+
+메일 표를 같이 쓰지 않는다(ADR-0037) — 채널 무관 열은 메일과 같은 이름 · 같은 뜻이다. 어휘는 `shared/contracts/sms.ts`, CHECK 는 0182 · 0183(값을 늘리면 배열 · `check()` · 새 마이그레이션 셋을 같이). 규칙은 `src/server/sms/AGENTS.md`.
+
+```
+sms_templates              # 문자 템플릿 (0180)
+├── id, surveyId, name, title, body, buttonLabel
+├── variablesUsed (JSONB), deletedAt     # 늘 소프트 삭제 — 행을 지우는 경로는 없다
+└── createdAt, updatedAt
+
+sms_campaigns              # 문자 회차 (0182)
+├── id, surveyId, smsTemplateId (ON DELETE SET NULL), runNumber, isTest
+├── kind                   # bulk(단체 1~) | single(단건 1000001~) | fallback(대체 2000001~) — 번호는 메일 회차와 따로, 발번 함수 next_sms_campaign_run_number
+├── parentCampaignId       # 대체 회차의 원래 회차 (부모마다 대체 회차 하나 — 부분 유일 인덱스)
+├── clientRequestId        # 발송 요청의 식별자 (부분 유일) — 같은 요청이 다시 오면 새 회차를 만들지 않는다
+├── titleSnapshot, bodySnapshot, buttonLabelSnapshot, senderNumberSnapshot, filterSnapshot  # 발송 시점 스냅샷 (테스트 회차의 제목은 머리 [TEST] 까지)
+├── createdBy, fallbackEnabled (기본 켜짐)
+├── simulated              # 가짜 발송 표식 — 만들 때 한 번 정해지고 바뀌지 않는다
+├── status                 # queued|sending|completed|rejected(접수 실패)|cancelled, rejectReason
+├── recipientCount, sentCount, deliveredCount, failedCount, skippedUnsubscribedCount,
+│   deliveredRcsCount, deliveredLmsCount   # 전이가 상태가 실제로 바뀐 행에 한해 같은 트랜잭션에서 증감
+├── estimatedCost, actualCost, costConfirmedAt   # 예상(발송 직전 인원 × 단가) · 실제(묶음 과금 합계) · 확정 전에는 「잠정」
+├── startedAt, completedAt
+└── createdAt, updatedAt  (UNIQUE surveyId+isTest+runNumber)
+
+sms_send_batches           # 발송 묶음 = 솔라피 그룹 하나 (0182). 단체 · 단건 회차는 하나, 대체 회차는 대체 발송마다 하나
+├── id, campaignId, solapiGroupId (UNIQUE)   # 그룹을 버리면 비워진다 — 아래
+├── stage                  # created(만듦) → messages_added(메시지 넣음) → sent(발송함) | rejected(접수 실패), rejectReason
+│                          #   메시지를 넣은 뒤 수신거부 · 보관기한 등에 걸린 수신자가 있으면 그 그룹은 보내지 않고 버린다 — 묶음이 「만듦」으로 되돌아가고 그룹 id 가 비워진 채 새 그룹으로 다시 돈다(`src/server/sms/AGENTS.md` 「발송」)
+├── chargedAmount          # 솔라피가 준 과금 합계 — 비용 확정 때 적는다
+└── sentAt, createdAt, updatedAt
+
+sms_recipients             # 문자 수신자 — 한 통과 그 결과 (0182)
+├── id, campaignId, batchId, contactTargetId (대상이 지워지면 NULL), sourceRecipientId (대체의 출처 수신자)
+├── inviteTokenSnapshot
+├── phoneCipher, phoneBlindIndex, phoneMask, phoneColumnKey   # 번호 평문 열은 없다. 보관기한이 지나면 스윕(0184)이 암호문 · 가린 표시를 '[개인정보 파기됨]', blind index 를 NULL 로 바꾼다
+├── sentTitle, sentBody    # 보낸 글자 고정 (파기 뒤에도 남는다 — 암호화된 명단 값은 들어가지 않는다)
+├── status                 # queued|sending|sent|delivered|failed|skipped_unsubscribed
+├── solapiMessageId (UNIQUE), statusCode (솔라피 원본), failureCategory (dead_number|timeout|optout|platform|unknown), deliveryChannel (rcs|lms), errorReason
+├── fallbackPendingAt      # 다음 순위 발송 처리 대기 — 없는 번호 전이와 같은 트랜잭션이 찍고 대체 발송 처리가 지운다
+├── sentAt, deliveredAt, failedAt
+└── createdAt, updatedAt  (UNIQUE campaignId+contactTargetId)
+
+sms_optout_numbers         # 문자 수신거부 번호 — 전사 공통, 설문에 묶이지 않는다 (0183). 기한 없이 보관(스윕 대상 아님)
+├── id, phoneBlindIndex (UNIQUE), phoneCipher, phoneMask
+├── source                 # import(엑셀) | solapi_080(080 목록 가져오기) | send_result(발송 결과) — 처음 넣은 쪽이 남는다
+└── registeredAt, registeredBy, createdAt
+```
+
+## 용어별 배선
+
+CONTEXT.md 「문자 발송」 절의 용어마다 붙어 있던 구현 사실이다(용어집은 뜻만 적는다 — `tests/repo/agent-docs-size.test.ts`). 날짜는 그 사실을 정한 날이다.
+
+### 문자 발송
+
+(2026-11-10): 첫 출시는 LMS 뿐이다 — RCS 는 브랜드 심사가 끝나면 env 하나(`SOLAPI_RCS_BRAND_ID`)로 켠다. 받은 방식은 처음부터 저장한다. **한 통의 모양**: 템플릿 본문(일반 명단 값 치환) + 빈 줄 + 「버튼 이름: 개인 링크」 + 빈 줄 + 「무료수신거부 080-500-4233」 — 링크 줄과 수신거부 문구는 시스템이 붙이고 담당자가 지울 수 없다. 한도는 제목 40byte · 최종 본문 2,000byte(EUC-KR)이고, 명단 값을 넣은 뒤 넘는 대상은 잘라 보내지 않고 「길이 초과」로 뺀다. **지금 보낼 수 있는가**(발송 가능 판정)는 회차 만들기 · 사전 점검 · 단건 · 대체 발송이 같은 판정을 쓴다 — 위에서 먼저 걸린 것이 이유다:
+
+| 조건                                            | 결과                                                                   |
+| ----------------------------------------------- | ---------------------------------------------------------------------- |
+| 설문의 개인정보 보관기한이 지났다               | 막음 — 가짜 발송 · 대체 발송도 (대체 발송은 보류가 아니라 하지 않는다) |
+| 연결 전 + 운영의 실제 조사 대상                 | 막음 「문자 발송이 설정되지 않았습니다」                               |
+| 연결 전 + (운영의 테스트 모드 · 로컬 · staging) | 가짜 발송 — 아래 줄을 보지 않는다                                      |
+| 밤 9시 ~ 아침 8시                               | 막음 「아침에 보내세요」. 대체 발송은 보류                             |
+| 한도 · 잔액을 읽지 못함                         | 막음 「솔라피에 연결하지 못했습니다」. 대체 발송은 보류                |
+| 인원 > 오늘 남은 한도                           | 막음 「오늘은 N건까지」. 대체 발송은 보류                              |
+| 예상 비용 > 잔액                                | 막음 「N원이 더 필요합니다」. 대체 발송은 보류                         |
+
+발송 잡도 번호를 서비스에 넘기기 직전에 보관기한과 야간을 다시 본다(회차를 만든 뒤 잡이 늦게 돌 수 있다) — 기한이 지났으면 수신자를 건너뛰고, 야간이면 아침으로 미룬다. 결과는 웹훅과 조회(발송 뒤 5분 · 1시간 · 24시간 · 73시간)로 들어오고, **받음 · 실패는 한 번 정해지면 웹훅으로 바뀌지 않으며 조회만 덮는다.** 실패 이유는 다섯 — 없는 번호 · 시간초과 · 수신거부 · 우리 쪽 문제 · 결과 미확인(73시간에도 결과가 없음).
+
+### 문자 회차
+
+(2026-11-10): 회차 하나는 **발송 묶음**(문자 서비스의 그룹 하나에 대응)으로 나간다 — 단체 · 단건 회차는 묶음 하나, 대체 회차는 대체 발송이 나갈 때마다 묶음 하나다. 서비스가 묶음을 통째로 받지 않으면(잔액 · 하루 한도) 회차는 **접수 실패**로 닫히고 수신자 전원이 「우리 쪽 문제」 실패가 된다 — 다음 순위로 넘기지 않고, 단체 회차는 「같은 대상으로 다시 보내기」로 새 회차를 만든다. 비용은 **잠정**(발송 직전 인원 × 단가)으로 보이다가 결과가 다 정해지면 서비스가 과금한 금액으로 확정된다. 테스트 회차의 제목에는 머리 `[TEST]` 가 붙어 제목 한도가 33byte 다. 단건 회차는 회차 목록에 나오지 않고 조사 대상 상세의 「문자 발송 현황」에 보인다.
+
+발송 직전 확인 (2026-11-11): 발송 잡은 준비 · 메시지 넣기 · 발송 세 단계마다 같은 확인(조사 대상이 지워졌는가 · 문자 수신거부 번호인가 · 대체 회차인데 응답을 끝냈는가 · 개인정보 보관기한이 지났는가 · 야간인가)을 다시 거친다 — 단계 사이에서 실패해 다시 도는 잡은 끝난 단계를 건너뛰므로, 앞 단계의 확인만으로는 그사이 등록된 수신거부 번호나 지난 기한을 놓친다. 메시지를 문자 서비스의 그룹에 넣은 **뒤** 걸린 수신자가 있으면 그 그룹은 보내지 않고 버리고, 남은 수신자를 새 그룹으로 다시 보낸다(걸린 수신자는 건너뜀). 메시지를 넣은 채 멈춘 묶음은 복구 잡이 다시 올린다 — 이미 나갔으면 기록만 맞추고, 아직이면 확인을 거쳐 이어 보내고, 그룹이 사라졌거나 만든 지 하루가 넘었으면 접수 실패로 닫는다.
+
+### 문자 수신자
+
+(2026-11-10): 번호는 암호문 · blind index · 가린 표시(`010-****-5678`)로만 남고 평문 열이 없다 — 화면 · 기록 어디에도 번호 전체가 보이지 않는다(단건 창의 번호 고르기도 열 이름 + 가린 번호). 단건 문자는 대상 행을 쓰지 않으므로 「대상 정보 수정 현황」에 남지 않는다. 문자 기록은 `mail.send` 가 있는 주체에게만 내린다.
+
+### 문자 발송 순서
+
+(2026-11-10): 컬럼 설정(`contacts/columns`)의 「문자 발송 순서」 — 휴대폰 열이 둘 이상일 때만 칸이 나온다. 저장은 컬럼별 `smsOrder`(1부터)이고 파티션마다 스킴이 따로라 순서도 따로다. **순위를 준 열만 후보**이고, 어느 열에도 순위가 없으면 휴대폰 열 전부를 열 키 오름차순으로 본다(메일과 같은 폴백). 해석은 `lib/contacts/sms-mobile-order.ts` 의 `resolveSmsMobileOrder` 한 곳이고, 이 순서를 타는 자리(수신자 계획 · 사전 점검 · 마법사 표 · 단건 창 · 대체 발송 · 테스트 대상의 받는 휴대폰 열)는 전부 번호 판정 모듈(`lib/sms/send-number` · `server/read-models/sms-send-number`)을 거친다. 교체 업로드는 열 이름이 같은 휴대폰 열에 순서를 이어 붙인다(`carryOverSmsOrder`). **보낼 번호**는 순서대로 훑어 보낼 수 있는 첫 칸이고, 해석은 다섯 — 보냄 · 번호 없음 · 휴대폰 번호 아님 · 수신거부 번호 · 없는 번호뿐. 단체 발송은 컨택 결과가 수신거부이거나 부정적 결과인 대상을 뺀다(메일과 같은 두 축) — 단건은 빼지 않고 창이 경고만 한다.
+
+### 다음 순위로 보내기
+
+문자 (2026-11-10): 없는 번호로 확정되면 수신자에 처리 대기 표식이 서고, 원래 회차 아래 대체 회차(부모당 하나 — 문구 · 스위치 · 가짜 표식을 물려받는다)에 다음 순위 번호로 한 통이 들어간다. 다음 번호는 쓴 열의 다음 순위 열이고 사슬에서 이미 보낸 번호 · 같은 번호 · 수신거부 번호 · 없는 번호는 건너뛴다. **조회로 확인된 없는 번호에만 낸다** — 웹훅만으로 정해진 없는 번호는 표식만 남고, 조회가 같은 결과를 확인한 뒤에 나간다(웹훅은 위조될 수 있다). 응답을 끝냈거나 컨택 결과가 수신거부 · 부정적 결과인 대상에게는 내지 않는다. 시간초과 · 수신거부 · 우리 쪽 문제는 대체 발송을 일으키지 않는다. 발송 가능 판정에 막히면 이유에 따라 **보류**(야간 · 한도 · 잔액 · 조회 실패 · 연결 끊김 — 표식을 남겨 두고 8~21시 매시 도는 점검이 다시 본다)하거나 **하지 않는다**(보관기한 경과 — 표식을 지운다). 같은 점검이 큐에 오르지 못한 회차를 다시 올리고, 사흘 넘게 결과를 기다리는 묶음을 조회해 닫는다. 꺼진 회차는 회차 상세에 「다음 순위로 보내기 꺼짐」이 보인다(메일 · 문자 둘 다).
+
+### 가짜 발송
+
+(2026-11-10): 표식은 회차를 만들 때 한 번 정해지고 바뀌지 않는다 — 나중에 서비스가 연결돼도 가짜 회차는 실제로 나가지 않는다. 결과는 번호 끝자리로 정한다(2 → RCS 로 받음 · 3 → 없는 번호 · 4 → 시간초과 · 그 밖 → LMS 로 받음) — 없는 번호 · 대체 발송까지 눌러 볼 수 있다. 연결 전 운영에서는 문자 탭 머리에 「솔라피 연결 전 — 테스트 모드에서 가짜 발송만 됩니다」가 보인다. 야간 · 한도 · 잔액의 막힘 화면은 연습 값(env `SMS_FAKE_*`, 연결된 서버 · 운영에서는 무시)으로 가짜 발송에서도 눌러 볼 수 있다. 로컬에서는 `pnpm inngest` 가 떠 있어야 회차가 「대기」에서 넘어간다.
+
+### 문자 수신거부 번호
+
+(2026-11-10): 모이는 길은 셋 — 엑셀 들여오기(`/sms-optout`, 여러 번 올려도 겹치지 않는다) · 문자 서비스의 080 거부 목록 가져오기(하루 한 번 새벽) · 발송 결과(080 거부 · 스팸 신고 차단 · 발신 차단 목록 — 즉시). 대조는 번호 평문이 아니라 명단과 같은 blind index 로 한다. 가져오기는 넣기만 하고, 거두는 것은 관리자 페이지의 지우기뿐이다(지워도 서비스의 080 목록에 남아 있으면 서비스가 계속 거른다). 회차를 만든 뒤 수신거부 번호가 된 수신자는 발송 직전 재확인이 건너뛴다. 설문의 개인정보 보관기한과 무관하게 **기한 없이** 보관한다. 컨택 결과코드의 「수신거부」(전화로 밝힌 거부 — 조사 대상 단위)는 이것과 다른 축이고 단체 메일 · 단체 문자 양쪽에서 대상을 뺀다.

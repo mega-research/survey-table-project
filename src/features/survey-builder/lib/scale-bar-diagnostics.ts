@@ -1,15 +1,18 @@
 import {
   SCALE_BAR_MAX_CELLS,
   type ScaleBarFallbackReason,
-  isScaleBarVisibleCell,
   projectScaleBar,
 } from '@/features/question-renderer/utils/choice-group-scale-bar';
 import { DEFAULT_TABLE_ANSWERABLE_CELL_TYPES } from '@/features/question-renderer/utils/classify-table';
-import { buildMobileRowWiseOriginalModel } from '@/features/question-renderer/utils/mobile-row-wise-original';
+import {
+  type MobileRowWiseOriginalModel,
+  buildMobileRowWiseOriginalModel,
+} from '@/features/question-renderer/utils/mobile-row-wise-original';
 import {
   type UngroupedSelectionType,
   projectRowWiseScaleLayouts,
 } from '@/features/question-renderer/utils/row-scale-bars';
+import { isScaleVisibleCell } from '@/features/question-renderer/utils/scale-header-reading';
 import type { ChoiceGroup, HeaderCell, TableCell, TableColumn, TableRow } from '@/types/survey';
 
 /**
@@ -41,21 +44,26 @@ export interface ScaleBarIssue {
   rowLabels: string[];
 }
 
-function rowLabelOf(row: TableRow, index: number): string {
+/** 경고에 적는 행 이름 — 척도 슬라이더 진단(scale-slider-diagnostics)도 같은 이름을 쓴다 */
+export function scaleRowLabelOf(row: TableRow, index: number): string {
   const label = (row.label ?? '').trim();
   if (label) return label;
   const text = row.cells.find(
     (cell) =>
-      cell.type === 'text' && isScaleBarVisibleCell(cell) && (cell.content ?? '').trim() !== '',
+      cell.type === 'text' && isScaleVisibleCell(cell) && (cell.content ?? '').trim() !== '',
   );
   return text ? text.content!.trim() : `${index + 1}행`;
 }
 
-/** 폴백 행을 이유별로 모은다 — 이유는 처음 나온 순서 */
-export function collectScaleBarIssues(
-  failures: ReadonlyArray<{ reason: ScaleBarFallbackReason; rowLabel: string }>,
-): ScaleBarIssue[] {
-  const byReason = new Map<ScaleBarFallbackReason, string[]>();
+/**
+ * 폴백 행을 이유별로 모은다 — 이유는 처음 나온 순서. 문구는 부르는 쪽이 준다(척도 막대와 척도 슬라이더는
+ * 이유 코드가 같아도 뜻이 조금 달라 문구가 따로다).
+ */
+export function collectScaleFallbackIssues<Reason extends string>(
+  failures: ReadonlyArray<{ reason: Reason; rowLabel: string }>,
+  messages: Readonly<Record<Reason, string>>,
+): Array<{ reason: Reason; message: string; rowLabels: string[] }> {
+  const byReason = new Map<Reason, string[]>();
   for (const { reason, rowLabel } of failures) {
     const labels = byReason.get(reason) ?? [];
     if (!labels.includes(rowLabel)) labels.push(rowLabel);
@@ -63,9 +71,16 @@ export function collectScaleBarIssues(
   }
   return [...byReason].map(([reason, rowLabels]) => ({
     reason,
-    message: SCALE_BAR_FALLBACK_MESSAGES[reason],
+    message: messages[reason],
     rowLabels,
   }));
+}
+
+/** 척도 막대의 폴백 행을 이유별로 모은다 */
+export function collectScaleBarIssues(
+  failures: ReadonlyArray<{ reason: ScaleBarFallbackReason; rowLabel: string }>,
+): ScaleBarIssue[] {
+  return collectScaleFallbackIssues(failures, SCALE_BAR_FALLBACK_MESSAGES);
 }
 
 export interface DiagnoseChoiceGroupScaleBarInput {
@@ -89,7 +104,7 @@ export function diagnoseChoiceGroupScaleBar(
       (cell) =>
         cell.type === 'choice_opt' &&
         cell.choiceGroupId === group.id &&
-        isScaleBarVisibleCell(cell),
+        isScaleVisibleCell(cell),
     );
     if (targetCells.length === 0) return;
     const result = projectScaleBar({
@@ -99,22 +114,26 @@ export function diagnoseChoiceGroupScaleBar(
       row,
       targetCells,
     });
-    if (!result.ok) failures.push({ reason: result.reason, rowLabel: rowLabelOf(row, index) });
+    if (!result.ok) failures.push({ reason: result.reason, rowLabel: scaleRowLabelOf(row, index) });
   });
   return collectScaleBarIssues(failures);
 }
 
-export interface DiagnoseRowScaleBarsInput {
+/** 행별 원본 모델의 재료 — 편집 중인 표 구조와 원본 행 상세 설정 */
+export interface RowWiseScaleDiagnosisInput {
   rows: TableRow[];
   columns: TableColumn[];
   headerGrid?: HeaderCell[][] | undefined;
-  choiceGroups: readonly ChoiceGroup[];
-  /** 그룹 없는 보기 칸의 선택 방식 — resolveUngroupedSelectionType(문항 유형) */
-  ungroupedSelectionType: UngroupedSelectionType;
   hideColumnLabels: boolean;
   omitLeadingColumns: number;
   repeatHeaderStartRow?: number | null | undefined;
   repeatHeaderEndRow?: number | null | undefined;
+}
+
+export interface DiagnoseRowScaleBarsInput extends RowWiseScaleDiagnosisInput {
+  choiceGroups: readonly ChoiceGroup[];
+  /** 그룹 없는 보기 칸의 선택 방식 — resolveUngroupedSelectionType(문항 유형) */
+  ungroupedSelectionType: UngroupedSelectionType;
 }
 
 /** 행 문항 판정에 쓰는 응답 칸 — 표 문항·보기 소스 표 양쪽을 덮는다(보기 칸 없는 행은 어차피 보지 않는다) */
@@ -130,6 +149,29 @@ const ROW_WISE_ANSWERABLE_CELL_TYPES: readonly TableCell['type'][] = [
  * 그룹은 제 보기 모양(세로 타일 등)이 의도라 알리지 않는다.
  */
 export function diagnoseRowScaleBars(input: DiagnoseRowScaleBarsInput): ScaleBarIssue[] {
+  return collectScaleBarIssues(
+    collectRowWiseScaleFallbacks(input, (model) => {
+      const layouts = projectRowWiseScaleLayouts(
+        model,
+        input.choiceGroups,
+        input.ungroupedSelectionType,
+      );
+      return (rowId) => layouts.get(rowId)?.fallbacks ?? [];
+    }),
+  );
+}
+
+/**
+ * 행 단위 배치의 막대 폴백을 행 이름과 함께 모은다 — 응답 화면과 같은 행별 원본 모델을 만들고, 그 모델에
+ * 돌릴 배치 투영은 부르는 쪽이 고른다. 「행별 척도」 진단과 표 안 슬라이더 진단
+ * (scale-slider-in-table-diagnostics — 슬라이더를 대신하는 막대)이 같은 모델 · 같은 행 이름을 쓰게 한다.
+ */
+export function collectRowWiseScaleFallbacks(
+  input: RowWiseScaleDiagnosisInput,
+  projectFallbacks: (
+    model: MobileRowWiseOriginalModel,
+  ) => (rowId: string) => ReadonlyArray<{ reason: ScaleBarFallbackReason }>,
+): Array<{ reason: ScaleBarFallbackReason; rowLabel: string }> {
   const model = buildMobileRowWiseOriginalModel({
     authoredColumns: input.columns,
     authoredRows: input.rows,
@@ -144,24 +186,20 @@ export function diagnoseRowScaleBars(input: DiagnoseRowScaleBarsInput): ScaleBar
     },
     answerableCellTypes: ROW_WISE_ANSWERABLE_CELL_TYPES,
   });
-  const layouts = projectRowWiseScaleLayouts(
-    model,
-    input.choiceGroups,
-    input.ungroupedSelectionType,
-  );
+  const fallbacksOf = projectFallbacks(model);
   const authoredById = new Map(input.rows.map((row, index) => [row.id, { row, index }]));
   const failures: Array<{ reason: ScaleBarFallbackReason; rowLabel: string }> = [];
   const rowQuestions = model.sections.flatMap((section) =>
     section.subgroups.flatMap((subgroup) => subgroup.questions),
   );
   for (const rowQuestion of rowQuestions) {
-    const fallbacks = layouts.get(rowQuestion.rowId)?.fallbacks ?? [];
+    const fallbacks = fallbacksOf(rowQuestion.rowId);
     if (fallbacks.length === 0) continue;
     const authored = authoredById.get(rowQuestion.rowId);
     const rowLabel =
       rowQuestion.title.trim() ||
-      (authored ? rowLabelOf(authored.row, authored.index) : rowQuestion.rowId);
+      (authored ? scaleRowLabelOf(authored.row, authored.index) : rowQuestion.rowId);
     for (const fallback of fallbacks) failures.push({ reason: fallback.reason, rowLabel });
   }
-  return collectScaleBarIssues(failures);
+  return failures;
 }

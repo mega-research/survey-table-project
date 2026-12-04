@@ -1,15 +1,21 @@
 /**
  * sms.templates procedure 실 DB 왕복 — procedure → service → PostgreSQL.
  *
- * 0156 `sms_templates` 가 빈 DB 에서 재생된 뒤(`pnpm db:isolated sms-10`) 만들기 · 고치기 ·
+ * 0180 `sms_templates` 가 빈 DB 에서 재생된 뒤(`pnpm db:isolated sms-10`) 만들기 · 고치기 ·
  * 지우기와 저장 검증(한도 · 못 보내는 글자 · 링크 토큰)이 실제 표에서 도는지 고정한다.
  *
  * 실행 조건: RUN_REALDB=1 + 로컬 DATABASE_URL. 일반 pnpm test 에서는 스킵.
  */
 
 import { createRouterClient } from '@orpc/server';
+
+// 이 스위트는 저장 왕복(정규화 · 검증 · 소프트 삭제)을 본다 — 설문 관문(mail.send)은 procedure 단위 테스트가 본다.
+vi.mock('@/server/rpc-survey-access', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/server/rpc-survey-access')>()),
+  assertSurveyCapabilityRpc: vi.fn(async () => undefined),
+}));
 import { eq } from 'drizzle-orm';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import { db } from '@/db';
 import { surveys as surveysTable } from '@/db/schema';
@@ -26,7 +32,17 @@ const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe
 process.env['NEXT_PUBLIC_APP_URL'] ??= 'https://survey.example.kr';
 
 function adminContext(): ORPCContext {
-  return { db, supabase: {} as never, user: { id: 'test-admin', email: 'test@local' } };
+  return {
+    db,
+    user: {
+      id: 'test-admin',
+      email: 'test@local',
+      name: '담당자',
+      status: 'active',
+      isSuperadmin: false,
+      userType: 'internal',
+    },
+  };
 }
 
 function templateInput() {

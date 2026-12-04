@@ -11,9 +11,14 @@ import { useSearchParamsMutator } from '@/features/operations/hooks/use-search-p
 import { formatPlatformKo } from '@/lib/operations/parse-ua';
 import {
   ENTRY_PARAM_DISPLAY_LEN,
+  LINK_TYPE_FILTER_SOURCE,
+  RESPONSE_LINK_TYPES,
+  RESPONSE_LINK_TYPE_LABELS,
   answerKeyOf,
   entryKeyOf,
-  formatIpHash,
+  formatResponseSignal,
+  profileGroupText,
+  responseLinkTypeOf,
 } from '@/lib/operations/profile-columns-format';
 import {
   type ProfilesView,
@@ -56,6 +61,11 @@ const STATUS_FUNNEL_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'bad', label: '불량' },
 ];
 
+/** 응답 경로 헤더 깔때기 고정 옵션 — 칸에 적히는 글자와 같은 사전. */
+const LINK_TYPE_FUNNEL_OPTIONS: Array<{ value: string; label: string }> = RESPONSE_LINK_TYPES.map(
+  (value) => ({ value, label: RESPONSE_LINK_TYPE_LABELS[value] }),
+);
+
 interface Props {
   rows: ProfilesRow[];
   total: number;
@@ -74,10 +84,13 @@ interface Props {
   view: ProfilesView;
   /** 설문에 컨택 타겟이 존재하는지 — false 면 시스템ID 열을 만들지 않는다 (엑셀 내보내기와 동일 규칙) */
   hasContacts: boolean;
-  /** 게스트 세션 — 행 액션에서 admin 전용 메뉴(삭제·초기화·복원)를 숨긴다. */
-  isGuest: boolean;
-  /** 보기만 하는 게스트 — 편집 열(수정·삭제·초기화 메뉴)을 통째로 뺀다. */
-  viewOnly?: boolean;
+  /** 이 콘솔의 주소 접두 — 행의 「수정」이 여는 응답 수정 화면이 이 아래에 있다. */
+  basePath: string;
+  /**
+   * 응답 삭제·초기화·복원을 그릴 것인가 (`responses.manage`). 외주 링크(ADR-0027)는 수정만
+   * 갖는다 — 그 셋은 서버가 authed 베이스와 이 칸으로 이중으로 막는다.
+   */
+  canManageResponses: boolean;
   /** 표시 컬럼 스킴 — visibleProfileColumns 결과 (order 순, hidden 제외). */
   columnScheme: ProfileColumnDef[];
   /** contactTargetId → columnKey → 복호화 평문. 표시 스킴의 pii.* 키만 채워진다. */
@@ -99,7 +112,7 @@ interface DisplayRow {
   /** 원본 status — 액션 메뉴의 이탈 응답 안내(수정 시 완료 전환) 분기용. pill 은 표시 전용. */
   status: string;
   pill: StatusPillResult;
-  startedAt: Date;
+  startedAt: Date | null;
   completedAt: Date | null;
   isInProgress: boolean;
   totalTimeText: string;
@@ -108,8 +121,10 @@ interface DisplayRow {
   attrs: Record<string, string> | null;
   /** pii.* 컬럼의 piiByTarget 조인 키 */
   contactTargetId: string | null;
-  /** ipHash 앞 8자 표시값 (전체 해시는 렌더하지 않음) */
+  /** 접속 식별값 앞 8자 표시값 (전체 값은 렌더하지 않음) — IP 해시 · 브라우저 ID · 기기 사양 */
   ipHashText: string;
+  deviceIdText: string;
+  fpHashText: string;
   /** 들어온 링크의 이어 넘길 값 — 스킴의 entry.* 컬럼 표시용 */
   entryParams: Record<string, string> | null;
 }
@@ -140,8 +155,8 @@ export function ProfilesTable({
   surveyId,
   view,
   hasContacts,
-  isGuest,
-  viewOnly = false,
+  basePath,
+  canManageResponses,
   columnScheme,
   piiByTarget,
   answerValues = EMPTY_ANSWER_VALUES,
@@ -184,7 +199,9 @@ export function ProfilesTable({
           isTest: r.isTest,
           attrs: r.attrs,
           contactTargetId: r.contactTargetId,
-          ipHashText: formatIpHash(r.ipHash),
+          ipHashText: formatResponseSignal(r.ipHash),
+          deviceIdText: formatResponseSignal(r.deviceId),
+          fpHashText: formatResponseSignal(r.fpHash),
           entryParams: r.entryParams,
         };
       }),
@@ -219,13 +236,15 @@ export function ProfilesTable({
             if (!value) return '—';
             return (
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <span
-                    className="inline-block truncate align-bottom"
-                    style={{ maxWidth: `${ENTRY_PARAM_DISPLAY_LEN + 1}ch` }}
-                  >
-                    {value}
-                  </span>
+                <TooltipTrigger
+                  render={
+                    <span
+                      className="inline-block truncate align-bottom"
+                      style={{ maxWidth: `${ENTRY_PARAM_DISPLAY_LEN + 1}ch` }}
+                    />
+                  }
+                >
+                  {value}
                 </TooltipTrigger>
                 <TooltipContent className="font-mono">{value}</TooltipContent>
               </Tooltip>
@@ -272,9 +291,19 @@ export function ProfilesTable({
         case 'sys.group':
           return {
             id: 'group',
-            accessorFn: (r: DisplayRow) => r.groupValue ?? '공개링크',
+            // 그룹 값이 없어도 조사 대상과 이어진 응답은 「공개링크」로 적지 않는다(profileGroupText)
+            accessorFn: (r: DisplayRow) => profileGroupText(r) ?? '—',
             header: c.label,
             meta: meta('left', true),
+          };
+        case 'sys.linkType':
+          // 조사 대상이 없는 설문은 전부 공개 링크라 열을 그리지 않는다 — 시스템ID 열·엑셀과 같은 규칙
+          if (!hasContacts) return null;
+          return {
+            id: 'linkType',
+            accessorFn: (r: DisplayRow) => RESPONSE_LINK_TYPE_LABELS[responseLinkTypeOf(r)],
+            header: c.label,
+            meta: { ...meta('center', false), filterSource: LINK_TYPE_FILTER_SOURCE },
           };
         case 'sys.platform':
           return {
@@ -342,6 +371,20 @@ export function ProfilesTable({
             header: c.label,
             meta: meta('left', false),
           };
+        case 'sys.deviceId':
+          return {
+            id: 'deviceId',
+            accessorKey: 'deviceIdText',
+            header: c.label,
+            meta: meta('left', false),
+          };
+        case 'sys.fpHash':
+          return {
+            id: 'fpHash',
+            accessorKey: 'fpHashText',
+            header: c.label,
+            meta: meta('left', false),
+          };
         default:
           // 알 수 없는 키 (스킴 버전 차이 등) — 렌더에서 무시
           return null;
@@ -351,7 +394,6 @@ export function ProfilesTable({
     const dataColumns = columnScheme
       .map(buildColumn)
       .filter((c): c is ColumnDef<DisplayRow> => c !== null);
-    if (viewOnly) return dataColumns;
     return [
       ...dataColumns,
       {
@@ -363,7 +405,8 @@ export function ProfilesTable({
             responseId={row.original.id}
             idx={row.original.idx}
             view={view}
-            isGuest={isGuest}
+            basePath={basePath}
+            canManage={canManageResponses}
             status={row.original.status}
           />
         ),
@@ -374,8 +417,8 @@ export function ProfilesTable({
     surveyId,
     view,
     hasContacts,
-    isGuest,
-    viewOnly,
+    basePath,
+    canManageResponses,
     columnScheme,
     piiByTarget,
     answerValues,
@@ -417,7 +460,7 @@ export function ProfilesTable({
   }
 
   return (
-    <TooltipProvider delayDuration={150}>
+    <TooltipProvider delay={150}>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
@@ -469,7 +512,9 @@ export function ProfilesTable({
                                     if (p.get('status') !== 'deleted') p.delete('status');
                                   },
                                 }
-                              : {})}
+                              : m.filterSource === LINK_TYPE_FILTER_SOURCE
+                                ? { fixedOptions: LINK_TYPE_FUNNEL_OPTIONS }
+                                : {})}
                           />
                         )}
                       </span>

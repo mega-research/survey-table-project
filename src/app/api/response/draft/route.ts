@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { SaveDraftResponseInput } from '@/server/survey-response/domain/response';
 import { saveDraftResponseIfActive } from '@/server/survey-response/services/response-draft';
+import { rescueIfNeeded } from '@/server/survey-response/services/response-rescue';
 import { withRouteLogging, type RouteLogContext } from '@/lib/logger';
+import { loggableUuid } from '@/lib/logger/request-log-scope';
 import { getTrustedClientIpOrNull } from '@/lib/rate-limit/client-ip';
 import {
   isRateLimitedFineTier,
@@ -52,9 +54,11 @@ async function handleDraft(req: NextRequest, ctx: RouteLogContext) {
   if (!parsed.success || parsed.data.responseId.trim() === '') {
     return NextResponse.json({ error: 'invalid payload' }, { status: 400 });
   }
-  // 로그에는 응답값(answers) 자체를 싣지 않는다 — 식별자·건수만 (allowlist 관례)
+  // 로그에는 응답값(answers) 자체를 싣지 않는다 — 식별자·건수만 (allowlist 관례).
+  // responseId 는 길이만 검증된 문자열이라 UUID 모양일 때만 적는다(무인증 경로).
+  const loggedResponseId = loggableUuid(parsed.data.responseId);
   ctx.bind({
-    responseId: parsed.data.responseId,
+    ...(loggedResponseId !== undefined ? { responseId: loggedResponseId } : {}),
     answerCount: Object.keys(parsed.data.answers).length,
   });
 
@@ -68,9 +72,35 @@ async function handleDraft(req: NextRequest, ctx: RouteLogContext) {
     return NextResponse.json({ error: 'too many answers' }, { status: 400 });
   }
 
-  // 예기치 못한 저장 실패는 로깅 래퍼가 err 기록 + 500 응답으로 처리한다.
-  const result = await saveDraftResponseIfActive(parsed.data);
+  // 복구 재료는 저장 서비스로 흘리지 않는다 — 실패했을 때 실패 보관함에만 쓴다(응답 유실 방지 2단계).
+  const { rescueContext, ...draftInput } = parsed.data;
+  const rescue = (error: unknown) =>
+    rescueIfNeeded(
+      {
+        kind: 'draft',
+        input: draftInput,
+        context: rescueContext ?? null,
+        surveyId: null,
+        responseId: draftInput.responseId,
+        sessionId: rescueContext?.sessionId ?? null,
+        seq: draftInput.seq ?? null,
+        error,
+      },
+      {
+        testSession:
+          draftInput.attemptId != null ||
+          (rescueContext?.testToken != null && rescueContext.testToken !== ''),
+      },
+    );
+
+  // 예기치 못한 저장 실패는 로깅 래퍼가 err 기록 + 500 응답으로 처리한다(그 전에 보관한다).
+  const result = await saveDraftResponseIfActive(draftInput).catch(async (error: unknown) => {
+    await rescue(error);
+    throw error;
+  });
   if (!result.saved) {
+    // 행 없음·삭제는 운영자가 지운 응답이다(휴지통·초기화) — 보관하지 않는다. 보관했다가 복원 뒤 되살리면 최신 답을 덮는다
+    // (12/04 사용자 결정, 아키텍처 리뷰 D4). 종결(concluded)·stale·테스트 버전 정리와 같은 정상 skip 이다.
     // 제출 직후 탭 닫기 등 정상 시나리오. 에러율을 오염시키지 않도록 info 로만 남긴다.
     ctx.log.info({ skipped: result.skipped }, '임시 저장 skip');
     return NextResponse.json({ ok: true, skipped: result.skipped });

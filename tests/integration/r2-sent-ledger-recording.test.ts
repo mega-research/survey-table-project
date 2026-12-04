@@ -47,6 +47,7 @@ process.env['NEXT_PUBLIC_APP_URL'] = 'https://example.com';
 function makeSelect() {
   let tableName = '';
   const rowsFor = (): unknown[] => {
+    if (tableName === 'surveys') return [{ deletedAt: null }];
     if (tableName === 'mail_campaigns') return [{ ...state.campaign }];
     if (tableName === 'mail_recipients') return [{ id: 'r1' }];
     return [];
@@ -138,6 +139,7 @@ vi.mock('@/server/mail/services/send', () => ({
 vi.mock('@/server/read-models/contact-sample', () => ({
   getContactSampleById: vi.fn(async () => null),
   getFirstContactSample: vi.fn(async () => null),
+  getFirstTestTargetSample: vi.fn(async () => null),
 }));
 
 vi.mock('@/server/data-scope', () => ({

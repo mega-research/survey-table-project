@@ -40,6 +40,10 @@ const {
   renderMock,
   resolveAttachmentsMock,
   waitForTurnMock,
+  limiterPaces,
+  sharedPaceMock,
+  clearHeartbeatMock,
+  sentryMessageMock,
 } = vi.hoisted(() => ({
   state: {
     campaign: {
@@ -59,6 +63,7 @@ const {
     },
     campaignExists: true,
     surveyTestModeEnabled: false,
+    surveyDeletedAt: null as Date | null,
     recipients: [] as RecipientState[],
     events: [] as string[],
     selectLocks: [] as string[],
@@ -67,11 +72,18 @@ const {
     cancelDuringRender: false,
     contactMutationDuringRender: null as 'delete' | 'unsubscribe' | null,
     failNextTerminalUpdate: false,
+    /** 인증 오류 뒤 「회차에 앞선 인증 실패가 있는가」 조회(status = 'failed' 를 묻는 수신자 select)를 한 번 실패시킨다. */
+    failNextFailedRecipientLookup: false,
   },
   sendRecipientMock: vi.fn(),
   renderMock: vi.fn(),
   resolveAttachmentsMock: vi.fn(),
   waitForTurnMock: vi.fn(),
+  /** 묶음마다 레이트리미터에 넘긴 속도 — 줄(lane)이 어떤 속도를 고르는지 본다. */
+  limiterPaces: [] as Array<{ intervalMs: () => number }>,
+  sharedPaceMock: vi.fn(),
+  clearHeartbeatMock: vi.fn(),
+  sentryMessageMock: vi.fn(),
 }));
 
 const dialect = new PgDialect();
@@ -136,7 +148,7 @@ function makeSelect() {
       return state.campaignExists ? [{ ...state.campaign }] : [];
     }
     if (tableName === 'surveys') {
-      return [{ testModeEnabled: state.surveyTestModeEnabled }];
+      return [{ testModeEnabled: state.surveyTestModeEnabled, deletedAt: state.surveyDeletedAt }];
     }
     if (tableName === 'contact_attempts') {
       // 수신거부/negative 재검증 조회 — 이 스위트의 관심사가 아니라 항상 빈 결과.
@@ -150,6 +162,14 @@ function makeSelect() {
       return row?.contactTargetId
         ? [{ id: row.contactTargetId, unsubscribedAt: row.unsubscribedAt }]
         : [];
+    }
+    if (
+      state.failNextFailedRecipientLookup
+      && whereQuery
+      && expectedRecipientStatus(whereQuery) === 'failed'
+    ) {
+      state.failNextFailedRecipientLookup = false;
+      throw new Error('auth lookup failed');
     }
     return recipientRows(whereQuery).map((row) => ({ ...row }));
   };
@@ -279,6 +299,13 @@ vi.mock('@/server/read-models/result-code-statuses', () => ({
   getResultCodeStatuses: vi.fn(async () => ({ positive: [], negative: [] })),
 }));
 
+// 회신 주소는 발송 시점에 소유자를 조인해 해석한다(티켓 20) — 이 스위트의 @/db mock 은
+// select 체인을 발송 경로 모양으로만 흉내내므로 read-model 을 모듈 단위로 고정한다.
+// null 이면 fromLocal@domain 폴백이라 이 파일들이 검증하던 발송 동작은 그대로다.
+vi.mock('@/server/read-models/survey-owner-email', () => ({
+  getSurveyOwnerEmail: vi.fn(async () => null),
+}));
+
 vi.mock('@react-email/render', () => ({
   render: renderMock,
 }));
@@ -291,15 +318,42 @@ vi.mock('@/server/mail/services/render-for-send', () => ({
 }));
 
 vi.mock('@/server/mail/services/campaign-send-rate-limit', () => ({
-  createCampaignProviderRateLimiter: () => ({
-    waitForTurn: waitForTurnMock,
+  FAST_LANE_SEND_INTERVAL_MS: 1_000,
+  fixedCampaignSendPace: (intervalMs: number) => ({
+    refresh: async () => {},
+    intervalMs: () => intervalMs,
   }),
+  createCampaignProviderRateLimiter: (
+    _clock: unknown,
+    pace: { intervalMs: () => number },
+  ) => {
+    limiterPaces.push(pace);
+    return { waitForTurn: waitForTurnMock };
+  },
+}));
+
+// 발송 중 표시(heartbeat)는 실DB 로 따로 본다(mail-dispatch-heartbeat.realdb) — 여기서는 어느 줄이 무엇을 부르는가만.
+vi.mock('@/server/mail/services/campaign-dispatch-pace', () => ({
+  createSharedBulkPace: sharedPaceMock,
+  clearDispatchHeartbeat: clearHeartbeatMock,
 }));
 
 vi.mock('@/server/mail/services/send-bulk', () => ({
   resolveCampaignAttachments: resolveAttachmentsMock,
   sendCampaignRecipient: sendRecipientMock,
-  RetryableCampaignSendError: class RetryableCampaignSendError extends Error {},
+  RetryableCampaignSendError: class RetryableCampaignSendError extends Error {
+    constructor(
+      message: string,
+      readonly reason: 'rate_limited' | 'other' = 'other',
+    ) {
+      super(message);
+    }
+  },
+}));
+
+vi.mock('@sentry/nextjs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@sentry/nextjs')>()),
+  captureMessage: sentryMessageMock,
 }));
 
 vi.mock('@/server/mail/services/template-wrapper', () => ({
@@ -311,6 +365,7 @@ import {
   prepareCampaignDispatch,
   terminalizeUnresolvedCampaignDispatch,
 } from '@/server/mail/services/campaign-dispatch';
+import { RetryableCampaignSendError } from '@/server/mail/services/send-bulk';
 
 function makeRecipient(id: string, overrides: Partial<RecipientState> = {}): RecipientState {
   return {
@@ -342,6 +397,7 @@ beforeEach(() => {
   state.campaign.attachmentsSnapshot = [];
   state.campaignExists = true;
   state.surveyTestModeEnabled = false;
+  state.surveyDeletedAt = null;
   state.recipients = [makeRecipient('r1')];
   state.events = [];
   state.selectLocks = [];
@@ -350,6 +406,7 @@ beforeEach(() => {
   state.cancelDuringRender = false;
   state.contactMutationDuringRender = null;
   state.failNextTerminalUpdate = false;
+  state.failNextFailedRecipientLookup = false;
   renderMock.mockReset();
   renderMock.mockImplementation(async (element: { props: Record<string, unknown> }) => {
     if (state.cancelDuringRender) state.campaign.status = 'cancelled';
@@ -361,6 +418,15 @@ beforeEach(() => {
     return JSON.stringify(element.props);
   });
   sendRecipientMock.mockReset();
+  limiterPaces.length = 0;
+  sharedPaceMock.mockReset();
+  sharedPaceMock.mockImplementation(() => ({
+    refresh: async () => {},
+    intervalMs: () => 125,
+    activeCount: () => 1,
+  }));
+  clearHeartbeatMock.mockReset();
+  clearHeartbeatMock.mockResolvedValue(undefined);
   waitForTurnMock.mockReset();
   waitForTurnMock.mockImplementation(async () => {
     state.events.push('rate-limit');
@@ -936,6 +1002,52 @@ describe('dispatchCampaignChunk 안전 발송', () => {
     expect(html).not.toContain('/unsubscribe/__test__');
   });
 
+  it('삭제된 설문의 캠페인은 청크가 통째로 발송을 접는다', async () => {
+    // soft delete(티켓 17)는 캠페인·수신자 행을 살려둔다 — 지워진 설문의 초대 메일이
+    // 계속 나가면 수신자는 열리지 않는 링크를 받고 발송 비용만 든다.
+    state.surveyDeletedAt = new Date('2026-08-30T00:00:00Z');
+
+    await expect(dispatchCampaignChunk('c1', ['r1'])).resolves.toEqual({
+      sent: 0,
+      failed: 0,
+      cancelled: true,
+    });
+
+    expect(sendRecipientMock).not.toHaveBeenCalled();
+    expect(state.recipients[0]).toMatchObject({ status: 'queued' });
+  });
+
+  it('삭제된 설문이면 prepare 가 recipient 를 하나도 내주지 않는다', async () => {
+    state.surveyDeletedAt = new Date('2026-08-30T00:00:00Z');
+
+    await expect(prepareCampaignDispatch('c1')).resolves.toBeNull();
+  });
+
+  it('청크 도중 설문이 삭제되면 남은 recipient 의 claim 이 막힌다', async () => {
+    // 청크 시작 시점에는 살아 있었으므로 chunk 초입 가드는 통과한다. 남은 방어선은
+    // recipient claim 안의 재검증뿐이고, 그것이 실제로 서는지를 본다.
+    // 청크 안 발송은 최대 4건이 겹치므로(DISPATCH_CONCURRENCY) 삭제 전에 이미 claim 한
+    // 수신자는 나간다 — 막히는 것은 삭제 뒤에 claim 을 시도하는 수신자(r5·r6)다.
+    for (const id of ['r2', 'r3', 'r4', 'r5', 'r6']) state.recipients.push(makeRecipient(id));
+    sendRecipientMock.mockImplementationOnce(async (input: {
+      recipient: { recipientId: string };
+    }) => {
+      state.events.push('send');
+      state.surveyDeletedAt = new Date('2026-08-30T00:00:00Z');
+      return {
+        kind: 'accepted',
+        resendMessageId: `message-${input.recipient.recipientId}`,
+      };
+    });
+
+    const result = await dispatchCampaignChunk('c1', ['r1', 'r2', 'r3', 'r4', 'r5', 'r6']);
+
+    expect(result).toMatchObject({ cancelled: true });
+    expect(sendRecipientMock.mock.calls.length).toBeLessThanOrEqual(4);
+    expect(state.recipients.find((row) => row.id === 'r5')).toMatchObject({ status: 'queued' });
+    expect(state.recipients.find((row) => row.id === 'r6')).toMatchObject({ status: 'queued' });
+  });
+
   it('테스트 모드 ON 중에도 기존 실제 캠페인은 발송과 상태 갱신을 계속한다', async () => {
     state.surveyTestModeEnabled = true;
     state.campaign.isTest = false;
@@ -1070,5 +1182,325 @@ describe('dispatchCampaignChunk 안전 발송', () => {
     const failed = state.setPayloads.find((payload) => payload['status'] === 'failed');
     expect(failed).toBeDefined();
     expect(failed).not.toHaveProperty('fallbackPendingAt');
+  });
+
+  it('인증 오류 뒤 수신자 확정 문장이 DB 오류로 던져도 회차 경보는 남는다 — 재인수가 성공해도 실패로 알리지 않는다', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-22T00:00:00Z'));
+    sentryMessageMock.mockClear();
+    state.failNextTerminalUpdate = true;
+    sendRecipientMock
+      .mockResolvedValueOnce({ kind: 'provider_auth_failure', statusCode: 403, errorName: 'validation_error' })
+      .mockResolvedValueOnce({ kind: 'accepted', resendMessageId: 'message-r1' });
+
+    try {
+      await expect(dispatchCampaignChunk('c1', ['r1'])).rejects.toThrow('db commit failed');
+      expect(sentryMessageMock).toHaveBeenCalledTimes(1);
+
+      const retry = dispatchCampaignChunk('c1', ['r1']);
+      await vi.advanceTimersByTimeAsync(30_001);
+      await expect(retry).resolves.toEqual({ sent: 1, failed: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(state.recipients[0]).toMatchObject({ status: 'sent', resendMessageId: 'message-r1' });
+    expect(sentryMessageMock).toHaveBeenCalledTimes(1);
+    const [message, context] = sentryMessageMock.mock.calls[0] as [string, Record<string, unknown>];
+    // 두 경우(실패로 확정 · 재인수 성공) 모두 참인 사실만 — 「실패」라고 알리면 이미 간 메일을 다시 보낼 수 있다.
+    expect(message).toBe('메일 서비스가 발송 요청에 인증 오류를 돌려줌 — 발송 키·발신 도메인 확인 필요');
+    expect(context).toMatchObject({ fingerprint: ['mail-provider-auth', 'c1'] });
+  });
+
+  it('인증 오류 뒤 앞선 실패 조회가 DB 오류로 던져도 회차 경보를 내고 원래 오류를 다시 던진다', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-22T00:00:00Z'));
+    sentryMessageMock.mockClear();
+    state.failNextFailedRecipientLookup = true;
+    sendRecipientMock
+      .mockResolvedValueOnce({ kind: 'provider_auth_failure', statusCode: 401, errorName: 'restricted_api_key' })
+      .mockResolvedValueOnce({ kind: 'accepted', resendMessageId: 'message-r1' });
+
+    try {
+      await expect(dispatchCampaignChunk('c1', ['r1'])).rejects.toThrow('auth lookup failed');
+      expect(sentryMessageMock).toHaveBeenCalledTimes(1);
+
+      const retry = dispatchCampaignChunk('c1', ['r1']);
+      await vi.advanceTimersByTimeAsync(30_001);
+      await expect(retry).resolves.toEqual({ sent: 1, failed: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(state.recipients[0]).toMatchObject({ status: 'sent' });
+    expect(sentryMessageMock).toHaveBeenCalledTimes(1);
+    expect(sentryMessageMock.mock.calls[0]?.[1]).toMatchObject({
+      fingerprint: ['mail-provider-auth', 'c1'],
+      tags: { statusCode: '401' },
+    });
+  });
+
+  it('메일 서비스 인증 오류(401·403)는 실패로 끝내되 대체 발송 표식을 남기지 않고 고정 문구만 적는다', async () => {
+    sendRecipientMock.mockResolvedValueOnce({
+      kind: 'provider_auth_failure',
+      statusCode: 403,
+      errorName: 'validation_error',
+    });
+
+    await expect(dispatchCampaignChunk('c1', ['r1'])).resolves.toEqual({ sent: 0, failed: 1 });
+
+    const failed = state.setPayloads.find((payload) => payload['status'] === 'failed');
+    expect(failed).toBeDefined();
+    expect(failed).not.toHaveProperty('fallbackPendingAt');
+    expect(state.recipients[0]).toMatchObject({
+      status: 'failed',
+      errorReason: expect.stringContaining('메일 서비스 인증 오류(403)'),
+      sendPayloadSnapshot: null,
+    });
+  });
+});
+
+describe('dispatchCampaignChunk 청크 안 동시 발송', () => {
+  /** 발송 호출을 손으로 풀어 주는 장치 — 동시에 몇 건이 떠 있는지 센다. */
+  function holdSends() {
+    const pending = new Map<string, (result: unknown) => void>();
+    let inFlight = 0;
+    let maxInFlight = 0;
+    sendRecipientMock.mockImplementation((input: { recipient: { recipientId: string } }) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      return new Promise((resolve) => {
+        pending.set(input.recipient.recipientId, (result) => {
+          inFlight -= 1;
+          resolve(result);
+        });
+      });
+    });
+    return {
+      started: () => [...pending.keys()],
+      maxInFlight: () => maxInFlight,
+      accept(id: string) {
+        pending.get(id)?.({ kind: 'accepted', resendMessageId: `message-${id}` });
+        pending.delete(id);
+      },
+      reject(id: string, error: Error) {
+        // 거절도 inFlight 를 줄인다 — resolve 대신 reject 를 쓰려면 Promise 를 따로 들고 있어야 해서 결과 객체로 대신 던진다.
+        pending.get(id)?.(Promise.reject(error));
+        pending.delete(id);
+      },
+    };
+  }
+
+  async function settleMicrotasks() {
+    for (let i = 0; i < 10; i += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+
+  const ids = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6'];
+
+  beforeEach(() => {
+    state.recipients = ids.map((id) => makeRecipient(id));
+  });
+
+  it('청크 안 수신자를 최대 4건까지 겹쳐 보내고 전원 기록한다', async () => {
+    const sends = holdSends();
+    const run = dispatchCampaignChunk('c1', ids);
+
+    await settleMicrotasks();
+    expect(sends.started()).toHaveLength(4);
+
+    for (let round = 0; round < 3; round += 1) {
+      for (const id of sends.started()) sends.accept(id);
+      await settleMicrotasks();
+    }
+
+    await expect(run).resolves.toEqual({ sent: 6, failed: 0 });
+    expect(sends.maxInFlight()).toBe(4);
+    expect(waitForTurnMock).toHaveBeenCalledTimes(6);
+    expect(state.recipients.every((row) => row.status === 'sent')).toBe(true);
+  });
+
+  it('한 수신자가 던지면 새 수신자를 시작하지 않고 시작한 수신자를 기록한 뒤 첫 오류를 던진다', async () => {
+    const sends = holdSends();
+    const run = dispatchCampaignChunk('c1', ids);
+    const outcome = run.then(() => 'resolved', (error: Error) => error.message);
+
+    await settleMicrotasks();
+    expect(sends.started()).toEqual(['r1', 'r2', 'r3', 'r4']);
+
+    sends.reject('r1', new Error('network reset'));
+    await settleMicrotasks();
+    // 실패 뒤에는 빈자리가 나도 r5 를 시작하지 않는다.
+    expect(sends.started()).toEqual(['r2', 'r3', 'r4']);
+
+    for (const id of ['r2', 'r3', 'r4']) sends.accept(id);
+
+    await expect(outcome).resolves.toBe('network reset');
+    expect(sendRecipientMock).toHaveBeenCalledTimes(4);
+    const byId = new Map(state.recipients.map((row) => [row.id, row]));
+    expect(byId.get('r1')).toMatchObject({ status: 'sending', sendLeaseToken: null });
+    for (const id of ['r2', 'r3', 'r4']) expect(byId.get(id)?.status).toBe('sent');
+    for (const id of ['r5', 'r6']) expect(byId.get(id)?.status).toBe('queued');
+  });
+
+  it('진행 중 회차가 취소되면 새 수신자를 시작하지 않고 시작한 수신자는 기록한 뒤 cancelled 로 끝낸다', async () => {
+    const sends = holdSends();
+    const run = dispatchCampaignChunk('c1', ids);
+
+    await settleMicrotasks();
+    expect(sends.started()).toEqual(['r1', 'r2', 'r3', 'r4']);
+
+    state.campaign.status = 'cancelled';
+    sends.accept('r1');
+    await settleMicrotasks();
+    for (const id of ['r2', 'r3', 'r4']) sends.accept(id);
+
+    await expect(run).resolves.toEqual({ sent: 4, failed: 0, cancelled: true });
+    expect(sendRecipientMock).toHaveBeenCalledTimes(4);
+    for (const id of ['r5', 'r6']) {
+      expect(state.recipients.find((row) => row.id === id)?.status).toBe('queued');
+    }
+  });
+});
+
+describe('dispatchCampaignChunk 발송 줄과 Resend 속도 초과', () => {
+  const rateLimited = () => new RetryableCampaignSendError('Too many requests', 'rate_limited');
+
+  it('큰 회차 줄은 회차 수로 나눠 쓰는 속도를, 작은 회차 줄은 고정 초당 1건을 레이트리미터에 넘긴다', async () => {
+    await dispatchCampaignChunk('c1', ['r1']);
+    expect(sharedPaceMock).toHaveBeenCalledWith('c1');
+    expect(limiterPaces[0]?.intervalMs()).toBe(125);
+
+    // 첫 묶음이 전원 보내 회차가 종결됐다 — 다음 묶음을 위해 다시 연다.
+    state.campaign.status = 'sending';
+    state.recipients = [makeRecipient('r2')];
+    sharedPaceMock.mockClear();
+    await dispatchCampaignChunk('c1', ['r2'], { lane: 'fast' });
+    expect(sharedPaceMock).not.toHaveBeenCalled();
+    expect(limiterPaces[1]?.intervalMs()).toBe(1_000);
+  });
+
+  it('Resend 429 는 묶음 안에서 1·2초 기다렸다 같은 멱등 키로 다시 보내 sent 로 기록한다', async () => {
+    vi.useFakeTimers();
+    try {
+      sendRecipientMock
+        .mockRejectedValueOnce(rateLimited())
+        .mockRejectedValueOnce(rateLimited());
+      const run = dispatchCampaignChunk('c1', ['r1']);
+      await vi.advanceTimersByTimeAsync(1_000 + 2_000);
+
+      await expect(run).resolves.toEqual({ sent: 1, failed: 0 });
+      expect(sendRecipientMock.mock.calls.map(([call]) => call.idempotencyKey)).toEqual([
+        'campaign/c1/recipient/r1',
+        'campaign/c1/recipient/r1',
+        'campaign/c1/recipient/r1',
+      ]);
+      // 다시 보낼 때마다 레이트리미터 차례를 새로 받는다.
+      expect(waitForTurnMock).toHaveBeenCalledTimes(3);
+      expect(state.recipients[0]?.status).toBe('sent');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('429 가 네 번 이어지면 지금처럼 던져 lease 를 풀고 묶음 단계 재시도로 넘긴다', async () => {
+    vi.useFakeTimers();
+    try {
+      sendRecipientMock.mockRejectedValue(rateLimited());
+      const run = dispatchCampaignChunk('c1', ['r1']);
+      const outcome = run.then(() => 'resolved', (error: Error) => error.message);
+      await vi.advanceTimersByTimeAsync(1_000 + 2_000 + 4_000);
+
+      await expect(outcome).resolves.toBe('Too many requests');
+      expect(sendRecipientMock).toHaveBeenCalledTimes(4);
+      expect(state.recipients[0]).toMatchObject({ status: 'sending', sendLeaseToken: null });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('429 로 기다리는 사이 수신거부되면 다시 인수하다 막혀 두 번째 요청을 보내지 않는다', async () => {
+    vi.useFakeTimers();
+    try {
+      sendRecipientMock.mockImplementationOnce(async () => {
+        state.recipients[0]!.unsubscribedAt = new Date('2026-07-22T00:00:01Z');
+        throw rateLimited();
+      });
+      const run = dispatchCampaignChunk('c1', ['r1']);
+      const outcome = run.then(() => 'resolved', (error: Error) => error.message);
+      await vi.advanceTimersByTimeAsync(1_000);
+
+      await expect(outcome).resolves.toMatch('수신거부');
+      expect(sendRecipientMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('한 수신자의 429 는 묶음의 다른 수신자 발송을 멈추지 않는다', async () => {
+    vi.useFakeTimers();
+    try {
+      state.recipients = [makeRecipient('r1'), makeRecipient('r2')];
+      sendRecipientMock.mockImplementationOnce(async () => {
+        throw rateLimited();
+      });
+      const run = dispatchCampaignChunk('c1', ['r1', 'r2']);
+      await vi.advanceTimersByTimeAsync(1_000);
+
+      await expect(run).resolves.toEqual({ sent: 2, failed: 0 });
+      expect(state.recipients.every((row) => row.status === 'sent')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('일찍 끝나는 마지막 묶음(회차 취소·남은 수신자 없음)도 발송 중 표시를 지운다', async () => {
+    state.campaign.status = 'cancelled';
+    await expect(dispatchCampaignChunk('c1', ['r1'])).resolves.toMatchObject({ cancelled: true });
+    expect(clearHeartbeatMock).toHaveBeenCalledTimes(1);
+
+    clearHeartbeatMock.mockClear();
+    state.campaign.status = 'sending';
+    state.recipients = [];
+    await expect(dispatchCampaignChunk('c1', ['r1'], { finalChunk: true })).resolves.toEqual({
+      sent: 0,
+      failed: 0,
+    });
+    expect(clearHeartbeatMock).toHaveBeenCalledWith('c1');
+  });
+
+  it('429 가 아닌 재시도 오류는 기다리지 않고 바로 던진다', async () => {
+    sendRecipientMock.mockRejectedValueOnce(new RetryableCampaignSendError('internal_server_error'));
+    await expect(dispatchCampaignChunk('c1', ['r1'])).rejects.toThrow('internal_server_error');
+    expect(sendRecipientMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('큰 회차의 마지막 묶음·취소된 묶음은 발송 중 표시를 지우고, 중간 묶음·작은 회차 줄은 지우지 않는다', async () => {
+    await dispatchCampaignChunk('c1', ['r1']);
+    expect(clearHeartbeatMock).not.toHaveBeenCalled();
+
+    state.campaign.status = 'sending';
+    state.recipients = [makeRecipient('r2')];
+    await dispatchCampaignChunk('c1', ['r2'], { lane: 'fast', finalChunk: true });
+    expect(clearHeartbeatMock).not.toHaveBeenCalled();
+
+    state.campaign.status = 'sending';
+    state.recipients = [makeRecipient('r3')];
+    await dispatchCampaignChunk('c1', ['r3'], { finalChunk: true });
+    expect(clearHeartbeatMock).toHaveBeenCalledWith('c1');
+
+    clearHeartbeatMock.mockClear();
+    state.campaign.status = 'sending';
+    state.recipients = [makeRecipient('r4')];
+    state.cancelDuringRender = true;
+    await expect(dispatchCampaignChunk('c1', ['r4'])).resolves.toMatchObject({ cancelled: true });
+    expect(clearHeartbeatMock).toHaveBeenCalledWith('c1');
+  });
+
+  it('표시를 지우지 못해도 발송 결과는 그대로 돌려준다', async () => {
+    clearHeartbeatMock.mockRejectedValueOnce(new Error('db down'));
+    await expect(dispatchCampaignChunk('c1', ['r1'], { finalChunk: true })).resolves.toEqual({
+      sent: 1,
+      failed: 0,
+    });
   });
 });

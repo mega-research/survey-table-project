@@ -14,7 +14,7 @@ const { fetchIdsMock, createMock, preflightMock, pushMock } = vi.hoisted(() => (
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: pushMock, replace: vi.fn(), refresh: vi.fn() }),
-  usePathname: () => '/admin/surveys/sv-1/operations/sms/campaigns/new',
+  usePathname: () => '/surveys/sv-1/operations/sms/campaigns/new',
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -137,7 +137,7 @@ function wizardElement(
         resultCodeOptions={[]}
         assignmentOptions={[]}
         unresolvedClauseCount={0}
-        displayColumns={[{ key: '업체명', label: '업체명', kind: 'attrs' }]}
+        displayColumns={[{ key: '업체명', label: '업체명', kind: 'attrs', source: 'attrs.업체명' }]}
         showResid
         sendMode={sendMode}
         previewSample={{ attrs: { 업체명: '가나상사' }, inviteUrl: 'https://s.example.kr/i/AbCdEfGhIj', resid: 1 }}
@@ -239,7 +239,7 @@ describe('SmsCampaignWizard', () => {
       requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
     });
     await waitFor(() =>
-      expect(pushMock).toHaveBeenCalledWith('/admin/surveys/sv-1/operations/sms/campaigns/c-1'),
+      expect(pushMock).toHaveBeenCalledWith('/surveys/sv-1/operations/sms/campaigns/c-1'),
     );
   });
 

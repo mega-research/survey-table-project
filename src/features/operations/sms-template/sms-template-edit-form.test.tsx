@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { createMock, updateMock, replaceMock, refreshMock } = vi.hoisted(() => ({
@@ -172,7 +173,7 @@ describe('SmsTemplateEditForm', () => {
     fireEvent.click(saveButton());
     await waitFor(() =>
       expect(replaceMock).toHaveBeenCalledWith(
-        '/admin/surveys/sv-1/operations/sms/templates/tpl-1/edit',
+        '/surveys/sv-1/operations/sms/templates/tpl-1/edit',
       ),
     );
     expect(createMock).toHaveBeenCalledWith({
@@ -246,8 +247,10 @@ describe('SmsTemplateEditForm', () => {
     type('본문', '님께');
     const body = field('본문') as HTMLTextAreaElement;
     body.setSelectionRange(0, 0);
-    fireEvent.click(screen.getByRole('button', { name: '명단 값 넣기' }));
-    fireEvent.click(await screen.findByText('{{DQ2}}'));
+    const user = userEvent.setup();
+    // 메뉴는 공식 Combobox 다 — 트리거의 역할이 combobox 이고, 누른 다음 틱에 열린다.
+    await user.click(screen.getByRole('combobox', { name: /명단 값 넣기/ }));
+    await user.click(await screen.findByRole('option', { name: /\{\{DQ2\}\}/ }));
     expect(body.value).toBe('{{DQ2}}님께');
   });
 });

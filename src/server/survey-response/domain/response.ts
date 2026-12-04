@@ -5,6 +5,8 @@ import type { BlockReason, ClientSignals } from '@/lib/duplicate-detection/types
 import { MAX_ENTRY_PARAM_VALUE_LENGTH, MAX_PASS_PARAMS } from '@/lib/survey/end-redirect';
 import type { TestAttemptIdentity } from '@/shared/types/test-attempt';
 
+import { OptionalRescueContextField } from './response-rescue';
+
 export type { SurveyResponse, BlockReason, ClientSignals };
 export type { TestAttemptIdentity } from '@/shared/types/test-attempt';
 
@@ -42,7 +44,7 @@ export const SurveyResponseRowSchema = z.custom<SurveyResponse>();
  *   응답자 화면이 두 경로를 같은 분기로 처리한다. 던지면 운영에서 마스킹돼 500 이 되고,
  *   응답자는 설문을 다 채운 뒤 사유를 모른 채 재시도 토스트만 반복해서 본다.
  *
- * - quota_closed: 쿼터 「진행 중 마감」 하드 차단 — 답변은 저장됐고 상태만 quotaful_out 이다.
+ * - quota_closed: 쿼터 「진행 중 마감」 하드 차단(셀 목표 또는 「완료」 조건) — 답변은 저장됐고 상태만 quotaful_out 이다.
  *   제출은 성립하지 않았지만 blocked 와 달리 응답이 종결됐으므로 따로 갈라, 응답 화면이 완료
  *   화면 대신 쿼터 마감 화면에 closedMessage(진행 중 마감 문구, 비면 마감 문구, null 이면
  *   화면 기본 문구)를 띄운다. 이미 quotaful_out 인 행에 늦게 도착한 complete 도 같은 모양이다.
@@ -101,6 +103,8 @@ export const SaveDraftResponseInput = z.object({
   /** 클라이언트 발급 단조 증가 순번. 지연 도착한 오래된 draft 쓰기를 서버가 무시하는 데 쓴다. */
   seq: z.number().int().positive().optional(),
   ...TestAttemptIdentityFields,
+  /** 복구 재료 — 저장에는 쓰지 않고, 실패하면 실패 보관함에만 남긴다(domain/response-rescue). */
+  rescueContext: OptionalRescueContextField,
 });
 export type SaveDraftResponseInput = z.infer<typeof SaveDraftResponseInput>;
 
@@ -227,5 +231,7 @@ export const CompleteResponseInput = z.object({
     })
     .optional(),
   ...TestAttemptIdentityFields,
+  /** 복구 재료 — 저장에는 쓰지 않고, 실패하면 실패 보관함에만 남긴다(domain/response-rescue). */
+  rescueContext: OptionalRescueContextField,
 });
 export type CompleteResponseInput = z.infer<typeof CompleteResponseInput>;

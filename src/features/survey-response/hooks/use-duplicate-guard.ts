@@ -1,11 +1,19 @@
 import { ORPCError } from '@orpc/client';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 
 import type { NoticeReason } from '@/features/survey-response/already-responded-view';
 import type { ClientSignals } from '@/lib/duplicate-detection/types';
+import { RESPONSE_RESET_ERROR_CODE } from '@/shared/contracts/survey-response';
 import { client } from '@/shared/lib/rpc';
 import type { Survey } from '@/types/survey';
+
+import { withRequestTimeout } from '../lib/request-timeout';
+import { isConnectionFailure } from '../lib/save-retry-schedule';
+import { readSessionKey, sessionStorageKey } from './session-helpers';
+
+/** 저장 실패 뒤 설문 중단 여부 재조회의 시간 제한 — 이 조회가 실패 집계를 붙잡지 않게 짧게 둔다. */
+const PAUSE_RECHECK_TIMEOUT_MS = 5_000;
 
 /**
  * 응답 흐름의 중복 차단 상태. 컴포넌트가 소유(렌더 분기)하지만
@@ -26,6 +34,13 @@ interface UseDuplicateGuardArgs {
    * true 면 네트워크 호출 없이 즉시 ok 로 통과시킨다 — 테스트 링크는 같은 브라우저로 반복 응답이 정상.
    */
   skip?: boolean;
+  /**
+   * 종료된 설문의 첫 화면 판정 재료 (ADR-0030). 생략하면 종료되지 않은 설문으로 본다.
+   *
+   * `resumableByInvite` 는 서버가 초대 토큰의 조사 대상에게 진행 중 응답이 있는지 본 결과다 —
+   * 유효한 초대가 아니면 null(서버가 모른다)이고, 그때는 이 브라우저에 남은 세션으로 가른다.
+   */
+  closedEntry?: { isClosed: boolean; resumableByInvite: boolean | null };
 }
 
 interface UseDuplicateGuardResult {
@@ -56,12 +71,57 @@ export function useDuplicateGuard({
   inviteToken,
   signals,
   skip = false,
+  closedEntry,
 }: UseDuplicateGuardArgs): UseDuplicateGuardResult {
   // DuplicateStatus 타입은 useResponseLifecycle 과 공유한다(handleResponse/handleSubmit 가 blocked 로 set).
   // admin-edit 분기 (8/8) — 어드민 수정은 중복검사 대상이 아니므로 초기값부터 ok.
   const [duplicateStatus, setDuplicateStatus] = useState<DuplicateStatus>(() =>
     isAdminEdit || isPreview ? { kind: 'ok' } : { kind: 'checking' },
   );
+
+  // 응답 초기화 안내는 끝 상태다 — 한 번 서면 늦게 온 결과(쿼터 마감 · 중단 재조회 · 이미 완료 등)가 덮지 않는다. 덮이면 응답자는
+  // 「확인」을 못 보고 쿼터 종료 주소로 나가거나 지운 응답에 다른 안내를 본다(Codex 리뷰). 페이지를 다시 열 때까지 그대로다.
+  // 훅 안의 진입 검사 결과도 이것으로 쓴다 — 늦은 진입 검사가 초기화 안내를 다시 열지 않게.
+  const [setStatusKeepingReset] = useState(
+    () =>
+      (next: SetStateAction<DuplicateStatus>): void =>
+        setDuplicateStatus((prev) =>
+          prev.kind === 'blocked' && prev.reason === 'response_reset'
+            ? prev
+            : typeof next === 'function'
+              ? next(prev)
+              : next,
+        ),
+  );
+
+
+  // 종료된 설문의 첫 화면 (ADR-0030) — 종료는 「새 응답만」 닫으므로, 여기서 막아도 되는 것은
+  // **이어갈 응답이 없다고 확인된 방문자**뿐이다. 응답하던 사람을 첫 화면에서 막으면 쓰던 답을
+  // 잃는다(진행 중 응답은 끝까지 제출시킨다는 약속이 깨진다).
+  //  - 초대 링크: 서버가 그 대상의 진행 중 응답 유무를 알려 준다(다른 기기 이어가기 포함).
+  //  - 그 밖: 이 브라우저에 남은 세션이 유일한 단서다. 남아 있으면 통과시키고 회복에 맡긴다 —
+  //    회복이 고아·종결 세션의 키를 지우면 다음 렌더에서 막힌다.
+  // 여기서 통과한 새 방문자는 첫 답변의 수용 게이트가 막는다 — 이 판정은 안내를 앞당길 뿐이고
+  // 강제 지점이 아니다.
+  //
+  // localStorage 는 렌더에서 직접 읽을 수 없어(SSR) 외부 저장소로 구독한다. 서버 스냅샷 null 은
+  // 「아직 모른다」이고 그동안은 checking 이 유지된다.
+  const surveyId = loadedSurvey?.id ?? null;
+  const hasSavedSession = useSyncExternalStore(
+    subscribeToNothing,
+    () =>
+      surveyId === null
+        ? null
+        : readSessionKey(sessionStorageKey(surveyId, inviteToken)) !== null,
+    () => null,
+  );
+  const closedWithNothingToResume =
+    closedEntry?.isClosed === true &&
+    !isAdminEdit &&
+    !isPreview &&
+    !skip &&
+    (closedEntry.resumableByInvite === false ||
+      (closedEntry.resumableByInvite === null && hasSavedSession === false));
 
   // 진입 시 중복 검사 — 설문 로드 + 신호 수집 완료 후 1회 실행
   // signals 가 null 인 동안 effect skip → state 채워지면 자동 재실행
@@ -70,6 +130,8 @@ export function useDuplicateGuard({
     if (isAdminEdit || isPreview) return;
     // 유효 테스트 세션 — 진입 시 중복검사 자체를 건너뜀 (반환값은 아래에서 ok 로 덮는다).
     if (skip) return;
+    // 종료 안내로 막힌 방문자는 중복을 물을 이유가 없다 — 어차피 응답을 시작할 수 없다.
+    if (closedWithNothingToResume) return;
     if (!loadedSurvey?.id || !signals) return;
     let cancelled = false;
     // 페이로드는 try 밖에서 확정한다 — try 본문의 conditional spread 는 React Compiler 가
@@ -85,21 +147,22 @@ export function useDuplicateGuard({
         });
         if (cancelled) return;
         if (r.blocked) {
-          setDuplicateStatus({ kind: 'blocked', reason: r.reason });
+          setStatusKeepingReset({ kind: 'blocked', reason: r.reason });
         } else {
-          setDuplicateStatus({ kind: 'ok' });
+          setStatusKeepingReset({ kind: 'ok' });
         }
       } catch (err) {
         // 검사 실패 시 통과 가정 (best-effort) — 첫 답변에서 다시 검사됨
         console.error('checkDuplicateOnEntry 실패', err);
-        if (!cancelled) setDuplicateStatus({ kind: 'ok' });
+        if (!cancelled) setStatusKeepingReset({ kind: 'ok' });
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [isAdminEdit, isPreview, skip, loadedSurvey?.id, inviteToken, signals]);
+    // setStatusKeepingReset 은 마운트 때 한 번 만든 값이라 다시 돌리지 않는다.
+  }, [isAdminEdit, isPreview, skip, closedWithNothingToResume, loadedSurvey?.id, inviteToken, signals, setStatusKeepingReset]);
 
   // 유효 테스트 세션은 진입 시 중복검사 없이 통과. 내부 state 를 effect 에서 동기 set 하면
   // cascading render 가 되므로(react-hooks/set-state-in-effect), 반환값만 파생해 덮는다.
@@ -107,10 +170,21 @@ export function useDuplicateGuard({
   // blocked 은폐가 아니다. 사후에 외부(쿼터 마감 quota_closed / 봇가드 / 무효 테스트 토큰
   // invalid_test_token)가 set 한 blocked 는 마스킹하지 않고 그대로 노출해야 실플로우 검증이 된다
   // (I-2). 그래서 checking 만 ok 로 파생하고 blocked/ok 는 그대로 통과시킨다.
+  //
+  // 종료 안내도 같은 방식으로 파생한다. 외부가 먼저 세운 blocked(쿼터 마감 등)는 덮지 않는다.
   const effectiveStatus: DuplicateStatus =
-    skip && duplicateStatus.kind === 'checking' ? { kind: 'ok' } : duplicateStatus;
+    closedWithNothingToResume && duplicateStatus.kind !== 'blocked'
+      ? { kind: 'blocked', reason: 'not_accepting' }
+      : skip && duplicateStatus.kind === 'checking'
+        ? { kind: 'ok' }
+        : duplicateStatus;
 
-  return { duplicateStatus: effectiveStatus, setDuplicateStatus };
+  return { duplicateStatus: effectiveStatus, setDuplicateStatus: setStatusKeepingReset };
+}
+
+/** localStorage 는 이 훅이 바꾸지 않는다 — 변화는 다른 상태 갱신이 부르는 재렌더에서 다시 읽힌다. */
+function subscribeToNothing(): () => void {
+  return () => {};
 }
 
 /**
@@ -175,6 +249,33 @@ export function handleTestVersionRepublishedError(args: {
 }
 
 /**
+ * mutation 실패가 「쓰던 응답이 지워졌다」(서버 `RESPONSE_RESET` — 휴지통 삭제 · 초기화 물리 삭제)인지 판정하고, 맞으면
+ * `onReset`(세션 키 · 기기 사본 · 미저장 대기열 · 화면 답 지우기) 뒤 응답 초기화 안내로 전환한다(12/04 사용자 결정).
+ *
+ * 다른 갈래(재발행 · 테스트 링크 · 중단 · 저장 실패)보다 **먼저** 부른다 — 지운 응답은 어떤 재시도로도 저장되지 않고,
+ * 중단과 겹쳐도 이어 갈 응답이 없다. 코드는 `instanceof` 가 아니라 모양으로 본다(번들이 갈리면 ORPCError 생성자가 둘일 수 있다).
+ */
+export function handleResponseResetError(args: {
+  err: unknown;
+  setDuplicateStatus: Dispatch<SetStateAction<DuplicateStatus>>;
+  onReset: () => void;
+}): boolean {
+  const { err, setDuplicateStatus, onReset } = args;
+  if (!isResponseResetError(err)) return false;
+  onReset();
+  setDuplicateStatus({ kind: 'blocked', reason: 'response_reset' });
+  return true;
+}
+
+export function isResponseResetError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    (err as { code?: unknown }).code === RESPONSE_RESET_ERROR_CODE
+  );
+}
+
+/**
  * mutation 실패가 "설문 중단(survey_paused)" 때문인지 판정하고, 맞으면 blocked 로 전환한다.
  *
  * 여러 mutation catch 지점(첫 답변 create / blank+complete / resume)의 단일 공통 진입점이다
@@ -208,12 +309,19 @@ export async function handlePausedMutationError(args: {
   }
 
   if (isTestSession || !surveyId) return false;
+  // 연결 실패(서버가 답하지 않음)면 중단 여부를 다시 묻지 않는다 — 중단은 서버가 답으로 알려 주는 것이고, 끊긴 휴대폰에서는
+  // 이 조회도 오래 붙잡혀 그동안 저장 실패가 집계되지 않았다(다시 보내기·끊김 띠가 멈춤 — 2026-12-03 안드로이드 크롬).
+  if (isConnectionFailure(err)) return false;
 
   try {
-    const res = await client.surveyBuilder.publicRead.forResponse({
-      surveyId,
-      ...(testToken != null ? { testToken } : {}),
-    });
+    const res = await withRequestTimeout(
+      (signal) =>
+        client.surveyBuilder.publicRead.forResponse(
+          { surveyId, ...(testToken != null ? { testToken } : {}) },
+          { signal },
+        ),
+      PAUSE_RECHECK_TIMEOUT_MS,
+    );
     if (res?.control.isPaused) {
       // 세션 도중 중단이면 운영자가 방금 입력한 문구가 로드 시점 control 보다 최신 —
       // 화면 폴백 체인(재조회 문구 → 로드 시점 문구 → DEFAULT)의 최우선 값으로 승격한다.

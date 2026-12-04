@@ -2,7 +2,7 @@
  * 단건 문자 — 조사 대상 한 명에게 한 통을 보내고 문자 기록을 읽는다 (real local DB).
  *
  * 단건 창의 번호 선택지(`getSingleSmsOptions`) · 단건 발송(`sendSingleSms`) · 조사 대상 상세의 문자 기록
- * (`listSmsHistoryForTarget`)이 실제 표에서 도는지 고정한다. 마이그레이션은 없다 — 0158 의 회차 종류
+ * (`listSmsHistoryForTarget`)이 실제 표에서 도는지 고정한다. 마이그레이션은 없다 — 0182 의 회차 종류
  * `single` · 발번 함수의 단건 대역(1000001~) · 요청 식별자 유일 제약을 그대로 쓴다.
  *
  * 문자 수신거부 번호 목록(`sms_optout_numbers`)은 전사 공통이라 다른 스위트와 섞인다 — 이 스위트가
@@ -25,7 +25,7 @@ vi.mock('next/headers', () => ({
   }),
 }));
 // 실DB 테스트에는 요청 세션이 없어 담당자(게스트 아님)로 고정한다.
-vi.mock('@/lib/auth/guest-viewer', () => ({ isGuestViewer: () => Promise.resolve(false) }));
+vi.mock('@/lib/auth/external-viewer', () => ({ isExternalViewer: () => Promise.resolve(false) }));
 
 import { db } from '@/db';
 import {

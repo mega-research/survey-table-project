@@ -33,8 +33,8 @@ describe('resolveMailDisplayColumns', () => {
     ]);
 
     expect(resolveMailDisplayColumns(scheme)).toEqual([
-      { key: '리스트ID', label: '리스트 ID', kind: 'attrs' },
-      { key: '회사명', label: '회사명', kind: 'attrs' },
+      { key: '리스트ID', label: '리스트 ID', kind: 'attrs', source: 'attrs.리스트ID' },
+      { key: '회사명', label: '회사명', kind: 'attrs', source: 'attrs.회사명' },
     ]);
   });
 
@@ -47,8 +47,8 @@ describe('resolveMailDisplayColumns', () => {
 
     const columns = resolveMailDisplayColumns(scheme);
     expect(columns).toEqual([
-      { key: '대표자명', label: '대표자', kind: 'pii' },
-      { key: '회사명', label: '회사명', kind: 'attrs' },
+      { key: '대표자명', label: '대표자', kind: 'pii', source: 'pii.대표자명' },
+      { key: '회사명', label: '회사명', kind: 'attrs', source: 'attrs.회사명' },
     ]);
     expect(mailPiiMaskKeys(columns)).toEqual(['대표자명']);
   });
@@ -75,11 +75,11 @@ describe('resolveMailDisplayColumns', () => {
     ]);
 
     expect(resolveMailDisplayColumns(scheme)).toEqual([
-      { key: '회사명', label: '회사명', kind: 'attrs' },
+      { key: '회사명', label: '회사명', kind: 'attrs', source: 'attrs.회사명' },
     ]);
     expect(resolveMailDisplayColumns(scheme, { includeContactOwner: true })).toEqual([
-      { key: 'contact_owner', label: '컨택원', kind: 'owner' },
-      { key: '회사명', label: '회사명', kind: 'attrs' },
+      { key: 'contact_owner', label: '컨택원', kind: 'owner', source: 'system.contact_owner' },
+      { key: '회사명', label: '회사명', kind: 'attrs', source: 'attrs.회사명' },
     ]);
   });
 
@@ -126,10 +126,15 @@ describe('mailColumnValue', () => {
   it('kind 에 따라 attrs 또는 마스킹 힌트를 읽고, 없으면 빈 문자열', () => {
     const attrs = { 회사명: '메가' };
     const masks = { 대표자명: '김*수' };
-    expect(mailColumnValue({ key: '회사명', label: '', kind: 'attrs' }, attrs, masks)).toBe('메가');
-    expect(mailColumnValue({ key: '대표자명', label: '', kind: 'pii' }, attrs, masks)).toBe('김*수');
-    expect(mailColumnValue({ key: '없음', label: '', kind: 'pii' }, attrs, masks)).toBe('');
-    const owner = { key: 'contact_owner', label: '', kind: 'owner' } as const;
+    expect(mailColumnValue({ key: '회사명', label: '', kind: 'attrs', source: 'attrs.회사명' }, attrs, masks)).toBe('메가');
+    expect(mailColumnValue({ key: '대표자명', label: '', kind: 'pii', source: 'pii.대표자명' }, attrs, masks)).toBe('김*수');
+    expect(mailColumnValue({ key: '없음', label: '', kind: 'pii', source: 'pii.없음' }, attrs, masks)).toBe('');
+    const owner = {
+      key: 'contact_owner',
+      label: '',
+      kind: 'owner',
+      source: 'system.contact_owner',
+    } as const;
     expect(mailColumnValue(owner, attrs, masks, '이메일 갱신')).toBe('이메일 갱신');
     expect(mailColumnValue(owner, attrs, masks, null)).toBe('');
   });

@@ -35,10 +35,10 @@ describe('requirePageUser', () => {
   });
 
   it('세션이 없으면 원래 경로(쿼리 포함)를 실어 로그인으로 보낸다', async () => {
-    requestPath = '/admin/surveys/s1/preview?x=1';
+    requestPath = '/surveys/s1/preview?x=1';
     vi.mocked(requireAuth).mockRejectedValue(new Error('인증이 필요합니다.'));
     await expect(requirePageUser()).rejects.toThrow(
-      `NEXT_REDIRECT /admin/login?redirect=${encodeURIComponent('/admin/surveys/s1/preview?x=1')}`,
+      `NEXT_REDIRECT /login?redirect=${encodeURIComponent('/surveys/s1/preview?x=1')}`,
     );
   });
 
@@ -48,11 +48,11 @@ describe('requirePageUser', () => {
       null,
       '//evil.example.com',
       'https://evil.example.com',
-      '/admin/login?redirect=/x',
+      '/login?redirect=/x',
+      '/\t/evil.example',
     ]) {
       requestPath = path;
-      await expect(requirePageUser()).rejects.toThrow('NEXT_REDIRECT /admin/login');
-      await expect(requirePageUser()).rejects.not.toThrow('redirect=');
+      await expect(requirePageUser()).rejects.toThrow(/^NEXT_REDIRECT \/login$/);
     }
   });
 });

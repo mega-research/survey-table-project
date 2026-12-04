@@ -117,6 +117,7 @@ vi.mock('@/db', () => {
 
 import { deleteContactTarget, updateContactTarget } from '@/server/contacts/services/contact-targets';
 import { deleteAttempt, updateAttempt } from '@/server/contacts/services/contact-attempts';
+import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 
 // 이 브라우저가 「테스트 모드로 보기」를 켠 상태 — 전역 테스트 모드가 켜지면 콘솔이 테스트 파티션을 본다.
 // (쿠키가 없으면 전역 플래그가 켜져 있어도 실데이터다 — server/data-scope)
@@ -171,7 +172,7 @@ describe('updateContactTarget 설문 스코프', () => {
         },
       },
       false,
-      { id: 'editor-1', email: 'editor@local' },
+      { id: 'editor-1', email: 'editor@local' }, FIELDWORK_SHARE_ALL,
     );
 
     expect(capturedSets[0]?.['attrs']).toEqual({
@@ -193,9 +194,9 @@ describe('updateContactTarget 설문 스코프', () => {
           attrs: { name: '홍길동' },
         },
         false,
-        { id: 'editor-1', email: 'editor@local' },
+        { id: 'editor-1', email: 'editor@local' }, FIELDWORK_SHARE_ALL,
       ),
-    ).rejects.toThrow('NOT_FOUND');
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('다른 설문 소속이면(영향 0행) NOT_FOUND throw 하고 PII upsert 도 일어나지 않는다', async () => {
@@ -210,9 +211,9 @@ describe('updateContactTarget 설문 스코프', () => {
           piiUpdates: [{ columnKey: 'phone', fieldType: 'phone', plain: '01000000000' }],
         },
         false,
-        { id: 'editor-1', email: 'editor@local' },
+        { id: 'editor-1', email: 'editor@local' }, FIELDWORK_SHARE_ALL,
       ),
-    ).rejects.toThrow('NOT_FOUND');
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
     // 소속 확정 전이므로 PII 재암호화는 호출되지 않아야 한다.
     expect(upsertPiiValueMock).not.toHaveBeenCalled();
   });
@@ -228,7 +229,7 @@ describe('updateContactTarget 설문 스코프', () => {
         piiUpdates: [{ columnKey: 'phone', fieldType: 'phone', plain: '01000000000' }],
       },
       false,
-      { id: 'editor-1', email: 'editor@local' },
+      { id: 'editor-1', email: 'editor@local' }, FIELDWORK_SHARE_ALL,
     );
     expect(upsertPiiValueMock).toHaveBeenCalledTimes(1);
   });
@@ -240,7 +241,7 @@ describe('deleteContactTarget 설문 스코프', () => {
     deleteReturningQueue.push([]); // 0행 영향
     await expect(
       deleteContactTarget({ id: 'ct-1', surveyId: 'other-survey' }, false),
-    ).rejects.toThrow('NOT_FOUND');
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('정상 설문이면(1행 영향) 성공한다', async () => {
@@ -279,8 +280,9 @@ describe('updateAttempt 소속 스코프', () => {
         },
         false,
         editor,
+        FIELDWORK_SHARE_ALL,
       ),
-    ).rejects.toThrow('NOT_FOUND');
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('contactTarget 이 설문에 없으면 NOT_FOUND throw', async () => {
@@ -295,8 +297,9 @@ describe('updateAttempt 소속 스코프', () => {
         },
         false,
         editor,
+        FIELDWORK_SHARE_ALL,
       ),
-    ).rejects.toThrow('NOT_FOUND');
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('contactTarget 은 설문 소속이나 attempt 가 그 target 소속이 아니면(영향 0행) NOT_FOUND throw', async () => {
@@ -312,8 +315,9 @@ describe('updateAttempt 소속 스코프', () => {
         },
         false,
         editor,
+        FIELDWORK_SHARE_ALL,
       ),
-    ).rejects.toThrow('NOT_FOUND');
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('정상 소속이면 성공한다', async () => {
@@ -329,6 +333,7 @@ describe('updateAttempt 소속 스코프', () => {
         },
         false,
         editor,
+        FIELDWORK_SHARE_ALL,
       ),
     ).resolves.toBeUndefined();
   });
@@ -338,23 +343,23 @@ describe('deleteAttempt 소속 스코프', () => {
   it('contactTarget 이 설문에 없으면 NOT_FOUND throw', async () => {
     selectResultQueue.push([{ enabled: false }], []); // current scope 대상자 0행
     await expect(
-      deleteAttempt({ id: 'att-1', contactTargetId: 'ct-1', surveyId: 'other-survey' }, false, editor),
-    ).rejects.toThrow('NOT_FOUND');
+      deleteAttempt({ id: 'att-1', contactTargetId: 'ct-1', surveyId: 'other-survey' }, false, editor, FIELDWORK_SHARE_ALL),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('attempt 가 contactTargetId 소속이 아니면(영향 0행) NOT_FOUND throw', async () => {
     selectResultQueue.push([{ enabled: false }], [{ id: 'ct-1' }]);
     deleteReturningQueue.push([]); // attempt 영향 0행
     await expect(
-      deleteAttempt({ id: 'att-1', contactTargetId: 'ct-1', surveyId: 'sv-1' }, false, editor),
-    ).rejects.toThrow('NOT_FOUND');
+      deleteAttempt({ id: 'att-1', contactTargetId: 'ct-1', surveyId: 'sv-1' }, false, editor, FIELDWORK_SHARE_ALL),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('정상 소속이면 성공한다', async () => {
     selectResultQueue.push([{ enabled: false }], [{ id: 'ct-1' }]);
     deleteReturningQueue.push([attemptRow]);
     await expect(
-      deleteAttempt({ id: 'att-1', contactTargetId: 'ct-1', surveyId: 'sv-1' }, false, editor),
+      deleteAttempt({ id: 'att-1', contactTargetId: 'ct-1', surveyId: 'sv-1' }, false, editor, FIELDWORK_SHARE_ALL),
     ).resolves.toBeUndefined();
   });
 });

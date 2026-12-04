@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import {
   Select,
   SelectContent,
@@ -17,14 +17,9 @@ import { FILTER_SOURCE, type ColumnCandidate } from '@/lib/operations/filter-sha
 
 import { PiiExactMarker } from '@/features/operations/filter-pii-marker';
 
-import { ClauseRow, type ClauseRowValue } from './clause-row';
+import type { ClientFilterClause } from '@/lib/operations/filter-shared';
 
-// 서버 FilterClause 와 형상 같지만 client 모듈이라 서버 import 못 함 - 인라인.
-export interface ClientFilterClause {
-  op: 'AND' | 'OR' | null;
-  source: string;
-  value: string;
-}
+import { ClauseRow, type ClauseRowValue } from './clause-row';
 
 /** 페이지별 값 입력 위젯 렌더러 — 조사 대상은 결과코드/web select, 응답 내역은 text input. */
 export type RenderValueWidget = (args: {
@@ -218,11 +213,21 @@ export function FilterBarCore({
           검색 컬럼
         </label>
         <Select
-          value={first.source}
-          onValueChange={(v) =>
-            // source 변경 시 이전 mode 의 value 는 의미 없음 — 페이지별 기본값으로 초기화.
-            setFirst({ source: v, value: defaultValueForSource(v) })
-          }
+          items={[
+            ...columnCandidates.map((c) => ({
+              value: c.source,
+              label: (
+                <>
+                  {c.label}
+                  <PiiExactMarker source={c.source} />
+                </>
+              ),
+            })),
+          ]}
+          value={first.source || null}
+          onValueChange={(v) => {
+            if (v !== null) setFirst({ source: v, value: defaultValueForSource(v) });
+          }}
         >
           <SelectTrigger id="contacts-first-source" className="h-10 w-[180px] shrink-0">
             <SelectValue placeholder="컬럼 선택" />
@@ -275,9 +280,12 @@ export function FilterBarCore({
         {trailing}
         {resetControl}
         {columnsSettingsHref && (
-          <Button asChild variant="outline" className="ml-auto h-10">
-            <Link href={columnsSettingsHref}>컬럼 설정</Link>
-          </Button>
+          <Link
+            href={columnsSettingsHref}
+            className={buttonVariants({ variant: 'outline', className: 'ml-auto h-10' })}
+          >
+            컬럼 설정
+          </Link>
         )}
       </div>
 

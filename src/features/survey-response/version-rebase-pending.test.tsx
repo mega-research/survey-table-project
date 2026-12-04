@@ -205,7 +205,7 @@ describe('버전 갈아타기와 저장 대기열', () => {
       expect((arg as { answers: Record<string, unknown> }).answers).not.toHaveProperty('q-gone');
     }
     expect(saveDraft).toHaveBeenCalledWith(
-      expect.objectContaining({ answers: expect.objectContaining({ 'q-keep': '남는 답' }) }),
+      expect.objectContaining({ answers: expect.objectContaining({ 'q-keep': '남는 답' }) }), expect.anything(),
     );
   });
 });

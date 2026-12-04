@@ -22,6 +22,7 @@ import type {
   UpdateSmsTemplateInput,
 } from '../domain/sms-template';
 import { getSmsLinkPlaceholder } from './link-base';
+import { InternalFailure } from '@/server/internal-failure';
 
 /** 저장 검증 실패 — procedure 가 문제마다 한 문장으로 바꿔 BAD_REQUEST 로 낸다. */
 export class SmsTemplateInvalidError extends Error {
@@ -101,7 +102,7 @@ export async function createSmsTemplate(
     .values({ surveyId: params.surveyId, ...values })
     .returning({ id: smsTemplates.id });
   const row = inserted[0];
-  if (!row) throw new Error('createSmsTemplate: 템플릿 생성 실패');
+  if (!row) throw new InternalFailure('createSmsTemplate: 템플릿 생성 실패');
   return {
     id: row.id,
     name: values.name,

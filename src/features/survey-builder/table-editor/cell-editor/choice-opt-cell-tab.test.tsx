@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -282,7 +282,7 @@ describe('ChoiceOptCellTab — 단독 선택 보기 토글', () => {
     );
     const toggle = screen.getByRole('switch', { name: '단독 선택 보기' });
     await userEvent.click(toggle);
-    expect(onExclusiveChoiceChange).toHaveBeenCalledWith(true);
+    expect(onExclusiveChoiceChange).toHaveBeenCalledWith(true, expect.anything());
   });
 
   it('라디오 그룹에 속한 셀에서는 보이지 않는다', () => {
@@ -407,6 +407,131 @@ describe('ChoiceOptCellTab — 모바일 그룹 카드 보기 모양(세로 타�
   });
 });
 
+describe('ChoiceOptCellTab — 보기 모양 「척도 슬라이더」와 긍정 방향', () => {
+  const choiceButton = (name: string) => screen.getByRole('button', { name });
+  const direction = () => screen.queryByRole('group', { name: '긍정 방향' });
+  const cb1: ChoiceGroup = { id: 'g3', groupKey: 'cb1', type: 'checkbox', label: '이용 경험' };
+
+  it('라디오 묶음에서 네 번째 보기 모양으로 보이고, 고르면 묶음에 기본 방향(오른쪽이 긍정)이 적힌다', async () => {
+    const onChoiceGroupsChange = vi.fn();
+    render(
+      <ChoiceOptCellTab
+        {...makeProps({ choiceGroups: [rad1, rad2], choiceGroupId: 'g2', onChoiceGroupsChange })}
+      />,
+    );
+    expect(choiceButton('척도 슬라이더')).toHaveAttribute('aria-pressed', 'false');
+    expect(direction()).not.toBeInTheDocument();
+    await userEvent.click(choiceButton('척도 슬라이더'));
+    expect(onChoiceGroupsChange).toHaveBeenCalledWith([
+      rad1,
+      { ...rad2, scaleSlider: 'positive-right' },
+    ]);
+  });
+
+  it('다른 모양을 고른 묶음에서 슬라이더를 고르면 그 모양의 필드는 지워진다', async () => {
+    const onChoiceGroupsChange = vi.fn();
+    render(
+      <ChoiceOptCellTab
+        {...makeProps({
+          choiceGroups: [rad1, { ...rad2, mobileScaleBar: true }],
+          choiceGroupId: 'g2',
+          onChoiceGroupsChange,
+        })}
+      />,
+    );
+    await userEvent.click(choiceButton('척도 슬라이더'));
+    expect(onChoiceGroupsChange).toHaveBeenCalledWith([
+      rad1,
+      { ...rad2, scaleSlider: 'positive-right' },
+    ]);
+  });
+
+  it('슬라이더 묶음에는 긍정 방향 고르기가 서고 적힌 방향이 골라져 있다', () => {
+    render(
+      <ChoiceOptCellTab
+        {...makeProps({
+          choiceGroups: [rad1, { ...rad2, scaleSlider: 'positive-left' }],
+          choiceGroupId: 'g2',
+        })}
+      />,
+    );
+    expect(choiceButton('척도 슬라이더')).toHaveAttribute('aria-pressed', 'true');
+    const group = direction()!;
+    expect(within(group).getByRole('radio', { name: '왼쪽이 긍정' })).toBeChecked();
+    expect(within(group).getByRole('radio', { name: '오른쪽이 긍정' })).not.toBeChecked();
+  });
+
+  it('방향을 바꾸면 그 묶음의 값만 바뀐다', async () => {
+    const onChoiceGroupsChange = vi.fn();
+    const slider: ChoiceGroup = { ...rad2, required: true, scaleSlider: 'positive-right' };
+    render(
+      <ChoiceOptCellTab
+        {...makeProps({ choiceGroups: [rad1, slider], choiceGroupId: 'g2', onChoiceGroupsChange })}
+      />,
+    );
+    await userEvent.click(within(direction()!).getByRole('radio', { name: '왼쪽이 긍정' }));
+    expect(onChoiceGroupsChange).toHaveBeenCalledWith([
+      rad1,
+      { ...slider, scaleSlider: 'positive-left' },
+    ]);
+  });
+
+  it('다른 모양으로 돌아가면 방향이 지워진다', async () => {
+    const onChoiceGroupsChange = vi.fn();
+    render(
+      <ChoiceOptCellTab
+        {...makeProps({
+          choiceGroups: [rad1, { ...rad2, scaleSlider: 'positive-left' }],
+          choiceGroupId: 'g2',
+          onChoiceGroupsChange,
+        })}
+      />,
+    );
+    await userEvent.click(choiceButton('세로 타일'));
+    expect(onChoiceGroupsChange).toHaveBeenLastCalledWith([rad1, rad2]);
+    await userEvent.click(choiceButton('척도 막대'));
+    expect(onChoiceGroupsChange).toHaveBeenLastCalledWith([rad1, { ...rad2, mobileScaleBar: true }]);
+  });
+
+  it('체크박스 묶음에는 나오지 않는다 — 나머지 세 모양은 그대로다', () => {
+    render(
+      <ChoiceOptCellTab {...makeProps({ choiceGroups: [rad1, cb1], choiceGroupId: 'g3' })} />,
+    );
+    expect(choiceButton('척도 막대')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '척도 슬라이더' })).not.toBeInTheDocument();
+    expect(direction()).not.toBeInTheDocument();
+  });
+
+  it('체크박스 묶음에 방향이 남아 있어도 슬라이더로 읽지 않는다', () => {
+    render(
+      <ChoiceOptCellTab
+        {...makeProps({
+          choiceGroups: [{ ...cb1, scaleSlider: 'positive-right' }],
+          choiceGroupId: 'g3',
+        })}
+      />,
+    );
+    expect(choiceButton('세로 타일')).toHaveAttribute('aria-pressed', 'true');
+    expect(direction()).not.toBeInTheDocument();
+  });
+
+  it('보기 소스 표(radio 문항)의 라디오 묶음에서도 고를 수 있다', async () => {
+    const onChoiceGroupsChange = vi.fn();
+    render(
+      <ChoiceOptCellTab
+        {...makeProps({
+          parentQuestionType: 'radio',
+          choiceGroups: [rad1],
+          choiceGroupId: 'g1',
+          onChoiceGroupsChange,
+        })}
+      />,
+    );
+    await userEvent.click(choiceButton('척도 슬라이더'));
+    expect(onChoiceGroupsChange).toHaveBeenCalledWith([{ ...rad1, scaleSlider: 'positive-right' }]);
+  });
+});
+
 describe('ChoiceOptCellTab — 평균에서 제외', () => {
   it('라디오 문항의 보기 칸에서 켜면 onExcludeFromMeanChange(true)', async () => {
     const onExcludeFromMeanChange = vi.fn();
@@ -434,5 +559,87 @@ describe('ChoiceOptCellTab — 평균에서 제외', () => {
       />,
     );
     expect(screen.getByRole('switch', { name: '평균에서 제외' })).toBeInTheDocument();
+  });
+});
+
+describe('ChoiceOptCellTab — 따라 선택', () => {
+  const cb1: ChoiceGroup = { id: 'g3', groupKey: 'chk01', type: 'checkbox', label: '수혜 경험' };
+  function impliedProps(overrides: Record<string, unknown> = {}) {
+    return {
+      selected: [{ cellId: 'apply1', label: '① 금융/자금 지원 · 지원 경험 있음' }],
+      candidates: [
+        { cellId: 'know1', label: '① 금융/자금 지원 · 알고 있음' },
+        { cellId: 'know2', label: '② 인력 지원 · 알고 있음' },
+      ],
+      onAdd: vi.fn(),
+      onRemove: vi.fn(),
+      applyToColumn: false,
+      onApplyToColumnChange: vi.fn(),
+      columnApplyCount: 5,
+      ...overrides,
+    };
+  }
+  const checkboxCell = { choiceGroups: [cb1], choiceGroupId: 'g3' };
+
+  it('체크박스 그룹의 일반 보기 칸에서 걸린 칸과 후보를 보인다', () => {
+    render(<ChoiceOptCellTab {...makeProps({ ...checkboxCell, impliedSelection: impliedProps() })} />);
+    const list = screen.getByRole('list', { name: '함께 고를 칸' });
+    expect(list).toHaveTextContent('① 금융/자금 지원 · 지원 경험 있음');
+    const add = screen.getByRole('combobox', { name: '함께 고를 칸 더하기' });
+    expect(add).toHaveTextContent('② 인력 지원 · 알고 있음');
+  });
+
+  it('후보를 고르면 더하고, 칩의 빼기 버튼을 누르면 뺀다', async () => {
+    const user = userEvent.setup();
+    const implied = impliedProps();
+    render(<ChoiceOptCellTab {...makeProps({ ...checkboxCell, impliedSelection: implied })} />);
+    await user.selectOptions(screen.getByRole('combobox', { name: '함께 고를 칸 더하기' }), 'know2');
+    expect(implied.onAdd).toHaveBeenCalledWith('know2');
+    await user.click(
+      screen.getByRole('button', { name: '① 금융/자금 지원 · 지원 경험 있음 빼기' }),
+    );
+    expect(implied.onRemove).toHaveBeenCalledWith('apply1');
+  });
+
+  it('같은 열 일괄 적용 체크는 대상 칸 수와 함께 보이고, 대상이 없으면 숨는다', async () => {
+    const user = userEvent.setup();
+    const implied = impliedProps();
+    const { rerender } = render(
+      <ChoiceOptCellTab {...makeProps({ ...checkboxCell, impliedSelection: implied })} />,
+    );
+    await user.click(
+      screen.getByRole('checkbox', {
+        name: '같은 열의 다른 보기 칸에도 같은 위치 관계로 적용 (5개)',
+      }),
+    );
+    expect(implied.onApplyToColumnChange).toHaveBeenCalledWith(true);
+
+    rerender(
+      <ChoiceOptCellTab
+        {...makeProps({
+          ...checkboxCell,
+          impliedSelection: impliedProps({ columnApplyCount: 0 }),
+        })}
+      />,
+    );
+    expect(screen.queryByRole('checkbox', { name: /같은 위치 관계로 적용/ })).not.toBeInTheDocument();
+  });
+
+  it('후보가 없으면 더하기를 잠그고 이유를 적는다', () => {
+    render(
+      <ChoiceOptCellTab
+        {...makeProps({
+          ...checkboxCell,
+          impliedSelection: impliedProps({ selected: [], candidates: [] }),
+        })}
+      />,
+    );
+    expect(screen.getByRole('combobox', { name: '함께 고를 칸 더하기' })).toBeDisabled();
+    expect(screen.getByText(/같은 표에 체크박스 그룹의 다른 보기 칸이 없습니다/)).toBeInTheDocument();
+  });
+
+  it('공급이 없으면(걸 수 없는 칸 — 판정은 모달) 구역을 그리지 않는다', () => {
+    render(<ChoiceOptCellTab {...makeProps(checkboxCell)} />);
+    expect(screen.queryByText('따라 선택')).not.toBeInTheDocument();
   });
 });

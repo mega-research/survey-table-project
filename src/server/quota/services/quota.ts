@@ -1,3 +1,4 @@
+import { ORPCError } from '@orpc/server';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import 'server-only';
 import type * as z from 'zod';
@@ -7,6 +8,7 @@ import { db } from '@/db';
 import { surveyResponses, surveys } from '@/db/schema/surveys';
 import {
   countQuotaCellCompleted,
+  isQuotaTotalFull,
   loadQuotaPlan,
   resolveQuotaTargetCell,
 } from '@/server/read-models/quota-cell';
@@ -20,7 +22,13 @@ import {
 
 import type { QuotaCheckResult } from '../domain/quota';
 
-/** 설문의 쿼터 플랜 조회. 미설정이면 null. */
+/**
+ * 설문의 쿼터 플랜 조회. 미설정이면 null.
+ *
+ * 삭제된 설문은 플랜이 없는 것과 같다(티켓 17). 이 함수는 pub 표면(quota.check)도 지나므로
+ * 관문에 기대지 않고 직접 건다 — 삭제 뒤 남아 있던 응답 세션이 쿼터 판정을 계속 받으면,
+ * 「응답을 못 받는 설문」이 마감 계산만 조용히 이어간다.
+ */
 export async function getQuotaConfig(surveyId: string): Promise<NormalizedQuotaConfig | null> {
   return loadQuotaPlan(surveyId);
 }
@@ -33,7 +41,7 @@ export async function saveQuotaConfig(surveyId: string, config: QuotaConfig): Pr
     .where(eq(surveys.id, surveyId))
     .returning({ quotaConfig: surveys.quotaConfig });
 
-  if (!updated) throw new Error('쿼터 저장에 실패했습니다.');
+  if (!updated) throw new ORPCError('NOT_FOUND', { message: '쿼터 저장에 실패했습니다.' });
   return updated.quotaConfig ?? config;
 }
 
@@ -50,7 +58,8 @@ function blockedOutcome(config: NormalizedQuotaConfig): QuotaCheckOutcome {
 
 /**
  * 쿼터 마감 판정(집행). 미설정/미집행/미분류/미등록 셀/여유 → blocked:false.
- * 해당 셀 완료 수 ≥ target 이면 응답을 quotaful_out 으로 마킹하고 blocked:true.
+ * 「완료」 조건(전체 완료 수 ≥ totalTarget)이나 해당 셀 완료 수 ≥ target 이면 응답을 quotaful_out 으로
+ * 마킹하고 blocked:true.
  * 카운트는 완료 응답을 로드해 lib/quota 순수 함수로 센다(checkQuota·현황판 동일 소스).
  *
  * 「진행 중 마감」(ADR 0025)이 켜진 설문은 페이지마다 다시 부르므로 **재호출에 멱등**이다 —
@@ -75,7 +84,7 @@ export async function checkQuota(input: {
     ),
     columns: { isTest: true, contactTargetId: true, status: true, metadata: true },
   });
-  if (!response) throw new Error('쿼터 응답 범위가 일치하지 않습니다.');
+  if (!response) throw new ORPCError('BAD_REQUEST', { message: '쿼터 응답 범위가 일치하지 않습니다.' });
   if (response.isTest) return { blocked: false, closedMessage: null };
   // 재응답 허용으로 되돌려진 응답(reeditPendingSince)은 막지 않는다 — 운영자가 되돌려 놓고
   // 재제출이 막히는 고아를 만들지 않는다(ADR 0025). 제출 경로의 면제와 같은 표식이며, 그
@@ -86,9 +95,21 @@ export async function checkQuota(input: {
   if (response.status === 'quotaful_out') return blockedOutcome(config);
   if (isConcludedResponseStatus(response.status)) return { blocked: false, closedMessage: null };
 
+  // 「완료」 조건 — 설문 전체 완료 수(완료 + 실사 완료 처리)가 목표에 닿았으면 셀을 볼 것 없이 마감이다.
+  // 답이 필요 없는 판정이라 미분류 응답도 걸린다.
+  if (await isQuotaTotalFull(db, input.surveyId, config)) {
+    await markQuotaFull(input.responseId, input.surveyId);
+    return blockedOutcome(config);
+  }
+
   // 조사 대상 attrs 는 응답 행의 연결로 서버가 읽는다 — 클라이언트가 보낸 값은 받지 않는다.
   // 미분류·목표 없는 셀은 null → 통과.
-  const cell = await resolveQuotaTargetCell(config, input.answers, response.contactTargetId);
+  const cell = await resolveQuotaTargetCell(
+    input.surveyId,
+    config,
+    input.answers,
+    response.contactTargetId,
+  );
   if (!cell) return { blocked: false, closedMessage: null };
 
   // 집행 모수는 언제나 실응답(real) — 테스트 파티션은 쿼터를 소비하지 않는다.

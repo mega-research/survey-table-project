@@ -11,7 +11,9 @@ import {
   type ScaleBarBandTone,
   type ScaleBarCell,
   type ScaleBarModel,
+  resolveScaleBarAnchorLayout,
   resolveScaleBarBandTones,
+  resolveScaleBarCellMinWidths,
 } from '@/features/question-renderer/utils/choice-group-scale-bar';
 import { substituteTokens } from '@/lib/survey/substitute-tokens';
 import { cn } from '@/lib/utils';
@@ -80,6 +82,13 @@ interface ChoiceGroupScaleBarProps {
  * 왼쪽 붉은색 · 가운데 회색 · 오른쪽 파란색이고 양끝 구간은 짙게, 고른 칸의 구간은 가장 짙게 칠한다
  * (resolveScaleBarBandTones). 막대 아래 양끝·가운데 라벨은 검정 글자다.
  *
+ * **슬라이더를 대신하는 막대**(「표 안 슬라이더」를 켠 표의 좁은 화면, CONTEXT.md 「표 안 슬라이더」)는 모델이
+ * 띠 색을 싣고 온다(`model.bandTones` — 투영이 슬라이더 · PC 의 머리글 쪽 색과 같은 근거로 가른 것). 긍정이
+ * 왼쪽이면 왼쪽이 파란색이고, 한가운데는 눈금만으로 가르며, 척도 밖 보기 칸의 띠는 쪽이 없다(회색). 그런
+ * 막대의 띠에만 쪽 표식(`data-band-side` — 머리글 칸의 `data-scale-side` 와 다른 이름이다)을 단다. 띠 색을
+ * 싣지 않은 막대(보기 모양 「척도 막대」·「행별 척도」)는 색도 마크업도 그대로다. 고른 칸의 채움과 선택값
+ * 표시의 색은 방향과 무관하다.
+ *
  * 그리기만 한다. 판정(그릴지·무엇을 쓸지)은 투영이 끝냈고, 선택 읽기·쓰기는 호출부가 세로 타일과
  * 같은 채널로 넘긴다 — 응답 모양·저장·검증은 무변경이다. 표 문항(__choiceGroups)과 보기 소스 표
  * (그룹 맵)는 응답 모양이 달라 채널을 주입받는다.
@@ -105,8 +114,24 @@ export const ChoiceGroupScaleBar = React.memo(function ChoiceGroupScaleBar({
   const selectedBand = selected?.bandIndex ?? null;
   const bandLabelOf = (cell: ScaleBarCell) =>
     cell.bandIndex === null ? '' : text(model.bands[cell.bandIndex]!.label);
-  const columnsStyle = { gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` };
+  // 칸은 고르게 나누되, 글자가 긴 칸(「미참여」)은 글자만큼의 최소 폭을 갖고 나머지 칸이 그만큼 좁아진다.
+  // 막대·구간 띠·라벨이 이 열 틀 하나를 같이 써야 칸 폭이 달라져도 서로 어긋나지 않는다. 최소 폭은 칸
+  // 내용이 아니라 px 로 준다 — 내용 기준(min-content)이면 글자가 없는 띠·라벨 줄의 열이 따로 논다.
+  // 폭은 화면에 보이는 글자(토큰·인용을 푼 뒤)로 잰다.
+  const minWidths = resolveScaleBarCellMinWidths(model.cells.map((cell) => text(cell.text)));
+  const columnsStyle = {
+    gridTemplateColumns: minWidths.some((width) => width !== undefined)
+      ? minWidths
+          .map((width) => (width === undefined ? 'minmax(0, 1fr)' : `minmax(${width}px, 1fr)`))
+          .join(' ')
+      : `repeat(${count}, minmax(0, 1fr))`,
+  };
   const { left, middle, right } = model.anchors;
+  const anchorLayout = resolveScaleBarAnchorLayout(
+    model.anchors,
+    count,
+    minWidths.map((width) => width !== undefined),
+  );
   // 띠는 늘 그린다 — 헤더에 구간 줄이 없는 척도(칸마다 이름이 하나씩인 5점 등)는 칸마다 띠 하나다.
   // 구간 이름·선택값 표시는 여전히 헤더의 구간(model.bands)만 쓴다.
   const hasHeaderBands = model.bands.length > 0;
@@ -114,7 +139,11 @@ export const ChoiceGroupScaleBar = React.memo(function ChoiceGroupScaleBar({
     ? model.bands
     : model.cells.map((_, index) => ({ label: '', start: index, span: 1 }));
   const selectedStrip = hasHeaderBands ? selectedBand : selectedIndex >= 0 ? selectedIndex : null;
-  const bandTones = resolveScaleBarBandTones(stripBands, count);
+  // 슬라이더를 대신하는 막대만 띠 색을 싣고 온다(슬라이더 · PC 머리글과 같은 쪽 — 투영이 갈라 실었다).
+  // 없으면 띠는 지금처럼 왼쪽이 부정이고 칸 수 전체의 한가운데로 가른다
+  const sliderTones = hasHeaderBands ? model.bandTones?.bands : model.bandTones?.cells;
+  const bandTones = sliderTones ?? resolveScaleBarBandTones(stripBands, count);
+  const marksBandSides = sliderTones !== undefined;
   const hasAnchors = left !== undefined || middle !== undefined || right !== undefined;
   const hasLegend = model.cells.some((cell) => cell.legendLabel !== undefined);
   const idPrefix = inputIdScope ? `${inputIdScope}-` : '';
@@ -209,6 +238,7 @@ export const ChoiceGroupScaleBar = React.memo(function ChoiceGroupScaleBar({
             {stripBands.map((band, bandIndex) => (
               <div
                 key={`${band.start}-${band.label}`}
+                {...(marksBandSides ? { 'data-band-side': bandTones[bandIndex]!.side } : {})}
                 className={cn(
                   'h-1 rounded-full',
                   bandToneClass(bandTones[bandIndex]!, bandIndex === selectedStrip),
@@ -219,22 +249,76 @@ export const ChoiceGroupScaleBar = React.memo(function ChoiceGroupScaleBar({
           </div>
         }
         {hasAnchors && (
-          // 라벨은 글자 길이가 아니라 막대 칸에 붙인다 — 왼쪽은 첫 칸에서 오른쪽으로, 오른쪽은 마지막
-          // 칸에서 왼쪽으로 뻗고, 가운데는 그 칸 가운데에 둔다(양 끝 정렬이면 「보통」이 칸 사이로 밀린다).
-          <div aria-hidden className="relative mt-1 h-4 text-[11px] leading-4 text-gray-900">
-            {left !== undefined && (
-              <span className="absolute left-0 whitespace-nowrap">{text(left)}</span>
-            )}
-            {middle !== undefined && (
-              <span
-                className="absolute -translate-x-1/2 whitespace-nowrap"
-                style={{ left: `${((middle.index + 0.5) / count) * 100}%` }}
+          // 라벨은 글자 길이가 아니라 제 구간의 칸에 붙인다 — 라벨 줄은 막대와 같은 열 틀을 써, 칸 폭이 달라져도
+          // 자리가 맞는다. 라벨끼리 겹쳐 놓지 않고 자리를 나눠 쓰며, 길면 줄을 바꾼다(한 줄로 겹쳐 놓으면 긴 번역
+          // 라벨이 서로를 덮는다). 세 배치는 resolveScaleBarAnchorLayout 이 정한다.
+          <div
+            aria-hidden
+            data-testid="scale-bar-anchors"
+            className="mt-1 grid text-[11px] leading-4 text-gray-900"
+            style={columnsStyle}
+          >
+            {anchorLayout.kind === 'centered' && (
+              <div
+                data-testid="scale-bar-anchor-row"
+                className="grid gap-x-1.5"
+                style={{
+                  gridColumn: anchorLayout.gridColumn,
+                  gridTemplateColumns: anchorLayout.template,
+                }}
               >
-                {text(middle.label)}
-              </span>
+                <span className="min-w-0 text-left break-words">
+                  {left !== undefined ? text(left) : null}
+                </span>
+                <span className="min-w-0 text-center break-words">
+                  {middle !== undefined ? text(middle.label) : null}
+                </span>
+                <span className="min-w-0 text-right break-words">
+                  {right !== undefined ? text(right) : null}
+                </span>
+              </div>
             )}
-            {right !== undefined && (
-              <span className="absolute right-0 whitespace-nowrap">{text(right)}</span>
+            {anchorLayout.kind === 'spread' && (
+              <div
+                data-testid="scale-bar-anchor-row"
+                className="flex justify-between gap-x-2"
+                style={{ gridColumn: anchorLayout.gridColumn }}
+              >
+                {left !== undefined && (
+                  <span className="min-w-0 text-left break-words">{text(left)}</span>
+                )}
+                {right !== undefined && (
+                  <span className="ml-auto min-w-0 text-right break-words">{text(right)}</span>
+                )}
+              </div>
+            )}
+            {anchorLayout.kind === 'zones' && (
+              <>
+                {left !== undefined && (
+                  <span
+                    className="row-start-1 min-w-0 pr-1 text-left break-words"
+                    style={{ gridColumn: anchorLayout.left }}
+                  >
+                    {text(left)}
+                  </span>
+                )}
+                {middle !== undefined && (
+                  <span
+                    className="row-start-1 min-w-0 text-center break-words"
+                    style={{ gridColumn: anchorLayout.middle }}
+                  >
+                    {text(middle.label)}
+                  </span>
+                )}
+                {right !== undefined && (
+                  <span
+                    className="row-start-1 min-w-0 pl-1 text-right break-words"
+                    style={{ gridColumn: anchorLayout.right }}
+                  >
+                    {text(right)}
+                  </span>
+                )}
+              </>
             )}
           </div>
         )}

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SurveyResponseFlow } from '@/features/survey-response/survey-response-flow';
@@ -167,6 +167,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // 모킹을 비우기 전에 먼저 내린다 — vitest 는 afterEach 를 등록 역순으로 돌려 RTL 자동 정리가 이 훅 뒤에 온다.
+  // 화면이 붙은 채 mockReset 하면, 늦게 끝난 응답 행 생성이 띄운 stepVisit effect 가 undefined 를 받아
+  // `.then` 에서 터진다(2026-12-03 main CI — 부하에서만).
+  cleanup();
   vi.restoreAllMocks();
   for (const mock of [
     stepVisit, resume, bySlug, forResponse, attrsLookup,

@@ -1,0 +1,156 @@
+diff --git a/cf/src/index.js b/cf/src/index.js
+index ffbe7aef075d6037c540cbd5e8f7e298d4345cc3..0f71884056f07830752c6110f8dd343a3c355fa8 100644
+--- a/cf/src/index.js
++++ b/cf/src/index.js
+@@ -337,9 +337,9 @@ function Postgres(a, b) {
+     if (closed.length)
+       return connect(closed.shift(), query)
+ 
+-    busy.length
+-      ? go(busy.shift(), query)
+-      : queries.push(query)
++    // patch(survey-table-project): 바쁜 연결에 덧붙이지 않는다 — 트랜잭션 풀러(Supavisor)가 앞 쿼리 끝에서
++    // 서버 연결을 넘겨 덧붙인 쿼리가 멈춘다(2026-12-01). 줄을 세우고 연결이 비면 onopen 이 꺼낸다.
++    queries.push(query)
+   }
+ 
+   function go(c, query) {
+@@ -371,13 +371,22 @@ function Postgres(a, b) {
+     let timer
+     return ending = Promise.race([
+       new Promise(r => timeout !== null && (timer = setTimeout(destroy, timeout * 1000, r))),
+-      Promise.all(connections.map(c => c.end()).concat(
++      // patch(survey-table-project): 줄 선 쿼리가 다 나간 뒤에 연결을 닫는다 — 바쁜 연결에 덧붙이지 않게 바꾸면서
++      // 접수한 쿼리가 연결의 sent 가 아니라 공용 줄에 남게 됐다. 그대로 닫으면 end() 가 그 쿼리보다 먼저 끝난다.
++      // 새 쿼리는 ending 이 선 순간부터 handler 가 거절한다(원래 동작).
++      drainQueued().then(() => Promise.all(connections.map(c => c.end()).concat(
+         listen.sql ? listen.sql.end({ timeout: 0 }) : [],
+         subscribe.sql ? subscribe.sql.end({ timeout: 0 }) : []
+-      ))
++      )))
+     ]).then(() => clearTimeout(timer))
+   }
+ 
++  // patch(survey-table-project): 공용 줄이 빌 때까지 기다린다(줄의 쿼리는 연결이 비는 대로 onopen 이 꺼낸다)
++  async function drainQueued() {
++    while (queries.length)
++      await new Promise(r => setTimeout(r, 5))
++  }
++
+   async function close() {
+     await Promise.all(connections.map(c => c.end()))
+   }
+@@ -403,7 +412,8 @@ function Postgres(a, b) {
+     if (queries.length === 0)
+       return move(c, open)
+ 
+-    let max = Math.ceil(queries.length / (connecting.length + 1))
++    // patch(survey-table-project): 빈 연결에는 한 번에 하나만 보낸다 — 여럿을 한꺼번에 보내면 그것도 이어 보내기다
++    let max = 1
+       , ready = true
+ 
+     while (ready && queries.length && max-- > 0) {
+diff --git a/cjs/src/index.js b/cjs/src/index.js
+index f09c61c7e998f411560b95c9a8e1ed6a97972c11..0ac52965e7dd4c977a410e3e9d7100fbd72c0083 100644
+--- a/cjs/src/index.js
++++ b/cjs/src/index.js
+@@ -336,9 +336,9 @@ function Postgres(a, b) {
+     if (closed.length)
+       return connect(closed.shift(), query)
+ 
+-    busy.length
+-      ? go(busy.shift(), query)
+-      : queries.push(query)
++    // patch(survey-table-project): 바쁜 연결에 덧붙이지 않는다 — 트랜잭션 풀러(Supavisor)가 앞 쿼리 끝에서
++    // 서버 연결을 넘겨 덧붙인 쿼리가 멈춘다(2026-12-01). 줄을 세우고 연결이 비면 onopen 이 꺼낸다.
++    queries.push(query)
+   }
+ 
+   function go(c, query) {
+@@ -370,13 +370,22 @@ function Postgres(a, b) {
+     let timer
+     return ending = Promise.race([
+       new Promise(r => timeout !== null && (timer = setTimeout(destroy, timeout * 1000, r))),
+-      Promise.all(connections.map(c => c.end()).concat(
++      // patch(survey-table-project): 줄 선 쿼리가 다 나간 뒤에 연결을 닫는다 — 바쁜 연결에 덧붙이지 않게 바꾸면서
++      // 접수한 쿼리가 연결의 sent 가 아니라 공용 줄에 남게 됐다. 그대로 닫으면 end() 가 그 쿼리보다 먼저 끝난다.
++      // 새 쿼리는 ending 이 선 순간부터 handler 가 거절한다(원래 동작).
++      drainQueued().then(() => Promise.all(connections.map(c => c.end()).concat(
+         listen.sql ? listen.sql.end({ timeout: 0 }) : [],
+         subscribe.sql ? subscribe.sql.end({ timeout: 0 }) : []
+-      ))
++      )))
+     ]).then(() => clearTimeout(timer))
+   }
+ 
++  // patch(survey-table-project): 공용 줄이 빌 때까지 기다린다(줄의 쿼리는 연결이 비는 대로 onopen 이 꺼낸다)
++  async function drainQueued() {
++    while (queries.length)
++      await new Promise(r => setTimeout(r, 5))
++  }
++
+   async function close() {
+     await Promise.all(connections.map(c => c.end()))
+   }
+@@ -402,7 +411,8 @@ function Postgres(a, b) {
+     if (queries.length === 0)
+       return move(c, open)
+ 
+-    let max = Math.ceil(queries.length / (connecting.length + 1))
++    // patch(survey-table-project): 빈 연결에는 한 번에 하나만 보낸다 — 여럿을 한꺼번에 보내면 그것도 이어 보내기다
++    let max = 1
+       , ready = true
+ 
+     while (ready && queries.length && max-- > 0) {
+diff --git a/src/index.js b/src/index.js
+index c7fba3dace20173f4cb13f3f138bb6d213b43683..b1c92b8e1add251e1152e82035425b00d4651cc3 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -336,9 +336,9 @@ function Postgres(a, b) {
+     if (closed.length)
+       return connect(closed.shift(), query)
+ 
+-    busy.length
+-      ? go(busy.shift(), query)
+-      : queries.push(query)
++    // patch(survey-table-project): 바쁜 연결에 덧붙이지 않는다 — 트랜잭션 풀러(Supavisor)가 앞 쿼리 끝에서
++    // 서버 연결을 넘겨 덧붙인 쿼리가 멈춘다(2026-12-01). 줄을 세우고 연결이 비면 onopen 이 꺼낸다.
++    queries.push(query)
+   }
+ 
+   function go(c, query) {
+@@ -370,13 +370,22 @@ function Postgres(a, b) {
+     let timer
+     return ending = Promise.race([
+       new Promise(r => timeout !== null && (timer = setTimeout(destroy, timeout * 1000, r))),
+-      Promise.all(connections.map(c => c.end()).concat(
++      // patch(survey-table-project): 줄 선 쿼리가 다 나간 뒤에 연결을 닫는다 — 바쁜 연결에 덧붙이지 않게 바꾸면서
++      // 접수한 쿼리가 연결의 sent 가 아니라 공용 줄에 남게 됐다. 그대로 닫으면 end() 가 그 쿼리보다 먼저 끝난다.
++      // 새 쿼리는 ending 이 선 순간부터 handler 가 거절한다(원래 동작).
++      drainQueued().then(() => Promise.all(connections.map(c => c.end()).concat(
+         listen.sql ? listen.sql.end({ timeout: 0 }) : [],
+         subscribe.sql ? subscribe.sql.end({ timeout: 0 }) : []
+-      ))
++      )))
+     ]).then(() => clearTimeout(timer))
+   }
+ 
++  // patch(survey-table-project): 공용 줄이 빌 때까지 기다린다(줄의 쿼리는 연결이 비는 대로 onopen 이 꺼낸다)
++  async function drainQueued() {
++    while (queries.length)
++      await new Promise(r => setTimeout(r, 5))
++  }
++
+   async function close() {
+     await Promise.all(connections.map(c => c.end()))
+   }
+@@ -402,7 +411,8 @@ function Postgres(a, b) {
+     if (queries.length === 0)
+       return move(c, open)
+ 
+-    let max = Math.ceil(queries.length / (connecting.length + 1))
++    // patch(survey-table-project): 빈 연결에는 한 번에 하나만 보낸다 — 여럿을 한꺼번에 보내면 그것도 이어 보내기다
++    let max = 1
+       , ready = true
+ 
+     while (ready && queries.length && max-- > 0) {

@@ -1,6 +1,6 @@
 'use client';
 
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react';
 
 import { ChevronRight, ListChecks } from 'lucide-react';
 
@@ -35,11 +35,12 @@ import {
   countSelectionsTowardMax,
   satisfiesMinSelections,
 } from './utils/exclusive-choice';
+import { applyImpliedSelection, applyImpliedSelectionToList } from './utils/implied-selection';
 import { PRIOR_HIGHLIGHT_CONTROL_CLS, isPriorChoice } from '@/features/question-renderer/utils/prior-answer-highlight';
 import { usePriorHighlight } from '@/features/question-renderer/prior-answers-context';
 import { substituteTokens } from '@/lib/survey/substitute-tokens';
 import { cn } from '@/lib/utils';
-import type { Question, TableCell, TableColumn, TableRow } from '@/types/survey';
+import type { ChoiceGroup, Question, TableCell, TableColumn, TableRow } from '@/types/survey';
 import { getCellTextClassName, getCellTextStyle } from '@/utils/cell-style';
 import {
   type GroupedChoiceAnswer,
@@ -50,13 +51,18 @@ import {
   isGroupedChoiceQuestion,
 } from '@/utils/choice-group-helpers';
 import { buildChoiceGroupOutline } from './utils/choice-group-outline';
-import { projectChoiceGroupSectionView } from './utils/choice-group-section-view';
+import { projectChoiceGroupSectionViewWithSlider } from './utils/choice-group-section-view';
 import { resolveChoiceGroupSectionLabel } from './utils/choice-group-section-label';
 import {
-  type RowScaleLayout,
-  projectRowWiseScaleLayouts,
+  type RowSliderLayout,
+  projectRowWiseSliderLayouts,
   resolveUngroupedSelectionType,
 } from './utils/row-scale-bars';
+import {
+  choiceTableHasScaleSliderRow,
+  resolveChoiceTableQuestionSliderDirection,
+  resolveRenderedTableDisplayWithSliderShape,
+} from './utils/scale-slider-table-layout';
 import { collectChoiceOptCells, resolveChoiceOptions } from '@/utils/choice-source';
 import {
   collectProjectedCellIds,
@@ -80,6 +86,15 @@ import { MobileOptionCard, MobileSectionCard } from './mobile-card-shared';
 import { MobileOriginalRowTable } from './mobile-original-row-table';
 import { OptionTextInput } from './option-text-input';
 import { OptionTextInputStack, type OptionTextStackEntry } from './option-text-input-stack';
+import { ScaleSlider } from './scale-slider';
+import { ScaleSliderInTable } from './scale-slider-in-table';
+import { scaleSliderRowTitleId } from './scale-slider-merged-cell';
+import { collectInCellOptionTextIds } from './utils/option-text-in-cell';
+import {
+  type RowSliderMerge,
+  type RowSliderMergePlan,
+  planTableSliderMerges,
+} from './utils/scale-slider-row-merge';
 import { ValidationIssueBanner } from './validation-issue-banner';
 
 // useSyncExternalStore 안정 참조 — 원본이 undefined 를 줄 때 쓰는 고정 빈 맵
@@ -123,6 +138,46 @@ interface ChoiceTableResponseProps {
  * - 데스크톱: tableRowsData 의 choice_opt 셀만 인터랙티브 input 으로 바꾼 TablePreview
  * - 모바일: 행마다 MobileOptionCard (라벨 + 표시 셀 + 체크/라디오 컨트롤)
  * 응답은 일반 radio/checkbox shape(radio=cell.id | null, checkbox=cell.id[])로 저장한다.
+ *
+ * ── 척도 슬라이더의 배선과 규칙 (CONTEXT.md 「척도 슬라이더」) ──
+ * - **켜는 설정은 표마다 하나다.** 보기 그룹이 있는 표는 그룹의 보기 모양, 그룹 없는 라디오 표는 문항 설정
+ *   (`Question.scaleSlider`)이다. 그룹이 있는 표는 문항 설정이 켜져 있어도 읽지 않는다 — 어느 표가 문항
+ *   설정을 읽는지는 `resolveChoiceTableQuestionSliderDirection` 한 곳이 정한다(빌더의 스위치도 같은 판정).
+ * - **배치는 표 문항과 같은 판정이다**(`resolveRenderedTableDisplayWithSliderShape`). 슬라이더로 그려지는
+ *   행이 있으면 넓은 폭에서도 원본 표 대신 행 단위 배치(행별 원본·행별 척도와 같은 시트)로 그리고, 좁은 폭은
+ *   「행 단위 그룹 카드」만 그 카드 안에서, 나머지 표시 방식은 전부 행 단위 배치다. 그려지는 행이 없으면
+ *   (설정이 없거나 모든 행이 폴백) 화면은 한 글자도 달라지지 않는다.
+ * - **「표 안 슬라이더」**(`Question.scaleSliderInTable`, CONTEXT.md)를 켠 표는 넓은 폭에서 행 단위 배치로
+ *   가져가지 않고 원본 표(격자) 그대로다 — 격자 전용 장치도 원본 표와 같이 적용된다. 좁은 폭의 배치는 꺼진
+ *   표와 같다. 그 판정도 같은 한 곳이 하고, 슬라이더 묶음을 무엇으로 그릴지(슬라이더 · 표 안 트랙 · 척도
+ *   막대)도 그 결과(`sliderGroupShape`)에 실려 있다 — 문항의 설정 값과 폭을 여기서 따로 조합하지 않는다.
+ * - **표 안 트랙**(`sliderGroupShape === 'in-table-track'`)은 격자 컴포넌트의 「칸 대신 병합 칸을 그리는」 길
+ *   (`TablePreview` 의 `sliderTrackCells`)로 그린다. 어느 칸을 합칠지는 행 병합 계획
+ *   (utils/scale-slider-row-merge — 표 문항과 같은 순수 함수)이 정하고, 재료는 격자가 실제로 그리는 열 · 행 ·
+ *   머리글(보이는 격자의 투영)이다. 그룹 없는 라디오 표는 문항 설정의 방향을 그 계획에 넘긴다. 좌측 고정 열
+ *   수는 격자만 알아 격자가 넘겨 부른다 — 고정 열 안에서 시작하는 묶음은 계획에 없고 원본 칸으로 남는다.
+ *   병합 칸 안의 트랙(`ScaleSliderInTable`)에는 행 단위 배치의 슬라이더와 같은 선택 · 토글 · 칸 단위 비활성 ·
+ *   필수 강조를 잇는다. 낭독 이름은 격자의 그 행 제목 칸이고, 그 행에 응답 묶음이 여럿이면 그룹 이름을
+ *   덧붙인다(계획의 `sharesRow` — 행 단위 배치와 같은 기준). 트랙이 된 묶음에는 상세 기재 보기가 없다(있으면
+ *   투영이 폴백을 내 그 행은 원본 칸이다) — 표 아래 상세 기재 줄 · 보기 칸 안 상세 기재는 원본 표 그대로다.
+ *   머리글의 쪽 색은 이 호스트가 아니라 격자가 입힌다 — 트랙이 실제로 선 행(그 계획)은 격자만 갖고 있다
+ *   (utils/scale-slider-header-sides).
+ * - **척도 막대**(`sliderGroupShape === 'scale-bar'` — 켠 표의 좁은 화면)는 슬라이더가 서던 자리에 선다. 행
+ *   배치 투영과 그룹 카드의 섹션 투영에 「슬라이더 묶음을 막대로」(`sliderAsBar`)를 넘기면 슬라이더로 그려지는
+ *   묶음이 막대 조각 · 막대 섹션으로 오고, 막대로 못 그리는 묶음(13눈금)은 원본 조각 · 원본 한 줄로 온다 —
+ *   그리는 것은 기존 막대 배선 그대로다(선택 · 토글 · 칸 단위 비활성 · 필수 강조 · 낭독). 띠 색의 방향은 막대
+ *   모델이 싣고 온다. 그룹 없는 라디오 표의 그룹 카드는 그룹 없는 막대 섹션(`ungrouped-scale-bar`)을 그룹 없는
+ *   슬라이더와 같은 키 · 같은 이름 규칙으로 그린다.
+ * - **표시 방식별 분기는 그 판정이 낸 「지금 유효한 표시 방식」(`activeMode`)만 견준다** — 문항의 저작
+ *   값을 직접 읽으면 슬라이더가 가져간 화면에 그 방식의 전용 장치가 샌다.
+ * - **선택 쓰기는 이 호스트의 기존 토글이다.** 그룹 표는 그룹 맵에 보기 칸 id, 그룹 없는 표는 보기 칸 id
+ *   하나 — 슬라이더를 끈 같은 문항과 응답 모양이 같다. 고른 자리를 다시 누르면 비워진다(척도 막대와 같다).
+ *   슬라이더는 끄는 동안 토글을 부르지 않고 손을 뗄 때 한 번만 부른다.
+ * - 그룹 없는 라디오 표는 문항 전체가 단일 선택이다 — 행마다 슬라이더가 서도 답은 하나다(끈 문항과 같다).
+ * - 필수 강조는 기존 미충족 그룹 칸 집합에서, 이월 잠금은 문항을 감싼 `fieldset disabled` 에서 온다(잠금
+ *   prop 을 뚫지 않는다). 칸 단위 비활성(체크박스 문항의 최대 선택 수)만 세로 타일과 같은 판정으로 넘긴다.
+ * - 넓은 폭의 행 단위 배치는 모바일 행 단위 배치와 같은 칸 그리기를 쓴다 — 격자 전용 장치(상세 기재 자리
+ *   셀 · 보기 칸 안 상세 기재 · 표 아래 상세 기재 줄 · 좌측 고정 열)는 읽지 않고 상세 기재는 그 칸 안에 선다.
  */
 /** 행별 원본 문항 모드에서 "답할 수 있는 행"으로 치는 셀 타입 — 렌더러가 인터랙티브로
  * 그리는 것과 같은 집합이어야 한다(보기 셀 + 단답 input + 선택형 컨트롤 셀). */
@@ -147,6 +202,7 @@ export function ChoiceTableResponse(props: ChoiceTableResponseProps) {
 
 const EMPTY_COLUMNS: TableColumn[] = [];
 const EMPTY_ROWS: TableRow[] = [];
+const EMPTY_CHOICE_GROUPS: ChoiceGroup[] = [];
 
 function ChoiceTableResponseBody({
   question,
@@ -163,6 +219,8 @@ function ChoiceTableResponseBody({
   // 그룹별 선택 모드 여부 — radio 또는 checkbox 그룹이 1개 이상 정의된 경우 true.
   // isCheckbox 가드를 제거하여 checkbox 질문도 grouped 경로를 밟을 수 있게 한다.
   const isGrouped = isGroupedChoiceQuestion(question);
+  // 그룹 없는 묶음의 슬라이더 방향 — 그룹 없는 라디오 표의 문항 설정. 그룹이 있는 표·체크박스 문항은 null
+  const ungroupedSliderDirection = resolveChoiceTableQuestionSliderDirection(question);
   const priorHighlight = usePriorHighlight();
 
   /**
@@ -181,6 +239,8 @@ function ChoiceTableResponseBody({
   const attrs = useContactAttrs();
   const quotes = useAnswerQuotes();
   const locale = useInlineSurveyLocale();
+  // 그룹 카드의 제목·낭독용 오류 문구 id — 슬라이더가 서는 카드에서만 쓴다
+  const groupCardIdPrefix = useId();
   // 조건 평가 컨텍스트 — 빠뜨리면 attr/lookup 피연산자가 undefined 로 평가된다.
   const branchEvalCtx = useBranchEvalCtx(allResponses);
   const [activeDynamicGroupId, setActiveDynamicGroupId] = useState<string | null>(null);
@@ -276,6 +336,27 @@ function ChoiceTableResponseBody({
     [question.tableRowsData],
   );
 
+  /**
+   * 따라 선택 (CONTEXT.md) 판정 재료 — 고른 칸에 짝이 걸려 있을 때만 만든다(짝 없는 표는 비용이 없다).
+   * 보이는 칸은 화면·검증과 같은 투영이라, 숨은 행의 칸은 따라 골라지지 않는다.
+   */
+  const impliedContextFor = (cellId: string) => {
+    const tableCells = (question.tableRowsData ?? []).flatMap((row) => row.cells);
+    const picked = tableCells.find((cell) => cell.id === cellId);
+    if (!picked?.impliedCellIds?.length) return null;
+    return {
+      picked,
+      context: {
+        tableCells,
+        groups: question.choiceGroups ?? [],
+        ungroupedSelectionType: resolveUngroupedSelectionType(question.type),
+        visibleCellIds: collectProjectedCellIds(rowWiseLayout.rows),
+      },
+    };
+  };
+  // 함께 골라질 보기까지 넣으면 최대 선택 수를 넘어 누른 보기를 받지 않았다 — 순위형의 「다 찼다」 안내와 같은 결
+  const [impliedOverMax, setImpliedOverMax] = useState(false);
+
   const toggle = (cellId: string, checked: boolean) => {
     if (isGrouped) {
       const groupKey = getGroupKeyOfCell(question, cellId);
@@ -301,16 +382,18 @@ function ChoiceTableResponseBody({
           onChange(omitKey(map, groupKey));
         } else {
           const merged = { ...map, [groupKey]: next } as GroupSelectionMap;
-          onChange(
-            (arr.includes(cellId)
-              ? merged
-              : applyTableExclusiveToGroups(
-                  merged,
-                  groupKey,
-                  cellId,
-                  tableExclusiveIds,
-                )) as GroupedChoiceAnswer,
-          );
+          if (arr.includes(cellId)) {
+            onChange(merged as GroupedChoiceAnswer);
+          } else {
+            // 고른 것 — 표 전체 단독 선택을 정리한 뒤, 걸린 보기를 같은 쓰기에 함께 넣는다
+            const picked = applyTableExclusiveToGroups(merged, groupKey, cellId, tableExclusiveIds);
+            const implied = impliedContextFor(cellId);
+            onChange(
+              (implied
+                ? applyImpliedSelection(picked, implied.picked, implied.context)
+                : picked) as GroupedChoiceAnswer,
+            );
+          }
         }
         return;
       }
@@ -349,9 +432,24 @@ function ChoiceTableResponseBody({
         return;
       // 단독 선택 보기 규칙 — 비그룹 문항은 문항 전체가 한 그룹이다
       next = applyExclusiveSelection(next, cellId, isExclusiveChoiceCell).next;
+      // 따라 선택 — 걸린 보기까지 넣었을 때 상한을 넘으면 누른 보기도 받지 않고 알린다.
+      // 일부만 넣으면 「이 보기를 고르면 저 보기도」가 깨진 응답이 남는다.
+      const implied = impliedContextFor(cellId);
+      if (implied) {
+        next = [...applyImpliedSelectionToList(next, implied.picked, implied.context)];
+        if (
+          maxSel !== undefined &&
+          maxSel > 0 &&
+          countSelectionsTowardMax(next, isExclusiveChoiceCell) > maxSel
+        ) {
+          setImpliedOverMax(true);
+          return;
+        }
+      }
     } else {
       next = next.filter((id) => id !== cellId);
     }
+    setImpliedOverMax(false);
     onChange(next);
   };
 
@@ -449,9 +547,18 @@ function ChoiceTableResponseBody({
     }
     return ids;
   }, [slotRowByCellId]);
+  // 보기 칸 안 상세 기재(optionTextInCell) — 그 보기의 입력칸은 표 아래도 자리 셀도 아니라 보기 칸 안,
+  // 라벨 오른쪽에 그린다. 자리 셀과 같은 이유로 보이는 격자의 행으로 판정한다(데스크톱 전용).
+  const inCellOptionIds = useMemo(
+    () => collectInCellOptionTextIds(rowWiseLayout.rows),
+    [rowWiseLayout.rows],
+  );
   const tableBelowEntries = useMemo(
-    () => textInputEntries.filter((entry) => !slottedOptionIds.has(entry.option.id)),
-    [textInputEntries, slottedOptionIds],
+    () =>
+      textInputEntries.filter(
+        (entry) => !slottedOptionIds.has(entry.option.id) && !inCellOptionIds.has(entry.option.id),
+      ),
+    [textInputEntries, slottedOptionIds, inCellOptionIds],
   );
 
   // 셀 게이팅 — 이 표의 input·선택형 셀에 걸린 활성 조건은 컨트롤러가 보기 옵션(선택 여부)
@@ -505,8 +612,10 @@ function ChoiceTableResponseBody({
     if (!isSelectedRowDetail && cell.type === 'text' && cell.optionTextSlot) {
       const row = slotRowByCellId.get(cell.id);
       const entries = row
-        ? textInputEntries.filter((entry) =>
-            row.cells.some((c) => c.type === 'choice_opt' && c.id === entry.option.id),
+        ? textInputEntries.filter(
+            (entry) =>
+              !inCellOptionIds.has(entry.option.id) &&
+              row.cells.some((c) => c.type === 'choice_opt' && c.id === entry.option.id),
           )
         : [];
       if (entries.length > 0) {
@@ -597,9 +706,16 @@ function ChoiceTableResponseBody({
     // 둘 다 있으면 content 만 표시. 비어 있으면(라벨이 다른 열에 있는 구성) 컨트롤만 렌더.
     const rawLabel = (cell.content ?? '').trim();
     const labelText = rawLabel ? substituteTokens(rawLabel, attrs, quotes) : '';
+    // 보기 칸 안 상세 기재 — 라벨 오른쪽 같은 줄에 입력칸을 둔다(데스크톱 격자 전용).
+    const textInCell = !isSelectedRowDetail && inCellOptionIds.has(cell.id);
 
     return (
-      <div className="flex flex-col items-center gap-2">
+      <div
+        className={cn(
+          'flex gap-2',
+          textInCell ? 'w-full flex-row items-center gap-3' : 'flex-col items-center',
+        )}
+      >
         <label
           className={cn(
             'flex cursor-pointer items-center justify-center gap-2',
@@ -649,6 +765,16 @@ function ChoiceTableResponseBody({
         {isSelectedRowDetail && option?.allowTextInput && checked && (
           <OptionTextInput questionId={question.id} option={option} className="w-full" />
         )}
+        {textInCell && option && checked && (
+          <div className="min-w-0 flex-1">
+            <OptionTextInput
+              questionId={question.id}
+              option={option}
+              ariaLabel={labelText || option.label}
+              className="w-full"
+            />
+          </div>
+        )}
       </div>
     );
   };
@@ -656,19 +782,26 @@ function ChoiceTableResponseBody({
   const showCounter = isCheckbox && (minSel !== undefined || maxSel !== undefined);
 
   const counter = showCounter ? (
-    <div className="flex items-center justify-end gap-2 text-sm">
-      <span className="text-gray-600">
-        {maxSel !== undefined && maxSel > 0
-          ? systemText('choice.selectedCountOf', locale, {
-              count: visibleSelectedIds.length,
-              max: maxSel,
-            })
-          : systemText('choice.selectedCount', locale, { count: visibleSelectedIds.length })}
-      </span>
-      {!satisfiesMinSelections(visibleSelectedIds, minSel, isExclusiveChoiceCell) && (
-        <span className="text-orange-600">
-          {systemText('choice.minSelections', locale, { min: minSel ?? 0 })}
+    <div className="space-y-1">
+      <div className="flex items-center justify-end gap-2 text-sm">
+        <span className="text-gray-600">
+          {maxSel !== undefined && maxSel > 0
+            ? systemText('choice.selectedCountOf', locale, {
+                count: visibleSelectedIds.length,
+                max: maxSel,
+              })
+            : systemText('choice.selectedCount', locale, { count: visibleSelectedIds.length })}
         </span>
+        {!satisfiesMinSelections(visibleSelectedIds, minSel, isExclusiveChoiceCell) && (
+          <span className="text-orange-600">
+            {systemText('choice.minSelections', locale, { min: minSel ?? 0 })}
+          </span>
+        )}
+      </div>
+      {impliedOverMax && maxSel !== undefined && (
+        <p role="status" className="text-right text-sm text-amber-700">
+          {systemText('choice.impliedOverMax', locale, { max: maxSel })}
+        </p>
       )}
     </div>
   ) : null;
@@ -740,13 +873,15 @@ function ChoiceTableResponseBody({
   /**
    * 보기 셀의 축 라벨 — 행 하나에 보기 셀이 여럿일 때(열마다 하나씩 고르는 표) 각 컨트롤이
    * 어느 열 것인지 알려준다. 보기 그룹 라벨을 먼저 쓰고, 없으면 그 셀이 선 열의 헤더로 폴백.
+   * 행은 화면에 남은 행(rowWiseLayout.rows)이라 칸 번호는 남은 열 목록의 번호다 — 원래 열 목록을 같은 번호로
+   * 읽으면 앞 열이 표시 조건으로 숨은 만큼 다른 열의 이름이 나온다(2026-12-03 아키텍처 리뷰 D6).
    */
   const resolveChoiceAxisLabel = (row: TableRow, choiceCell: TableCell): string => {
     const group = (question.choiceGroups ?? []).find((g) => g.id === choiceCell.choiceGroupId);
     const groupLabel = (group?.label ?? '').trim();
     if (groupLabel) return substituteTokens(groupLabel, attrs, quotes);
     const colIndex = row.cells.findIndex((c) => c.id === choiceCell.id);
-    const columnLabel = (question.tableColumns?.[colIndex]?.label ?? '').trim();
+    const columnLabel = (rowWiseLayout.columns[colIndex]?.label ?? '').trim();
     return columnLabel ? substituteTokens(columnLabel, attrs, quotes) : '';
   };
 
@@ -760,9 +895,11 @@ function ChoiceTableResponseBody({
     rows: readonly TableRow[],
     /** 행 단위 그룹 카드 — 카드 안을 보기 그룹(축)별 섹션으로 나누고 구분 셀을 제목·설명으로 항상 보인다 */
     grouped = false,
+    /** 슬라이더 묶음을 막대로 — 표 배치 판정이 낸 모양이 척도 막대일 때(그룹 카드의 섹션만 읽는다) */
+    sliderAsBar = false,
   ) => (
     <div className={perRow ? 'space-y-3' : 'space-y-2'}>
-      {rows.flatMap((row) => {
+      {rows.flatMap((row, rowIndex) => {
         const choiceCells = row.cells.filter((c) => c.type === 'choice_opt' && !c.isHidden);
         // 보기 셀이 아닌 인터랙티브 셀(단답 input·선택형 컨트롤) — 행 단위 카드에서만 그린다.
         // 셀 단위 카드는 보기 셀마다 카드라 이 셀들이 설 자리가 없다(기존 동작 유지).
@@ -854,6 +991,43 @@ function ChoiceTableResponseBody({
           // 제목으로 쓴 구분 셀은 표시 셀 목록에서 뺀다 — 모바일 표시가 '표시'로 켜져 있으면
           // 제목과 본문에 같은 내용이 두 번 나온다.
           const displayCells = headerCell ? row.cells.filter((c) => c !== headerCell) : row.cells;
+          // 그룹 카드의 섹션 보기 모양 — 척도 슬라이더 / 척도 막대 / 원본 한 줄(폴백 포함) / 세로 타일.
+          // 선택 방식은 쓰기와 같은 판정(getGroupTypeOfCell)이라 복수 선택 그룹은 폴백이다.
+          // 그룹 없는 섹션의 슬라이더는 문항 설정이 켠다(그룹 없는 라디오 표).
+          // 섹션을 그리기 전에 정한다 — 슬라이더가 서는 카드인지가 카드 제목의 id 와 낭독용 오류 문구를 정한다
+          const sections = grouped
+            ? groupChoiceCellsByGroup(choiceCells).map(({ groupId, cells }) => {
+                const group = (question.choiceGroups ?? []).find((g) => g.id === groupId);
+                const view = projectChoiceGroupSectionViewWithSlider({
+                  group,
+                  selectionType: getGroupTypeOfCell(question, cells[0]!.id),
+                  columns: rowWiseLayout.columns,
+                  headerGrid: rowWiseLayout.headerGrid,
+                  hideColumnLabels: question.hideColumnLabels ?? false,
+                  row,
+                  groupCells: cells,
+                  ungroupedSliderDirection,
+                  sliderAsBar,
+                });
+                // 「다음」을 누른 뒤 미충족 필수 그룹은 섹션을 붉게 두른다 — 데스크톱 표의
+                // 보기 그룹 외곽선과 같은 판정(unfilledGroupCellIds)이라 어긋나지 않는다.
+                const unfilled = cells.some((c) => unfilledGroupCellIds.has(c.id));
+                return { groupId, cells, group, view, unfilled };
+              })
+            : [];
+          const sliderSections = sections.filter(
+            ({ view }) => view.kind === 'scale-slider' || view.kind === 'ungrouped-scale-slider',
+          );
+          // 슬라이더의 낭독 이름이 가리킬 카드 제목 — 슬라이더가 서는 카드에서만 id 를 단다.
+          // 미충족 필수 슬라이더 섹션이 있는 동안만 낭독용 오류 문구를 둔다(행 단위 배치의 행마다 문구와 같다)
+          const cardTitle = cardLabel.replace(/\s+/g, ' ').trim();
+          const cardTitleId =
+            sliderSections.length > 0 && cardTitle
+              ? `${groupCardIdPrefix}-${rowIndex}-title`
+              : undefined;
+          const cardErrorId = sliderSections.some(({ unfilled }) => unfilled)
+            ? `${groupCardIdPrefix}-${rowIndex}-error`
+            : undefined;
           return [
             // 그룹 카드도 행 카드와 같은 고정 머리 — 구분 셀을 줄 단위로 제목·설명으로 가르지 않고
             // 서식본(contentHtml)까지 그대로 둔다. 둘째 줄을 회색 설명으로 내리면 셀 편집기에서
@@ -862,6 +1036,7 @@ function ChoiceTableResponseBody({
               key={row.id}
               variant="section"
               testId={`row-card-${row.id}`}
+              labelId={cardTitleId}
               label={
                 <span
                   className={getCellTextClassName(labelStyleSource)}
@@ -895,27 +1070,17 @@ function ChoiceTableResponseBody({
                         hasMobileDisplayCells(displayCells) && 'border-t border-gray-100 pt-3',
                       )}
                     >
-                      {groupChoiceCellsByGroup(choiceCells).map(({ groupId, cells }) => {
-                        const group = (question.choiceGroups ?? []).find((g) => g.id === groupId);
+                      {cardErrorId ? (
+                        <p id={cardErrorId} className="sr-only">
+                          {systemText('mobile.checkAnswerOf', locale, { title: cardTitle })}
+                        </p>
+                      ) : null}
+                      {sections.map(({ groupId, cells, group, view, unfilled }) => {
                         const sectionLabel = resolveChoiceGroupSectionLabel(
                           group?.label ? substituteTokens(group.label, attrs, quotes) : '',
                           headerText ? substituteTokens(headerText, attrs, quotes) : '',
                           resolveChoiceAxisLabel(row, cells[0]!),
                         );
-                        // 「다음」을 누른 뒤 미충족 필수 그룹은 섹션을 붉게 두른다 — 데스크톱 표의
-                        // 보기 그룹 외곽선과 같은 판정(unfilledGroupCellIds)이라 어긋나지 않는다.
-                        const unfilled = cells.some((c) => unfilledGroupCellIds.has(c.id));
-                        // 그룹 보기 모양 — 척도 막대 / 원본 한 줄(막대 폴백 포함) / 세로 타일.
-                        // 선택 방식은 쓰기와 같은 판정(getGroupTypeOfCell)이라 복수 선택 그룹은 폴백이다.
-                        const view = projectChoiceGroupSectionView({
-                          group,
-                          selectionType: getGroupTypeOfCell(question, cells[0]!.id),
-                          columns: rowWiseLayout.columns,
-                          headerGrid: rowWiseLayout.headerGrid,
-                          hideColumnLabels: question.hideColumnLabels ?? false,
-                          row,
-                          groupCells: cells,
-                        });
                         const selectedInGroup = cells.find((c) => getChoiceCellState(c).checked)?.id;
                         // 세로 타일과 같은 비활성 판정(문항 최대 선택 수) — 막대 칸도 누를 수 없다
                         const disabledInGroup = new Set(
@@ -930,15 +1095,51 @@ function ChoiceTableResponseBody({
                               unfilled && 'rounded-lg border border-red-300 bg-red-50/40 p-2',
                             )}
                           >
-                            {view.kind === 'scale-bar' ? (
+                            {view.kind === 'scale-slider' ||
+                            view.kind === 'ungrouped-scale-slider' ? (
+                              // 슬라이더도 머리 줄에 섹션 제목과 고른 값 표시를 나란히 둔다. 쓰기는 세로
+                              // 타일과 같은 이 문항의 보기 선택 쓰기다. 이 카드는 좁은 화면 전용이다.
+                              // 그룹 없는 섹션(문항 설정으로 켠 슬라이더)은 머리를 비운다 — 카드 제목(행
+                              // 제목)이 곧 이름이다. 키는 행 단위 배치의 그룹 없는 묶음과 같은 규칙이다.
+                              // 낭독 이름은 화면의 카드 제목 요소이고(머리가 있으면 「카드 제목, 섹션 제목」),
+                              // 미충족이면 카드의 낭독용 오류 문구를 잇는다. 글자는 제목이 빈 카드의 폴백이다.
+                              <ScaleSlider
+                                questionId={question.id}
+                                sliderId={
+                                  view.kind === 'scale-slider'
+                                    ? view.group.id
+                                    : `run:${cells[0]!.id}`
+                                }
+                                model={view.model}
+                                label={view.kind === 'scale-slider' ? sectionLabel : ''}
+                                ariaLabelledBy={cardTitleId}
+                                ariaLabel={
+                                  view.kind === 'scale-slider'
+                                    ? view.group.label || cardLabel
+                                    : cardLabel
+                                }
+                                ariaDescribedBy={unfilled ? cardErrorId : undefined}
+                                invalid={unfilled}
+                                selectedChoiceId={selectedInGroup}
+                                onToggleChoice={(cellId) => toggle(cellId, cellId !== selectedInGroup)}
+                                disabledChoiceIds={disabledInGroup}
+                                narrow
+                                inputIdScope={row.id}
+                              />
+                            ) : view.kind === 'scale-bar' || view.kind === 'ungrouped-scale-bar' ? (
                               // 막대는 머리 줄에 섹션 제목과 선택값 표시를 나란히 둔다. 쓰기는 세로
-                              // 타일과 같은 이 문항의 보기 선택 쓰기 — 그룹 맵에 원래 보기 칸 id
+                              // 타일과 같은 이 문항의 보기 선택 쓰기 — 그룹 맵에 원래 보기 칸 id.
+                              // 슬라이더를 대신하는 막대(표 안 슬라이더의 좁은 화면)도 같은 배선이다. 그룹 없는
+                              // 섹션의 막대(문항 설정으로 켠 슬라이더 자리)는 그룹 없는 슬라이더와 같이 머리를
+                              // 비우고 카드 제목을 이름으로 쓰며, 키는 행 단위 배치의 그룹 없는 묶음과 같다.
                               <ChoiceGroupScaleBar
                                 questionId={question.id}
-                                barId={view.group.id}
+                                barId={
+                                  view.kind === 'scale-bar' ? view.group.id : `run:${cells[0]!.id}`
+                                }
                                 model={view.model}
-                                label={sectionLabel}
-                                ariaLabel={view.group.label}
+                                label={view.kind === 'scale-bar' ? sectionLabel : ''}
+                                ariaLabel={view.kind === 'scale-bar' ? view.group.label : cardLabel}
                                 invalid={unfilled}
                                 selectedCellId={selectedInGroup}
                                 onToggleCell={(cellId) => toggle(cellId, cellId !== selectedInGroup)}
@@ -955,8 +1156,14 @@ function ChoiceTableResponseBody({
                                 {sectionLabel}
                               </p>
                             ) : null}
-                            {view.kind === 'scale-bar' ? null : view.kind === 'original-line' ? (
-                              <div data-testid={`choice-group-original-line-${groupId}`}>
+                            {view.kind === 'scale-slider' ||
+                            view.kind === 'ungrouped-scale-slider' ||
+                            view.kind === 'scale-bar' ||
+                            view.kind === 'ungrouped-scale-bar' ? null : view.kind ===
+                              'original-line' ? (
+                              // 그룹 없는 섹션의 원본 한 줄은 막대를 못 그린 슬라이더 자리에만 선다(13눈금) —
+                              // 표식 · 범위의 그룹 자리는 섹션과 같이 'none' 이다
+                              <div data-testid={`choice-group-original-line-${groupId ?? 'none'}`}>
                                 <MobileOriginalRowTable
                                   columns={view.line.columns}
                                   rows={[view.line.row]}
@@ -964,9 +1171,9 @@ function ChoiceTableResponseBody({
                                   headerGrid={view.line.headerGrid}
                                   hideColumnLabels={!view.line.showColumnHeader}
                                   choiceControlType={group?.type === 'checkbox' ? 'checkbox' : 'radio'}
-                                  instanceScope={`${row.id}-${groupId}`}
+                                  instanceScope={`${row.id}-${groupId ?? 'none'}`}
                                   renderCell={(cell) =>
-                                    renderSelectedRowCell(cell, `${row.id}-${groupId}`)
+                                    renderSelectedRowCell(cell, `${row.id}-${groupId ?? 'none'}`)
                                   }
                                 />
                               </div>
@@ -1241,9 +1448,50 @@ function ChoiceTableResponseBody({
     );
   };
 
-  const mobileMode = resolveMobileTableDisplayMode(question);
+  // 척도 슬라이더 — 슬라이더로 그려지는 행이 있는 표는 넓은 폭에서도 표 대신 행 단위 배치로 그린다
+  // (scale-slider-table-layout, 표 문항과 같은 판정). 그려지는 행은 표의 구조로 판정해, 답에 따라 배치가
+  // 오가지 않는다.
+  // (메모의 재료는 문항 하나다 — 방향을 바깥 변수로 받으면 React Compiler 가 이 메모를 보존하지 못한다.)
+  const hasScaleSliderRow = useMemo(() => choiceTableHasScaleSliderRow(question), [question]);
+  // 지금 유효한 표시 방식 — **아래의 방식별 분기는 문항의 저작 값이 아니라 이 값만 읽는다.** 슬라이더가
+  // 행 단위 배치로 가져간 화면에서 저작 값을 직접 읽으면 그 방식의 전용 장치가 샌다
+  // (scale-slider-table-layout 머리 주석). 넓은 화면의 원본 표면 null 이다. 문항 카드(group-step-item)도
+  // 같은 판정(resolveChoiceTableRenderedDisplay)으로 이 값을 읽는다.
+  const { activeMode, sliderGroupShape } = resolveRenderedTableDisplayWithSliderShape({
+    hasSliderRow: hasScaleSliderRow,
+    narrow: isMobile,
+    mobileMode: resolveMobileTableDisplayMode(question),
+    inTable: question.scaleSliderInTable === true,
+  });
+  // 표 안 슬라이더 — 원본 표(격자)의 행마다 「슬라이더 묶음의 칸들을 어느 자리에서 몇 열 걸친 병합 칸으로
+  // 그리는가」. 묶음의 모양이 표 안 트랙일 때만 격자에 넘긴다(설정 값과 폭을 여기서 다시 조합하지 않는다).
+  // 재료는 격자가 실제로 그리는 열 · 행 · 머리글(보이는 격자의 투영)이고, 행 제목 · 응답 묶음 수는 행 단위
+  // 배치와 같은 설정(앞쪽 열 제외 수 · 보기 칸 라벨)으로 판정한다. 좌측 고정 열 수는 격자가 넘겨 부른다.
+  // (그룹 없는 묶음의 방향은 문항에서 다시 읽는다 — 바깥 변수로 받으면 React Compiler 가 이 메모를 보존하지 못한다.)
+  const drawsInTableTrack = sliderGroupShape === 'in-table-track';
+  const sliderTitleIdScope = useId();
+  const planSliderMerges = useCallback(
+    (stickyColumnCount: number) =>
+      planTableSliderMerges({
+        columns: rowWiseLayout.columns,
+        headerGrid: rowWiseLayout.headerGrid,
+        rows: rowWiseLayout.rows,
+        choiceGroups: question.choiceGroups ?? EMPTY_CHOICE_GROUPS,
+        ungroupedSelectionType: resolveUngroupedSelectionType(question.type),
+        ungroupedSliderDirection: resolveChoiceTableQuestionSliderDirection(question),
+        stickyColumnCount,
+        title: {
+          authoredColumns: question.tableColumns ?? EMPTY_COLUMNS,
+          omitLeadingAuthoredColumns: question.mobileDrilldownOmitLeadingColumns ?? 1,
+          resolveChoiceLabel,
+        },
+      }),
+    [question, resolveChoiceLabel, rowWiseLayout],
+  );
+  // 행별 원본 · 행별 척도 — 같은 시트 구조, 행 본문만 다르다. 슬라이더의 행 단위 배치도 이 시트다.
+  const usesRowWiseSheet = activeMode !== null && isRowWiseMobileTableDisplayMode(activeMode);
   const rowWiseOriginalModel = useMemo(() => {
-    if (!isRowWiseMobileTableDisplayMode(mobileMode)) return { sections: [] };
+    if (!usesRowWiseSheet) return { sections: [] };
     const columns = question.tableColumns ?? [];
     const rows = question.tableRowsData ?? [];
     const model = buildMobileRowWiseOriginalModel({
@@ -1281,18 +1529,30 @@ function ChoiceTableResponseBody({
         })),
       })),
     };
-  }, [attrs, quotes, mobileMode, question, resolveChoiceLabel, rowWiseLayout]);
-  // 행별 척도 — 행마다 막대로 바꿀 수 있는지. 못 바꾸는 행은 원본 표 조각 그대로다.
+  }, [attrs, quotes, question, resolveChoiceLabel, rowWiseLayout, usesRowWiseSheet]);
+  // 행별 척도 — 행마다 막대·슬라이더로 바꿀 수 있는지. 못 바꾸는 행은 원본 표 조각 그대로다.
+  // 슬라이더의 행 단위 배치는 고른 표시 방식과 무관하게 「행별 척도」와 같이 그린다. 넓은 폭에서는
+  // 슬라이더가 아닌 보기 그룹을 제 보기 모양(세로 타일·척도 막대) 대신 원본 조각으로 낸다.
+  const rowWiseWide = !isMobile;
+  const projectsRowScaleLayouts = activeMode === 'row-wise-scale';
+  // 표 안 슬라이더를 켠 표의 좁은 화면 — 슬라이더가 서던 자리에 척도 막대를 그린다. 표 배치 판정이 낸 모양만
+  // 읽는다(설정 값과 폭을 여기서 다시 조합하지 않는다). 행 배치와 그룹 카드의 섹션이 같은 값을 받는다.
+  const sliderAsBar = sliderGroupShape === 'scale-bar';
   const rowScaleLayouts = useMemo(
     () =>
-      mobileMode === 'row-wise-scale'
-        ? projectRowWiseScaleLayouts(
+      projectsRowScaleLayouts
+        ? projectRowWiseSliderLayouts(
             rowWiseOriginalModel,
-            question.choiceGroups ?? [],
+            question.choiceGroups ?? EMPTY_CHOICE_GROUPS,
             resolveUngroupedSelectionType(question.type),
+            {
+              wide: rowWiseWide,
+              ungroupedSliderDirection: resolveChoiceTableQuestionSliderDirection(question),
+              sliderAsBar,
+            },
           )
-        : new Map<string, RowScaleLayout>(),
-    [mobileMode, question.choiceGroups, question.type, rowWiseOriginalModel],
+        : new Map<string, RowSliderLayout>(),
+    [projectsRowScaleLayouts, question, rowWiseOriginalModel, rowWiseWide, sliderAsBar],
   );
 
   const confirmDynamicRows = (rowIds: string[]) => {
@@ -1375,6 +1635,45 @@ function ChoiceTableResponseBody({
     );
 
   /**
+   * 표 안 트랙 하나 — 격자가 그린 병합 칸의 유일한 자식이다. 선택 · 토글 · 칸 단위 비활성 · 필수 강조는 행 단위
+   * 배치의 슬라이더(아래 `renderScaleSlider`)와 같은 계산이라 응답 키 · 값이 끈 표와 같다. 낭독 이름은 격자의
+   * 그 행 제목 칸(격자가 같은 id 를 단다)이고, 그 행에 응답 묶음이 여럿일 때만 그룹 이름을 덧붙인다.
+   */
+  const renderSliderTrack = (merge: RowSliderMerge, plan: RowSliderMergePlan, row: TableRow) => {
+    const { slider } = merge;
+    const selected = slider.cells.find((c) => getChoiceCellState(c).checked)?.id;
+    const groupLabel = slider.group?.label ?? '';
+    const disabledIds = slider.cells
+      .filter((c) => getChoiceCellState(c).disabled)
+      .map((c) => c.id);
+    return (
+      <ScaleSliderInTable
+        questionId={question.id}
+        sliderId={slider.key}
+        model={slider.model}
+        // 머리글이 이름을 보인다 — 화면에는 그리지 않고 낭독 이름에만 잇는다
+        label={plan.sharesRow ? substituteTokens(groupLabel, attrs, quotes) : ''}
+        ariaLabelledBy={
+          plan.title.cellId
+            ? scaleSliderRowTitleId(sliderTitleIdScope, plan.title.cellId)
+            : undefined
+        }
+        // 제목 칸이 격자에 없는 행 — 가리킬 요소가 없어 글자로 넘긴다(제목 글자도 없으면 그룹 이름)
+        ariaLabel={(plan.sharesRow ? groupLabel || plan.title.text : plan.title.text) || groupLabel}
+        invalid={slider.cells.some((c) => unfilledGroupCellIds.has(c.id))}
+        selectedChoiceId={selected}
+        onToggleChoice={(cellId) => toggle(cellId, cellId !== selected)}
+        // 칸 단위 비활성만 넘긴다 — 잠금은 fieldset disabled 가 한다
+        {...(disabledIds.length > 0 ? { disabledChoiceIds: new Set(disabledIds) } : {})}
+        leadingOffScaleCount={merge.leadingOffScaleCount}
+        // 열 라벨을 숨긴 표는 격자가 머리글을 그리지 않는다 — 트랙이 머리에서 온 눈금 · 척도 밖 보기의 이름을 직접 적는다
+        headerShown={!(question.hideColumnLabels ?? false)}
+        inputIdScope={row.id}
+      />
+    );
+  };
+
+  /**
    * 데스크톱 표. rowWiseLayout 선언 **뒤에** 둔다 — 훅보다 앞에 두면 React Compiler 가
    * 이 컴포넌트의 수동 메모이제이션을 보존하지 못해 최적화를 통째로 건너뛴다.
    */
@@ -1395,6 +1694,16 @@ function ChoiceTableResponseBody({
         fitTableToWidth={question.fitTableToWidth ?? false}
         applyCellBackground={!isMobile}
         renderCell={(cell) => renderCell(cell)}
+        // 표 안 트랙 — 슬라이더 묶음의 칸들을 병합 칸 하나로(묶음의 모양이 표 안 트랙일 때만 이 길을 넘긴다)
+        {...(drawsInTableTrack
+          ? {
+              sliderTrackCells: {
+                planMerges: planSliderMerges,
+                renderTrack: renderSliderTrack,
+                titleIdScope: sliderTitleIdScope,
+              },
+            }
+          : {})}
       />
       <OptionTextInputStack questionId={question.id} entries={tableBelowEntries} />
       {counter}
@@ -1404,7 +1713,8 @@ function ChoiceTableResponseBody({
   const renderSelectedRowCell = (cell: TableCell, inputIdScope?: string) =>
     renderCell(cell.mobileDisplay === 'hidden' ? blankCellContent(cell) : cell, true, inputIdScope);
 
-  if (isMobile && isRowWiseMobileTableDisplayMode(mobileMode)) {
+  // 행 단위 배치 — 좁은 폭의 행별 원본·행별 척도, 그리고 폭과 무관한 슬라이더의 행 단위 배치
+  if (usesRowWiseSheet) {
     return (
       <div className="space-y-2">
         {dynamicRowSelector}
@@ -1436,7 +1746,8 @@ function ChoiceTableResponseBody({
             );
           }}
           renderScaleBar={(bar, rowQuestion, { inputIdScope, sharesRow }) => {
-            // 쓰기는 세로 타일·원본 조각과 같은 이 문항의 보기 선택 쓰기 — 원래 보기 칸 id
+            // 쓰기는 세로 타일·원본 조각과 같은 이 문항의 보기 선택 쓰기 — 원래 보기 칸 id.
+            // 슬라이더를 대신하는 막대(표 안 슬라이더의 좁은 화면)도 같은 배선이다 — 띠 색의 방향은 모델이 싣고 온다
             const selected = bar.cells.find((c) => getChoiceCellState(c).checked)?.id;
             const groupLabel = bar.group?.label ?? '';
             return (
@@ -1457,6 +1768,47 @@ function ChoiceTableResponseBody({
               />
             );
           }}
+          renderScaleSlider={(
+            slider,
+            rowQuestion,
+            { inputIdScope, sharesRow, titleId, errorDescriptionId },
+          ) => {
+            // 쓰기는 막대·세로 타일·원본 조각과 같은 이 문항의 보기 선택 쓰기 — 원래 보기 칸 id.
+            // 끈 같은 문항과 응답 모양이 같고, 고른 자리를 다시 누르면 비워진다.
+            const selected = slider.cells.find((c) => getChoiceCellState(c).checked)?.id;
+            const groupLabel = slider.group?.label ?? '';
+            const disabledIds = slider.cells
+              .filter((c) => getChoiceCellState(c).disabled)
+              .map((c) => c.id);
+            const unfilled = slider.cells.some((c) => unfilledGroupCellIds.has(c.id));
+            return (
+              <ScaleSlider
+                questionId={question.id}
+                sliderId={slider.key}
+                model={slider.model}
+                // 행 제목이 위에 있다 — 행에 응답 묶음이 여럿일 때만 그룹 이름으로 가른다
+                label={sharesRow ? substituteTokens(groupLabel, attrs, quotes) : ''}
+                // 낭독 이름은 화면에 보이는 행 제목 요소다(머리에 그룹 이름이 있으면 슬라이더가 뒤에 잇는다).
+                // 제목 없는 행은 가리킬 요소가 없어 글자로 넘긴다
+                ariaLabelledBy={titleId}
+                ariaLabel={sharesRow ? groupLabel || rowQuestion.title : rowQuestion.title}
+                // 필수인데 답하지 않은 묶음에는 그 행의 낭독용 오류 문구를 잇는다 — 답하면 풀린다
+                ariaDescribedBy={unfilled ? errorDescriptionId : undefined}
+                invalid={unfilled}
+                selectedChoiceId={selected}
+                onToggleChoice={(cellId) => toggle(cellId, cellId !== selected)}
+                // 칸 단위 비활성(체크박스 문항의 최대 선택 수)만 넘긴다 — 잠금은 fieldset disabled 가 한다
+                {...(disabledIds.length > 0 ? { disabledChoiceIds: new Set(disabledIds) } : {})}
+                narrow={isMobile}
+                inputIdScope={inputIdScope}
+              />
+            );
+          }}
+          wide={rowWiseWide}
+          pieceSettings={{
+            reverseColumns: question.mobileDrilldownReverseColumns,
+            columnsPerView: question.mobileDrilldownColumnsPerView,
+          }}
         />
         {counter}
         {dynamicRowModal}
@@ -1464,7 +1816,7 @@ function ChoiceTableResponseBody({
     );
   }
 
-  if (isMobile && mobileMode === 'drilldown-original-row') {
+  if (activeMode === 'drilldown-original-row') {
     return withDynamicRowSelector(
       <ChoiceTableDrilldown
         question={question}
@@ -1479,22 +1831,20 @@ function ChoiceTableResponseBody({
     );
   }
 
-  if (isMobile && mobileMode === 'axis-cards') {
+  if (activeMode === 'axis-cards') {
     return withDynamicRowSelector(renderAxisCards());
   }
 
-  if (
-    isMobile &&
-    (mobileMode === 'auto' || mobileMode === 'row-cards' || mobileMode === 'row-group-cards')
-  ) {
+  if (activeMode === 'auto' || activeMode === 'row-cards' || activeMode === 'row-group-cards') {
     // 카드도 보이는 격자의 행을 쓴다 — 조건이 참이 된 행(병역특례 여부·기타 상세 기재)이 카드로
     // 나오고, 숨은 행은 카드로 나오지 않는다. 자동 카드가 전 행을 그리던 시절에는 데스크톱에서
     // 숨은 행의 보기를 모바일 응답자가 고를 수 있었다 — 그 선택은 저장 경계에서 지워진다.
     return withDynamicRowSelector(
       renderMobileOptionCards(
-        mobileMode !== 'auto',
+        activeMode !== 'auto',
         rowWiseLayout.rows,
-        mobileMode === 'row-group-cards',
+        activeMode === 'row-group-cards',
+        sliderAsBar,
       ),
     );
   }

@@ -59,7 +59,7 @@ describe('SmsCampaignResendButton — 같은 대상으로 다시 보내기', () 
     await user.click(within(dialog).getByRole('button', { name: '다시 보내기' }));
 
     await waitFor(() =>
-      expect(pushMock).toHaveBeenCalledWith('/admin/surveys/sv-1/operations/sms/campaigns/c-2'),
+      expect(pushMock).toHaveBeenCalledWith('/surveys/sv-1/operations/sms/campaigns/c-2'),
     );
     expect(resendMock).toHaveBeenCalledWith({
       surveyId: 'sv-1',

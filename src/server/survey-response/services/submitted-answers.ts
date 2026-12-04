@@ -11,6 +11,7 @@ import { isPersistedRootSidecarKey, sanitizeRootSidecar } from '@/lib/survey/res
 import { substituteTokens } from '@/lib/survey/substitute-tokens';
 import {
   countQuotaCellCompleted,
+  isQuotaTotalFull,
   loadQuotaPlan,
   resolveQuotaTargetCell,
 } from '@/server/read-models/quota-cell';
@@ -203,12 +204,13 @@ async function loadPiiCellIds(
     return out;
   }
 
-  // 레거시(versionId 없음) 폴백 — 표 질문의 행 데이터를 읽어 TS 규칙(collectPiiCellIds)으로
-  // 거른다. where 는 eq 조합만 쓴다 (테스트 db 모킹이 raw sql 조각을 평가하지 못한다).
+  // 레거시(versionId 없음) 폴백 — 질문의 행 데이터를 읽어 TS 규칙(collectPiiCellIds)으로
+  // 거른다. 유형으로 거르지 않는다 — 보기형 표(radio·checkbox)도 표 입력 칸을 가진다(위 스냅샷 경로와 같다).
+  // where 는 eq 조합만 쓴다 (테스트 db 모킹이 raw sql 조각을 평가하지 못한다).
   const rows = await db
     .select({ id: questions.id, tableRowsData: questions.tableRowsData })
     .from(questions)
-    .where(and(eq(questions.surveyId, surveyId), eq(questions.type, 'table')));
+    .where(eq(questions.surveyId, surveyId));
   for (const r of Array.isArray(rows) ? rows : []) add(r.id, collectPiiCellIds(r.tableRowsData));
   return out;
 }
@@ -244,7 +246,10 @@ export async function detectQuotaOverflow(
     const config = preloadedPlan === undefined ? await loadQuotaPlan(surveyId) : preloadedPlan;
     if (!config?.enabled) return false;
 
-    const cell = await resolveQuotaTargetCell(config, plainAnswers, contactTargetId);
+    // 「완료」 조건 — 전체 완료 수가 이미 목표에 닿은 뒤의 완료도 초과분이다(셀과 같은 표식).
+    if (await isQuotaTotalFull(db, surveyId, config)) return true;
+
+    const cell = await resolveQuotaTargetCell(surveyId, config, plainAnswers, contactTargetId);
     if (!cell) return false;
 
     const current = await countQuotaCellCompleted(db, surveyId, config, cell);

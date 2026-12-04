@@ -21,6 +21,7 @@ import {
 import { planBatchMessages } from './dispatch-plan';
 import { getSmsGatewayFor } from './gateway';
 import { completeSmsCampaignIfSettled } from './recipient-transition';
+import { InternalFailure } from '@/server/internal-failure';
 
 /**
  * 발송 묶음 하나를 보낸다 — 발송 잡(`smsCampaignDispatcher`)의 단계들.
@@ -127,7 +128,7 @@ async function loadBatchContext(batchId: string): Promise<BatchContext | null> {
 
 async function requireBatchContext(batchId: string): Promise<BatchContext> {
   const ctx = await loadBatchContext(batchId);
-  if (!ctx) throw new Error('발송 묶음을 찾을 수 없습니다.');
+  if (!ctx) throw new InternalFailure('발송 묶음을 찾을 수 없습니다.');
   return ctx;
 }
 
@@ -643,7 +644,7 @@ export async function ensureSmsBatchGroup(
 
   // 그사이 다른 실행이 먼저 저장했다 — 그 그룹을 쓴다.
   const again = await requireBatchContext(batchId);
-  if (!again.solapiGroupId) throw new Error('발송 묶음의 그룹을 저장하지 못했습니다.');
+  if (!again.solapiGroupId) throw new InternalFailure('발송 묶음의 그룹을 저장하지 못했습니다.');
   return { groupId: again.solapiGroupId, created: false };
 }
 
@@ -798,7 +799,7 @@ export async function addSmsBatchMessages(
       ? { added: 0, adopted: 0, failed: 0, halted: 'retention_expired', skipped: gated.skipped }
       : { added: 0, adopted: 0, failed: 0, ...skipped };
   }
-  if (!ctx.solapiGroupId) throw new Error('발송 묶음에 그룹이 없습니다.');
+  if (!ctx.solapiGroupId) throw new InternalFailure('발송 묶음에 그룹이 없습니다.');
   const groupId = ctx.solapiGroupId;
   const gateway = gatewayOf(ctx, deps);
 
@@ -1000,7 +1001,7 @@ export async function sendSmsBatch(
 ): Promise<SmsBatchSendResult> {
   const ctx = await requireBatchContext(batchId);
   if (isBatchClosed(ctx)) return { outcome: 'skipped', sent: 0 };
-  if (!ctx.solapiGroupId) throw new Error('발송 묶음에 그룹이 없습니다.');
+  if (!ctx.solapiGroupId) throw new InternalFailure('발송 묶음에 그룹이 없습니다.');
   const groupId = ctx.solapiGroupId;
   const gateway = gatewayOf(ctx, deps);
 

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { lines, captureExceptionMock } = vi.hoisted(() => ({
   lines: [] as string[],
@@ -7,6 +7,12 @@ const { lines, captureExceptionMock } = vi.hoisted(() => ({
 }));
 
 // 싱글턴 logger 를 캡처 스트림으로 교체 — 나머지 export 는 원본 유지 (spread 보강 관례).
+// 테스트 셋업이 LOG_LEVEL 을 silent 로 둔다 — 여기는 로거가 쓴 줄 자체를 검증하므로 수준을 올린다.
+// 아래 mock 팩토리가 로거를 만들기 전에 서야 해서 hoisted 다.
+vi.hoisted(() => {
+  vi.stubEnv('LOG_LEVEL', 'info');
+});
+
 vi.mock('@/lib/logger/logger', async (importOriginal) => {
   const mod = await importOriginal<typeof import('@/lib/logger/logger')>();
   return {
@@ -21,7 +27,12 @@ vi.mock('@/lib/logger/logger', async (importOriginal) => {
 
 vi.mock('@sentry/nextjs', () => ({ captureException: captureExceptionMock }));
 
+import { bindRequestLog } from '@/lib/logger/request-log-scope';
 import { withRouteLogging } from '@/lib/logger/route-logging';
+
+afterAll(() => {
+  vi.unstubAllEnvs();
+});
 
 function request(headers: Record<string, string> = {}): NextRequest {
   return new NextRequest('https://example.com/api/test', {
@@ -69,6 +80,25 @@ describe('withRouteLogging', () => {
     expect(log['userId']).toBe('user-1');
     expect(log['role']).toBe('admin');
     expect(log['surveyId']).toBe('sv-1');
+  });
+
+  it('핸들러가 부른 서비스가 요청 로그에 실은 식별자도 access 로그에 합쳐진다', async () => {
+    const wrapped = withRouteLogging('/api/test', async () => {
+      // 서비스는 ctx 를 받지 않는다 — 응답 행을 읽은 자리에서 설문 id 를 싣는다
+      await Promise.resolve();
+      bindRequestLog({ surveyId: 'sv-from-service' });
+      return NextResponse.json({ ok: true });
+    });
+    await wrapped(request());
+
+    expect(lastLog()['surveyId']).toBe('sv-from-service');
+  });
+
+  it('요청 크기(Content-Length)를 reqBytes 로 남긴다', async () => {
+    const wrapped = withRouteLogging('/api/test', async () => NextResponse.json({ ok: true }));
+    await wrapped(request({ 'content-length': '512' }));
+
+    expect(lastLog()['reqBytes']).toBe(512);
   });
 
   it('ctx.log 는 현재까지 바인딩된 컨텍스트를 포함한 child logger 다', async () => {

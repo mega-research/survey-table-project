@@ -1,7 +1,7 @@
 /**
  * 문자 수신자 기록의 번호 파기 — 표식과 읽는 자리의 글자.
  *
- * 설문의 개인정보 보관기한이 지나면 파기 스윕(`sweep_expired_pii()`, 0160)이 `sms_recipients` 의
+ * 설문의 개인정보 보관기한이 지나면 파기 스윕(`sweep_expired_pii()`, 0184)이 `sms_recipients` 의
  * 번호 세 열을 바꾼다 — `phone_cipher` · `phone_mask` 는 표식 글자로, `phone_blind_index` 는 NULL 로.
  * 보낸 본문 · 상태 · 결과 · 번호를 꺼낸 열 이름은 남는다.
  *

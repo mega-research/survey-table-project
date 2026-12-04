@@ -28,6 +28,7 @@ import { SMS_CAMPAIGN_QUEUED_EVENT, type SmsCampaignBatchEventData } from '../do
 import { requireSmsLinkBaseUrl } from './link-base';
 import { buildSmsRecipientMessage } from './recipient-message';
 import { resolveSmsSendAvailability } from './send-availability';
+import { InternalFailure } from '@/server/internal-failure';
 
 /**
  * 다음 순위로 보내기(대체 발송) — 없는 번호로 확정된 수신자에게 문자 발송 순서의 다음 휴대폰 번호로
@@ -269,7 +270,7 @@ async function insertFallbackBatch(
       sql`SELECT next_sms_campaign_run_number(${parent.surveyId}, ${parent.isTest}, 'fallback') AS next_id`,
     );
     const runNumber = Number(runRows[0]?.next_id ?? 0);
-    if (!runNumber) throw new Error('문자 대체 회차 번호 발급에 실패했습니다.');
+    if (!runNumber) throw new InternalFailure('문자 대체 회차 번호 발급에 실패했습니다.');
     // 내용은 부모 회차의 발송 스냅샷 그대로. 「다음 순위로 보내기」 · 가짜 발송 표식도 물려받는다 —
     // 대체 발송이 또 없는 번호가 되면 사슬을 이을지, 실제로 나가는지가 부모와 같다.
     [fallback] = await tx
@@ -293,7 +294,7 @@ async function insertFallbackBatch(
         recipientCount: 0,
       })
       .returning({ id: smsCampaigns.id, status: smsCampaigns.status });
-    if (!fallback) throw new Error('문자 대체 회차 생성에 실패했습니다.');
+    if (!fallback) throw new InternalFailure('문자 대체 회차 생성에 실패했습니다.');
   }
   // 닫힌 대체 회차(취소 · 접수 실패)에는 더 넣지 않는다 — 발송 잡이 그런 회차의 묶음을 보내지 않는다.
   if (fallback.status === 'cancelled' || fallback.status === 'rejected') return null;
@@ -302,7 +303,7 @@ async function insertFallbackBatch(
     .insert(smsSendBatches)
     .values({ campaignId: fallback.id, stage: 'created' })
     .returning({ id: smsSendBatches.id });
-  if (!batch) throw new Error('문자 대체 발송 묶음 생성에 실패했습니다.');
+  if (!batch) throw new InternalFailure('문자 대체 발송 묶음 생성에 실패했습니다.');
 
   const inserted = await tx
     .insert(smsRecipients)

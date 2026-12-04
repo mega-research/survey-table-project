@@ -11,13 +11,14 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { db } from '@/db';
-import { contactAttempts, contactTargetEditLogs, contactTargets, surveys } from '@/db/schema';
+import { contactAttempts, contactTargetEditLogs, contactTargets, surveys, users } from '@/db/schema';
 import {
   addAttempt,
   deleteAttempt,
   updateAttempt,
 } from '@/server/contacts/services/contact-attempts';
 import { getContactDetailById } from '@/server/read-models/contacts';
+import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 
 // 요청 밖이라 쿠키가 없다 — 콘솔은 실데이터 파티션을 본다(server/data-scope).
 vi.mock('next/headers', () => ({
@@ -26,20 +27,33 @@ vi.mock('next/headers', () => ({
 
 const run = process.env['RUN_REALDB'] === '1' ? describe : describe.skip;
 
-// created_by 는 auth.users 를 가리키는 uuid 열이다 — 실제 로그인 사용자처럼 auth.users 에 있는 id 를 쓴다.
+// created_by 는 public.users 를 가리키는 FK 다(0121, RESTRICT) — 실제 로그인 계정처럼 users 에 있는 id 를 쓴다.
+// 귀속(author)은 계정 칸, 기록자 글자(editor)는 그 계정의 이메일이다.
 const editorId = randomUUID();
 const editor = { id: editorId, email: 'caller@local' };
+const author = { accountUserId: editorId, fieldworkLinkId: null };
 
 run('대상 정보 수정 현황 — 컨택 결과 회차 (real DB)', () => {
   const surveyIds: string[] = [];
 
   beforeAll(async () => {
-    await db.execute(sql`INSERT INTO auth.users (id) VALUES (${editorId})`);
+    const now = new Date();
+    await db.insert(users).values({
+      id: editorId,
+      name: '기록자',
+      email: `caller-${editorId}@local`,
+      emailVerified: true,
+      status: 'active',
+      userType: 'internal',
+      createdAt: now,
+      updatedAt: now,
+    });
   });
 
   afterAll(async () => {
+    // 회차가 계정을 RESTRICT 로 잡으므로 설문(→ 대상 → 회차 cascade)을 먼저 지운다.
     for (const id of surveyIds) await db.delete(surveys).where(eq(surveys.id, id));
-    await db.execute(sql`DELETE FROM auth.users WHERE id = ${editorId}`);
+    await db.delete(users).where(eq(users.id, editorId));
   });
 
   async function seed() {
@@ -80,7 +94,9 @@ run('대상 정보 수정 현황 — 컨택 결과 회차 (real DB)', () => {
     await addAttempt(
       { contactTargetId: targetId, surveyId, resultCode: '13. 독려', note: '금일중' },
       false,
+      author,
       editor,
+      FIELDWORK_SHARE_ALL,
     );
 
     const rows = await attemptsOf(targetId);
@@ -95,55 +111,21 @@ run('대상 정보 수정 현황 — 컨택 결과 회차 (real DB)', () => {
     expect(await logsOf(targetId)).toEqual([]);
   });
 
-  it('기록자 id 가 auth.users 의 uuid 가 아니면 id 는 비우고 이메일만 채운다 — 추가는 실패하지 않는다', async () => {
-    const { surveyId, targetId } = await seed();
-
-    await addAttempt({ contactTargetId: targetId, surveyId, resultCode: '13. 독려' }, false, {
-      id: 'test-admin',
-      email: 'plain@local',
-    });
-    await addAttempt({ contactTargetId: targetId, surveyId, resultCode: '3.비수신' }, false, {
-      id: randomUUID(),
-      email: 'gone@local',
-    });
-
-    const rows = await attemptsOf(targetId);
-    expect(rows.map((r) => [r.attemptNo, r.createdBy, r.createdByEmail])).toEqual([
-      [1, null, 'plain@local'],
-      [2, null, 'gone@local'],
-    ]);
-  });
-
-  it('회차를 남긴 계정을 지울 수 있고, 그 회차는 기록자 id 만 비고 이메일은 남는다', async () => {
-    const { surveyId, targetId } = await seed();
-    const goneId = randomUUID();
-    await db.execute(sql`INSERT INTO auth.users (id) VALUES (${goneId})`);
-    await addAttempt({ contactTargetId: targetId, surveyId, resultCode: '13. 독려' }, false, {
-      id: goneId,
-      email: 'gone@local',
-    });
-
-    await db.execute(sql`DELETE FROM auth.users WHERE id = ${goneId}`);
-
-    const rows = await attemptsOf(targetId);
-    expect(rows.map((r) => [r.attemptNo, r.createdBy, r.createdByEmail])).toEqual([
-      [1, null, 'gone@local'],
-    ]);
-  });
-
   it('회차를 지우면 지운 회차의 결과코드·비고·기록자·기록 시각이 이전 값으로 남는다', async () => {
     const { surveyId, targetId } = await seed();
     const added = await addAttempt(
       { contactTargetId: targetId, surveyId, resultCode: '13. 독려', note: '금일중' },
       false,
+      author,
       editor,
+      FIELDWORK_SHARE_ALL,
     );
     const [attempt] = await attemptsOf(targetId);
 
     await deleteAttempt({ surveyId, contactTargetId: targetId, id: added.id }, false, {
       id: 'deleter',
       email: 'deleter@local',
-    });
+    }, FIELDWORK_SHARE_ALL);
 
     expect(await attemptsOf(targetId)).toEqual([]);
     const logs = await logsOf(targetId);
@@ -174,12 +156,16 @@ run('대상 정보 수정 현황 — 컨택 결과 회차 (real DB)', () => {
     await addAttempt(
       { contactTargetId: targetId, surveyId, resultCode: '13. 독려' },
       false,
+      author,
       editor,
+      FIELDWORK_SHARE_ALL,
     );
     await addAttempt(
       { contactTargetId: targetId, surveyId, resultCode: '13. 독려', note: '금일중' },
       false,
+      author,
       editor,
+      FIELDWORK_SHARE_ALL,
     );
     const second = (await attemptsOf(targetId))[1]!;
 
@@ -187,6 +173,7 @@ run('대상 정보 수정 현황 — 컨택 결과 회차 (real DB)', () => {
       { id: second.id, contactTargetId: targetId, surveyId, resultCode: '3.비수신' },
       false,
       { id: 'fixer', email: 'fixer@local' },
+      FIELDWORK_SHARE_ALL,
     );
 
     const after = (await attemptsOf(targetId))[1]!;
@@ -220,7 +207,9 @@ run('대상 정보 수정 현황 — 컨택 결과 회차 (real DB)', () => {
     const added = await addAttempt(
       { contactTargetId: targetId, surveyId, resultCode: '13. 독려', note: longBefore },
       false,
+      author,
       editor,
+      FIELDWORK_SHARE_ALL,
     );
 
     await updateAttempt(
@@ -233,8 +222,9 @@ run('대상 정보 수정 현황 — 컨택 결과 회차 (real DB)', () => {
       },
       false,
       editor,
+      FIELDWORK_SHARE_ALL,
     );
-    await deleteAttempt({ surveyId, contactTargetId: targetId, id: added.id }, false, editor);
+    await deleteAttempt({ surveyId, contactTargetId: targetId, id: added.id }, false, editor, FIELDWORK_SHARE_ALL);
 
     const logs = await logsOf(targetId);
     expect(logs.map((l) => l.changes)).toEqual([
@@ -261,13 +251,16 @@ run('대상 정보 수정 현황 — 컨택 결과 회차 (real DB)', () => {
     const added = await addAttempt(
       { contactTargetId: targetId, surveyId, resultCode: '13. 독려' },
       false,
+      author,
       editor,
+      FIELDWORK_SHARE_ALL,
     );
 
     await updateAttempt(
       { id: added.id, contactTargetId: targetId, surveyId, resultCode: '13. 독려', note: '' },
       false,
       editor,
+      FIELDWORK_SHARE_ALL,
     );
 
     expect(await logsOf(targetId)).toEqual([]);
@@ -278,7 +271,9 @@ run('대상 정보 수정 현황 — 컨택 결과 회차 (real DB)', () => {
     const added = await addAttempt(
       { contactTargetId: targetId, surveyId, resultCode: '13. 독려' },
       false,
+      author,
       editor,
+      FIELDWORK_SHARE_ALL,
     );
     // 이 대상의 기록 INSERT 만 실패시키는 트리거 — 테스트가 끝나면 지운다.
     const fn = `ceh_fail_attempt_log_${targetId.replace(/-/g, '')}`;
@@ -292,7 +287,7 @@ run('대상 정보 수정 현황 — 컨택 결과 회차 (real DB)', () => {
     );
     try {
       await expect(
-        deleteAttempt({ surveyId, contactTargetId: targetId, id: added.id }, false, editor),
+        deleteAttempt({ surveyId, contactTargetId: targetId, id: added.id }, false, editor, FIELDWORK_SHARE_ALL),
       ).rejects.toThrow();
     } finally {
       await db.execute(
@@ -314,10 +309,12 @@ run('대상 정보 수정 현황 — 컨택 결과 회차 (real DB)', () => {
     await addAttempt(
       { contactTargetId: targetId, surveyId, resultCode: '3.비수신' },
       false,
+      author,
       editor,
+      FIELDWORK_SHARE_ALL,
     );
 
-    const detail = await getContactDetailById(targetId, 'real');
+    const detail = await getContactDetailById(targetId, surveyId, 'real', { kind: 'all' });
     expect(detail?.attempts.map((a) => [a.attemptNo, a.createdByEmail])).toEqual([
       [2, 'caller@local'],
       [1, null],

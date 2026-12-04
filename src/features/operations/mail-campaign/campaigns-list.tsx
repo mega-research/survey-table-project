@@ -14,6 +14,7 @@ import {
 import { PagerJump } from '@/features/operations/pager-jump';
 import { buildPageItems, pageBlockNavTargets } from '@/features/operations/table-primitives';
 import type { CampaignRow } from '@/shared/contracts/mail-io';
+import { internalOperationsPaths } from '@/utils/operations-paths';
 
 interface Props {
   surveyId: string;
@@ -47,7 +48,7 @@ export function CampaignsList({ surveyId, rows, total, page, pageSize }: Props) 
           </div>
           <p className="text-sm text-gray-500">아직 등록된 발송 회차가 없습니다.</p>
           <Link
-            href={`/admin/surveys/${surveyId}/operations/mail/campaigns/new`}
+            href={internalOperationsPaths(surveyId).mailCampaignNew}
             className="mt-3 text-sm font-medium text-blue-500 hover:text-blue-600"
           >
             첫 단체 메일 만들기 →
@@ -74,6 +75,12 @@ export function CampaignsList({ surveyId, rows, total, page, pageSize }: Props) 
               <th className="px-3 py-3 text-right">발송대상수</th>
               <th className="px-3 py-3 text-right">성공</th>
               <th className="px-3 py-3 text-right">열람</th>
+              <th
+                className="px-3 py-3 text-right"
+                title="메일의 설문 링크를 누른 수신자 수 — 눌렀다는 것이지 응답했다는 것은 아닙니다"
+              >
+                클릭
+              </th>
               <th className="px-3 py-3 text-right">미열람</th>
               <th className="px-3 py-3 text-right">미전달</th>
               <th className="px-3 py-3 text-right">진행중</th>
@@ -94,7 +101,7 @@ export function CampaignsList({ surveyId, rows, total, page, pageSize }: Props) 
               const errors = r.bouncedCount + r.failedCount + r.complainedCount;
               const inflight = r.queuedCount + r.sentCount;
               const status = STATUS_LABEL[r.status];
-              const detailHref = `/admin/surveys/${surveyId}/operations/mail/campaigns/${r.id}`;
+              const detailHref = internalOperationsPaths(surveyId).mailCampaign(r.id);
               return (
                 <tr
                   key={r.id}
@@ -141,6 +148,11 @@ export function CampaignsList({ surveyId, rows, total, page, pageSize }: Props) 
                   <td>
                     <Link href={detailHref} className="block px-3 py-3 text-right tabular-nums">
                       {num(r.openedCount)}
+                    </Link>
+                  </td>
+                  <td>
+                    <Link href={detailHref} className="block px-3 py-3 text-right tabular-nums">
+                      {num(r.clickedCount)}
                     </Link>
                   </td>
                   <td>
@@ -227,7 +239,7 @@ export function CampaignsList({ surveyId, rows, total, page, pageSize }: Props) 
           </PageLink>
           <PagerJump
             totalPages={totalPages}
-            hrefTemplate={`/admin/surveys/${surveyId}/operations/mail/campaigns?page=__PAGE__`}
+            hrefTemplate={`${internalOperationsPaths(surveyId).mailCampaigns}?page=__PAGE__`}
           />
         </div>
       ) : null}
@@ -255,7 +267,7 @@ function PageLink({
   }
   return (
     <Link
-      href={`/admin/surveys/${surveyId}/operations/mail/campaigns?page=${page}`}
+      href={`${internalOperationsPaths(surveyId).mailCampaigns}?page=${page}`}
       className={PAGER_ITEM_CLASS}
     >
       {children}

@@ -11,11 +11,6 @@ export type { PiiFieldType };
 export { PiiUpdateSchema };
 export type { PiiUpdate };
 
-/** 시스템 필드(분류 기준)가 attrs 의 어느 키에 있는지 — 컬럼 스킴의 systemFields 맵 활용 */
-export const SystemFieldKeysSchema = z.object({
-  group: z.string().optional(),
-});
-
 export const AddContactTargetInput = z.object({
   surveyId: z.string(),
   attrs: z.record(z.string(), z.string()),
@@ -23,7 +18,6 @@ export const AddContactTargetInput = z.object({
   piiUpdates: PiiUpdateSchema.array().optional(),
   memo: z.string().nullable().optional(),
   contactMethod: z.custom<ContactMethod>().nullable().optional(),
-  systemFieldKeys: SystemFieldKeysSchema.optional(),
 });
 export type AddContactTargetInput = z.infer<typeof AddContactTargetInput>;
 
@@ -35,9 +29,24 @@ export const UpdateContactTargetInput = z.object({
   piiUpdates: PiiUpdateSchema.array().optional(),
   memo: z.string().nullable().optional(),
   contactMethod: z.custom<ContactMethod>().nullable().optional(),
-  systemFieldKeys: SystemFieldKeysSchema.optional(),
 });
 export type UpdateContactTargetInput = z.infer<typeof UpdateContactTargetInput>;
+
+/**
+ * 메모·연락 방법만 쓰는 좁은 입력 (티켓 26).
+ *
+ * `UpdateContactTargetInput` 과 갈라 두는 이유는 **capability 가 다르기 때문**이다. 저쪽은
+ * `attrs`·PII 를 함께 받아 정보 수정(`contacts.editInfo` — 외주 링크에도 열렸다, 2026-12-02)이고,
+ * 이쪽은 실사의 회차 쓰기(`contacts.writeAttempts`)와 같은 자격으로 연다. 필드를 옵셔널로 합치면
+ * 한 표면이 두 자격을 지게 되고, 그 순간 회차만 쓰는 옛 실사 계정에게 명단 수정이 함께 열린다.
+ */
+export const SetContactTargetMemoInput = z.object({
+  surveyId: z.string(),
+  id: z.string(),
+  memo: z.string().max(2000).nullable(),
+  contactMethod: z.custom<ContactMethod>().nullable(),
+});
+export type SetContactTargetMemoInput = z.infer<typeof SetContactTargetMemoInput>;
 
 export const DeleteContactTargetInput = z.object({
   surveyId: z.string(),

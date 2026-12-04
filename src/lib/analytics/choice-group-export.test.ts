@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import { columnCellLabel } from '@/lib/analytics/column-cell-label';
 import { buildDataRows, generateSPSSColumns } from '@/lib/analytics/spss-excel-export';
-import { generateMrsetsSyntax } from '@/lib/spss/mrsets-syntax';
+import { generateSpssSyntax } from '@/lib/spss/sps-syntax';
 import { buildValueLabels } from '@/lib/spss/sav-builder';
 import { buildLabel, resolveMeasure, resolveVarType } from '@/lib/spss/variable-meta';
 import type { Question, SurveySubmission } from '@/types/survey';
@@ -496,28 +497,28 @@ describe('checkbox 그룹 export — mrsets-syntax', () => {
   it('cb1 그룹은 $Q7_cb1 이름으로 MCGROUP을 생성한다', () => {
     const questions = [mixedGroupsQuestion];
     const cols = generateSPSSColumns(questions);
-    const syntax = generateMrsetsSyntax(cols, questions);
+    const syntax = generateSpssSyntax(cols, questions);
     expect(syntax).toContain('/MCGROUP NAME=$Q7_cb1');
   });
 
   it('cb1 MCGROUP 라벨은 그룹 라벨(구매처)을 사용한다', () => {
     const questions = [mixedGroupsQuestion];
     const cols = generateSPSSColumns(questions);
-    const syntax = generateMrsetsSyntax(cols, questions);
+    const syntax = generateSpssSyntax(cols, questions);
     expect(syntax).toContain("LABEL='구매처'");
   });
 
   it('cb1 MCGROUP VARIABLES 에 멤버 변수명이 순서대로 포함된다', () => {
     const questions = [mixedGroupsQuestion];
     const cols = generateSPSSColumns(questions);
-    const syntax = generateMrsetsSyntax(cols, questions);
+    const syntax = generateSpssSyntax(cols, questions);
     expect(syntax).toContain('VARIABLES=Q7_cb1_1 Q7_cb1_2');
   });
 
   it('rad1(radio) 그룹은 choice-group 이므로 MCGROUP 미생성, cb1 만 생성된다', () => {
     const questions = [mixedGroupsQuestion];
     const cols = generateSPSSColumns(questions);
-    const syntax = generateMrsetsSyntax(cols, questions);
+    const syntax = generateSpssSyntax(cols, questions);
     // rad1 에 대한 세트 없음
     expect(syntax).not.toContain('$Q7_rad1');
     // cb1 에 대한 세트 존재
@@ -527,16 +528,24 @@ describe('checkbox 그룹 export — mrsets-syntax', () => {
   it('grouped checkbox 질문 존재 시 질문 단위 $Q7 세트가 생성되지 않는다 — 배타성', () => {
     const questions = [mixedGroupsQuestion];
     const cols = generateSPSSColumns(questions);
-    const syntax = generateMrsetsSyntax(cols, questions);
+    const syntax = generateSpssSyntax(cols, questions);
     // 그룹 없는 checkbox-item 변수가 없으므로 $Q7 질문 단위 세트 미생성
     expect(syntax).not.toMatch(/NAME=\$Q7[^_]/);
   });
 
   it('default cb 그룹은 그룹 도입 전과 동일한 $질문코드 이름으로 MCGROUP을 생성한다', () => {
-    // checkboxGroupQuestion: gc2(cb2) + default(미소속 cellI)
-    const questions = [checkboxGroupQuestion];
+    // checkboxGroupQuestion: gc2(cb2) + default(미소속 cellI). 세트는 변수가 둘 이상이어야
+    // 나가므로(SPSS MRSETS 제약) 미소속 칸을 하나 더 둔다.
+    const row = checkboxGroupQuestion.tableRowsData![0]!;
+    const withTwoDefaults = {
+      ...checkboxGroupQuestion,
+      tableRowsData: [
+        { ...row, cells: [...row.cells, { id: 'cellJ', content: '모름', type: 'choice_opt' }] },
+      ],
+    } as unknown as Question;
+    const questions = [withTwoDefaults];
     const cols = generateSPSSColumns(questions);
-    const syntax = generateMrsetsSyntax(cols, questions);
+    const syntax = generateSpssSyntax(cols, questions);
     // 변수명(Q8_1...)과 마찬가지로 세트명도 하위호환 — 내부 예약어 default 미노출
     expect(syntax).toContain('/MCGROUP NAME=$Q8 ');
     expect(syntax).not.toContain('$Q8_default');
@@ -781,8 +790,10 @@ describe('ranking 그룹 export — buildLabel (variable-meta)', () => {
       order: 1,
       questionCode: 'QE',
       rankingConfig: { positions: 2, optionsSource: 'table' },
+      // 그룹 라벨은 그룹이 둘 이상일 때만 붙는다 — 둘째 그룹을 둬야 접두 분기가 실행된다
       choiceGroups: [
         { id: 'rge1', groupKey: 'rnk1', type: 'ranking', label: '보유 장비' },
+        { id: 'rge2', groupKey: 'rnk2', type: 'ranking', label: '구매 예정 장비' },
       ],
       tableRowsData: [
         {
@@ -791,6 +802,7 @@ describe('ranking 그룹 export — buildLabel (variable-meta)', () => {
           cells: [
             { id: 'cellA', content: '노트북', type: 'ranking_opt', choiceGroupId: 'rge1', spssNumericCode: 1 },
             { id: 'cellB', content: '기타', type: 'ranking_opt', choiceGroupId: 'rge1', isOtherRankingCell: true },
+            { id: 'cellC', content: '태블릿', type: 'ranking_opt', choiceGroupId: 'rge2', spssNumericCode: 1 },
           ],
         },
       ],
@@ -828,9 +840,9 @@ describe('ranking 그룹 export — mrsets-syntax MCGROUP 미생성', () => {
   it('grouped ranking 질문에서 MCGROUP은 생성되지 않는다', () => {
     const questions = [rankingGroupQuestion];
     const cols = generateSPSSColumns(questions);
-    const syntax = generateMrsetsSyntax(cols, questions);
+    const syntax = generateSpssSyntax(cols, questions);
     // ranking 질문 단독이므로 MCGROUP 없어야 함
-    expect(syntax).toBeNull();
+    expect(syntax).not.toContain('MRSETS');
   });
 });
 
@@ -1017,7 +1029,7 @@ describe('보기 그룹 표 export — generateSPSSColumns', () => {
 
   it('MRSET 은 레거시와 같은 세트명으로 묶인다', () => {
     const cols = generateSPSSColumns([choiceGroupTable]);
-    const syntax = generateMrsetsSyntax(cols, [choiceGroupTable]) ?? '';
+    const syntax = generateSpssSyntax(cols, [choiceGroupTable]) ?? '';
     expect(syntax).toContain('/MCGROUP NAME=$Q10_cb1 LABEL=\'구매처\' VARIABLES=Q10_cb1_1 Q10_cb1_2.');
   });
 });
@@ -1062,5 +1074,146 @@ describe('표 보기 칸의 변수번호 — cell.optionCode (2026-10-20)', () =
       type: 'radio', questionCode: 'D1_1',
     } as unknown as Question;
     expect(generateSPSSColumns([radio]).map((c) => c.spssVarName)).toEqual(['D1_1', 'D1_1_opt03_text']);
+  });
+});
+
+// ────────────────────────────────────────────────────────────
+// 그룹 라벨은 한 문항에 그룹이 둘 이상일 때만 셀라벨에 붙는다
+// ────────────────────────────────────────────────────────────
+
+describe('그룹이 하나뿐인 문항의 셀라벨 — 그룹 라벨을 붙이지 않는다', () => {
+  // 인공지능산업 실태조사 Q2 모양: 복수 선택 그룹 하나, 그룹 라벨이 문항 제목과 같은 말
+  const soleCheckboxGroup = {
+    id: 'qsole',
+    type: 'checkbox',
+    title: 'Q2. 귀사가 보유 중인 인공지능 기술 분야를 모두 선택해 주세요.',
+    required: false,
+    order: 1,
+    questionCode: 'Q2',
+    choiceGroups: [
+      { id: 'g1', groupKey: 'cb1', type: 'checkbox', label: '보유 중인 인공지능 기술 분야' },
+    ],
+    tableRowsData: [
+      {
+        id: 'r1',
+        label: '행1',
+        cells: [
+          { id: 'c1', content: '① 컴퓨터 비전', type: 'choice_opt', choiceGroupId: 'g1' },
+          { id: 'c2', content: '② 음성 인식', type: 'choice_opt', choiceGroupId: 'g1' },
+        ],
+      },
+    ],
+  } as unknown as Question;
+
+  it('복수 선택 그룹 하나 — 셀라벨은 보기 글자만이다', () => {
+    const cols = generateSPSSColumns([soleCheckboxGroup]);
+    const col = cols.find((c) => c.spssVarName === 'Q2_cb1_1');
+    if (!col) throw new Error('컬럼 없음');
+    expect(col.optionLabel).toBe('① 컴퓨터 비전');
+    expect(columnCellLabel(col)).toBe('① 컴퓨터 비전');
+    // .sav 변수 라벨도 같은 셀라벨을 쓴다
+    expect(buildLabel(col, 'Q2')).toBe('Q2 - ① 컴퓨터 비전');
+  });
+
+  it('그룹 없이 보기 칸만 있는 문항(default 그룹 하나)도 문항 제목을 앞에 붙이지 않는다', () => {
+    const defaultOnly = {
+      ...soleCheckboxGroup,
+      id: 'qdef',
+      // 그룹 정의는 있으나 칸이 소속되지 않아 default 그룹만 남는다
+      tableRowsData: [
+        {
+          id: 'r1',
+          label: '행1',
+          cells: [{ id: 'c1', content: '① 컴퓨터 비전', type: 'choice_opt' }],
+        },
+      ],
+    } as unknown as Question;
+    const cols = generateSPSSColumns([defaultOnly]);
+    const col = cols.find((c) => c.type === 'choice-group-item');
+    expect(col?.optionLabel).toBe('① 컴퓨터 비전');
+  });
+
+  it('그룹이 둘 이상이면 그룹 라벨로 가른다 — 같은 보기가 그룹마다 되풀이되는 표', () => {
+    const twoGroups = {
+      ...soleCheckboxGroup,
+      id: 'qtwo',
+      choiceGroups: [
+        { id: 'g1', groupKey: 'cb1', type: 'checkbox', label: '현재 활용' },
+        { id: 'g2', groupKey: 'cb2', type: 'checkbox', label: '활용 계획' },
+      ],
+      tableRowsData: [
+        {
+          id: 'r1',
+          label: '행1',
+          cells: [
+            { id: 'c1', content: '① 컴퓨터 비전', type: 'choice_opt', choiceGroupId: 'g1' },
+            { id: 'c2', content: '① 컴퓨터 비전', type: 'choice_opt', choiceGroupId: 'g2' },
+          ],
+        },
+      ],
+    } as unknown as Question;
+    const cols = generateSPSSColumns([twoGroups]);
+    expect(cols.map((c) => c.optionLabel)).toEqual([
+      '현재 활용 - ① 컴퓨터 비전',
+      '활용 계획 - ① 컴퓨터 비전',
+    ]);
+  });
+
+  it('테이블 유형에 든 복수 선택 그룹 하나도 보기 글자만이다', () => {
+    const tableWithSoleGroup = {
+      id: 'qtbl',
+      type: 'table',
+      title: '표 문항',
+      required: false,
+      order: 1,
+      questionCode: 'T1',
+      choiceGroups: [{ id: 'g1', groupKey: 'cb1', type: 'checkbox', label: '보유 분야' }],
+      tableColumns: [{ id: 'col1', label: '선택' }],
+      tableRowsData: [
+        {
+          id: 'r1',
+          label: '행1',
+          cells: [{ id: 'c1', content: '① 컴퓨터 비전', type: 'choice_opt', choiceGroupId: 'g1' }],
+        },
+        {
+          id: 'r2',
+          label: '행2',
+          cells: [{ id: 'c2', content: '② 음성 인식', type: 'choice_opt', choiceGroupId: 'g1' }],
+        },
+      ],
+    } as unknown as Question;
+    const cols = generateSPSSColumns([tableWithSoleGroup]).filter((c) => c.type === 'choice-group-item');
+    expect(cols.map((c) => c.optionLabel)).toEqual(['① 컴퓨터 비전', '② 음성 인식']);
+  });
+
+  it('순위 그룹 하나 — 셀라벨은 순위만이다', () => {
+    const soleRankingGroup = {
+      id: 'qrk',
+      type: 'ranking',
+      title: '장비 선호도',
+      required: false,
+      order: 1,
+      questionCode: 'QR',
+      rankingConfig: { positions: 2, optionsSource: 'table' },
+      choiceGroups: [{ id: 'rg1', groupKey: 'rnk1', type: 'ranking', label: '선호 장비' }],
+      tableRowsData: [
+        {
+          id: 'r1',
+          label: '행1',
+          cells: [
+            { id: 'cellA', content: '노트북', type: 'ranking_opt', choiceGroupId: 'rg1', allowTextInput: true },
+            { id: 'cellB', content: '기타', type: 'ranking_opt', choiceGroupId: 'rg1', isOtherRankingCell: true },
+          ],
+        },
+      ],
+    } as unknown as Question;
+    const cols = generateSPSSColumns([soleRankingGroup]);
+    const label = (name: string) => cols.find((c) => c.spssVarName === name)?.optionLabel;
+    expect(label('QR_rnk1_rk1')).toBe('1순위');
+    expect(label('QR_rnk1_rk1_etc')).toBe('1순위 기타 입력');
+    expect(label('QR_rnk1_rk1_text')).toBe('1순위 상세 기재');
+    const rk1 = cols.find((c) => c.spssVarName === 'QR_rnk1_rk1');
+    if (!rk1) throw new Error('컬럼 없음');
+    expect(buildLabel(rk1, 'QR')).toBe('QR (1순위)');
   });
 });

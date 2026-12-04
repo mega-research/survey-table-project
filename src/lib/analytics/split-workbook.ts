@@ -1,7 +1,8 @@
 import ExcelJS from 'exceljs';
 
+import type { ExportVariablePlan } from '@/lib/analytics/export-variable-plan';
 import { bucketQuestions, planSplit } from '@/lib/analytics/split-export';
-import { buildDataRow, generateSPSSColumns } from '@/lib/analytics/spss-excel-export';
+import { buildDataRow } from '@/lib/analytics/spss-excel-export';
 import { Question, SurveySubmission } from '@/types/survey';
 
 import {
@@ -16,33 +17,33 @@ import {
   clampRawWidth,
   estimateTextWidth,
   styleHeaderRows,
-  toSpssColumnOptions,
-  withExportColumnUsage,
 } from './raw-workbook';
 import { columnCellLabel } from './column-cell-label';
 
-/** 분할 내보내기 워크북: 응답내역 + 공통 + 옵션별 + 코딩북 (열만 분할, 행 전체 공통) */
+/**
+ * 분할 내보내기 워크북: 응답내역 + 공통 + 옵션별 + 코딩북 (열만 분할, 행 전체 공통).
+ * 모든 시트가 내보내기 변수 계획 하나(같은 사실 — 쓰인 벌 · 안 쓴 열 · 변동 확인 · 언어 묶음)로 열을 낸다 —
+ * 시트마다 열 구성이 갈리면 안 된다. 계획은 이 워크북에 싣는 행으로 세운다.
+ */
 export function buildSplitWorkbook(
-  questions: Question[],
+  variables: ExportVariablePlan,
   rows: RawExportResponseRow[],
   basisQuestionId: string,
   ctx: RawExportContext,
 ): ExcelJS.Workbook {
-  const sortedQuestions = [...questions].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const sortedQuestions: Question[] = variables.questions;
   const questionMap = new Map(sortedQuestions.map((q) => [q.id, q]));
-  // 반복 블록 사용 벌은 파일 전체가 같은 판정을 쓴다 — 시트마다 열 구성이 갈리면 안 된다.
-  const exportCtx = withExportColumnUsage(ctx, sortedQuestions, rows);
 
   // planSplit이 assignSplitSheetNames 적용 후 최종 시트명을 s.name에 보관한다.
   // buildSplitWorkbook은 plan.sheets를 그대로 따라 옵션 시트를 생성해 이름 일관성을 보장한다.
-  const plan = planSplit(sortedQuestions, basisQuestionId, {}, toSpssColumnOptions(exportCtx));
+  const plan = planSplit(sortedQuestions, basisQuestionId, {}, variables.options);
 
   const workbook = new ExcelJS.Workbook();
 
   // 변수 시트(공통/옵션) — bucketQuestions 결과로 헤더 3행 + 전체 응답자 데이터
   // 옵션 시트명 유일성은 assignSplitSheetNames(reserved 시드 포함)가 보장하므로 중복 방어 불필요.
   const addVariableSheet = (name: string, bucketQs: Question[]) => {
-    const columns = generateSPSSColumns(bucketQs, toSpssColumnOptions(exportCtx));
+    const columns = variables.columnsFor(bucketQs);
     const ws = workbook.addWorksheet(name);
     const metaHeaders = buildRawMetaHeaders(ctx);
     const metaCount = metaHeaders.length;
@@ -90,12 +91,7 @@ export function buildSplitWorkbook(
   }
 
   // 마지막 시트: 코딩북 (전체 변수) — 고정 이름
-  appendCodebookSheet(
-    workbook,
-    generateSPSSColumns(sortedQuestions, toSpssColumnOptions(exportCtx)),
-    sortedQuestions,
-    ctx,
-  );
+  appendCodebookSheet(workbook, variables.columns, sortedQuestions, ctx);
 
   return workbook;
 }

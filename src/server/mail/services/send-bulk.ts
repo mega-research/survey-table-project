@@ -7,6 +7,7 @@ import type { MailAttachment } from '@/shared/contracts/mail';
 import { downloadR2Object } from '@/lib/image-utils-server';
 import { MAX_ATTACHMENT_TOTAL_BYTES } from '@/lib/mail/constants';
 import { mailToList } from '@/lib/mail/split-email-addresses';
+import { InternalFailure } from '@/server/internal-failure';
 import { getResend } from './resend-client';
 
 export interface ResolvedBulkAttachment {
@@ -24,7 +25,7 @@ export async function resolveCampaignAttachments(
 ): Promise<ResolvedBulkAttachment[]> {
   const declaredTotal = attachments.reduce((sum, a) => sum + a.size, 0);
   if (declaredTotal > MAX_ATTACHMENT_TOTAL_BYTES) {
-    throw new Error(
+    throw new InternalFailure(
       `첨부 총합이 한도를 초과합니다 (${Math.round(declaredTotal / 1024 / 1024)}MB / ${Math.round(MAX_ATTACHMENT_TOTAL_BYTES / 1024 / 1024)}MB).`,
     );
   }
@@ -41,7 +42,7 @@ export async function resolveCampaignAttachments(
           tags: { operation: 'campaign_attachment_download' },
           extra: { key: a.key, filename: a.filename },
         });
-        throw new Error(`'${a.filename}' 파일을 불러올 수 없습니다.`);
+        throw new InternalFailure(`'${a.filename}' 파일을 불러올 수 없습니다.`);
       }
     }),
   );
@@ -82,10 +83,26 @@ export interface CampaignRecipientSendInput {
 
 export type CampaignRecipientSendResult =
   | { kind: 'accepted'; resendMessageId: string }
-  | { kind: 'permanent_failure'; errorReason: string };
+  | { kind: 'permanent_failure'; errorReason: string }
+  /**
+   * 메일 서비스 인증 오류(401·403 — 발송 키·발신 도메인 문제). 받는 주소와 무관하므로 주소 거부와 갈라 둔다 —
+   * 대체 발송을 걸지 않고 회차 경보를 낸다(`campaign-dispatch`). 오류 원문은 주소를 담을 수 있어 싣지 않는다.
+   */
+  | { kind: 'provider_auth_failure'; statusCode: 401 | 403; errorName: string };
 
 export class RetryableCampaignSendError extends Error {
   override readonly name = 'RetryableCampaignSendError';
+
+  /**
+   * `rate_limited` = Resend 속도 초과(429). 발송 묶음이 단계째 실패하지 않고 그 자리에서 기다렸다 다시 보낸다
+   * (`campaign-dispatch` 의 `deliverOne`). 나머지 재시도 오류는 지금처럼 묶음 단계 재시도로 간다.
+   */
+  constructor(
+    message: string,
+    readonly reason: 'rate_limited' | 'other' = 'other',
+  ) {
+    super(message);
+  }
 }
 
 const RETRYABLE_RESEND_ERROR_NAMES = new Set([
@@ -95,6 +112,11 @@ const RETRYABLE_RESEND_ERROR_NAMES = new Set([
   'rate_limit_exceeded',
 ]);
 
+/** 키·발신 도메인 인증 오류인가 — 받는 주소와 무관한 거절이다. 403 의 이름이 `validation_error` 인 경우도 있어 상태 코드로 본다. */
+function providerAuthStatus(error: { statusCode: number | null }): 401 | 403 | null {
+  return error.statusCode === 401 || error.statusCode === 403 ? error.statusCode : null;
+}
+
 function isPermanentResendError(error: {
   name: string;
   statusCode: number | null;
@@ -102,6 +124,15 @@ function isPermanentResendError(error: {
   if (error.statusCode === 429) return false;
   if (RETRYABLE_RESEND_ERROR_NAMES.has(error.name)) return false;
   return error.statusCode !== null && error.statusCode >= 400 && error.statusCode < 500;
+}
+
+/**
+ * 초당 요청 한도 초과인가 — 잠깐 기다리면 풀린다. 같은 429 라도 일·월 사용량 초과(`daily_quota_exceeded`·
+ * `monthly_quota_exceeded`)는 기다려도 풀리지 않으므로 빼고, 지금처럼 묶음 단계 재시도로 보낸다.
+ */
+function isProviderRateLimit(error: { name: string; statusCode: number | null }): boolean {
+  if (error.name === 'rate_limit_exceeded') return true;
+  return error.statusCode === 429 && !error.name.includes('quota');
 }
 
 /** recipient별 고정 payload와 idempotency key로 Resend 단건 발송을 수행한다. */
@@ -129,10 +160,14 @@ export async function sendCampaignRecipient(
   );
 
   if (error) {
+    const authStatus = providerAuthStatus(error);
+    if (authStatus !== null) {
+      return { kind: 'provider_auth_failure', statusCode: authStatus, errorName: error.name };
+    }
     if (isPermanentResendError(error)) {
       return { kind: 'permanent_failure', errorReason: error.message };
     }
-    throw new RetryableCampaignSendError(error.message);
+    throw new RetryableCampaignSendError(error.message, isProviderRateLimit(error) ? 'rate_limited' : 'other');
   }
   if (!data?.id) throw new RetryableCampaignSendError('Resend 응답 id 누락');
   return { kind: 'accepted', resendMessageId: data.id };

@@ -17,6 +17,7 @@ import {
 } from '@/components/ui/dialog';
 import { useResendSmsCampaign } from '@/features/operations/queries/use-sms-campaigns';
 import { getErrorMessage } from '@/lib/get-error-message';
+import { internalOperationsPaths } from '@/utils/operations-paths';
 
 interface Props {
   surveyId: string;
@@ -55,7 +56,7 @@ export function SmsCampaignResendButton({ surveyId, campaignId, recipientCount }
             `보낼 수 없는 ${result.excludedCount.toLocaleString('ko-KR')}명은 빠졌습니다. ${result.recipientCount.toLocaleString('ko-KR')}명에게 보냅니다.`,
           );
         }
-        router.push(`/admin/surveys/${surveyId}/operations/sms/campaigns/${result.campaignId}`);
+        router.push(internalOperationsPaths(surveyId).smsCampaign(result.campaignId));
       } catch (err) {
         // 창과 요청 식별자를 그대로 둔다 — 다시 누르면 같은 요청으로 이어진다.
         toast.error(getErrorMessage(err, '다시 보내지 못했습니다.'));

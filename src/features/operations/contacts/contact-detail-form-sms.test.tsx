@@ -22,6 +22,10 @@ vi.mock('@/shared/lib/rpc', () => ({
 }));
 
 import { ContactDetailForm } from './contact-detail-form';
+import { contactDetailPermissions } from './contact-detail-permissions';
+
+/** 문자 카드가 서는 주체 — 메일 탭 쓰기 칸(mail.send)이 있다. */
+const STAFF_CAPABILITIES = ['contacts.view', 'contacts.manage', 'responses.view', 'mail.view', 'mail.send', 'mail.sendSingle'] as const;
 
 const scheme: ContactColumnScheme = {
   version: 1,
@@ -55,7 +59,10 @@ function renderForm(sms?: Parameters<typeof ContactDetailForm>[0]['sms']) {
   render(
     <ContactDetailForm
       surveyId="sv-1"
+      basePath="/surveys/sv-1/operations"
       scheme={scheme}
+      permissions={contactDetailPermissions(new Set(STAFF_CAPABILITIES), { proxyRespond: true })}
+      editLogs={[]}
       resultCodes={[]}
       mailHistory={[]}
       mailSend={{ templates: [], disabledReason: null }}
@@ -68,7 +75,6 @@ function renderForm(sms?: Parameters<typeof ContactDetailForm>[0]['sms']) {
         memo: null,
         contactMethod: null,
         respondedAt: null,
-        inviteToken: 'tok',
         inviteCode: 'code',
         responseId: null,
         attempts: [],

@@ -29,8 +29,12 @@ function selectChain() {
   return chain;
 }
 
+/** 같은 세션의 휴지통 행 조회(assertSessionNotTrashed) — 기본은 없음. */
+const trashedFindFirst = vi.fn<() => Promise<unknown>>(async () => undefined);
+
 vi.mock('@/db', () => ({
   db: {
+    query: { surveyResponses: { findFirst: () => trashedFindFirst() } },
     select: () => selectChain(),
     insert: () => ({
       values: () => ({
@@ -83,6 +87,7 @@ beforeEach(() => {
   selectQueue.length = 0;
   insertBehavior = { kind: 'rows', rows: [] };
   updateReturning.mockReset().mockResolvedValue([{ id: 'r-existing' }]);
+  trashedFindFirst.mockReset().mockResolvedValue(undefined);
 });
 
 describe('insertResponseWithContactReuse — 컨택 재사용', () => {
@@ -113,12 +118,57 @@ describe('insertResponseWithContactReuse — 컨택 재사용', () => {
     expect(res).toMatchObject({ kind: 'ready', row: { status: 'in_progress' } });
   });
 
+  // 옛 탭(세션 A)의 응답이 휴지통에 있고 같은 대상이 세션 B 로 새로 시작했다 — A 의 늦은 응답 시작이 B 를 물려받아
+  // 옛 답을 쓰지 않는다(Codex 리뷰, 12/04 사용자 결정).
+  it('이 세션의 응답이 휴지통에 있으면 대상의 열린 행을 물려받지 않고 응답 초기화 신호를 던진다', async () => {
+    selectQueue.push([row({ id: 'r-new-session' })]);
+    trashedFindFirst.mockResolvedValue({ id: 'r-trashed', deletedAt: new Date() });
+    const onReuse = vi.fn(async () => {});
+
+    await expect(call({ onReuse })).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
+    expect(onReuse).not.toHaveBeenCalled();
+  });
+
+  it('UNIQUE 경합 뒤 재조회로 찾은 행도 같은 판정을 지난다', async () => {
+    selectQueue.push([]);
+    selectQueue.push([row({ id: 'r-new-session' })]);
+    insertBehavior = { kind: 'throw', error: uniqueViolation };
+    trashedFindFirst.mockResolvedValue({ id: 'r-trashed', deletedAt: new Date() });
+
+    await expect(call()).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
+  });
+
   it('되살리기가 경합에 지면 차단한다', async () => {
     selectQueue.push([row({ status: 'drop' })]);
+    selectQueue.push([{ deletedAt: null }]); // 0행 사유 재조회 — 살아 있다(종결로 넘어감)
     updateReturning.mockResolvedValue([]);
     const res = await call();
 
     expect(res).toEqual({ kind: 'blocked', reason: 'token_already_used' });
+  });
+
+  // 쿼터마감 행을 다시 열려는 사이 지웠다 — 마감 화면 · 종료 이동이 아니라 응답 초기화 신호(Codex 리뷰).
+  it('쿼터마감 행을 다시 열지 못한 이유가 삭제면 응답 초기화 신호', async () => {
+    selectQueue.push([row({ status: 'quotaful_out' })]);
+    selectQueue.push([]); // 다시 열기의 행 조회 — 지우지 않은 행이 없다
+    selectQueue.push([]); // 사유 확인 — 그 사이 초기화로 사라졌다
+    await expect(call()).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
+  });
+
+  it('쿼터마감 행이 살아 있으면 종전대로 정원 마감 차단', async () => {
+    selectQueue.push([row({ status: 'quotaful_out' })]);
+    // 다시 열기의 행 조회 — 다시 열 대상이 아니다(여기서는 테스트 행 표식으로 일찍 끝낸다)
+    selectQueue.push([{ surveyId: SURVEY_ID, status: 'quotaful_out', isTest: true }]);
+    selectQueue.push([{ deletedAt: null }]); // 사유 확인 — 살아 있다
+    await expect(call()).resolves.toEqual({ kind: 'blocked', reason: 'quota_closed' });
+  });
+
+  // 유휴 행을 읽은 뒤 운영자가 지웠다 — 「이미 응답함」이 아니라 응답 초기화 신호(Codex 리뷰).
+  it('되살리는 사이 휴지통으로 갔으면 응답 초기화 신호', async () => {
+    selectQueue.push([row({ status: 'drop' })]);
+    selectQueue.push([{ deletedAt: new Date() }]);
+    updateReturning.mockResolvedValue([]);
+    await expect(call()).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
   });
 });
 
@@ -160,12 +210,13 @@ describe('insertResponseWithContactReuse — sessionId 충돌', () => {
     expect(res).toMatchObject({ kind: 'ready', row: { id: 'r-session' } });
   });
 
-  it('충돌했는데 기존 행도 없으면 원인을 담아 던진다', async () => {
+  it('충돌했는데 지우지 않은 행이 없으면(이 세션의 응답이 휴지통에 있다) 응답 초기화 신호를 던진다', async () => {
+    // 전에는 500(InternalFailure)이라 응답 화면이 같은 세션으로 계속 다시 보냈다 — 세션을 버리고 처음 화면으로 가게 한다.
     selectQueue.push([]); // 컨택 활성 행 없음
-    selectQueue.push([]); // sessionId 조회도 빈 결과
+    selectQueue.push([]); // sessionId 조회(지우지 않은 행)도 빈 결과
     insertBehavior = { kind: 'rows', rows: [] };
 
-    await expect(call()).rejects.toThrow(/충돌 후 기존 행 조회 실패/);
+    await expect(call()).rejects.toMatchObject({ code: 'RESPONSE_RESET', status: 410 });
   });
 
   it('INSERT 가 성공하면 그 행을 그대로 돌려준다', async () => {

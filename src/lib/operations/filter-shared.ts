@@ -1,4 +1,12 @@
 import type { PiiFieldType } from '@/lib/crypto/pii-fields';
+import {
+  CONTACT_SYSTEM_COLUMN,
+  CONTACT_SYSTEM_COLUMN_SOURCES,
+  type ContactResultCode,
+  type ContactSystemColumnSource,
+} from '@/shared/contracts/contacts';
+import type { LinkClickState } from '@/shared/contracts/mail-io';
+import type { ContactsSortKey, ContactsSystemSortKey } from './contacts-format';
 import type { NumRange, Parity } from './range-list';
 
 export type CombineOp = 'AND' | 'OR';
@@ -45,21 +53,27 @@ export interface FilterClause {
 }
 
 /**
+ * 화면이 편집하는 절 — 서버의 `FilterClause` 를 평평하게 펼친 모양.
+ *
+ * 필터바가 값을 타이핑하는 동안은 `FilterCondition` 으로 접히지 않은 중간 상태(빈 source·빈
+ * 값)가 정상이라 두 모양을 갈라 둔다. 소비자는 필터바(UI)와 조사 대상 목록 화면의 재료
+ * (`ContactsListPageData`)이고, 그 둘이 서버·UI 경계 양쪽에 있어 어휘의 집이 여기다.
+ */
+export interface ClientFilterClause {
+  op: CombineOp | null;
+  source: string;
+  value: string;
+}
+
+/**
  * 필터 source 문자열 상수 — 진척 보고/조사 대상 모듈 모두 공유.
  * 새 source 추가 시 한 곳에서만 갱신하면 모든 분기/검증/UI 가 따라간다.
  */
 export const FILTER_SOURCE = {
   /** 전체 컬럼 검색 — 표시 중인 attrs ILIKE + pii blindIndex exact 를 OR 로 전개. */
   ALL: 'system.all',
-  RESID: 'system.resid',
-  CONTACT_RESULT: 'system.contact_result',
-  WEB: 'system.web',
-  EMAIL: 'system.email_count',
-  /**
-   * 현재 컨택원 — 값은 컨택원 id, 배정 없음은 FILTER_NONE_VALUE. 파서가 이 설문·파티션의
-   * 컨택원 id 로 검증한다(ParseExtraHooks.assignmentIds). 게스트 표면 후보에는 넣지 않는다.
-   */
-  CONTACT_OWNER: 'system.contact_owner',
+  // 시스템 열 이름은 계약(`CONTACT_SYSTEM_COLUMN`)이 정본이다 — 여기서 다시 적지 않는다.
+  ...CONTACT_SYSTEM_COLUMN,
   ATTRS_PREFIX: 'attrs.',
   PII_PREFIX: 'pii.',
   /**
@@ -164,8 +178,6 @@ export function contactResultFilterOptions(
  * 파서로 좁게 해석한다. 라벨은 표 헤더와 같은 문구.
  */
 export const RECIPIENT_FILTER_SOURCE = {
-  /** contact_targets.group_value */
-  GROUP: 'recipient.group',
   /** mail_recipients.error_reason — 표에서는 "메모" 로 노출 */
   ERROR: 'recipient.error',
   /** 컨택 최신 회차 result_code */
@@ -173,7 +185,6 @@ export const RECIPIENT_FILTER_SOURCE = {
 } as const;
 
 export const RECIPIENT_FILTER_LABEL: Record<string, string> = {
-  [RECIPIENT_FILTER_SOURCE.GROUP]: '그룹',
   [RECIPIENT_FILTER_SOURCE.ERROR]: '메모',
   [RECIPIENT_FILTER_SOURCE.RESULT]: '최근 결과코드',
 };
@@ -202,6 +213,54 @@ export const MAIL_FILTER_OPTIONS = [
 export const MAIL_FILTER_VALUES: ReadonlySet<string> = new Set(
   MAIL_FILTER_OPTIONS.map((o) => o.value),
 );
+
+/** 조사 대상 목록·단체 메일 위저드 표의 「링크 클릭」 열 머리 글자. */
+export const LINK_CLICK_COLUMN_LABEL = '링크 클릭';
+
+/** 링크 클릭 상태의 글자 — 칸 표시 · 필터 선택지 · 엑셀이 이 한 곳을 쓴다. */
+const LINK_CLICK_STATE_LABEL: Record<LinkClickState, string> = {
+  clicked: '있음',
+  not_clicked: '없음',
+};
+
+/**
+ * 링크 클릭 칸의 글자 — 화면 칸과 엑셀이 함께 쓴다(CONTEXT.md 「링크 클릭」). 발송 이력이 없으면 빈 문자열이다
+ * (화면은 「—」, 엑셀은 빈칸). 눌렀다는 것이지 응답했다는 것이 아니다 — 「응답」이라는 글자를 쓰지 않는다.
+ */
+export function linkClickLabel(state: LinkClickState | null | undefined): string {
+  return state ? LINK_CLICK_STATE_LABEL[state] : '';
+}
+
+/**
+ * 링크 클릭 필터의 값 어휘 — 열 머리 필터와 검색 조건 줄이 쓴다. 'clicked'·'not_clicked' 는 칸에 보이는 상태
+ * 그대로이고, 'none' 은 발송 이력이 없는 대상이다(linkClickStateExpr 가 NULL).
+ * 「없음」은 발송 이력이 있는데 누르지 않은 대상만이다 — 발송 이력이 없는 대상은 섞이지 않는다.
+ *
+ * 메일 필터의 'none' 과 범위가 다르다: 메일 필터는 수신거부 판정을 먼저 보므로 발송 이력 없는 수신거부자가
+ * 'none' 에서 빠지지만, 여기는 수신거부 여부와 무관하게 발송 이력만 본다.
+ * 셋째 글자는 공용 「— (없음)」을 쓰지 않는다 — 바로 위 「없음」과 나란히 서면 구분되지 않는다.
+ */
+export const LINK_CLICK_FILTER_OPTIONS = [
+  { value: 'clicked', label: LINK_CLICK_STATE_LABEL.clicked },
+  { value: 'not_clicked', label: LINK_CLICK_STATE_LABEL.not_clicked },
+  { value: 'none', label: '— (발송 이력 없음)' },
+] as const;
+
+/** 링크 클릭 필터로 수용 가능한 전체 값. */
+export const LINK_CLICK_FILTER_VALUES: ReadonlySet<string> = new Set(
+  LINK_CLICK_FILTER_OPTIONS.map((o) => o.value),
+);
+
+/**
+ * 검색 조건 줄에서 열을 고른 직후의 값 — 조건 줄(`ClauseRow`)이 열을 고를 때 값으로 넣는다. 조사 대상 검색바 ·
+ * 컨택원 수정 화면 · 외주 담당 범위 편집기가 이 한 곳을 넘긴다. 글자로 적는 열은 빈 문자열이다.
+ * 값 위젯의 선택 상자는 실제 값만 보이고 비면 자리표시자를 보인다 — 빈 값에 이 값의 글자를 대신 보이면 화면에는
+ * 골라진 것처럼 보이는데 조건은 전송 전에 버려진다(조건이 조용히 넓어진다).
+ * 값은 열 정의 표(`CONTACT_COLUMN_DEFINITIONS`)의 `defaultValue` 다.
+ */
+export function defaultFilterValueForSource(source: string): string {
+  return contactColumnDefinitionOf(source)?.defaultValue ?? '';
+}
 
 /**
  * 최근 결과코드명이 이 문자열을 포함하면 수신거부로 판정 — 조사 대상의
@@ -259,6 +318,13 @@ export function decodeMultiClauseValue(value: string): string[] | null {
   return value.split(HEADER_FILTER_VALUE_SEPARATOR).filter((v) => v.trim().length > 0);
 }
 
+/**
+ * 열 머리 필터 값(hv) 하나의 길이 한도 — 캠페인 스냅샷 스키마(`FilterSnapshotSchema`)가 받는 길이다.
+ * 단체 메일 위저드는 화면의 조건을 스냅샷으로 다시 보내므로(필터 결과 전체 선택·발송) 깔때기가 이 길이를
+ * 넘는 선택을 적용하지 않는다 — 넘겨 버리면 미리보기에는 걸리는데 전체 선택과 발송이 입력 검증에서 거부된다.
+ */
+export const HEADER_FILTER_VALUE_MAX_LENGTH = 2000;
+
 /** 헤더 필터 URL hm 파라미터가 가질 수 있는 모드. */
 export const HEADER_FILTER_MODES = ['in', 'text', 'exact'] as const;
 export type HeaderFilterMode = (typeof HEADER_FILTER_MODES)[number];
@@ -312,12 +378,254 @@ export interface ColumnCandidate {
 export const CAMPAIGN_HEADER_FILTER_COLUMNS: ReadonlyArray<ColumnCandidate> = [
   { source: FILTER_SOURCE.WEB, label: '응답' },
   { source: FILTER_SOURCE.EMAIL, label: '수신 상황' },
+  { source: FILTER_SOURCE.LINK_CLICK, label: LINK_CLICK_COLUMN_LABEL },
   { source: FILTER_SOURCE.CONTACT_RESULT, label: '최근 결과코드' },
 ];
 
 /** 서버 모듈에서 pii blindIndex 계산을 위해 piiType 포함. */
 export interface ColumnCandidateWithPii extends ColumnCandidate {
   piiType?: PiiFieldType;
+}
+
+// ─────────── 조사 대상 열 정의 표 ───────────
+
+/**
+ * 조사 대상 열의 종류 — 시스템 열은 source 하나씩, 명단 열(`attrs.*`)·개인정보 열(`pii.*`)은 접두 하나로 묶는다.
+ * 열 정의 표와 서버 adapter(`contacts-filter-sql.server` 의 `CONTACT_COLUMN_SQL`)·파서가 이 키의 `Record` 라
+ * 열 종류를 더하면 빠진 칸을 tsc 가 호명한다. 열 이름의 정본은 계약의 `CONTACT_SYSTEM_COLUMN` 이다.
+ */
+export type ContactColumnKind = ContactSystemColumnSource | 'attrs' | 'pii';
+
+/** source → 열 종류. 조사 대상 열이 아니면(전체 검색·응답 내역 열·페이지 전용 source) null. */
+export function contactColumnKindOf(source: string): ContactColumnKind | null {
+  if (source.startsWith(FILTER_SOURCE.ATTRS_PREFIX)) return 'attrs';
+  if (source.startsWith(FILTER_SOURCE.PII_PREFIX)) return 'pii';
+  return (CONTACT_SYSTEM_COLUMN_SOURCES as readonly string[]).includes(source)
+    ? (source as ContactSystemColumnSource)
+    : null;
+}
+
+/**
+ * 필터 모드 — 조건 줄 값 위젯과 열 머리 깔때기가 무엇을 그리는가.
+ * - `idlist`: ID 목록 입력(엑셀 붙여넣기 · 범위 · 홀짝). 열 머리 깔때기 없음
+ * - `choices`: 고정 선택지(조건 줄 선택 상자 · 열 머리 체크박스)
+ * - `values`: 명단 값(조건 줄 ID 목록/글자 · 열 머리 값 목록 체크박스 — 값이 많으면 글자 칸)
+ * - `exact`: 전문 일치 글자(blind index — 값을 늘어놓을 수 없다)
+ */
+export type ContactColumnFilterMode = 'idlist' | 'choices' | 'values' | 'exact';
+
+/** 고정 선택지의 출처 — `contactColumnChoices` 가 이것으로 선택지를 만든다. */
+export type ContactColumnChoiceSource = 'resultCodes' | 'web' | 'mail' | 'linkClick' | 'assignments';
+
+export interface ContactColumnDefinition {
+  filterMode: ContactColumnFilterMode;
+  /** 열 머리 깔때기가 서는가 */
+  headerFilter: boolean;
+  /** 고정 선택지 출처 — `choices` 열만 */
+  choices: ContactColumnChoiceSource | null;
+  /**
+   * 빈 값 선택지의 값 — 값 목록이 NULL 을 이 값의 인원으로 센다. 메일 축·응답 상태는 어휘 안의 `'none'`,
+   * 자유 값 공간(결과코드·컨택원)은 센티널 `FILTER_NONE_VALUE`. 선택지 열이 아니면 null.
+   */
+  emptyChoiceValue: string | null;
+  /** 조건 줄에서 이 열을 고른 직후 값 — 빈 문자열이면 자리표시자를 보인다 */
+  defaultValue: string;
+  /** 목록 정렬 키 — `'byColumn'` 은 열 source 그대로(명단 열), null 은 정렬 없음 */
+  sortKey: ContactsSystemSortKey | 'byColumn' | null;
+  /** 메일 축 — `mail.view` 가 없는 주체(외주 실사 링크)의 열·후보·내려받기에서 빠진다 */
+  mailAxis: boolean;
+  /** 내부 전용 — 외부 주체(외부 계정·외주 실사 링크·클라이언트 링크)의 열·후보·선택지에서 빠진다 */
+  internalOnly: boolean;
+  /** 컨택원 수정 화면·교체 적용·외주 담당 범위 편집기의 조건 줄과 값 목록이 받는가 */
+  inAssignmentEditor: boolean;
+  /** 게스트·클라이언트 링크 콘솔 표에서 숨기는가 */
+  hiddenInGuestConsole: boolean;
+  /** 옛 실사 계정 콘솔 표에서 숨기는가 */
+  hiddenInFieldworkAccountConsole: boolean;
+}
+
+const NO_CHOICES = { choices: null, emptyChoiceValue: null } as const;
+const ALWAYS_ON = {
+  mailAxis: false,
+  internalOnly: false,
+  inAssignmentEditor: true,
+  hiddenInGuestConsole: false,
+  hiddenInFieldworkAccountConsole: false,
+} as const;
+
+/**
+ * 조사 대상 열 정의 표 — 열 하나의 필터 모드 · 고정 선택지 · 기본값 · 정렬 키 · 켜는 조건(PRD `.scratch/list-columns`).
+ * 표 · 파서 · 깔때기 · 조건 줄 위젯 · 값 목록 · 콘솔 숨김이 이 표를 읽는다. 대조는 `contacts-filter-columns.test`.
+ */
+export const CONTACT_COLUMN_DEFINITIONS: Record<ContactColumnKind, ContactColumnDefinition> = {
+  'system.resid': {
+    filterMode: 'idlist',
+    headerFilter: false,
+    ...NO_CHOICES,
+    defaultValue: '',
+    sortKey: 'resid',
+    ...ALWAYS_ON,
+  },
+  'system.contact_result': {
+    filterMode: 'choices',
+    headerFilter: true,
+    choices: 'resultCodes',
+    emptyChoiceValue: FILTER_NONE_VALUE,
+    defaultValue: '',
+    sortKey: null,
+    ...ALWAYS_ON,
+  },
+  'system.web': {
+    filterMode: 'choices',
+    headerFilter: true,
+    choices: 'web',
+    emptyChoiceValue: 'none',
+    // 레거시 'true' 는 구 URL 복원 전용이다.
+    defaultValue: 'completed',
+    // 매칭 응답의 활동 시각 — respondedAt 은 미완료 행이 전부 NULL 이라 순서가 생기지 않는다.
+    sortKey: 'webActivity',
+    ...ALWAYS_ON,
+  },
+  'system.email_count': {
+    filterMode: 'choices',
+    headerFilter: true,
+    choices: 'mail',
+    emptyChoiceValue: 'none',
+    defaultValue: 'delivered',
+    // 최신 수신 상태 순위(열람 → 전달 완료 → … → 실패, 없음 마지막).
+    sortKey: 'mailStatus',
+    ...ALWAYS_ON,
+    mailAxis: true,
+    hiddenInGuestConsole: true,
+    hiddenInFieldworkAccountConsole: true,
+  },
+  'system.link_click': {
+    filterMode: 'choices',
+    headerFilter: true,
+    choices: 'linkClick',
+    emptyChoiceValue: 'none',
+    // 쓰임이 독촉 대상 고르기라 누르지 않은 대상이 기본이다.
+    defaultValue: 'not_clicked',
+    sortKey: null,
+    ...ALWAYS_ON,
+    mailAxis: true,
+    // 컨택원 수정 화면은 받지 않는다 — 범위 밖으로 정한 자리다(`.scratch/mail-link-click/PRD.md`).
+    inAssignmentEditor: false,
+    hiddenInGuestConsole: true,
+    hiddenInFieldworkAccountConsole: true,
+  },
+  'system.contact_owner': {
+    filterMode: 'choices',
+    headerFilter: true,
+    choices: 'assignments',
+    emptyChoiceValue: FILTER_NONE_VALUE,
+    defaultValue: '',
+    // 컨택원 순서 → 이름, 배정 없음 마지막.
+    sortKey: 'owner',
+    ...ALWAYS_ON,
+    // 컨택원은 내부 실사 운영 정보다.
+    internalOnly: true,
+    // 게스트 표에는 빈 열로 남긴다 — 관리자 화면과 열 배치가 어긋나지 않게(`guest-contacts`).
+    hiddenInFieldworkAccountConsole: true,
+  },
+  attrs: {
+    filterMode: 'values',
+    headerFilter: true,
+    ...NO_CHOICES,
+    defaultValue: '',
+    sortKey: 'byColumn',
+    ...ALWAYS_ON,
+  },
+  pii: {
+    filterMode: 'exact',
+    headerFilter: true,
+    ...NO_CHOICES,
+    defaultValue: '',
+    sortKey: null,
+    ...ALWAYS_ON,
+  },
+};
+
+/** source 의 열 정의 — 조사 대상 열이 아니면 null. */
+export function contactColumnDefinitionOf(source: string): ContactColumnDefinition | null {
+  const kind = contactColumnKindOf(source);
+  return kind ? CONTACT_COLUMN_DEFINITIONS[kind] : null;
+}
+
+/** 열 머리 깔때기가 서는 열인가. */
+export function hasContactColumnHeaderFilter(source: string): boolean {
+  return contactColumnDefinitionOf(source)?.headerFilter === true;
+}
+
+/** 목록 정렬 키 — 정렬이 없는 열이면 null. */
+export function contactColumnSortKey(source: string): ContactsSortKey | null {
+  const sortKey = contactColumnDefinitionOf(source)?.sortKey ?? null;
+  if (sortKey === 'byColumn') return source as ContactsSortKey;
+  return sortKey;
+}
+
+/** 메일 축 열인가 — 수신 상황 · 링크 클릭. */
+export function isMailAxisColumn(source: string): boolean {
+  return contactColumnDefinitionOf(source)?.mailAxis === true;
+}
+
+/** 고정 선택지를 만드는 재료 — 화면은 props 로, 서버는 읽은 값으로 넘긴다. */
+export interface ContactColumnChoiceContext {
+  resultCodes?: ReadonlyArray<Pick<ContactResultCode, 'code' | 'label'>>;
+  assignmentOptions?: ReadonlyArray<{ id: string; name: string }>;
+  /** 지금 걸린 값 — 응답 상태의 레거시 값('true'/'false')을 그 의미의 글자로 함께 보인다 */
+  current?: Iterable<string>;
+}
+
+/**
+ * 고정 선택지 열의 선택지 — 열 머리 깔때기 · 조건 줄 선택 상자 · 칩 글자 · 컨택원 수정 값 목록이 이 하나를 쓴다.
+ * 선택지 열이 아니면 null.
+ */
+export function contactColumnChoices(
+  source: string,
+  ctx: ContactColumnChoiceContext = {},
+): Array<{ value: string; label: string }> | null {
+  const choices = contactColumnDefinitionOf(source)?.choices ?? null;
+  switch (choices) {
+    case null:
+      return null;
+    case 'resultCodes':
+      return contactResultFilterOptions(ctx.resultCodes ?? []);
+    case 'web':
+      return webFilterOptionsFor(ctx.current ?? []);
+    case 'mail':
+      return MAIL_FILTER_OPTIONS.map((o) => ({ value: o.value, label: o.label }));
+    case 'linkClick':
+      return LINK_CLICK_FILTER_OPTIONS.map((o) => ({ value: o.value, label: o.label }));
+    case 'assignments':
+      return withNoneOption((ctx.assignmentOptions ?? []).map((o) => ({ value: o.id, label: o.name })));
+  }
+}
+
+/**
+ * 값 목록 후처리 한 벌 — 열 머리 값 목록 · 회차 수신자 깔때기 · 컨택원 수정 값 목록이 같은 규칙으로 다듬는다.
+ * 빈 값(NULL)은 목록에서 빼 `hasEmpty` 로만 알리고, 센티널과 같은 실제 값은 뺀다(FILTER_NONE_VALUE 주석),
+ * 숫자 인식 순서로 늘어놓는다. 상한을 넘으면 표면마다 다르게 접는다(지금 동작 그대로 — Q7):
+ * - `flag`: 들어온 순서로 상한까지만 보고 `overflowed` 로 알린다(받는 쪽이 글자 칸·many 로 바꾼다)
+ * - `cut`: 정렬한 뒤 상한에서 자른다(회차 수신자 깔때기 — 조용히 자른다)
+ * `overflowed` 는 빈 값이 아닌 행 수(센티널 포함)가 상한을 넘었는가다.
+ */
+export function shapeColumnValues<T extends { value: string | null }>(
+  rows: readonly T[],
+  opts: { limit: number; overflow: 'flag' | 'cut' },
+): { values: Array<T & { value: string }>; overflowed: boolean; hasEmpty: boolean } {
+  const nonEmpty = rows.filter((r): r is T & { value: string } => r.value != null);
+  const overflowed = nonEmpty.length > opts.limit;
+  const byNumericText = (a: { value: string }, b: { value: string }) =>
+    a.value.localeCompare(b.value, 'ko', { numeric: true });
+  const kept = (opts.overflow === 'flag' ? nonEmpty.slice(0, opts.limit) : nonEmpty)
+    .filter((r) => r.value !== FILTER_NONE_VALUE)
+    .sort(byNumericText);
+  return {
+    values: opts.overflow === 'cut' ? kept.slice(0, opts.limit) : kept,
+    overflowed,
+    hasEmpty: nonEmpty.length !== rows.length,
+  };
 }
 
 // ─────────── 저장된 ID 목록 참조 토큰 ───────────

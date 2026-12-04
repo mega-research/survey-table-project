@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildQuotaStatus, quotaTone } from '@/lib/quota/quota-status-calc';
+import {
+  buildQuotaStatus,
+  buildShareQuotaStatus,
+  quotaTone,
+  summarizeShareQuota,
+} from '@/lib/quota/quota-status-calc';
 import { normalizeQuotaConfig } from '@/lib/quota/normalize';
 
 // 프로덕션과 같은 입구를 거친다 — 정규화가 쿼터 플랜의 유일한 생산자다.
@@ -74,5 +79,77 @@ describe('buildQuotaStatus', () => {
     const sparse = { answers: { 'q-g': 'female', 'q-a': '25' }, attrs: null }; // 분류는 되나 목표 없는 셀
     const { summary } = buildQuotaStatus(config, [...answersList, sparse]);
     expect(summary.unclassified).toBe(1);
+  });
+});
+
+describe('buildShareQuotaStatus — 외주 링크의 쿼터 투영', () => {
+  const male25 = { answers: { 'q-g': 'male', 'q-a': '25' }, attrs: null };
+  const female63 = { answers: { 'q-g': 'female', 'q-a': '63' }, attrs: null };
+  // 설문 전체: 남성·20대 2(목표 2 — 마감), 여성·60대 1(목표 4)
+  const all = [male25, male25, female63];
+
+  it('셀마다 내 달성 수와 마감 여부만 담고 목표·전체 달성 수 키가 없다', () => {
+    const status = buildShareQuotaStatus(config, all, [male25]);
+    expect(status.cells).toEqual([
+      { categoryIds: ['c-m', 'c-20'], labels: ['남성', '20대'], mine: 1, closed: true },
+      { categoryIds: ['c-f', 'c-60'], labels: ['여성', '60대 이상'], mine: 0, closed: false },
+    ]);
+    expect(Object.keys(status).sort()).toEqual(['cells', 'dimensions', 'enabled']);
+  });
+
+  it('마감은 설문 전체 기준 — 내 달성 수가 0 이어도 전체가 찼으면 마감이다', () => {
+    const status = buildShareQuotaStatus(config, all, []);
+    expect(status.cells.map((c) => [c.mine, c.closed])).toEqual([
+      [0, true],
+      [0, false],
+    ]);
+  });
+
+  it('목표 0 인 셀은 응답이 없어도 마감이다 — 집행과 같은 술어', () => {
+    const zero = normalizeQuotaConfig({
+      ...config,
+      cells: [{ categoryIds: ['c-m', 'c-20'], target: 0 }],
+    })!;
+    expect(buildShareQuotaStatus(zero, [], []).cells[0]!.closed).toBe(true);
+  });
+
+  it('요약은 내 달성 수 합(분류된 것만)과 마감 셀 수·셀 수다', () => {
+    const unclassified = { answers: { 'q-g': 'other', 'q-a': '25' }, attrs: null };
+    const status = buildShareQuotaStatus(config, all, [male25, female63, unclassified]);
+    expect(summarizeShareQuota(status)).toEqual({ mineTotal: 2, closedCells: 1, totalCells: 2 });
+  });
+});
+
+describe('buildQuotaStatus — 「완료」 조건', () => {
+  const totalOnly = normalizeQuotaConfig({
+    enabled: true,
+    dimensions: [],
+    cells: [],
+    totalTarget: 1100,
+    closedMessage: null,
+  })!;
+
+  it('서버가 센 전체 완료 수(완료 + 실사 완료 처리)로 달성률을 낸다', () => {
+    const status = buildQuotaStatus(totalOnly, [], 886);
+    expect(status.summary.total).toEqual({ target: 1100, current: 886, pct: 81, tone: 'good' });
+    // 셀이 없는 플랜이다 — 셀 요약은 0 이다.
+    expect(status.cells).toEqual([]);
+    expect(status.summary.totalCells).toBe(0);
+  });
+
+  it('목표에 닿으면 마감 톤이다', () => {
+    expect(buildQuotaStatus(totalOnly, [], 1100).summary.total).toMatchObject({ pct: 100, tone: 'done' });
+    expect(buildQuotaStatus(totalOnly, [], 1103).summary.total).toMatchObject({ tone: 'done' });
+  });
+
+  it('조건이 없는 플랜은 total 이 null 이다 — 넘긴 수를 쓰지 않는다', () => {
+    expect(buildQuotaStatus(config, [], 500).summary.total).toBeNull();
+  });
+
+  it('셀 목표와 함께 있으면 둘 다 낸다', () => {
+    const both = normalizeQuotaConfig({ ...config, totalTarget: 10 })!;
+    const status = buildQuotaStatus(both, [{ answers: { 'q-g': 'male', 'q-a': '25' }, attrs: null }], 3);
+    expect(status.summary.total).toMatchObject({ target: 10, current: 3 });
+    expect(status.summary.currentTotal).toBe(1);
   });
 });

@@ -1,3 +1,4 @@
+import { ORPCError } from '@orpc/server';
 import { headers } from 'next/headers';
 
 import { eq } from 'drizzle-orm';
@@ -11,6 +12,7 @@ import { parseBrowser, parsePlatform } from '@/lib/operations/parse-ua';
 import { normalizePassParamNames, pickEntryParams } from '@/lib/survey/end-redirect';
 import { isValidTestToken } from '@/server/read-models/survey-control';
 import type { PageVisit } from '@/shared/contracts/survey-response';
+import { InternalFailure } from '@/server/internal-failure';
 
 import { extractDraftSeq } from '../domain/draft-seq';
 import type {
@@ -34,6 +36,7 @@ import {
   toGateBlockedResult,
 } from './response-gate';
 import {
+  assertSessionNotTrashed,
   insertAnonymousTestResponse,
   insertResponseWithContactReuse,
 } from './response-row-create';
@@ -76,7 +79,7 @@ export async function startResponse(input: StartResponseInput): Promise<SurveyRe
 
   const [response] = await db.insert(surveyResponses).values(newResponse).returning();
   if (!response) {
-    throw new Error('startResponse: 응답 행 INSERT 실패');
+    throw new InternalFailure('startResponse: 응답 행 INSERT 실패');
   }
   return response;
 }
@@ -110,7 +113,7 @@ async function acquireTestTargetEntry(
       .from(surveyResponses)
       .where(eq(surveyResponses.id, acquired.responseId))
       .limit(1);
-    if (!response) throw new Error('응답을 찾을 수 없습니다.');
+    if (!response) throw new ORPCError('NOT_FOUND', { message: '응답을 찾을 수 없습니다.' });
 
     const piiFlag = await assertQuestionBelongsToResponse(
       response.versionId,
@@ -357,13 +360,15 @@ async function admitAndCreateResponseInner(
 
   // #24 버전 무결성: 클라 제공 versionId 검증(타 설문 거부) + 무중단 갈아타기(티켓 04) —
   // 배포 전 열린 탭의 구버전 versionId 는 거부 대신 현재 버전으로 재핀된다(effectiveVersionId).
-  // create 시점 정원은 soft(completedCount 미전달) — 잔여 race window 는 complete 하드체크가 보강.
   const { version, effectiveVersionId } = await loadValidatedVersionGateRow(
     surveyId,
     versionId,
     survey,
     { isTest },
   );
+  // 이 세션의 응답이 휴지통에 있다(첫 답이 커밋된 뒤 결과를 못 받고 다시 보낸 사이 지웠다) — 설문 중단 · 마감 안내보다 응답 초기화가
+  // 먼저다(중간 저장 · 제출과 같은 순서, Codex 리뷰). 새 세션은 아래 게이트를 그대로 지난다.
+  await assertSessionNotTrashed(surveyId, sessionId);
   assertSurveyAcceptingResponses(survey, version, { contactTargetId, isTest });
 
   // PII 문항이면 INSERT 전에 암호화 — 평문이 순간이라도 DB(WAL 포함)에 닿지 않게 한다.
@@ -439,17 +444,21 @@ async function admitAndCreateResponseInner(
   // 신규 INSERT 든 reuse 든 모두 updateQuestionResponse 로 첫 답변 머지 + progress_pct
   // 갱신을 단일화. jsonb_set 은 동일 값 덮어쓰기라 멱등이라 신규 INSERT path 의 중복 set
   // 도 안전. onReuse 콜백을 사용하지 않는 이유: progress_pct 가 신규 INSERT 에서도 필요.
-  if (answer) {
+  // 컨택 재사용으로 기존 행을 물려받았으면 그 행의 draftSeq 를 함께 실어 보낸다 — resume 이
+  // 호출되지 않는 경로(localStorage 없는 재진입)에서도 draftSeqRef 를 올바르게 seed 하기 위함.
+  // 반환은 두 경로가 공유한다 — 갈라 두면 한쪽만 필드가 빠지는 드리프트가 다시 생긴다(D-1).
+  const draftSeq = extractDraftSeq(result.row.metadata);
+  // 첫 답은 아직 중간 저장이 한 번도 적용되지 않은 행에만 쓴다. 중간 저장(순번)이 이미 들어간 행에 순번 없이 쓰면, 화면이
+  // 시간 제한으로 끊고 다시 보낸 응답 시작의 **늦게 도착한 원래 요청**이 그 뒤 고친 답을 옛 첫 답으로 되돌린다(Codex 리뷰
+  // 12/03). 다른 기기에서 이어 받은 행이라 건너뛰어도 잃지 않는다 — 화면은 이 답을 미저장 답 대기열에 두고, 돌려준 draftSeq
+  // 보다 큰 순번으로 중간 저장에 다시 싣는다.
+  if (answer && !(draftSeq !== undefined && draftSeq > 0)) {
     await updateQuestionResponse({
       responseId: result.row.id,
       questionId: answer.questionId,
       value: storedValue,
     });
   }
-  // 컨택 재사용으로 기존 행을 물려받았으면 그 행의 draftSeq 를 함께 실어 보낸다 — resume 이
-  // 호출되지 않는 경로(localStorage 없는 재진입)에서도 draftSeqRef 를 올바르게 seed 하기 위함.
-  // 반환은 두 경로가 공유한다 — 갈라 두면 한쪽만 필드가 빠지는 드리프트가 다시 생긴다(D-1).
-  const draftSeq = extractDraftSeq(result.row.metadata);
   return {
     kind: 'created',
     id: result.row.id,

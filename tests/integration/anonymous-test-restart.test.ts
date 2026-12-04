@@ -17,6 +17,7 @@ const {
   mockQuestionLimit,
   mockExistingStatus,
   txInsertReturning,
+  txResetReturning,
   txUpdateSet,
   resetDeleteTables,
   mockExecute,
@@ -27,6 +28,8 @@ const {
   mockQuestionLimit: vi.fn(),
   mockExistingStatus: vi.fn(),
   txInsertReturning: vi.fn(),
+  // 트랜잭션 UPDATE 의 returning — 값을 주지 않으면 갱신된 행 하나(지정하면 그 값, 예: 휴지통이라 0행).
+  txResetReturning: vi.fn(),
   txUpdateSet: vi.fn(),
   resetDeleteTables: vi.fn(),
   mockExecute: vi.fn(),
@@ -67,14 +70,17 @@ vi.mock('@/db', () => ({
           return {
             where: vi.fn(() => ({
               then: (resolve: (rows: unknown) => void) => resolve(undefined),
-              returning: vi.fn(async () => [
-                {
-                  id: 'bbbbbbbb-0009-0009-0009-000000000009',
-                  surveyId: 'ignored',
-                  contactTargetId: null,
-                  pageVisits: null,
-                },
-              ]),
+              returning: vi.fn(
+                async () =>
+                  ((await txResetReturning()) as unknown[] | undefined) ?? [
+                    {
+                      id: 'bbbbbbbb-0009-0009-0009-000000000009',
+                      surveyId: 'ignored',
+                      contactTargetId: null,
+                      pageVisits: null,
+                    },
+                  ],
+              ),
             })),
           };
         }),
@@ -221,6 +227,32 @@ beforeEach(() => {
   });
 });
 
+// 같은 세션의 테스트 응답이 휴지통에 있다 — 실응답과 같은 응답 초기화 신호(전에는 500, Codex 리뷰 · 12/04 사용자 결정).
+describe('익명 테스트 세션 — 같은 세션의 행이 휴지통에 있으면', () => {
+  // 트랜잭션 안의 `.limit()` 은 두 번 불린다: 이어 받을 테스트 행 조회 → (없으면) 같은 세션의 충돌 행 조회(같은 tx 연결).
+  it('충돌 뒤 이어 받을 행이 없고 같은 세션의 행이 휴지통에 있으면 응답 초기화 신호', async () => {
+    mockExistingStatus.mockResolvedValueOnce([]).mockResolvedValueOnce([{ deletedAt: new Date() }]);
+    await expect(firstAnswer()).rejects.toMatchObject({ code: 'RESPONSE_RESET', status: 410 });
+  });
+
+  it('그 사이 초기화로 행이 사라졌어도 응답 초기화 신호', async () => {
+    mockExistingStatus.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    await expect(firstAnswer()).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
+  });
+
+  it('살아 있는 다른 종류의 행과 겹친 것이면 종전대로 내부 실패', async () => {
+    mockExistingStatus.mockResolvedValueOnce([]).mockResolvedValueOnce([{ deletedAt: null }]);
+    await expect(firstAnswer()).rejects.toThrow('테스트 응답을 시작할 수 없습니다');
+  });
+
+  it('종결 행을 읽은 뒤 휴지통으로 갔으면 초기화하지 않는다 — 답 · 편집 이력을 남기고 응답 초기화 신호', async () => {
+    mockExistingStatus.mockResolvedValue(existingRow('completed'));
+    txResetReturning.mockResolvedValueOnce([]);
+    await expect(firstAnswer()).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
+    expect(resetDeleteTables).not.toHaveBeenCalled();
+  });
+});
+
 describe('익명 테스트 세션 재진입 — 종결 행 제자리 리셋', () => {
   it('완료된 테스트 행을 물려받으면 차단 대신 초기화하고 계속 응답한다', async () => {
     mockExistingStatus.mockResolvedValue(existingRow('completed'));
@@ -285,8 +317,8 @@ describe('익명 테스트 세션 재진입 — 종결 행 제자리 리셋', ()
     const LATE_BEACON_SEQ = 7;
     mockExecute
       .mockResolvedValueOnce(floor < LATE_BEACON_SEQ ? [{ id: EXISTING_RESPONSE_ID }] : [])
-      // claim 0행이면 행 존재 확인 SELECT → stale 판정.
-      .mockResolvedValueOnce([{ id: EXISTING_RESPONSE_ID }]);
+      // claim 0행이면 행 사유 확인 SELECT → 살아 있는 테스트 행이고 하한이 같다 → stale 판정.
+      .mockResolvedValueOnce([{ deleted: false, draft_seq: String(floor), is_test: true }]);
 
     const { saveDraftResponse } = await import(
       '@/server/survey-response/services/response-draft'

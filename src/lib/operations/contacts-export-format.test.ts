@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ContactColumnScheme } from '@/shared/contracts/contacts';
 import {
   buildDownloadCandidates,
+  fieldworkLinkDownloadOptions,
   INVITE_URL_SOURCE,
   resolveExportColumns,
   formatExportCell,
@@ -37,6 +38,8 @@ describe('buildDownloadCandidates', () => {
       'attrs.회사명',
       'attrs.비고',
       'pii.이메일',
+      // 스킴에 없는 「링크 클릭」은 폴백 후보로 뒤에 붙는다(읽기 보정을 거친 스킴이면 「메일」 뒤에 선다).
+      'system.link_click',
       INVITE_URL_SOURCE,
     ]);
   });
@@ -60,12 +63,54 @@ describe('buildDownloadCandidates', () => {
       'system.resid',
       'system.contact_result',
       'system.email_count',
+      'system.link_click',
       'system.web',
       INVITE_URL_SOURCE,
     ]);
     const invite = candidates.find((c) => c.source === INVITE_URL_SOURCE);
     expect(invite?.label).toBe('초대링크');
     expect(invite?.defaultChecked).toBe(false);
+  });
+});
+
+/**
+ * 외주 실사 링크의 후보 (2026-12-03) — 목록에 보이는 열만, 메일 축(메일 상태·링크 클릭)은 `mail.view` 가
+ * 있을 때만. 다이얼로그와 라우트가 같은 규칙을 지나므로 주소의 cols 로 숨긴 열·메일 열을 받아 가지 못한다.
+ */
+describe('외주 실사 링크의 다운로드 후보', () => {
+  const linkOptions = fieldworkLinkDownloadOptions(new Set(['contacts.view', 'contacts.export']));
+
+  it('숨긴 열·메일 열·링크 클릭이 후보에 없다', () => {
+    const sources = buildDownloadCandidates(makeScheme(), linkOptions).map((c) => c.source);
+    expect(sources).not.toContain('attrs.비고');
+    expect(sources).not.toContain('system.email_count');
+    expect(sources).not.toContain('system.link_click');
+    expect(sources).not.toContain('system.contact_owner');
+    expect(sources).toEqual(
+      expect.arrayContaining(['system.resid', 'attrs.회사명', 'pii.이메일', INVITE_URL_SOURCE]),
+    );
+  });
+
+  it('주소의 cols 로 숨긴 열·메일 열을 요청해도 서버가 버린다', () => {
+    const cols = resolveExportColumns(
+      ['attrs.회사명', 'attrs.비고', 'system.email_count', 'system.link_click'],
+      makeScheme(),
+      linkOptions,
+    );
+    expect(cols.map((c) => c.source)).toEqual(['attrs.회사명']);
+  });
+
+  it('mail.view 가 있으면 메일 축은 돌아온다 — 숨긴 열은 그대로 빠진다', () => {
+    const options = fieldworkLinkDownloadOptions(new Set(['contacts.export', 'mail.view']));
+    const sources = buildDownloadCandidates(makeScheme(), options).map((c) => c.source);
+    expect(sources).toContain('system.email_count');
+    expect(sources).not.toContain('attrs.비고');
+  });
+
+  it('내부 계정 기본값은 종전 그대로 — 숨긴 열도 고를 수 있다', () => {
+    const sources = buildDownloadCandidates(makeScheme()).map((c) => c.source);
+    expect(sources).toContain('attrs.비고');
+    expect(sources).toContain('system.email_count');
   });
 });
 
@@ -103,6 +148,7 @@ function makeRow(overrides: Partial<ContactExportRowData> = {}): ContactExportRo
     latestResultCode: null,
     latestAttemptNo: null,
     latestMailStatus: null,
+    linkClick: null,
     progressPct: null,
     responseStatus: null,
     inviteCode: 'abc123',
@@ -137,6 +183,12 @@ describe('formatExportCell', () => {
     const row = makeRow({ latestMailStatus: 'delivered' });
     expect(formatExportCell('system.email_count', row, base)).toBe('전달 완료');
     expect(formatExportCell('system.email_count', makeRow(), base)).toBe('');
+  });
+
+  it('링크 클릭은 있음 / 없음, 발송 이력이 없으면 빈 문자열', () => {
+    expect(formatExportCell('system.link_click', makeRow({ linkClick: 'clicked' }), '')).toBe('있음');
+    expect(formatExportCell('system.link_click', makeRow({ linkClick: 'not_clicked' }), '')).toBe('없음');
+    expect(formatExportCell('system.link_click', makeRow(), '')).toBe('');
   });
 
   it('web 은 목록 표와 같은 상태 어휘 — 완료는 라벨만, 미완료는 진행율 부속, 응답없음은 빈 문자열', () => {

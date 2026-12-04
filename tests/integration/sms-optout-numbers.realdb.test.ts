@@ -1,7 +1,7 @@
 /**
  * 문자 수신거부 번호 — 전사 공통 목록이 모이고(엑셀 · 080 목록 · 발송 결과) 발송에서 빠진다 (real local DB).
  *
- * 0159(`sms_optout_numbers`)가 빈 DB 에서 재생된 뒤(`pnpm db:isolated sms_16`) 유일 제약 · 번호 판정 ·
+ * 0183(`sms_optout_numbers`)가 빈 DB 에서 재생된 뒤(`pnpm db:isolated sms_16`) 유일 제약 · 번호 판정 ·
  * 발송 직전 재확인 · 결과 전이가 실제 표에서 도는지 고정한다.
  *
  * 이 표는 설문에 묶이지 않는 전사 공통 표라 다른 실DB 스위트와 같은 DB 를 쓰면 서로 보인다 — 여기서
@@ -23,7 +23,7 @@ vi.mock('next/headers', () => ({
       cookieState.testView && name.startsWith('ops-test-view-') ? { name, value: '1' } : undefined,
   }),
 }));
-vi.mock('@/lib/auth/guest-viewer', () => ({ isGuestViewer: () => Promise.resolve(false) }));
+vi.mock('@/lib/auth/external-viewer', () => ({ isExternalViewer: () => Promise.resolve(false) }));
 // 080 수신거부 코드(1061 · 2061 · 3061)의 분류 — 분류표 전수는 결과 반영 조각의 몫이라, 이 스위트는
 // 그 표가 채워지기 전에도 뒤에도 같은 뜻으로 돌게 세 코드만 여기서 못박는다.
 vi.mock('@/lib/sms/result-classification', async (importOriginal) => {

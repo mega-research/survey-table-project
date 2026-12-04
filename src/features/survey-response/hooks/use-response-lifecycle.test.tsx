@@ -1,11 +1,12 @@
+import { ORPCError } from '@orpc/client';
 import { createRef } from 'react';
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useResponseLifecycle } from '@/features/survey-response/hooks/use-response-lifecycle';
-import { buildRenderSteps, type RenderStep } from '@/utils/group-ordering';
-import type { Question, QuestionGroup, Survey } from '@/types/survey';
+import type { RenderStep } from '@/utils/group-ordering';
+import type { Question, Survey } from '@/types/survey';
 import type { BranchEvalCtx } from '@/utils/branch-logic';
 
 // RPC client 모킹 — 응답 쓰기 경로(createWithFirstAnswer/createBlank/complete) +
@@ -76,12 +77,9 @@ function baseArgs(over: Partial<Parameters<typeof useResponseLifecycle>[0]> = {}
     setHasTestAttemptOwnership: vi.fn(),
     loadedSurvey: survey,
     contactAttrs: {} as Record<string, string | undefined>,
-    priorAnswers: null,
     currentStep: step,
     currentStepIndex: 0,
-    steps: [step] as RenderStep[],
     questions: [] as Question[],
-    groups: [] as QuestionGroup[],
     visibleQuestions: [] as Question[],
     evalCtx: emptyEvalCtx,
     responses: {} as Record<string, unknown>,
@@ -96,16 +94,12 @@ function baseArgs(over: Partial<Parameters<typeof useResponseLifecycle>[0]> = {}
     resetResponseState: vi.fn(),
     isRecovering: false,
     recoveredDraftSeq: undefined as number | undefined,
-    isQuestionAnswered: vi.fn(() => true),
-    isQuestionRequired: vi.fn((q: Question) => q.required),
     visibleProgressRef,
     setHighlightQuestionIds: vi.fn(),
     setDuplicateStatus: vi.fn(),
     setInviteIsInvalid: vi.fn(),
     setIsSubmitting: vi.fn(),
-    setCurrentStepIndex: vi.fn(),
     setIsCompleted: vi.fn(),
-    setNumericErrorStepIndex: vi.fn(),
     buildOptTextsPayload: vi.fn((_vq: Question[], r: Record<string, unknown>) => r),
     ...over,
   } satisfies Parameters<typeof useResponseLifecycle>[0];
@@ -172,7 +166,7 @@ describe('useResponseLifecycle - handleResponse INSERT 가드', () => {
         visibleStepIndex: 2,
         visibleStepTotal: 5,
         clientSignals: null,
-      }),
+      }), expect.anything(),
     );
 
     await waitFor(() => expect(args.setCurrentResponseId).toHaveBeenCalledWith('resp-1'));
@@ -192,7 +186,7 @@ describe('useResponseLifecycle - handleResponse INSERT 가드', () => {
 
     expect(createWithFirstAnswer).toHaveBeenCalledTimes(1);
     expect(createWithFirstAnswer).toHaveBeenCalledWith(
-      expect.objectContaining({ questionId: 'q1', value: 'v1' }),
+      expect.objectContaining({ questionId: 'q1', value: 'v1' }), expect.anything(),
     );
 
     // 발사되지 않은 두 번째 답도 유실되지 않는다 — pending 에 남아 생성 완료 후 flush 로 나간다.
@@ -204,13 +198,16 @@ describe('useResponseLifecycle - handleResponse INSERT 가드', () => {
       responseId: 'resp-1',
       answers: { q1: 'v1', q2: 'v2' },
       seq: expect.any(Number),
-    });
+      rescueContext: expect.any(Object),
+    }, expect.anything());
   });
 
   it('생성이 실패해도 가드가 풀려 다음 첫 답변이 다시 INSERT 를 시도한다', async () => {
     // 가드 해제는 .finally 한 곳뿐이다 — 거기서 빠지면 이후 모든 입력이 응답 행을
     // 만들지 못하고 영구 정지한다(ref 치환의 최대 위험).
-    createWithFirstAnswer.mockRejectedValueOnce(new Error('network down'));
+    // 재시도 대상 밖의 실패(400)를 쓴다 — 네트워크 실패면 응답 유실 방지 1단계의 예약 재시도가 같은 첫 답으로
+    // 다시 만들고 그 사이 새 입력은 생성을 쏘지 않는다(survey-response-flow-save-retry.test.tsx).
+    createWithFirstAnswer.mockRejectedValueOnce(new ORPCError('BAD_REQUEST', { status: 400 }));
     const args = baseArgs();
     const { result } = renderHook(() => useResponseLifecycle(args));
 
@@ -257,7 +254,7 @@ describe('useResponseLifecycle - handleResponse INSERT 가드', () => {
 
     await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
     expect(createWithFirstAnswer).toHaveBeenCalledWith(
-      expect.objectContaining({ clientSignals: collected }),
+      expect.objectContaining({ clientSignals: collected }), expect.anything(),
     );
   });
 
@@ -327,7 +324,8 @@ describe('useResponseLifecycle - handleResponse INSERT 가드', () => {
       responseId: 'existing',
       answers: { q2: '두 번째 답' },
       seq: expect.any(Number),
-    });
+      rescueContext: expect.any(Object),
+    }, expect.anything());
   });
 
   it('회복이 저장된 답을 깔면 그 전에 쌓인 미저장 답은 저장하지 않는다 — 명단 값 칸의 통째 쓰기가 저장본을 덮지 않는다', async () => {
@@ -358,7 +356,8 @@ describe('useResponseLifecycle - handleResponse INSERT 가드', () => {
       responseId: 'restored',
       answers: { sq1: { name: '(주)비락', haccp: '2011.02.02' } },
       seq: expect.any(Number),
-    });
+      rescueContext: expect.any(Object),
+    }, expect.anything());
   });
 
   it('첫 응답 생성 중 다음을 눌러도 생성 완료 뒤 현재 페이지 답변을 저장한다', async () => {
@@ -398,7 +397,8 @@ describe('useResponseLifecycle - handleResponse INSERT 가드', () => {
         q2: '두 번째 답',
       },
       seq: expect.any(Number),
-    });
+      rescueContext: expect.any(Object),
+    }, expect.anything());
   });
 
   it('대상자 테스트 회복 응답은 첫 새 입력에서 attempt 소유권을 획득한다', async () => {
@@ -423,7 +423,7 @@ describe('useResponseLifecycle - handleResponse INSERT 가드', () => {
       result.current.handleResponse('q2', '새 입력');
     });
 
-    expect(createWithFirstAnswer).toHaveBeenCalledWith(expect.objectContaining(testIdentity));
+    expect(createWithFirstAnswer).toHaveBeenCalledWith(expect.objectContaining(testIdentity), expect.anything());
     await waitFor(() => expect(args.setHasTestAttemptOwnership).toHaveBeenCalledWith(true));
   });
 
@@ -510,26 +510,21 @@ describe('useResponseLifecycle - handleSubmit', () => {
     vi.clearAllMocks();
   });
 
-  it('필수 판정은 화면이 넘겨준 술어를 쓴다 — 쿼터 게이트·그룹 필수 문항도 제출 전에 막는다', async () => {
-    // 「다음」은 question.required 에 쿼터 게이트·그룹별 필수까지 보는데, 제출의 최종 검사는
-    // question.required 만 봐서 재개 등으로 앞 페이지 검사를 건너뛴 응답이 그 문항을 비운 채 완료됐다.
-    const gate = {
-      id: 'q-gate',
-      type: 'radio',
-      title: '쿼터 게이트',
-      required: false,
+  it('제출은 검증하지 않는다 — 빈 필수 · 범위 위반이 있어도 행 확보 · 저장 · 종결만 한다(차단 판정은 흐름이 부르기 전에 한다)', async () => {
+    const requiredNumber = {
+      id: 'q-num',
+      type: 'text',
+      title: '숫자',
+      required: true,
       order: 0,
-      options: [],
+      inputType: 'number',
+      numberFormat: { min: 10 },
     } as unknown as Question;
-    const steps = buildRenderSteps([gate], []);
     const args = baseArgs({
       currentResponseId: 'r1',
-      questions: [gate],
-      visibleQuestions: [gate],
-      steps,
-      currentStep: steps[0]!,
-      isQuestionAnswered: vi.fn(() => false),
-      isQuestionRequired: vi.fn((q: Question) => q.id === 'q-gate'),
+      questions: [requiredNumber, { ...requiredNumber, id: 'q-empty' }],
+      visibleQuestions: [requiredNumber],
+      responses: { 'q-num': '5' },
     });
     const { result } = renderHook(() => useResponseLifecycle(args));
 
@@ -537,8 +532,27 @@ describe('useResponseLifecycle - handleSubmit', () => {
       await result.current.handleSubmit();
     });
 
+    expect(complete).toHaveBeenCalledWith(expect.objectContaining({ responseId: 'r1' }));
+    expect(args.setIsCompleted).toHaveBeenCalledWith(true);
+  });
+
+  it('다시 보내기는 흐름의 제출 관문(차단 판정)을 지난다 — 거짓이면 보내지 않는다', async () => {
+    const gate = vi.fn(() => false);
+    const args = baseArgs({ currentResponseId: 'r1', submitGate: gate });
+    const { result, rerender } = renderHook((props) => useResponseLifecycle(props), { initialProps: args });
+
+    await act(async () => {
+      result.current.retrySubmitNow();
+    });
+    expect(gate).toHaveBeenCalled();
     expect(complete).not.toHaveBeenCalled();
-    expect(args.setHighlightQuestionIds).toHaveBeenCalledWith(new Set(['q-gate']));
+
+    gate.mockReturnValue(true);
+    rerender({ ...args, submitGate: gate });
+    await act(async () => {
+      result.current.retrySubmitNow();
+    });
+    await waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
   });
 
   it('currentResponseId 가 null 이면 blank fallback INSERT 후 complete 한다', async () => {
@@ -610,7 +624,7 @@ describe('useResponseLifecycle - handleSubmit', () => {
       await result.current.handleSubmit();
     });
 
-    expect(createBlank).toHaveBeenCalledWith(expect.objectContaining({ clientSignals: collected }));
+    expect(createBlank).toHaveBeenCalledWith(expect.objectContaining({ clientSignals: collected }), expect.anything());
   });
 
   it('서버가 돌려준 상태가 screened_out 이면 종료 결과를 자격미달로 세운다 — 완료 화면 문구가 갈린다', async () => {
@@ -673,7 +687,7 @@ describe('useResponseLifecycle - handleSubmit', () => {
       await result.current.handleSubmit();
     });
 
-    expect(createBlank).toHaveBeenCalledWith(expect.objectContaining(testIdentity));
+    expect(createBlank).toHaveBeenCalledWith(expect.objectContaining(testIdentity), expect.anything());
     expect(complete).toHaveBeenCalledWith(
       expect.objectContaining({ responseId: 'resp-existing', ...testIdentity }),
     );
@@ -733,233 +747,6 @@ describe('useResponseLifecycle - handleSubmit', () => {
     expect(complete).not.toHaveBeenCalled();
     expect(args.resetResponseState).toHaveBeenCalledTimes(1);
     expect(args.setIsCompleted).not.toHaveBeenCalled();
-  });
-
-  it('숫자 차단형 검증 위반이면 제출을 진행하지 않고 setNumericErrorStepIndex 를 호출한다', async () => {
-    const numQ = {
-      id: 'q-num',
-      type: 'text',
-      title: '숫자',
-      required: false,
-      order: 0,
-      inputType: 'number',
-      numberFormat: { min: 10 },
-    } as unknown as Question;
-    const numStep: RenderStep = {
-      kind: 'page',
-      items: [{ question: numQ, rootGroupId: null, rootGroupName: null, subgroupName: null }],
-    } as unknown as RenderStep;
-    const args = baseArgs({
-      questions: [numQ],
-      steps: [numStep],
-      currentStep: numStep,
-      currentStepIndex: 0,
-      // min 10 미달 — collectNumericIssues 가 range 위반을 반환한다
-      responses: { 'q-num': '5' },
-    });
-    const { result } = renderHook(() => useResponseLifecycle(args));
-
-    await act(async () => {
-      await result.current.handleSubmit();
-    });
-
-    expect(args.setNumericErrorStepIndex).toHaveBeenCalledWith(0);
-    expect(args.setIsSubmitting).toHaveBeenCalledWith(false);
-    expect(createBlank).not.toHaveBeenCalled();
-    expect(complete).not.toHaveBeenCalled();
-    expect(args.setIsCompleted).not.toHaveBeenCalled();
-  });
-
-  it('현재 단계에서 통과한 필수 셀 상세기입을 전체 제출 검증에도 전달한다', async () => {
-    const tableQuestion = {
-      id: 'q-table',
-      type: 'table',
-      title: '선택 표',
-      required: false,
-      order: 0,
-      tableRowsData: [
-        {
-          id: 'row-1',
-          label: '행',
-          cells: [
-            {
-              id: 'required-radio',
-              type: 'radio',
-              content: '',
-              required: true,
-              radioOptions: [
-                {
-                  id: 'detail-option',
-                  value: 'detail-value',
-                  label: '기타',
-                  allowTextInput: true,
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    } as Question;
-    const tableStep: RenderStep = {
-      kind: 'page',
-      items: [
-        {
-          question: tableQuestion,
-          rootGroupId: null,
-          rootGroupName: null,
-          subgroupName: null,
-        },
-      ],
-    } as RenderStep;
-    const args = baseArgs({
-      currentResponseId: 'response-with-detail',
-      questions: [tableQuestion],
-      visibleQuestions: [tableQuestion],
-      steps: [tableStep],
-      currentStep: tableStep,
-      responses: {
-        'q-table': {
-          'required-radio': 'detail-value',
-        },
-      },
-    });
-    Object.assign(args, {
-      optionTextsByQuestion: {
-        'q-table': { 'detail-option': '유효한 상세기입' },
-      },
-    });
-    const { result } = renderHook(() => useResponseLifecycle(args));
-
-    await act(async () => {
-      await result.current.handleSubmit();
-    });
-
-    expect(args.setNumericErrorStepIndex).not.toHaveBeenCalled();
-    expect(complete).toHaveBeenCalledWith(
-      expect.objectContaining({ responseId: 'response-with-detail' }),
-    );
-    expect(args.setIsCompleted).toHaveBeenCalledWith(true);
-  });
-
-  describe('admin-edit — 빈 필수 완화(요구 5/6)', () => {
-    function adminArgs(over: Partial<Parameters<typeof useResponseLifecycle>[0]> = {}) {
-      const onSubmit = vi.fn().mockResolvedValue(undefined);
-      const adminContext = {
-        responseId: 'r',
-        surveyId: 's',
-        initialResponses: {},
-        versionSnapshot: null,
-        initialContactAttrs: {},
-        onSubmit,
-      };
-      return { args: baseArgs({ isAdminEdit: true, adminContext, ...over }), onSubmit };
-    }
-
-    it('완전 미응답 필수 질문이 있어도 차단하지 않고 onSubmit 을 호출한다 (다른 스텝에 남은 빈 필수는 handleNext 가 이미 페이지 단위로 경고했다고 전제)', async () => {
-      const requiredQ = {
-        id: 'q-required',
-        type: 'text',
-        title: '이름',
-        required: true,
-        order: 0,
-      } as unknown as Question;
-      const requiredStep: RenderStep = {
-        kind: 'page',
-        items: [
-          { question: requiredQ, rootGroupId: null, rootGroupName: null, subgroupName: null },
-        ],
-      } as unknown as RenderStep;
-      const { args, onSubmit } = adminArgs({
-        questions: [requiredQ],
-        visibleQuestions: [requiredQ],
-        steps: [requiredStep],
-        currentStep: requiredStep,
-        responses: {},
-        isQuestionAnswered: vi.fn(() => false),
-      });
-      const { result } = renderHook(() => useResponseLifecycle(args));
-
-      await act(async () => {
-        await result.current.handleSubmit();
-      });
-
-      expect(args.setNumericErrorStepIndex).not.toHaveBeenCalled();
-      expect(args.setCurrentStepIndex).not.toHaveBeenCalled();
-      expect(onSubmit).toHaveBeenCalledTimes(1);
-    });
-
-    it('필수 셀 누락(required-cells)만 있어도 차단하지 않고 onSubmit 을 호출한다', async () => {
-      const tableQuestion = {
-        id: 'q-table',
-        type: 'table',
-        title: '표',
-        required: false,
-        order: 0,
-        tableRowsData: [
-          {
-            id: 'row-1',
-            label: '행',
-            cells: [{ id: 'required-radio', type: 'radio', content: '', required: true }],
-          },
-        ],
-      } as Question;
-      const tableStep: RenderStep = {
-        kind: 'page',
-        items: [
-          { question: tableQuestion, rootGroupId: null, rootGroupName: null, subgroupName: null },
-        ],
-      } as RenderStep;
-      const { args, onSubmit } = adminArgs({
-        questions: [tableQuestion],
-        visibleQuestions: [tableQuestion],
-        steps: [tableStep],
-        currentStep: tableStep,
-        // required-radio 미입력 — required-cells 이슈만 발생, 차단형 아님
-        responses: { 'q-table': {} },
-      });
-      const { result } = renderHook(() => useResponseLifecycle(args));
-
-      await act(async () => {
-        await result.current.handleSubmit();
-      });
-
-      expect(args.setNumericErrorStepIndex).not.toHaveBeenCalled();
-      expect(onSubmit).toHaveBeenCalledTimes(1);
-    });
-
-    it('차단형 위반(range)은 admin-edit 이어도 계속 막고 onSubmit 을 호출하지 않는다', async () => {
-      const numQ = {
-        id: 'q-num',
-        type: 'text',
-        title: '숫자',
-        required: false,
-        order: 0,
-        inputType: 'number',
-        numberFormat: { min: 10 },
-      } as unknown as Question;
-      const numStep: RenderStep = {
-        kind: 'page',
-        items: [{ question: numQ, rootGroupId: null, rootGroupName: null, subgroupName: null }],
-      } as unknown as RenderStep;
-      const { args, onSubmit } = adminArgs({
-        questions: [numQ],
-        visibleQuestions: [numQ],
-        steps: [numStep],
-        currentStep: numStep,
-        currentStepIndex: 0,
-        // min 10 미달 — collectNumericIssues 가 range 위반을 반환한다(차단형, 완화 불가)
-        responses: { 'q-num': '5' },
-      });
-      const { result } = renderHook(() => useResponseLifecycle(args));
-
-      await act(async () => {
-        await result.current.handleSubmit();
-      });
-
-      expect(args.setNumericErrorStepIndex).toHaveBeenCalledWith(0);
-      expect(onSubmit).not.toHaveBeenCalled();
-      expect(args.setIsCompleted).not.toHaveBeenCalled();
-    });
   });
 });
 
@@ -1023,6 +810,24 @@ describe('이탈 시점 draft beacon', () => {
       responseId: 'r1',
       answers: { q1: 'a' },
       seq: expect.any(Number),
+      rescueContext: expect.any(Object),
+    });
+  });
+
+  it('beacon 본문에 복구 재료(설문·세션·버전 id·초대 토큰)를 싣는다 — 응답 유실 방지 2단계', async () => {
+    const { result } = renderHook(() =>
+      useResponseLifecycle(
+        baseArgs({ currentResponseId: 'r1', inviteToken: 'tok-1', versionId: 'v-1' }),
+      ),
+    );
+    act(() => result.current.handleResponse('q1', 'a'));
+    fireHidden();
+
+    expect((await beaconBody(0))['rescueContext']).toEqual({
+      surveyId: 'survey-1',
+      sessionId: 'session-abc',
+      versionId: 'v-1',
+      inviteToken: 'tok-1',
     });
   });
 
@@ -1096,7 +901,8 @@ describe('이탈 시점 draft beacon', () => {
       responseId: 'r1',
       answers: { q1: 'a' },
       seq: expect.any(Number),
-    });
+      rescueContext: expect.any(Object),
+    }, expect.anything());
   });
 
   it('sendBeacon 이 false 를 반환하면 keepalive fetch 로 폴백한다', () => {
@@ -1215,6 +1021,7 @@ describe('이탈 시점 draft beacon', () => {
       responseId: 'r1',
       answers: { q1: 'b' },
       seq: expect.any(Number),
+      rescueContext: expect.any(Object),
     });
   });
 
@@ -1256,6 +1063,7 @@ describe('이탈 시점 draft beacon', () => {
       seq: expect.any(Number),
       attemptId: 'a1',
       sessionId: 's1',
+      rescueContext: expect.any(Object),
     });
   });
 
@@ -1548,7 +1356,8 @@ describe('디바운스 백그라운드 자동 저장', () => {
       responseId: 'resp-1',
       answers: { q1: '답' },
       seq: expect.any(Number),
-    });
+      rescueContext: expect.any(Object),
+    }, expect.anything());
   });
 
   it('연속 입력은 타이머를 리셋해 마지막 입력 후 5초에 최신 값으로 1회만 발사한다', async () => {
@@ -1734,5 +1543,509 @@ describe('디바운스 백그라운드 자동 저장', () => {
     expect((saveDraft.mock.calls[1]?.[0] as { answers: Record<string, unknown> }).answers).toEqual({
       q2: 'b',
     });
+  });
+});
+
+describe('복구 재료 — 응답 유실 방지 2단계', () => {
+  beforeEach(() => {
+    saveDraft.mockReset().mockResolvedValue({ ok: true, applied: true });
+    complete.mockReset().mockResolvedValue(undefined);
+    forResponse.mockReset().mockResolvedValue({ control: { isPaused: false, pausedMessage: null } });
+    window.localStorage.clear();
+  });
+
+  afterEach(() => vi.clearAllMocks());
+
+  it('중간 저장에 응답 시작과 같은 진입 정보를 싣는다', async () => {
+    const { result } = renderHook(() =>
+      useResponseLifecycle(
+        baseArgs({
+          currentResponseId: 'r1',
+          inviteToken: 'tok-1',
+          versionId: 'v-1',
+          entryParams: { mid: 'm-9' },
+        }),
+      ),
+    );
+    act(() => result.current.handleResponse('q1', 'a'));
+    await act(async () => {
+      await result.current.flushPendingAnswers();
+    });
+
+    expect(saveDraft.mock.calls[0]?.[0]).toMatchObject({
+      rescueContext: {
+        surveyId: 'survey-1',
+        sessionId: 'session-abc',
+        versionId: 'v-1',
+        inviteToken: 'tok-1',
+        entryParams: { mid: 'm-9' },
+      },
+    });
+  });
+
+  it('완료 제출에도 싣는다 — 테스트 링크 세션이면 테스트 토큰까지(서버가 보관에서 거른다)', async () => {
+    const { result } = renderHook(() =>
+      useResponseLifecycle(
+        baseArgs({ currentResponseId: 'r1', isTestSession: true, testToken: 'test-tok' }),
+      ),
+    );
+    await act(async () => {
+      await result.current.handleSubmit();
+    });
+
+    expect(complete.mock.calls[0]?.[0]).toMatchObject({
+      rescueContext: {
+        surveyId: 'survey-1',
+        sessionId: 'session-abc',
+        versionId: null,
+        testToken: 'test-tok',
+      },
+    });
+    expect(complete.mock.calls[0]?.[0].rescueContext).not.toHaveProperty('inviteToken');
+  });
+});
+
+// 아키텍처 리뷰 D4 — 순번 밀림(stale, 다른 탭·기기가 더 큰 순번으로 먼저 씀)은 다시 보내기 대상이 아니다(서버가 이긴다).
+// 채널이 보낸 재시도가 그 결과로 끝나면 그 재시도를 닫아 「보내는 중」과 끊김 띠가 멈춘 채 남지 않게 하되,
+// 채널의 다른 일(응답 시작 재시도 · 그 뒤 예약된 재시도)은 건드리지 않는다 — 두 번 되돌린 시도의 지적을 못박는다.
+describe('순번 밀림 뒤 다시 보내기 채널', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    // 흔들기 없음 — 재시도 간격이 정확히 2·5·10초
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    createWithFirstAnswer.mockReset();
+    createBlank.mockReset();
+    complete.mockReset();
+    saveDraft.mockReset();
+    toastError.mockReset();
+    saveDraft.mockResolvedValue({ ok: true, applied: true });
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+  });
+
+  async function advance(ms: number) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  }
+
+  it('예약 재시도가 순번 밀림으로 거절되면 그 재시도를 닫아 끊김 띠를 걷는다 — 미저장 답은 다음 입력에 실린다', async () => {
+    // 연결이 끊겨 첫 중간 저장이 실패한다 → 다시 보내기가 예약되고 끊김 띠가 선다.
+    saveDraft.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    // 예약 재시도는 다른 기기·탭이 더 큰 순번으로 먼저 써서 거절된다.
+    saveDraft.mockResolvedValueOnce({ ok: true, applied: false });
+    const { result } = renderHook(() =>
+      useResponseLifecycle(baseArgs({ currentResponseId: 'resp-1' })),
+    );
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await advance(5000);
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+    expect(result.current.saveBand).toBe('offline');
+
+    await advance(2000);
+    expect(saveDraft).toHaveBeenCalledTimes(2);
+    expect(result.current.saveBand).toBe('hidden');
+
+    // 닫은 뒤에는 저절로 다시 보내지 않는다 — 연결 복구 신호가 와도
+    await advance(60_000);
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    await advance(0);
+    expect(saveDraft).toHaveBeenCalledTimes(2);
+
+    // 미저장 답은 남아 다음 입력의 중간 저장에 실린다
+    act(() => {
+      result.current.handleResponse('q2', '다음 답');
+    });
+    await advance(5000);
+    expect(saveDraft).toHaveBeenCalledTimes(3);
+    expect((saveDraft.mock.calls[2]?.[0] as { answers: Record<string, unknown> }).answers).toEqual({
+      q1: '답',
+      q2: '다음 답',
+    });
+  });
+
+  it('닫은 뒤 다시 끊기면 채널이 처음부터 다시 예약한다 — 「보내는 중」이 남아 당겨 보내기를 막지 않는다', async () => {
+    saveDraft
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce({ ok: true, applied: false })
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const { result } = renderHook(() =>
+      useResponseLifecycle(baseArgs({ currentResponseId: 'resp-1' })),
+    );
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await advance(5000);
+    await advance(2000);
+    expect(saveDraft).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      result.current.handleResponse('q2', '다음 답');
+    });
+    await advance(5000);
+    expect(saveDraft).toHaveBeenCalledTimes(3);
+    expect(result.current.saveBand).toBe('offline');
+    // 연결이 돌아오면 예약을 기다리지 않고 바로 보낸다
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    await advance(0);
+    expect(saveDraft).toHaveBeenCalledTimes(4);
+    expect(result.current.saveBand).toBe('hidden');
+  });
+
+  it('채널 밖의 중간 저장이 순번 밀림을 받아도 예약된 다시 보내기는 그대로 나간다', async () => {
+    saveDraft
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce({ ok: true, applied: false });
+    const { result } = renderHook(() =>
+      useResponseLifecycle(baseArgs({ currentResponseId: 'resp-1' })),
+    );
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await advance(5000);
+    expect(result.current.saveBand).toBe('offline');
+
+    // 예약(2초 뒤) 전에 「다음」이 보낸 저장이 순번 밀림 — 채널의 예약과 무관한 결과다
+    await act(async () => {
+      await result.current.flushPendingAnswers();
+    });
+    expect(saveDraft).toHaveBeenCalledTimes(2);
+
+    await advance(2000);
+    expect(saveDraft).toHaveBeenCalledTimes(3);
+    expect(result.current.saveBand).toBe('hidden');
+  });
+
+  it('대상자 테스트 — 응답 시작 재시도를 기다리는 동안 중간 저장이 순번 밀림을 받아도 응답 시작 재시도는 그대로 나간다', async () => {
+    createWithFirstAnswer
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue({ id: 'resp-existing', contactTargetId: null });
+    saveDraft.mockResolvedValue({ ok: true, applied: false });
+    const { result } = renderHook(() =>
+      useResponseLifecycle(
+        baseArgs({
+          currentResponseId: 'resp-existing',
+          testIdentity: { attemptId: 'a1', sessionId: 's1' },
+          hasTestAttemptOwnership: false,
+        }),
+      ),
+    );
+    // 이어 연 대상자 테스트 — 첫 입력이 쓰기 권한을 얻으러 응답 시작을 부르고, 연결이 끊겨 실패한다
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await advance(0);
+    expect(createWithFirstAnswer).toHaveBeenCalledTimes(1);
+    // 2초 뒤 첫 재시도도 실패 → 5초 뒤(7초)로 다시 예약
+    await advance(2000);
+    expect(createWithFirstAnswer).toHaveBeenCalledTimes(2);
+    // 5초 — 디바운스 중간 저장이 순번 밀림을 받는다
+    await advance(3000);
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+    // 7초 — 응답 시작 재시도는 지워지지 않고 나간다
+    await advance(2000);
+    expect(createWithFirstAnswer).toHaveBeenCalledTimes(3);
+  });
+});
+
+// 쓰던 응답을 운영자가 지웠다(휴지통 · 초기화) — 서버가 RESPONSE_RESET(410)으로 알린다. 응답 화면은 보관 · 다시 보내기 없이
+// 세션 키 · 기기 사본 · 미저장 대기열 · 화면 답을 지우고 「응답이 초기화되었습니다」 안내로 간다(12/04 사용자 결정, 아키텍처 리뷰 D4).
+describe('지운 응답 — 응답 초기화 안내', () => {
+  const SESSION_KEY = 'survey-session:survey-1';
+  const DRAFT_KEY = 'survey-draft:survey-1';
+  const reset = () =>
+    new ORPCError('RESPONSE_RESET', { status: 410, message: '응답이 초기화되었습니다.' });
+  const VALID_DRAFT = () =>
+    JSON.stringify({
+      v: 1,
+      sessionId: 'session-abc',
+      versionId: null,
+      baseSeq: 0,
+      sentSeqs: [],
+      stepId: null,
+      piiPending: [],
+      savedAt: Date.now(),
+      answers: { q0: '지난 답' },
+    });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    createWithFirstAnswer.mockReset();
+    createBlank.mockReset();
+    complete.mockReset();
+    saveDraft.mockReset();
+    toastError.mockReset();
+    forResponse.mockReset();
+    forResponse.mockResolvedValue({ control: { isPaused: true, pausedMessage: null } });
+    window.localStorage.clear();
+    window.localStorage.setItem(SESSION_KEY, 'session-abc');
+    // 지난 방문의 사본 — 화면을 열 때의 오래된 사본 정리(7일)에 걸리지 않는 올바른 모양이어야 이 정리를 시험한다.
+    window.localStorage.setItem(DRAFT_KEY, VALID_DRAFT());
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+  });
+
+  async function advance(ms: number) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  }
+
+  it('중간 저장이 응답 초기화를 받으면 세션 키 · 사본 · 화면 답을 지우고 안내로 간다 — 다시 보내지 않고 중단 여부도 묻지 않는다', async () => {
+    saveDraft.mockRejectedValue(reset());
+    const args = baseArgs({ currentResponseId: 'resp-1' });
+    const { result } = renderHook(() => useResponseLifecycle(args));
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await advance(5000);
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+
+    expect(args.setDuplicateStatus).toHaveBeenCalledWith({ kind: 'blocked', reason: 'response_reset' });
+    expect(window.localStorage.getItem(SESSION_KEY)).toBeNull();
+    expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();
+    expect(args.setResponses).toHaveBeenCalledWith({});
+    expect(args.resetResponseState).toHaveBeenCalled();
+    // 설문 중단과 겹쳐도 초기화가 먼저다 — 중단 재조회를 하지 않는다.
+    expect(forResponse).not.toHaveBeenCalled();
+    expect(toastError).not.toHaveBeenCalled();
+    expect(result.current.saveBand).toBe('hidden');
+
+    // 다시 보내기 · 연결 복구 당겨 보내기가 없다 — 대기열을 비웠다.
+    await advance(60_000);
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    await advance(0);
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('제출이 응답 초기화를 받으면 같은 정리 뒤 안내로 간다 — 저장 불가 상자 · 다시 보내기가 없다', async () => {
+    complete.mockRejectedValue(reset());
+    const args = baseArgs({ currentResponseId: 'resp-1' });
+    const { result } = renderHook(() => useResponseLifecycle(args));
+
+    await act(async () => {
+      await result.current.handleSubmit();
+    });
+
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(args.setDuplicateStatus).toHaveBeenCalledWith({ kind: 'blocked', reason: 'response_reset' });
+    expect(window.localStorage.getItem(SESSION_KEY)).toBeNull();
+    expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();
+    expect(args.setIsCompleted).not.toHaveBeenCalled();
+    expect(result.current.submitRetry.unsavable).toBe(false);
+    expect(result.current.submitRetry.failures).toBe(0);
+    expect(toastError).not.toHaveBeenCalled();
+    expect(forResponse).not.toHaveBeenCalled();
+  });
+
+  it('응답 시작이 응답 초기화를 받으면(이 세션의 응답이 휴지통에 있다) 같은 정리 뒤 안내로 간다 — 다시 만들지 않는다', async () => {
+    createWithFirstAnswer.mockRejectedValue(reset());
+    const args = baseArgs({ currentResponseId: null });
+    const { result } = renderHook(() => useResponseLifecycle(args));
+
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await advance(0);
+
+    expect(createWithFirstAnswer).toHaveBeenCalledTimes(1);
+    expect(args.setDuplicateStatus).toHaveBeenCalledWith({ kind: 'blocked', reason: 'response_reset' });
+    expect(window.localStorage.getItem(SESSION_KEY)).toBeNull();
+    expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();
+    await advance(60_000);
+    expect(createWithFirstAnswer).toHaveBeenCalledTimes(1);
+  });
+
+  // 키 · 사본은 설문(초대)마다 하나인 자리다 — 다른 탭이 이미 새 세션으로 시작했으면 그 탭의 유일한 사본이다(Codex 리뷰).
+  it('다른 세션의 키 · 사본은 지우지 않는다 — 이미 새로 시작한 다른 탭에 옛 탭의 늦은 초기화가 와도', async () => {
+    window.localStorage.setItem(SESSION_KEY, 'session-new-tab');
+    window.localStorage.setItem(DRAFT_KEY, VALID_DRAFT().replace('session-abc', 'session-new-tab'));
+    saveDraft.mockRejectedValue(reset());
+    const args = baseArgs({ currentResponseId: 'resp-1' });
+    const { result } = renderHook(() => useResponseLifecycle(args));
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await advance(5000);
+
+    expect(args.setDuplicateStatus).toHaveBeenCalledWith({ kind: 'blocked', reason: 'response_reset' });
+    expect(window.localStorage.getItem(SESSION_KEY)).toBe('session-new-tab');
+    expect(JSON.parse(window.localStorage.getItem(DRAFT_KEY) ?? 'null')).toMatchObject({
+      sessionId: 'session-new-tab',
+    });
+  });
+
+  // 이월 프리필 · 회수 · 렌더러의 미리 채움이 초기화 뒤에도 답을 쓰면 화면 답과 대기열이 다시 차 「확인」의 다시 열기에 이탈 경고가
+  // 뜬다(Codex 리뷰). 초기화 뒤 답 쓰기는 받지 않는다.
+  it('초기화 뒤 들어오는 답 쓰기는 받지 않는다 — 화면 답 · 대기열이 다시 차지 않는다', async () => {
+    saveDraft.mockRejectedValue(reset());
+    const args = baseArgs({ currentResponseId: 'resp-1' });
+    const { result } = renderHook(() => useResponseLifecycle(args));
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await advance(5000);
+    expect(args.setDuplicateStatus).toHaveBeenCalledWith({ kind: 'blocked', reason: 'response_reset' });
+    vi.mocked(args.setResponses).mockClear();
+
+    act(() => {
+      result.current.handleResponse('q2', '작년 값');
+    });
+    await advance(10_000);
+    expect(args.setResponses).not.toHaveBeenCalled();
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+  });
+
+  // 쿼터 판정을 기다리던 「제출」이 초기화 뒤에 와도 새 행을 만들거나 옛 답을 보내지 않는다(Codex 리뷰).
+  it('초기화 뒤의 제출은 아무것도 보내지 않는다', async () => {
+    saveDraft.mockRejectedValue(reset());
+    const args = baseArgs({ currentResponseId: 'resp-1' });
+    const { result } = renderHook(() => useResponseLifecycle(args));
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await advance(5000);
+    expect(args.setDuplicateStatus).toHaveBeenCalledWith({ kind: 'blocked', reason: 'response_reset' });
+
+    await act(async () => {
+      await result.current.handleSubmit();
+    });
+    expect(createBlank).not.toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(SESSION_KEY)).toBeNull();
+  });
+
+  // 제출이 서버에 먼저 커밋된 뒤 운영자가 지웠고, 병렬 중간 저장의 초기화가 제출 성공보다 먼저 왔다 — 늦은 성공이 완료 화면 · 종료 이동
+  // · 세션 키 정리(다른 탭이 이미 새로 시작했을 수 있다)를 하지 않는다(Codex 리뷰).
+  it('초기화 뒤에 도착한 제출 성공은 완료 화면 · 키 정리를 하지 않는다', async () => {
+    let finishComplete: (v: unknown) => void = () => {};
+    complete.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishComplete = resolve;
+        }),
+    );
+    saveDraft.mockRejectedValue(reset());
+    const args = baseArgs({ currentResponseId: 'resp-1' });
+    const { result } = renderHook(() => useResponseLifecycle(args));
+
+    let submitting: Promise<void> = Promise.resolve();
+    act(() => {
+      submitting = result.current.handleSubmit();
+    });
+    await advance(0);
+    expect(complete).toHaveBeenCalledTimes(1);
+
+    // 제출이 나가 있는 사이 입력 → 중간 저장이 응답 초기화를 받는다. 그 뒤 다른 탭이 새 세션으로 시작했다.
+    act(() => {
+      result.current.handleResponse('q2', '답');
+    });
+    await advance(5000);
+    expect(args.setDuplicateStatus).toHaveBeenCalledWith({ kind: 'blocked', reason: 'response_reset' });
+    window.localStorage.setItem(SESSION_KEY, 'session-new-tab');
+
+    await act(async () => {
+      finishComplete({ id: 'resp-1', status: 'completed' });
+      await submitting;
+    });
+    expect(args.setIsCompleted).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(SESSION_KEY)).toBe('session-new-tab');
+  });
+
+  // 첫 답 저장 전에 「제출」해 빈 응답 생성이 나가 있는 사이, 첫 답 쪽이 응답 초기화를 받았다 — 늦게 온 빈 응답 생성 결과로 응답 id ·
+  // 세션 키를 다시 쓰거나 옛 답을 제출하지 않는다(Codex 리뷰).
+  it('기다리던 빈 응답 생성이 초기화 뒤에 끝나면 제출하지 않고 다른 탭의 키도 둔다', async () => {
+    let finishBlank: (v: unknown) => void = () => {};
+    createBlank.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishBlank = resolve;
+        }),
+    );
+    saveDraft.mockRejectedValue(reset());
+    const args = baseArgs({ currentResponseId: null });
+    const { result } = renderHook(() => useResponseLifecycle(args));
+
+    let submitting: Promise<void> = Promise.resolve();
+    act(() => {
+      submitting = result.current.handleSubmit();
+    });
+    await advance(0);
+    expect(createBlank).toHaveBeenCalledTimes(1);
+
+    // 그 사이 첫 답의 응답 시작이 응답 초기화를 받는다(이 세션의 응답이 휴지통에 있다).
+    createWithFirstAnswer.mockRejectedValue(reset());
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await advance(0);
+    expect(args.setDuplicateStatus).toHaveBeenCalledWith({ kind: 'blocked', reason: 'response_reset' });
+    window.localStorage.setItem(SESSION_KEY, 'session-new-tab');
+
+    await act(async () => {
+      finishBlank({ kind: 'created', id: 'blank-1', contactTargetId: null });
+      await submitting;
+    });
+    expect(complete).not.toHaveBeenCalled();
+    expect(args.setCurrentResponseId).not.toHaveBeenCalledWith('blank-1');
+    expect(window.localStorage.getItem(SESSION_KEY)).toBe('session-new-tab');
+  });
+
+  it('떠난 화면에 늦게 온 초기화는 전역 응답 상태(새 화면의 것)를 비우지 않는다', async () => {
+    let rejectSave: (err: unknown) => void = () => {};
+    saveDraft.mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectSave = reject;
+        }),
+    );
+    const args = baseArgs({ currentResponseId: 'resp-1' });
+    const { result, unmount } = renderHook(() => useResponseLifecycle(args));
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await advance(5000);
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+
+    unmount();
+    await act(async () => {
+      rejectSave(reset());
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(args.resetResponseState).not.toHaveBeenCalled();
+    // 이 세션의 키 · 사본은 지운다 — 같은 지운 응답의 것이다.
+    expect(window.localStorage.getItem(SESSION_KEY)).toBeNull();
+  });
+
+  it('테스트 링크 세션은 세션 키만 지우고 기기 사본은 건드리지 않는다 — 공개 링크의 실응답 사본과 키를 같이 쓴다', async () => {
+    saveDraft.mockRejectedValue(reset());
+    const args = baseArgs({ currentResponseId: 'resp-1', isTestSession: true, testToken: 'tt' });
+    const { result } = renderHook(() => useResponseLifecycle(args));
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await advance(5000);
+
+    expect(args.setDuplicateStatus).toHaveBeenCalledWith({ kind: 'blocked', reason: 'response_reset' });
+    expect(window.localStorage.getItem(DRAFT_KEY)).not.toBeNull();
   });
 });

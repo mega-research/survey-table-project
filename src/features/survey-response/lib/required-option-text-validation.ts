@@ -36,16 +36,25 @@ export function collectVisibleTableCells(
   response: unknown,
   context?: RequiredOptionTextValidationContext,
 ): TableCell[] {
+  // 호출자가 조건 재료로 판정한 보이는 칸을 넘기면 그것이 정본이다 — 재료 없이 다시 투영하면 조건으로 숨은 열에서
+  // 시작한 병합의 승격 칸(보이는 칸)이 빠진다. 작성된 칸에서 그 집합만 고른다(승격 칸은 원본에 덮인 표식이 있다).
+  const ids = context?.visibleCellIds;
+  if (ids) return (question.tableRowsData ?? []).flatMap((row) => row.cells.filter((cell) => ids.has(cell.id)));
   const cellValues =
     response && typeof response === 'object' ? (response as Record<string, unknown>) : {};
-  const visible = collectNumericVisibleTableCells(question, cellValues, undefined);
-  return context?.visibleCellIds
-    ? visible.filter((cell) => context.visibleCellIds?.has(cell.id))
-    : visible;
+  return collectNumericVisibleTableCells(question, cellValues, undefined);
 }
 
 function hasText(value: string | undefined): boolean {
   return typeof value === 'string' && value.trim().length > 0;
+}
+
+/**
+ * 이 보기를 고르면 글자를 꼭 적어야 하는가 — 상세 기재 보기이고 「내용 선택 입력」을 켜지 않았을 때.
+ * 보기 소스 표·보기 그룹 표의 칸 플래그는 resolveChoiceOptions·resolveRankingOptions 가 보기로 옮겨 준다.
+ */
+function requiresOptionText(option: QuestionOption | undefined): boolean {
+  return option?.allowTextInput === true && option.textInputOptional !== true;
 }
 
 function collectMissingSelectedOptionTextTargetIds(
@@ -58,7 +67,7 @@ function collectMissingSelectedOptionTextTargetIds(
   return options
     .filter(
       (option) =>
-        option.allowTextInput === true &&
+        requiresOptionText(option) &&
         selectedIds.has(option.id) &&
         !hasText(optionTexts?.[option.id]),
     )
@@ -77,7 +86,7 @@ function collectMissingSelectedRankingTextTargetIds(
       return hasText(answer.otherText) ? [] : [targetId];
     }
     const option = options.find((candidate) => candidate.value === answer.optionValue);
-    return option?.allowTextInput === true && !hasText(answer.optionText) ? [targetId] : [];
+    return requiresOptionText(option) && !hasText(answer.optionText) ? [targetId] : [];
   });
 }
 

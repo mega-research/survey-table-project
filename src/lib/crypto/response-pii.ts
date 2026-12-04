@@ -2,6 +2,8 @@ import 'server-only';
 
 import * as Sentry from '@sentry/nextjs';
 
+import { OPT_TEXTS_KEY } from '@/lib/option-text-read';
+
 import { decryptPii, encryptPii } from './aes';
 
 /**
@@ -16,6 +18,17 @@ import { decryptPii, encryptPii } from './aes';
 // encryptPii 출력의 키 버전 접두사 (v1:, v2: ...)
 const CIPHERTEXT_PREFIX = /^v\d+:/;
 
+/**
+ * encryptPii 출력의 **전체 모양** — 키 버전 + base64(IV 12 + 태그 16 + 본문 ≥1 바이트 ⇒ 40자 이상).
+ * 기타·상세 기재 사이드카는 응답자가 마음대로 적는 글이라 「v2: 기존 포장」처럼 접두사만 같은 평문이 흔하다 — 그 자리에서는
+ * 접두사가 아니라 이 모양으로 암호문을 가른다(암호화 건너뛰기·이력 표식·복호화, 파기 스윕 0179 와 같은 규칙. Codex 리뷰 12/03).
+ */
+const CIPHERTEXT_FULL = /^v\d+:[A-Za-z0-9+/]{38,}={0,2}$/;
+
+export function isServerCiphertext(value: unknown): value is string {
+  return typeof value === 'string' && CIPHERTEXT_FULL.test(value);
+}
+
 export function isEncryptedAnswerValue(value: unknown): value is string {
   return typeof value === 'string' && CIPHERTEXT_PREFIX.test(value);
 }
@@ -29,7 +42,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 export const MIGRATION_HISTORY_PII_MARKER = '[개인정보 — 이력에 담지 않음]';
 
 /**
- * 이관 이력에 담을 답 — 암호문을 표식으로 바꾼 사본. 깊이는 파기 스윕과 같다(최상위 값 + 표 칸).
+ * 이관 이력에 담을 답 — 암호문을 표식으로 바꾼 사본. 깊이는 파기 스윕과 같다(최상위 값 + 표 칸 + 기타 기재 사이드카의 칸, 0179).
  * 이력은 사본이라 담아 두면 파기 경로가 하나 더 필요해지므로 처음부터 담지 않는다
  * (CONTEXT.md 「이관 이력」).
  */
@@ -40,6 +53,23 @@ export function withoutEncryptedAnswers(
   for (const [key, value] of Object.entries(responses)) {
     if (isEncryptedAnswerValue(value)) {
       out[key] = MIGRATION_HISTORY_PII_MARKER;
+    } else if (key === OPT_TEXTS_KEY && isPlainObject(value)) {
+      // 보기형 표의 개인정보 입력 칸은 사이드카 한 단계 아래에 암호문으로 있다.
+      out[key] = Object.fromEntries(
+        Object.entries(value).map(([questionId, texts]) => [
+          questionId,
+          isServerCiphertext(texts)
+            ? MIGRATION_HISTORY_PII_MARKER
+            : isPlainObject(texts)
+              ? Object.fromEntries(
+                  Object.entries(texts).map(([cellId, text]) => [
+                    cellId,
+                    isServerCiphertext(text) ? MIGRATION_HISTORY_PII_MARKER : text,
+                  ]),
+                )
+              : texts,
+        ]),
+      );
     } else if (isPlainObject(value)) {
       out[key] = Object.fromEntries(
         Object.entries(value).map(([cellId, cellValue]) => [
@@ -157,6 +187,10 @@ export function encryptResponsesForStorage(
   if (!hasPiiTargets(resolved)) return { ...responses };
   const out: Record<string, unknown> = {};
   for (const [qid, value] of Object.entries(responses)) {
+    if (qid === OPT_TEXTS_KEY) {
+      out[qid] = encryptOptTextsSidecar(value, resolved.cellIds);
+      continue;
+    }
     if (resolved.questionIds.has(qid)) {
       out[qid] = encryptAnswerValue(value);
       continue;
@@ -167,6 +201,74 @@ export function encryptResponsesForStorage(
   return out;
 }
 
+/**
+ * 기타·상세 기재 사이드카(`__optTexts__` — 문항 id → 칸·보기 id → 글자)의 개인정보 칸 암호화.
+ *
+ * 보기형 표(radio·checkbox 를 표로 그린 문항)의 입력 칸 값은 문항 답이 아니라 이 사이드카에 칸 id 로 실린다
+ * (`choice-table-cell-control`). 그 칸에 개인정보 암호화를 켜면 표 칸과 같은 규칙으로 그 글자만 암호화한다 —
+ * 전에는 최상위 문항 키만 보아 평문으로 남았다(2026-12-03, 운영 실측 해당 문항 0건). 대상 칸은 `cellIds` 와 같다
+ * (스냅샷 ∪ 라이브의 표 입력 칸 플래그 — 문항 유형과 무관하게 모인다).
+ */
+export function encryptOptTextsSidecar(
+  value: unknown,
+  cellIds: ReadonlyMap<string, ReadonlySet<string>>,
+): unknown {
+  if (!isPlainObject(value) || cellIds.size === 0) return value;
+  const out: Record<string, unknown> = {};
+  for (const [questionId, texts] of Object.entries(value)) {
+    const cells = cellIds.get(questionId);
+    if (!cells || cells.size === 0 || !isPlainObject(texts)) {
+      out[questionId] = texts;
+      continue;
+    }
+    const encrypted: Record<string, unknown> = {};
+    for (const [cellId, text] of Object.entries(texts)) {
+      // 접두사가 아니라 전체 모양으로 「이미 암호문」을 가른다 — 「v1: 010…」처럼 적은 평문이 그대로 남지 않게.
+      encrypted[cellId] =
+        cells.has(cellId) && typeof text === 'string' && text !== '' && !isServerCiphertext(text)
+          ? encryptPii(text)
+          : text;
+    }
+    out[questionId] = encrypted;
+  }
+  return out;
+}
+
+/** 사이드카 안의 암호문 글자를 푼다(접두사 감지 — 질문 메타데이터 없이, ADR-0012). */
+export function decryptOptTextsSidecar(
+  value: unknown,
+  ctx?: { responseId?: string },
+): unknown {
+  if (!isPlainObject(value)) return value;
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  for (const [questionId, texts] of Object.entries(value)) {
+    const decryptCtx: { responseId?: string; questionId?: string } = { questionId };
+    if (ctx?.responseId) decryptCtx.responseId = ctx.responseId;
+    // 전체 모양이 암호문인 글만 푼다 — 「v2: 기존 포장」 같은 평문 기재를 풀려다 실패 경고를 내지 않게.
+    if (isServerCiphertext(texts)) {
+      out[questionId] = decryptAnswerValue(texts, decryptCtx);
+      changed = true;
+      continue;
+    }
+    if (!isPlainObject(texts)) {
+      out[questionId] = texts;
+      continue;
+    }
+    const inner: Record<string, unknown> = {};
+    for (const [cellId, text] of Object.entries(texts)) {
+      if (isServerCiphertext(text)) {
+        inner[cellId] = decryptAnswerValue(text, decryptCtx);
+        changed = true;
+      } else {
+        inner[cellId] = text;
+      }
+    }
+    out[questionId] = inner;
+  }
+  return changed ? out : value;
+}
+
 /** 최상위 string 값의 암호문을 전부 복호화한 새 객체를 반환한다 (접두사 감지). */
 export function decryptQuestionResponses(
   responses: Record<string, unknown>,
@@ -174,6 +276,10 @@ export function decryptQuestionResponses(
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [qid, value] of Object.entries(responses)) {
+    if (qid === OPT_TEXTS_KEY) {
+      out[qid] = decryptOptTextsSidecar(value, ctx);
+      continue;
+    }
     const decryptCtx: { responseId?: string; questionId?: string } = { questionId: qid };
     if (ctx?.responseId) decryptCtx.responseId = ctx.responseId;
     out[qid] = decryptAnswerValue(value, decryptCtx);

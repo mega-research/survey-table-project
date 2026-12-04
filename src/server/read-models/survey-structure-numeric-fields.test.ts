@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
+import { getSurveyWithDetails } from '@/server/read-models/survey-structure';
+
 // getSurveyWithDetails 의 row→Question 명시 매핑이 numberFormat·sumConstraints 를 보존하는지 검증.
 // 이 매핑이 필드를 떨구면 publish 스냅샷 부재, 빌더 리로드 후 설정 소멸, 재저장 upsert 의
 // DB 값 NULL 덮어쓰기(데이터 소실)로 이어진다 — pageBreakBefore 매핑 회귀 테스트와 동일 패턴.
@@ -49,7 +51,6 @@ describe('getSurveyWithDetails — numberFormat·sumConstraints 매핑', () => {
         numberFormat: { thousandSeparator: true, unit: 'tenMillion', max: 100 },
       }),
     ]);
-    const { getSurveyWithDetails } = await import('@/server/read-models/survey-structure');
     const survey = await getSurveyWithDetails('s1');
     expect(survey?.questions[0]?.numberFormat).toMatchObject({ unit: 'tenMillion', max: 100 });
   });
@@ -63,7 +64,6 @@ describe('getSurveyWithDetails — numberFormat·sumConstraints 매핑', () => {
         sumConstraints: [{ id: 's1', cellIds: ['c1', 'c2'], operator: 'eq', target: 100 }],
       }),
     ]);
-    const { getSurveyWithDetails } = await import('@/server/read-models/survey-structure');
     const survey = await getSurveyWithDetails('s1');
     expect(survey?.questions[0]?.sumConstraints).toHaveLength(1);
     expect(survey?.questions[0]?.sumConstraints?.[0]).toMatchObject({ operator: 'eq', target: 100 });
@@ -73,7 +73,6 @@ describe('getSurveyWithDetails — numberFormat·sumConstraints 매핑', () => {
     mockQuestionsFindMany.mockResolvedValue([
       questionRow({ id: 'q3', order: 0, numberFormat: null, sumConstraints: null }),
     ]);
-    const { getSurveyWithDetails } = await import('@/server/read-models/survey-structure');
     const survey = await getSurveyWithDetails('s1');
     expect(survey?.questions[0]).not.toHaveProperty('numberFormat');
     expect(survey?.questions[0]).not.toHaveProperty('sumConstraints');

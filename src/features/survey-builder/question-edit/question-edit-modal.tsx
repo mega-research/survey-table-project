@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
@@ -102,6 +103,10 @@ function buildFormDataFromQuestion(question: Question): Partial<Question> {
     ...(question.mobileOptionsColumns !== undefined
       ? { mobileOptionsColumns: question.mobileOptionsColumns }
       : {}),
+    // 문항의 슬라이더 방향 — 싣지 않으면 켜진 문항을 열었을 때 스위치가 꺼져 보이고, 그대로 켜면 저장본의
+    // 방향이 기본 방향으로 덮인다. 꺼진 문항(키 없음·빌더가 끈 null)은 싣지 않는다: 폼이 건드리지 않은
+    // 필드는 부분 수정에서 「그대로 두기」여야 한다(끄기는 스위치가 null 을 적는다).
+    ...(question.scaleSlider != null ? { scaleSlider: question.scaleSlider } : {}),
     ...(question.rankingConfig !== undefined ? { rankingConfig: question.rankingConfig } : {}),
     ...(question.minSelections !== undefined ? { minSelections: question.minSelections } : {}),
     ...(question.maxSelections !== undefined ? { maxSelections: question.maxSelections } : {}),
@@ -211,10 +216,13 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
     let originalMobileDrilldownOmitLeadingColumns: Question['mobileDrilldownOmitLeadingColumns'];
     let originalMobileDrilldownRepeatHeaderStartRow: Question['mobileDrilldownRepeatHeaderStartRow'];
     let originalMobileDrilldownRepeatHeaderEndRow: Question['mobileDrilldownRepeatHeaderEndRow'];
+    let originalMobileDrilldownReverseColumns: Question['mobileDrilldownReverseColumns'];
+    let originalMobileDrilldownColumnsPerView: Question['mobileDrilldownColumnsPerView'];
     let originalExportCellOrder: Question['exportCellOrder'];
     let originalStickyColumnCount: Question['stickyColumnCount'];
     let originalFitTableToWidth: Question['fitTableToWidth'];
     let originalMobileItemCardBlockColumns: Question['mobileItemCardBlockColumns'];
+    let originalScaleSliderInTable: Question['scaleSliderInTable'];
     if (isOpen && questionId) {
       setEditingQuestionId(questionId);
       const q = useSurveyBuilderStore
@@ -225,10 +233,13 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
       originalMobileDrilldownOmitLeadingColumns = q?.mobileDrilldownOmitLeadingColumns;
       originalMobileDrilldownRepeatHeaderStartRow = q?.mobileDrilldownRepeatHeaderStartRow;
       originalMobileDrilldownRepeatHeaderEndRow = q?.mobileDrilldownRepeatHeaderEndRow;
+      originalMobileDrilldownReverseColumns = q?.mobileDrilldownReverseColumns;
+      originalMobileDrilldownColumnsPerView = q?.mobileDrilldownColumnsPerView;
       originalExportCellOrder = q?.exportCellOrder;
       originalStickyColumnCount = q?.stickyColumnCount;
       originalFitTableToWidth = q?.fitTableToWidth;
       originalMobileItemCardBlockColumns = q?.mobileItemCardBlockColumns;
+      originalScaleSliderInTable = q?.scaleSliderInTable;
       didSaveRef.current = false;
     }
     return () => {
@@ -265,6 +276,18 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
                   restoredQuestion.mobileDrilldownRepeatHeaderEndRow =
                     originalMobileDrilldownRepeatHeaderEndRow;
                 }
+                if (originalMobileDrilldownReverseColumns === undefined) {
+                  delete restoredQuestion.mobileDrilldownReverseColumns;
+                } else {
+                  restoredQuestion.mobileDrilldownReverseColumns =
+                    originalMobileDrilldownReverseColumns;
+                }
+                if (originalMobileDrilldownColumnsPerView === undefined) {
+                  delete restoredQuestion.mobileDrilldownColumnsPerView;
+                } else {
+                  restoredQuestion.mobileDrilldownColumnsPerView =
+                    originalMobileDrilldownColumnsPerView;
+                }
                 if (originalExportCellOrder === undefined) {
                   delete restoredQuestion.exportCellOrder;
                 } else {
@@ -284,6 +307,11 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
                   delete restoredQuestion.fitTableToWidth;
                 } else {
                   restoredQuestion.fitTableToWidth = originalFitTableToWidth;
+                }
+                if (originalScaleSliderInTable === undefined) {
+                  delete restoredQuestion.scaleSliderInTable;
+                } else {
+                  restoredQuestion.scaleSliderInTable = originalScaleSliderInTable;
                 }
                 return restoredQuestion;
               }),
@@ -496,6 +524,16 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
       ...(storeQuestion?.mobileDrilldownRepeatHeaderEndRow !== undefined
         ? { mobileDrilldownRepeatHeaderEndRow: storeQuestion.mobileDrilldownRepeatHeaderEndRow }
         : {}),
+      ...(storeQuestion?.mobileDrilldownReverseColumns !== undefined
+        ? { mobileDrilldownReverseColumns: storeQuestion.mobileDrilldownReverseColumns }
+        : {}),
+      ...(storeQuestion?.mobileDrilldownColumnsPerView !== undefined
+        ? { mobileDrilldownColumnsPerView: storeQuestion.mobileDrilldownColumnsPerView }
+        : {}),
+      // 표 안 슬라이더도 같은 경로(표 에디터의 스위치 → store)다. 끈 값(false)도 그대로 싣는다.
+      ...(storeQuestion?.scaleSliderInTable !== undefined
+        ? { scaleSliderInTable: storeQuestion.scaleSliderInTable }
+        : {}),
       ...(storeQuestion?.choiceGroups !== undefined
         ? { choiceGroups: storeQuestion.choiceGroups }
         : {}),
@@ -652,6 +690,19 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
                   : question?.collapseButtonLabel,
               collapseAttachToPrevious:
                 currentFormData.collapseAttachToPrevious ?? question?.collapseAttachToPrevious,
+              // 문항 사이의 중복 불가 묶음은 편집 칸이 없어 formData 가 소유하지 않는다(스크립트로 적는다) —
+              // 저장본의 값을 그대로 실어 모달 저장이 묶음을 지우지 않게 한다.
+              distinctGroup: question?.distinctGroup,
+              // 문항의 슬라이더 방향 — null = 끄기가 유효값이므로 ?? 폴백 금지. 폼이 건드리지 않았으면
+              // 저장본의 값을 그대로 실어 복제본·보관함에서 꺼낸 문항의 CREATE 가 방향을 떨어뜨리지 않게 한다.
+              scaleSlider:
+                currentFormData.scaleSlider !== undefined
+                  ? currentFormData.scaleSlider
+                  : question?.scaleSlider,
+              // 표 안 슬라이더는 표 에디터의 스위치가 store 에만 쓴다(위 currentFormData 머지). 건드리지
+              // 않았으면 저장본의 값을 그대로 실어 CREATE 가 켠 값을 떨어뜨리지 않게 한다.
+              scaleSliderInTable:
+                currentFormData.scaleSliderInTable ?? question?.scaleSliderInTable,
               // pageBreakBefore 는 질문 목록의 가위 토글로 store 에만 쓰여 formData 가
               // 소유하지 않는다 — hideColumnLabels 와 동일한 silent drop 방지 머지.
               pageBreakBefore: currentFormData.pageBreakBefore ?? question?.pageBreakBefore,
@@ -687,6 +738,14 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
                 currentFormData.mobileDrilldownRepeatHeaderEndRow !== undefined
                   ? currentFormData.mobileDrilldownRepeatHeaderEndRow
                   : question?.mobileDrilldownRepeatHeaderEndRow,
+              mobileDrilldownReverseColumns:
+                currentFormData.mobileDrilldownReverseColumns ??
+                question?.mobileDrilldownReverseColumns,
+              // 「비움」은 null 이다 — ?? 로 받으면 null 이 옛 값으로 되돌아간다
+              mobileDrilldownColumnsPerView:
+                currentFormData.mobileDrilldownColumnsPerView !== undefined
+                  ? currentFormData.mobileDrilldownColumnsPerView
+                  : question?.mobileDrilldownColumnsPerView,
               questionCode: currentFormData.questionCode || question?.questionCode,
               isCustomSpssVarName:
                 currentFormData.isCustomSpssVarName ?? question?.isCustomSpssVarName,
@@ -763,22 +822,19 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
   return (
     <Dialog
       open={isOpen}
-      onOpenChange={(open) => {
-        // X 버튼으로만 닫기 가능 (배경 클릭과 Escape는 차단)
+      // X 버튼으로만 닫기 가능 (배경 클릭과 Escape는 차단)
+      disablePointerDismissal
+      onOpenChange={(open, eventDetails) => {
+        if (eventDetails.reason === 'escape-key') {
+          eventDetails.cancel();
+          return;
+        }
         if (!open && !isSaving) {
           onClose();
         }
       }}
     >
-      <DialogContent
-        className={`${modalSize} flex max-h-[95vh] flex-col p-0`}
-        onInteractOutside={(e) => {
-          e.preventDefault();
-        }}
-        onEscapeKeyDown={(event) => {
-          event.preventDefault();
-        }}
-      >
+      <DialogContent className={`${modalSize} flex max-h-[95vh] flex-col p-0`}>
         {/* 고정 헤더 */}
         <DialogHeader className="flex-shrink-0 border-b border-gray-200 px-6 py-4">
           <DialogTitle className="flex items-center justify-between">
@@ -997,7 +1053,7 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
             <div className="flex items-center text-sm text-gray-600">
               {isSaving && (
                 <div className="flex items-center space-x-2">
-                  <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-blue-600"></div>
+                  <Spinner aria-hidden className="text-blue-600" />
                   <span>저장 중...</span>
                 </div>
               )}
@@ -1031,7 +1087,7 @@ export function QuestionEditModal({ questionId, isOpen, onClose }: QuestionEditM
               >
                 {isSaving ? (
                   <div className="flex items-center space-x-2">
-                    <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-white"></div>
+                    <Spinner aria-hidden className="text-white" />
                     <span>저장</span>
                   </div>
                 ) : (

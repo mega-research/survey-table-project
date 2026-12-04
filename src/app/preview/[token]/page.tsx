@@ -5,14 +5,17 @@ import { Eye } from 'lucide-react';
 
 import { SurveyResponseFlow } from '@/features/survey-response/survey-response-flow';
 import { TooManyRequestsScreen } from '@/features/survey-response/survey-response-screens';
+import { getCurrentUser } from '@/lib/auth';
 import { isRscRateLimited } from '@/lib/rate-limit/rsc-guard';
 import { loadPreviewContactSeed } from '@/server/contacts/services/preview-contact';
 import { loadOperationsDataScope } from '@/server/data-scope';
+import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 import {
   getSurveyById,
   getSurveyByPreviewToken,
   getSurveyForResponse,
 } from '@/server/survey-builder/services/survey-read';
+import { isActiveUser } from '@/shared/contracts/auth';
 
 interface PageProps {
   params: Promise<{ token: string }>;
@@ -28,7 +31,7 @@ export const metadata: Metadata = {
 /**
  * 로그인 없이 접근 가능한 공개 읽기 전용 설문 미리보기.
  *
- * `/admin/surveys/[id]/preview` 는 middleware 보호 + 내부 UUID(id) 노출이라 그대로
+ * `/surveys/[id]/preview` 는 middleware 보호 + 내부 UUID(id) 노출이라 그대로
  * 공유할 수 없다. 이 라우트는 `surveys.previewToken`(설문마다 발급되는 unguessable
  * 공개 핸들, 미리보기 전용)만으로 설문을 찾는다 — id/slug/privateToken 으로는
  * 절대 매칭하지 않는다(getSurveyByPreviewToken 은 previewToken 컬럼만 조회).
@@ -57,10 +60,7 @@ export default async function PublicSurveyPreviewPage({ params }: PageProps) {
   const survey = await getSurveyById(idRow.id);
   if (!survey || survey.deletedAt) notFound();
 
-  const preview = await getSurveyForResponse(
-    { surveyId: survey.id },
-    { requirePublished: true },
-  );
+  const preview = await getSurveyForResponse({ surveyId: survey.id }, { requirePublished: true });
 
   if (!preview) {
     return (
@@ -80,10 +80,20 @@ export default async function PublicSurveyPreviewPage({ params }: PageProps) {
     );
   }
 
+  // 공개 표면이다 — 고객사처럼 로그인하지 않은 방문자가 대부분이다. 테스트 보기는 로그인한 직원의
+  // 선택일 뿐이고 그 판정(`loadOperationsDataScope`)은 세션이 없으면 던지므로, 세션이 있는 활성 계정에만
+  // 묻는다. 나머지는 실데이터 대상자로 채운다.
+  const viewer = await getCurrentUser();
+  const isTest =
+    viewer !== null &&
+    isActiveUser(viewer.status) &&
+    (await loadOperationsDataScope(survey.id)) === 'test';
   const seed = await loadPreviewContactSeed({
     surveyId: survey.id,
-    isTest: (await loadOperationsDataScope(survey.id)) === 'test',
+    isTest,
     structure: preview.survey,
+    // 공개 미리보기는 토큰으로 연다 — 담당 범위(외주 링크의 축)를 걸 열람자가 없다.
+    share: FIELDWORK_SHARE_ALL,
   });
 
   return (

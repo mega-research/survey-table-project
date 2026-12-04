@@ -141,7 +141,7 @@ export interface SPSSExportColumn {
   // 이 보기 선택 시 저장할 counted 숫자값 (spssNumericCode 또는 그룹 내 1-based 폴백)
   choiceGroupMemberCode?: number;
   // 그룹 접두 없는 순수 보기 라벨 — sps VALUE LABELS 카테고리 라벨용
-  // (optionLabel 은 변수 라벨용이라 "그룹라벨 - 보기라벨" 형식)
+  // (optionLabel 은 그룹이 둘 이상인 문항에서 "그룹라벨 - 보기라벨" 이라 따로 둔다)
   choiceGroupMemberLabel?: string;
   // === 'ranking-rank' / 'ranking-other' 전용 ===
   // 질문의 ranking 그룹이 1개뿐일 때 true.
@@ -216,12 +216,18 @@ function pruneUnusedRepeatRows(
  * 보기 그룹 변수 — radio 그룹은 코드 1열(choice-group), checkbox 그룹은 보기별 counted 열
  * (choice-group-item) + 상세기재 사이드카 열. 레거시 radio/checkbox 문항과 보기 그룹 표(table)가
  * 같은 규칙을 쓴다 — 변수명·값 라벨·MRSET 이 유형과 무관하게 같아야 한다.
+ *
+ * `questionGroupCount` 는 **그 문항 전체**의 그룹 수다(표 경로는 그룹을 하나씩 넘기므로 `groups.length` 와 다르다).
+ * 복수 선택 보기의 셀라벨에 그룹 라벨을 붙일지를 이것으로 정한다 — 그룹이 하나뿐이면 그룹 라벨은 문항 제목과
+ * 같은 말이라 「보유 중인 인공지능 기술 분야 - ① 컴퓨터 비전」처럼 겹치기만 한다(2026-11-19). 둘 이상이면
+ * 같은 보기가 그룹마다 되풀이되므로(현재 활용 / 활용 계획) 그룹 라벨로 가른다.
  */
 function emitChoiceGroupColumns(
   q: QuestionVariant,
   questionCode: string,
   columns: SPSSExportColumn[],
   groups: ReturnType<typeof collectChoiceGroups> = collectChoiceGroups(q),
+  questionGroupCount: number = groups.length,
 ): void {
   // choiceGroups 가 1개 이상 정의된 radio/checkbox 질문은 이 분기에서 처리.
   // 그룹 없는 checkbox 질문은 아래 else-if 의 기존 checkbox-item 경로를 탄다.
@@ -289,8 +295,8 @@ function emitChoiceGroupColumns(
         columns.push({
           spssVarName: varName,
           questionText: q.title,
-          // optionLabel 에 그룹 컨텍스트를 포함시켜 SPSS 변수 라벨로 바로 사용 가능하게 함
-          optionLabel: `${groupLabel} - ${optLabel}`,
+          // 그룹이 둘 이상인 문항에서만 그룹 라벨로 가른다 (함수 머리 주석)
+          optionLabel: questionGroupCount > 1 ? `${groupLabel} - ${optLabel}` : optLabel,
           questionId: q.id,
           type: 'choice-group-item',
           choiceGroupKey: group.groupKey,
@@ -440,6 +446,9 @@ export function generateSPSSColumns(
       if (isGroupedRankingQuestion(q)) {
         // grouped: 그룹별 순위 슬롯 변수. 명시 그룹 = 질문코드_{groupKey}_rk{k}, default = 질문코드_rk{k} (기존 호환)
         const groups = collectRankingGroups(q);
+        // 그룹 라벨은 그룹이 둘 이상일 때만 붙인다 — 하나뿐이면 문항 제목과 같은 말이다 (emitChoiceGroupColumns 와 같은 규칙)
+        const rankLabel = (g: (typeof groups)[number], tail: string) =>
+          g.label && groups.length > 1 ? `${g.label} - ${tail}` : tail;
         for (const g of groups) {
           const groupOptions = resolveRankingOptionsFromCells(g.cells);
           const requested = Math.max(1, q.rankingConfig?.positions ?? 3);
@@ -454,7 +463,7 @@ export function generateSPSSColumns(
             columns.push({
               spssVarName: `${prefix}_rk${k}`,
               questionText: q.title,
-              optionLabel: g.label ? `${g.label} - ${k}순위` : `${k}순위`,
+              optionLabel: rankLabel(g, `${k}순위`),
               questionId: q.id,
               type: 'ranking-rank',
               rankIndex: k,
@@ -466,7 +475,7 @@ export function generateSPSSColumns(
               columns.push({
                 spssVarName: `${prefix}_rk${k}_etc`,
                 questionText: q.title,
-                optionLabel: g.label ? `${g.label} - ${k}순위 기타 입력` : `${k}순위 기타 입력`,
+                optionLabel: rankLabel(g, `${k}순위 기타 입력`),
                 questionId: q.id,
                 type: 'ranking-other',
                 rankIndex: k,
@@ -478,7 +487,7 @@ export function generateSPSSColumns(
               columns.push({
                 spssVarName: `${prefix}_rk${k}_text`,
                 questionText: q.title,
-                optionLabel: g.label ? `${g.label} - ${k}순위 상세 기재` : `${k}순위 상세 기재`,
+                optionLabel: rankLabel(g, `${k}순위 상세 기재`),
                 questionId: q.id,
                 type: 'ranking-option-text',
                 rankIndex: k,
@@ -584,7 +593,7 @@ export function generateSPSSColumns(
         const choiceGroup = choiceGroupOfCell.get(cell.id);
         if (choiceGroup && !emittedChoiceGroups.has(choiceGroup)) {
           emittedChoiceGroups.add(choiceGroup);
-          emitChoiceGroupColumns(q, q.questionCode, columns, [choiceGroup]);
+          emitChoiceGroupColumns(q, q.questionCode, columns, [choiceGroup], pendingChoiceGroups.length);
         }
         // 병합(colspan/rowspan)으로 가려진 셀은 변수에서 제외 (변수명 중복 방지)
         if (cell.isHidden) continue;
@@ -808,7 +817,8 @@ export function generateSPSSColumns(
         }
       }
       const unreached = pendingChoiceGroups.filter((g) => !emittedChoiceGroups.has(g));
-      if (unreached.length > 0) emitChoiceGroupColumns(q, q.questionCode, columns, unreached);
+      if (unreached.length > 0)
+        emitChoiceGroupColumns(q, q.questionCode, columns, unreached, pendingChoiceGroups.length);
       // 순회가 닿지 않은 묶음은 표 끝에 — 열이 사라지지 않게. 단 멤버가 전부 아무도 안 쓴 뒤쪽 반복 벌에
       // 있는 묶음은 뺀다 — 벌마다 묶음 이름이 갈리므로(`bundleRadioGroupName`) 그 벌의 다른 칸과 같이 빠져야
       // 「안 쓴 벌의 열은 내지 않는다」가 라디오 묶음에도 성립한다.
@@ -944,6 +954,27 @@ export function generateSPSSColumns(
  * 합친 열이 하나도 없어도 문항 변수명(직접 지정)이 한국어판 문항과 같으면 같은 자리로 옮긴다
  * (문6-1 한국어 「만 원」 칸 · 중·영 외화 칸). 문항 제목(Raw 1행·변수 라벨 앞머리)도 대표 문항 것으로 단다.
  * 문항이 통째로 한 언어판에만 있으면 그대로다.
+ *
+ * ── 배선과 규칙 ──
+ * - **공유 변수명 열 합치기**: 서로 다른 언어 묶음의 문항·칸·보기가 같은 변수명(대소문자 무시)이고 **구성원
+ *   문항이 모두 `isCustomSpssVarName`(직접 지정)** 이면 `generateSPSSColumns` 끝에서 한 열로 접는다 — 옵션
+ *   `SpssColumnOptions.languageSetLocales`(문항 id → locale — 내보내기 변수 계획이 문항 + 그룹에서 푼다,
+ *   `export-variable-plan.ts`), 접힌 열의 구성원은 `SPSSExportColumn.languageMembers`.
+ * - 칸·보기·`_CHG` 이름은 문항 지정을 따른다.
+ * - 옵션이 없으면 지금과 깊은 동치의 열이다.
+ * - 하나라도 같은 묶음·묶음 밖·자동 발번이면 합치지 않고 기존 `assertValidSpssVarNames` 가 배포를 막는다.
+ * - 어느 쓰임이 합치는가는 내보내기 변수 계획의 쓰임 표(`mergeLanguages`)가 정한다 — Raw · 분할 · .sav · .sps(같은 이름
+ *   MRSETS 세트도 합친다, `lib/spss/mrsets-syntax`) · 발행 검사는 합치고, 되읽기 · 응답 내역 열 · 문항별 개수는 합치지 않는다.
+ * - 합쳐진 문항에 남은 그 언어판만의 열(칸 수가 달라 짝이 없는 칸·보기)은 언어판 묶음 자리(파일 맨 뒤)가 아니라
+ *   그 문항을 합쳐 간 대표 문항 열 바로 뒤에 서고 문항 제목도 대표 것이다(2026-10-28).
+ * - 합친 열이 하나도 없어도 문항 변수명(직접 지정)이 한국어판 문항과 같으면 그 문항 열 뒤에 선다 — 원화·외화
+ *   칸을 일부러 다른 변수로 가른 금액 표(문6-1 `Q6_1_r01_c01` 만 원 · `Q6_1_r01_c02` 외화, 2026-10-29).
+ * - 대표 = 한국어 구성원(없으면 첫 구성원)이고 **값 라벨·코드북·MRSETS·Raw 1~2행 제목·.sav 변수 유형은 대표
+ *   것**이다(대표 칸이 숫자인데 다른 언어판 칸이 글자면 값이 맞지 않는다 — 언어판끼리 유형을 맞출 것).
+ * - 데이터 행은 구성원마다 기존 해석으로 값을 내고 비어 있지 않은 첫 값을 쓴다(숨은 문항 strip 으로 한 응답에
+ *   값 있는 구성원은 하나).
+ * - 분할 시트는 시트마다 합친다.
+ * - 구성원끼리 보기 수·코드 불일치는 막지도 로그하지도 않는다(의미가 섞여도 된다는 결정).
  */
 function mergeLanguageSetColumns(
   columns: SPSSExportColumn[],

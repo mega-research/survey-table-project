@@ -53,7 +53,6 @@ const CLIENT_SIGNALS = {
 function anonContext(): ORPCContext {
   return {
     db,
-    supabase: {} as never,
     user: null,
     headers: new Headers({ 'x-real-ip': '203.0.113.7' }),
   };
@@ -156,5 +155,83 @@ describe.skipIf(!isLocalDb)('surveyResponse.response procedure round-trip (real 
     expect(row?.status).toBe('completed');
     expect(row?.progressPct).toBe(100);
     expect(row?.questionResponses).toEqual({ [question.id]: '홍길동' });
+  });
+
+  // 쓰던 응답을 운영자가 휴지통으로 보냈다 — 중간 저장 · 같은 세션의 응답 시작 · 제출이 RPC 를 지나 응답 초기화 신호(410)로
+  // 나간다(12/04 사용자 결정). 같은 세션의 응답 시작은 전에 500(충돌 뒤 기존 행 조회 실패)이었다.
+  it('휴지통에 보낸 응답 — 중간 저장 · 같은 세션의 응답 시작 · 제출이 응답 초기화 신호로 나간다', async () => {
+    const [survey] = await db
+      .insert(surveysTable)
+      .values({ title: '응답-초기화-신호-설문' })
+      .returning({ id: surveysTable.id });
+    if (!survey) throw new Error('survey 삽입 실패');
+    createdSurveyIds.push(survey.id);
+    const [question] = await db
+      .insert(questionsTable)
+      .values({ surveyId: survey.id, type: 'text', title: '이름', order: 1 })
+      .returning({ id: questionsTable.id });
+    if (!question) throw new Error('question 삽입 실패');
+    const [version] = await db
+      .insert(surveyVersionsTable)
+      .values({
+        surveyId: survey.id,
+        versionNumber: 1,
+        snapshot: {
+          title: '응답-초기화-신호-설문',
+          questions: [{ id: question.id, type: 'text', title: '이름' } as unknown as SurveyVersionSnapshot['questions'][number]],
+          groups: [],
+          settings: {
+            isPublic: true,
+            allowMultipleResponses: false,
+            showProgressBar: true,
+            shuffleQuestions: false,
+            requireLogin: false,
+            thankYouMessage: '감사합니다',
+          },
+        } satisfies SurveyVersionSnapshot,
+      })
+      .returning({ id: surveyVersionsTable.id });
+    if (!version) throw new Error('survey_version 삽입 실패');
+
+    const start = {
+      surveyId: survey.id,
+      sessionId: 'reset-signal-session-1',
+      versionId: version.id,
+      questionId: question.id,
+      value: '홍길동',
+      currentStepId: `group:${survey.id}`,
+      clientSignals: CLIENT_SIGNALS,
+    };
+    const created = await client.response.createWithFirstAnswer(start);
+    if (created.kind !== 'created') throw new Error('created 분기 기대');
+    await db
+      .update(surveyResponsesTable)
+      .set({ deletedAt: new Date() })
+      .where(eq(surveyResponsesTable.id, created.id));
+
+    await expect(
+      client.response.saveDraft({ responseId: created.id, answers: { [question.id]: '김철수' }, seq: 7 }),
+    ).rejects.toMatchObject({ code: 'RESPONSE_RESET', status: 410 });
+    await expect(client.response.createWithFirstAnswer(start)).rejects.toMatchObject({
+      code: 'RESPONSE_RESET',
+    });
+    await expect(
+      client.response.complete({ responseId: created.id, data: { questionResponses: { [question.id]: '김철수' } } }),
+    ).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
+
+    const [row] = await db
+      .select({ status: surveyResponsesTable.status, questionResponses: surveyResponsesTable.questionResponses })
+      .from(surveyResponsesTable)
+      .where(eq(surveyResponsesTable.id, created.id));
+    expect(row).toEqual({ status: 'in_progress', questionResponses: { [question.id]: '홍길동' } });
+
+    // 설문을 중단해도 지운 세션의 응답 시작 재전송은 중단 안내가 아니라 응답 초기화 신호다(Codex 리뷰). 새 세션은 중단 안내 그대로.
+    await db.update(surveysTable).set({ isPaused: true }).where(eq(surveysTable.id, survey.id));
+    await expect(client.response.createWithFirstAnswer(start)).rejects.toMatchObject({
+      code: 'RESPONSE_RESET',
+    });
+    await expect(
+      client.response.createWithFirstAnswer({ ...start, sessionId: 'reset-signal-session-2' }),
+    ).resolves.toMatchObject({ kind: 'blocked', reason: 'survey_paused' });
   });
 });

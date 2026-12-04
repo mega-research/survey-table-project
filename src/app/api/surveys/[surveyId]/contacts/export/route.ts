@@ -1,18 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAuth } from '@/lib/auth';
-import { canAccessSurvey, isGuestUser } from '@/lib/auth/guest-grants';
+import { checkScopedSurveyCapabilityRest } from '@/server/rest-survey-access';
 import { withRouteLogging, type RouteLogContext } from '@/lib/logger';
-import { resolveExportColumns } from '@/lib/operations/contacts-export-format';
-import {
-  buildContactsExportWorkbook,
-  decryptPiiForExport,
-} from '@/server/operations/services/contacts-export';
-import {
-  getContactColumnScheme,
-  listContactsForExport,
-  MAX_CONTACT_EXPORT_ROWS,
-} from '@/server/read-models/contacts';
+import { INTERNAL_DOWNLOAD_OPTIONS } from '@/lib/operations/contacts-export-format';
+import { buildContactsExportFile } from '@/server/operations/services/contacts-export';
+import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 import { loadOperationsDataScope } from '@/server/data-scope';
 
 // 대형 명단 + PII 복호화 대비 (기본 10초 → 30초)
@@ -22,9 +15,10 @@ const XLSX_MIME =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 /**
- * 조사 대상 명단 엑셀 다운로드.
- * PII 를 평문으로 내보내므로 응답 export 라우트와 동일하게
- * requireAuth + 게스트 설문 스코프 가드(canAccessSurvey)를 적용한다.
+ * 조사 대상 명단 엑셀 다운로드 — 내부 계정 주소.
+ * PII 를 평문으로 내보내므로 requireAuth + 설문 관문(checkScopedSurveyCapabilityRest,
+ * contacts.export)을 적용한다. 외주 실사 링크의 짝은 `/fw/<token>/operations/contacts/export` 이고
+ * 본문(`buildContactsExportFile`)을 함께 쓴다.
  */
 async function handleContactsExport(
   request: NextRequest,
@@ -39,74 +33,31 @@ async function handleContactsExport(
     // 어떤 값·id 매핑도 싣지 않는다 (contacts-export.server.ts 의 기존 원칙과 동일).
     ctx.bind({
       userId: user.id,
-      role: isGuestUser(user.id) ? 'guest' : 'admin',
+      role: 'admin',
       surveyId,
     });
-    if (!canAccessSurvey(user.id, surveyId)) {
-      return NextResponse.json({ error: '권한이 없습니다.' }, { status: 403 });
-    }
+    // 설문 관문 — requireAuth 가 비내부 계정을 들이지 않고, 관문이 capability 로 판정한다
+    // (contacts.export). PII 평문 export 라 타 팀 설문은 존재부터 은닉한다(404).
+    const denied = await checkScopedSurveyCapabilityRest(user, surveyId, 'contacts.export');
+    if (denied) return denied;
 
     const scope = await loadOperationsDataScope(surveyId);
-
-    const scheme = await getContactColumnScheme(surveyId, scope);
-    if (!scheme) {
-      return NextResponse.json(
-        { error: '컬럼 스킴이 없습니다. 명단을 먼저 업로드하세요.' },
-        { status: 400 },
-      );
+    const result = await buildContactsExportFile({
+      surveyId,
+      scope,
+      // 계정만 지나는 주소 — 담당 범위 축이 없다.
+      share: FIELDWORK_SHARE_ALL,
+      requestedColumns: request.nextUrl.searchParams.getAll('cols'),
+      candidateOptions: INTERNAL_DOWNLOAD_OPTIONS,
+    });
+    if (result.kind === 'rejected') {
+      return NextResponse.json({ error: result.message }, { status: 400 });
     }
-
-    const columns = resolveExportColumns(
-      request.nextUrl.searchParams.getAll('cols'),
-      scheme,
-    );
-    if (columns.length === 0) {
-      return NextResponse.json({ error: '선택된 컬럼이 없습니다.' }, { status: 400 });
-    }
-
-    const sourceRows = await listContactsForExport(surveyId, scope);
-    ctx.bind({ columnCount: columns.length, rowCount: sourceRows.length });
-    if (sourceRows.length > MAX_CONTACT_EXPORT_ROWS) {
-      return NextResponse.json(
-        {
-          error: `다운로드 상한(${MAX_CONTACT_EXPORT_ROWS.toLocaleString('ko-KR')}건)을 초과했습니다.`,
-        },
-        { status: 400 },
-      );
-    }
-
-    // 선택된 PII 컬럼만 일괄 복호화
-    const piiColumnKeys = columns
-      .filter((c) => c.source.startsWith('pii.'))
-      .map((c) => c.source.slice('pii.'.length));
-    const piiMap = await decryptPiiForExport(
-      sourceRows.map((r) => r.id),
-      piiColumnKeys,
-    );
-
-    const inviteBaseUrl = (process.env['NEXT_PUBLIC_APP_URL'] ?? '').replace(/\/+$/, '');
-    const rows = sourceRows.map((r) => ({
-      resid: r.resid,
-      attrs: r.attrs,
-      piiPlain: piiMap.get(r.id) ?? {},
-      latestResultCode: r.latestResultCode,
-      latestAttemptNo: r.latestAttemptNo,
-      latestMailStatus: r.latestMailStatus,
-      progressPct: r.progressPct,
-      responseStatus: r.responseStatus,
-      inviteCode: r.inviteCode,
-    }));
-
-    const workbook = buildContactsExportWorkbook(columns, rows, inviteBaseUrl);
-    const buffer = await workbook.xlsx.writeBuffer();
-
-    // Content-Disposition 은 ByteString 만 허용 — 한글은 퍼센트 인코딩 (기존 export 라우트 관행)
-    const dateSlice = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const filename = `${encodeURIComponent('조사대상')}_${dateSlice}.xlsx`;
-    return new NextResponse(buffer, {
+    ctx.bind({ columnCount: result.columnCount, rowCount: result.rowCount });
+    return new NextResponse(result.buffer, {
       headers: {
         'Content-Type': XLSX_MIME,
-        'Content-Disposition': `attachment; filename="${filename}"`,
+        'Content-Disposition': `attachment; filename="${result.filename}"`,
         // PII 평문 응답 캐시 방지
         'Cache-Control': 'no-store',
       },

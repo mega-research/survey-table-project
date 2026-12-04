@@ -3,13 +3,14 @@
 import { useEffect, useId, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 
-import { CheckCircle2, Loader2 } from 'lucide-react';
+import { CheckCircle2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { Spinner } from '@/components/ui/spinner';
 import { getErrorMessage } from '@/lib/get-error-message';
 import { SMS_DEFAULT_BUTTON_LABEL } from '@/lib/sms/message';
 import {
@@ -30,6 +31,7 @@ import { client } from '@/shared/lib/rpc';
 
 import { SmsPreviewPanel } from './sms-preview-panel';
 import { SmsTokenMenu } from './sms-token-menu';
+import { internalOperationsPaths } from '@/utils/operations-paths';
 
 interface Props {
   surveyId: string;
@@ -156,7 +158,7 @@ export function SmsTemplateEditForm({ surveyId, catalog, sample, linkPlaceholder
           const saved = await client.sms.templates.create({ surveyId, input: saveInput });
           setSavedAt(Date.now());
           // 새 id 의 편집 주소로 자리를 옮긴다 — 다음 저장은 고치기로 간다.
-          router.replace(`/admin/surveys/${surveyId}/operations/sms/templates/${saved.id}/edit`);
+          router.replace(internalOperationsPaths(surveyId).smsTemplateEdit(saved.id));
         }
       } catch (err) {
         setError(getErrorMessage(err, '저장하지 못했습니다. 잠시 후 다시 시도해 주세요.'));
@@ -311,7 +313,7 @@ export function SmsTemplateEditForm({ surveyId, catalog, sample, linkPlaceholder
             <Button type="button" onClick={onSave} disabled={!canSave}>
               {pending ? (
                 <>
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden />
+                  <Spinner aria-hidden className="mr-1.5 size-3.5" />
                   저장 중...
                 </>
               ) : (

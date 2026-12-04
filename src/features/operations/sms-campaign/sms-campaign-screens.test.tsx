@@ -72,7 +72,7 @@ describe('문자 회차 목록', () => {
       expect.arrayContaining(['#1', '4', '2', '1', '발송 중']),
     );
     expect(within(row).getByRole('link', { name: '#1' }).getAttribute('href')).toBe(
-      '/admin/surveys/sv-1/operations/sms/campaigns/c-1',
+      '/surveys/sv-1/operations/sms/campaigns/c-1',
     );
   });
 
@@ -106,18 +106,18 @@ describe('문자 회차 목록', () => {
   it('회차가 없으면 첫 발송으로 잇는다', () => {
     render(<SmsCampaignsList surveyId="sv-1" rows={[]} />);
     expect(screen.getByRole('link', { name: /첫 단체 문자 보내기/ }).getAttribute('href')).toBe(
-      '/admin/surveys/sv-1/operations/sms/campaigns/new',
+      '/surveys/sv-1/operations/sms/campaigns/new',
     );
   });
 });
 
 describe('문자 회차 상세 — 수신자 표', () => {
   const props = {
-    basePath: '/admin/surveys/sv-1/operations/sms/campaigns/c-1',
+    basePath: '/surveys/sv-1/operations/sms/campaigns/c-1',
     total: 4,
     page: 1,
     pageSize: 25,
-    displayColumns: [{ key: '업체명', label: '업체명', kind: 'attrs' as const }],
+    displayColumns: [{ key: '업체명', label: '업체명', kind: 'attrs' as const, source: 'attrs.업체명' as const }],
     showResid: true,
   };
 

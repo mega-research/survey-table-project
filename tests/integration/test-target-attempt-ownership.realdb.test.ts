@@ -127,7 +127,7 @@ run('익명 테스트 저장과 첫 대상자 생성 경쟁', () => {
           surveyId,
           requestedCount: 1,
           requireEmptyTestScope: false,
-          isGuest: false,
+          isExternal: false,
         });
         await tx.execute(sql`
           INSERT INTO contact_targets (id,survey_id,resid,is_test,invite_code)
@@ -965,5 +965,95 @@ run('대상자 테스트 응답 재사용과 attempt 소유권', () => {
           WHERE sr.contact_target_id=${concurrentTargetId} AND tra.status='active') AS active_attempts
     `);
     expect(counts[0]).toEqual({ responses: 1, active_attempts: 1 });
+  });
+});
+
+// 이 화면의 회차가 가리키던 응답이 휴지통으로 갔다 — 첫 답이 커밋된 뒤 응답을 못 받고 다시 보낸 사이. 다른 화면의 회차로 보지 않고
+// 응답 초기화 신호(410)로 처음 화면 안내로 잇는다(Codex 리뷰 · 12/04 사용자 결정). 살아 있는 다른 회차와의 충돌은 종전대로 CONFLICT.
+run('대상자 테스트 — 자기 회차의 응답이 휴지통에 있으면', () => {
+  const surveyId = randomUUID();
+  const targetId = randomUUID();
+  const responseId = randomUUID();
+  const attemptId = randomUUID();
+
+  beforeAll(async () => {
+    await db.execute(
+      sql`INSERT INTO surveys (id,title,test_mode_enabled) VALUES (${surveyId},'trashed-attempt',true)`,
+    );
+    await db.execute(sql`
+      INSERT INTO contact_targets (id,survey_id,resid,is_test,invite_code)
+      VALUES (${targetId},${surveyId},1,true,${randomUUID()})
+    `);
+    await db.execute(sql`
+      INSERT INTO survey_responses (id,survey_id,question_responses,is_test,contact_target_id,session_id,is_completed,status,deleted_at)
+      VALUES (${responseId},${surveyId},${JSON.stringify({ q1: '지운 답' })}::jsonb,true,${targetId},'tab-session',false,'in_progress',now())
+    `);
+    await db.execute(sql`
+      INSERT INTO test_response_attempts (id,response_id,session_id,status)
+      VALUES (${attemptId},${responseId},'tab-session','active')
+    `);
+  });
+
+  afterAll(async () => {
+    await db.execute(sql`DELETE FROM surveys WHERE id=${surveyId}`);
+  });
+
+  it('같은 회차 · 같은 세션의 재전송은 응답 초기화 신호이고 새 행을 만들지 않는다', async () => {
+    await expect(
+      db.transaction((tx) =>
+        acquireTestTargetResponse(tx, {
+          surveyId,
+          contactTargetId: targetId,
+          sessionId: 'tab-session',
+          attemptId,
+          currentStepId: 'step-1',
+        }),
+      ),
+    ).rejects.toMatchObject({ code: 'RESPONSE_RESET', status: 410 });
+    const rows = await db.execute<{ n: number }>(
+      sql`SELECT count(*)::int AS n FROM survey_responses WHERE contact_target_id=${targetId}`,
+    );
+    expect(rows[0]?.n).toBe(1);
+  });
+
+  it('같은 대상에 새 응답 B 가 생겼어도 지운 A 를 가리키는 회차의 재전송은 응답 초기화 신호 — B 는 그대로', async () => {
+    const bId = randomUUID();
+    await db.execute(sql`
+      INSERT INTO survey_responses (id,survey_id,question_responses,is_test,contact_target_id,session_id,is_completed,status)
+      VALUES (${bId},${surveyId},${JSON.stringify({ q1: 'B 답' })}::jsonb,true,${targetId},'b-session',false,'in_progress')
+    `);
+    try {
+      await expect(
+        db.transaction((tx) =>
+          acquireTestTargetResponse(tx, {
+            surveyId,
+            contactTargetId: targetId,
+            sessionId: 'tab-session',
+            attemptId,
+            currentStepId: 'step-1',
+          }),
+        ),
+      ).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
+      const rows = await db.execute<{ question_responses: Record<string, unknown>; session_id: string }>(
+        sql`SELECT question_responses, session_id FROM survey_responses WHERE id=${bId}`,
+      );
+      expect(rows[0]).toEqual({ question_responses: { q1: 'B 답' }, session_id: 'b-session' });
+    } finally {
+      await db.execute(sql`DELETE FROM survey_responses WHERE id=${bId}`);
+    }
+  });
+
+  it('다른 세션이 같은 회차 id 로 오면 종전대로 다른 화면 거부', async () => {
+    await expect(
+      db.transaction((tx) =>
+        acquireTestTargetResponse(tx, {
+          surveyId,
+          contactTargetId: targetId,
+          sessionId: 'other-session',
+          attemptId,
+          currentStepId: 'step-1',
+        }),
+      ),
+    ).rejects.toThrow('테스트 세션이 다른 화면에서 시작되었습니다');
   });
 });

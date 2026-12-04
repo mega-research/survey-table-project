@@ -4,12 +4,18 @@ import { and, eq, sql } from 'drizzle-orm';
 
 import { db } from '@/db';
 import { contactTargets, surveys } from '@/db/schema';
+import { isShownInMail } from '@/lib/contacts/mail-display-columns';
 import { normalizeContactColumnScheme } from '@/lib/operations/contacts-format';
 import {
   targetScopeCondition,
   type OperationsDataScope,
 } from '@/server/data-scope';
-import { FILTER_NONE_VALUE, FILTER_SOURCE } from '@/lib/operations/filter-shared';
+import { FILTER_SOURCE, shapeColumnValues } from '@/lib/operations/filter-shared';
+import {
+  type FieldworkShare,
+  shareHiddenAttrsKey,
+  shareTargetCondition,
+} from '@/server/fieldwork-share-scope';
 import { hydrateProfileColumns } from '@/lib/operations/profile-columns-format';
 import { getProfileColumnScheme } from '@/server/read-models/profile-column-scheme';
 
@@ -31,6 +37,11 @@ export interface ListContactAttrValuesInput {
   surveyId: string;
   attrsKey: string;
   scope: OperationsDataScope;
+  /**
+   * 담당 범위(`server/fieldwork-share-scope`) — 값 목록·숫자 아님 수가 범위 밖 대상의 값으로 새지 않게.
+   * 필수다: 빠뜨린 호출이 설문 전체의 attrs 값을 외주에게 보내는 일이 타입상 생기지 않게.
+   */
+  share: FieldworkShare;
 }
 
 export interface ListContactAttrValuesResult {
@@ -41,7 +52,8 @@ export interface ListContactAttrValuesResult {
 }
 
 /**
- * 컬럼 스킴 화이트리스트 검증: 보이는(hidden 아님) attrs 컬럼만 허용.
+ * 컬럼 스킴 화이트리스트 검증: 어느 표에든 보이는 attrs 컬럼만 허용 — 조사 대상 목록(hidden 아님) ·
+ * 단체 메일 미리보기(메일 표시) · 응답 내역 표시 스킴.
  * attrs JSONB 는 임의 key 를 담으므로 URL 직접 조작으로 스킴 밖 key 를 열거하는 것을 막는다.
  */
 export async function assertAttrColumnAllowed(
@@ -60,7 +72,10 @@ export async function assertAttrColumnAllowed(
   // getContactColumnScheme 를 거치지 않고 직접 읽는 경로라 같은 JSONB 보정이 필요하다.
   const scheme = normalizeContactColumnScheme(schemeRow?.scheme ?? null);
   const source = `${FILTER_SOURCE.ATTRS_PREFIX}${attrsKey}`;
-  let allowed = scheme?.columns.some((c) => c.source === source && !c.hidden) ?? false;
+  // 메일 표시는 조사 대상 목록의 hidden 과 독립이다 — 목록에서 숨기고 단체 메일 미리보기에만 올린 열도
+  // 그 표의 깔때기가 값을 읽는다(`isShownInMail`).
+  let allowed =
+    scheme?.columns.some((c) => c.source === source && (!c.hidden || isShownInMail(c))) ?? false;
   if (!allowed) {
     // 응답 내역 표시 스킴은 조사 대상 스킴과 독립적으로 attrs 컬럼을 표시할 수 있다 —
     // 조사 대상에선 숨기고 응답 내역에서만 표시한 컬럼의 깔때기 distinct 조회를
@@ -87,7 +102,9 @@ export async function assertAttrColumnAllowed(
 export async function listContactAttrValues(
   input: ListContactAttrValuesInput,
 ): Promise<ListContactAttrValuesResult> {
-  const { surveyId, attrsKey, scope } = input;
+  const { surveyId, attrsKey, scope, share } = input;
+  // 범위를 가르는 열은 범위 게스트에게 없는 열이다 — 스킴 밖 열과 같은 거부로 접는다.
+  if (shareHiddenAttrsKey(share) === attrsKey) throw new ForbiddenAttrColumnError(attrsKey);
   await assertAttrColumnAllowed(surveyId, attrsKey, scope);
 
   const valueExpr = sql<string>`${contactTargets.attrs} ->> ${attrsKey}`;
@@ -103,6 +120,7 @@ export async function listContactAttrValues(
         and(
           eq(contactTargets.surveyId, surveyId),
           targetScopeCondition(scope),
+          shareTargetCondition(share),
           sql`${valueExpr} IS NOT NULL AND ${valueExpr} <> ''`,
         ),
       )
@@ -118,23 +136,25 @@ export async function listContactAttrValues(
         and(
           eq(contactTargets.surveyId, surveyId),
           targetScopeCondition(scope),
+          shareTargetCondition(share),
           sql`(${valueExpr} IS NULL OR ${valueExpr} = '')`,
         ),
       )
       .limit(1),
   ]);
 
-  const truncated = rows.length > ATTR_VALUES_CHECKBOX_LIMIT;
-  // SQL ORDER BY 1 은 텍스트 사전순 — 체크박스 목록은 자연 정렬(숫자 인식)로 재정렬.
-  // 체크박스 케이스(≤상한)는 전체가 조회되므로 후정렬로 충분하다.
-  const values = rows
-    .slice(0, ATTR_VALUES_CHECKBOX_LIMIT)
-    .map((r) => r.v)
-    // 센티널과 같은 실제 값은 선택지에서 제외 — 파서가 빈 값으로 승격시키므로
-    // 노출하면 사용자가 고른 값과 다른 행이 걸린다.
-    .filter((v) => v !== FILTER_NONE_VALUE)
-    .sort((a, b) => a.localeCompare(b, 'ko', { numeric: true }));
-  return { values, truncated, hasEmpty: emptyRows.length > 0 };
+  // SQL ORDER BY 1 은 텍스트 사전순 — 체크박스 목록은 자연 정렬(숫자 인식)로 재정렬하고, 센티널과 같은 실제 값은
+  // 선택지에서 뺀다(파서가 빈 값으로 승격시키므로 노출하면 고른 값과 다른 행이 걸린다). 상한을 넘으면 글자 칸 폴백.
+  // 체크박스 케이스(≤상한)는 전체가 조회되므로 후정렬로 충분하다 — 값 목록 후처리 한 벌(shapeColumnValues).
+  const shaped = shapeColumnValues(
+    rows.map((r) => ({ value: r.v })),
+    { limit: ATTR_VALUES_CHECKBOX_LIMIT, overflow: 'flag' },
+  );
+  return {
+    values: shaped.values.map((r) => r.value),
+    truncated: shaped.overflowed,
+    hasEmpty: emptyRows.length > 0,
+  };
 }
 
 /**
@@ -145,7 +165,9 @@ export async function listContactAttrValues(
 export async function countNonNumericAttrValues(
   input: ListContactAttrValuesInput,
 ): Promise<number> {
-  const { surveyId, attrsKey, scope } = input;
+  const { surveyId, attrsKey, scope, share } = input;
+  // 범위를 가르는 열은 범위 게스트에게 없는 열이다 — 스킴 밖 열과 같은 거부로 접는다.
+  if (shareHiddenAttrsKey(share) === attrsKey) throw new ForbiddenAttrColumnError(attrsKey);
   await assertAttrColumnAllowed(surveyId, attrsKey, scope);
   const valueExpr = sql<string>`${contactTargets.attrs} ->> ${attrsKey}`;
   const [row] = await db
@@ -155,6 +177,7 @@ export async function countNonNumericAttrValues(
       and(
         eq(contactTargets.surveyId, surveyId),
         targetScopeCondition(scope),
+        shareTargetCondition(share),
         sql`${valueExpr} IS NOT NULL AND ${valueExpr} <> '' AND ${valueExpr} !~ '^[0-9]+$'`,
       ),
     );

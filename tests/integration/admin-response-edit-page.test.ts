@@ -1,3 +1,4 @@
+import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 import { describe, expect, it, vi } from 'vitest';
 import { extractRawSql } from './_helpers/result-code-mock';
 
@@ -7,8 +8,15 @@ const RESPONSE_ID = '00000000-0000-4000-8000-000000000053';
 const CONTACT_ID = '00000000-0000-4000-8000-000000000054';
 
 vi.mock('next/navigation', () => ({ notFound: vi.fn() }));
-vi.mock('@/lib/auth/require-survey-ownership', () => ({
-  requireSurveyOwnership: vi.fn(),
+// 이 테스트의 관심사는 컨택 스코프 격리다. 페이지를 요청 스코프 밖에서 직접 부르므로
+// headers() 를 쓰는 진입 관문(티켓 10 의 콘솔 페이지 관문)은 통과시켜 두고 스코프 관심사만
+// 본다 — 관문 자체는 src/server/page-survey-access.test.ts 가 본다.
+vi.mock('@/server/page-survey-access', () => ({
+  assertSurveyConsolePageAccess: vi.fn(async () => ({
+    id: 'u-1',
+    isSuperadmin: false,
+    userType: 'internal',
+  })),
 }));
 vi.mock('@/server/read-models/responses', () => ({
   getResponseById: vi.fn(async () => ({
@@ -49,18 +57,27 @@ vi.mock('@/db', () => ({
 vi.mock('@/server/read-models/contact-prior-answers', () => ({
   lookupPriorAnswersByContactTarget: vi.fn(async () => null),
 }));
-vi.mock(
-  '@/app/admin/surveys/[id]/operations/profiles/[responseId]/edit/admin-response-editor',
-  () => ({
-    AdminResponseEditor: () => null,
-  }),
-);
+vi.mock('@/app/_operations/admin-response-editor', () => ({
+  AdminResponseEditor: () => null,
+}));
 
 import { lookupPriorAnswersByContactTarget } from '@/server/read-models/contact-prior-answers';
 
-import AdminResponseEditPage from '@/app/admin/surveys/[id]/operations/profiles/[responseId]/edit/page';
+import { ResponseEditScreen } from '@/app/_operations/response-edit-screen';
 
-describe('AdminResponseEditPage contact scope', () => {
+// 본문은 내부 콘솔과 외주 링크 트리가 함께 쓴다(ADR-0027) — 스코프 격리는 본문의 계약이다.
+function renderScreen() {
+  return ResponseEditScreen({
+    surveyId: SURVEY_ID,
+    responseId: RESPONSE_ID,
+    basePath: `/surveys/${SURVEY_ID}/operations`,
+    scope: 'real' as never,
+    idx: null,
+    share: FIELDWORK_SHARE_ALL,
+  });
+}
+
+describe('ResponseEditScreen contact scope', () => {
   // AdminResponseEditor 로 전달되는 props 전체를 찾는다 — initialContactAttrs 는
   // 이 컴포넌트에만 있는 고유 prop 이라 이 컴포넌트 노드 식별자로도 재사용한다.
   function findEditorProps(node: unknown): Record<string, unknown> | null {
@@ -80,10 +97,7 @@ describe('AdminResponseEditPage contact scope', () => {
   }
 
   it('같은 test scope라도 다른 설문의 contact attrs를 응답 편집기에 전달하지 않는다', async () => {
-    const rendered = await AdminResponseEditPage({
-      params: Promise.resolve({ id: SURVEY_ID, responseId: RESPONSE_ID }),
-      searchParams: Promise.resolve({}),
-    });
+    const rendered = await renderScreen();
 
     const props = findEditorProps(rendered);
     expect(props?.['initialContactAttrs']).toEqual({});
@@ -93,10 +107,7 @@ describe('AdminResponseEditPage contact scope', () => {
   });
 
   it('이월 응답 조회도 이 설문·이 파티션으로 못 박아 부른다', async () => {
-    await AdminResponseEditPage({
-      params: Promise.resolve({ id: SURVEY_ID, responseId: RESPONSE_ID }),
-      searchParams: Promise.resolve({}),
-    });
+    await renderScreen();
 
     expect(vi.mocked(lookupPriorAnswersByContactTarget)).toHaveBeenCalledWith({
       surveyId: SURVEY_ID,

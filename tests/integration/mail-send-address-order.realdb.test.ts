@@ -8,11 +8,13 @@ import { buildPiiRows, type PiiInput } from '@/lib/crypto/contact-pii-repo';
 import { createCampaign } from '@/server/mail/services/campaigns';
 import { preflightRecipients } from '@/server/mail/services/campaigns-read';
 import { lookupContactByToken } from '@/server/mail/services/unsubscribe';
+import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 import { getContactSampleById } from '@/server/read-models/contact-sample';
 import { loadBouncedAddresses } from '@/server/read-models/send-address';
 import type { ContactColumnScheme } from '@/shared/contracts/contacts';
 
-vi.mock('@/lib/inngest/client', () => ({
+vi.mock('@/lib/inngest/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/inngest/client')>()),
   inngest: { send: vi.fn(async () => undefined) },
 }));
 
@@ -99,8 +101,9 @@ run('메일 발송 주소 순서 — 컬럼 설정이 실제 발송 주소를 �
 
     const result = await createCampaign(
       { surveyId, mailTemplateId: templateId, title: '기본', contactTargetIds: [id] },
-      randomUUID(),
+      { accountUserId: randomUUID(), fieldworkLinkId: null },
       false,
+      { share: FIELDWORK_SHARE_ALL },
     );
 
     expect((await sentAddresses(result.campaignId)).get(id)).toBe('ceo@example.com');
@@ -125,8 +128,9 @@ run('메일 발송 주소 순서 — 컬럼 설정이 실제 발송 주소를 �
         title: '실무자 우선',
         contactTargetIds: [both, secondStaffOnly, ceoOnly],
       },
-      randomUUID(),
+      { accountUserId: randomUUID(), fieldworkLinkId: null },
       false,
+      { share: FIELDWORK_SHARE_ALL },
     );
 
     const sent = await sentAddresses(result.campaignId);
@@ -135,7 +139,7 @@ run('메일 발송 주소 순서 — 컬럼 설정이 실제 발송 주소를 �
     expect(sent.get(ceoOnly)).toBe('ceo-c@example.com');
 
     // 미리보기와 수신거부 화면도 같은 주소를 본다.
-    expect((await getContactSampleById(surveyId, both, 'real'))?.email).toBe('staff-a@example.com');
+    expect((await getContactSampleById(surveyId, both, 'real', FIELDWORK_SHARE_ALL))?.email).toBe('staff-a@example.com');
     const [target] = await db
       .select({ token: contactTargets.unsubscribeToken })
       .from(contactTargets)
@@ -168,8 +172,9 @@ run('메일 발송 주소 순서 — 컬럼 설정이 실제 발송 주소를 �
         title: '대표자 제외',
         contactTargetIds: [hasStaff, ceoOnly],
       },
-      randomUUID(),
+      { accountUserId: randomUUID(), fieldworkLinkId: null },
       false,
+      { share: FIELDWORK_SHARE_ALL },
     );
     const sent = await sentAddresses(result.campaignId);
     expect(sent.get(hasStaff)).toBe('staff-d@example.com');

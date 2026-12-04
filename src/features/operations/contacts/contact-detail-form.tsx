@@ -47,13 +47,18 @@ import type {
   ResponseEditLogRow,
 } from '@/shared/contracts/contacts-io';
 import type { SmsHistoryRow } from '@/shared/contracts/sms-io';
+
+import type { ContactDetailPermissions } from './contact-detail-permissions';
 import { client } from '@/shared/lib/rpc';
+
+import { operationsPaths } from '@/utils/operations-paths';
 
 interface ContactDetailFormProps {
   surveyId: string;
+  /** 이 콘솔의 주소 접두 — 저장·삭제 뒤 돌아갈 목록이 자기 트리 안이다. */
+  basePath: string;
   scheme: ContactColumnScheme;
   resultCodes: ContactResultCode[];
-  systemFieldKeys?: { group?: string };
   /** 편집 모드: 기존 조사 대상 정보. 신규 모드: undefined. */
   initial?: {
     id: string;
@@ -64,8 +69,14 @@ interface ContactDetailFormProps {
     memo: string | null;
     contactMethod: ContactMethod | null;
     respondedAt: Date | null;
-    inviteToken: string;
-    inviteCode: string;
+    /**
+     * 대행 진입점이 될 초대 코드 — **null 이면 이 주체는 대신 누를 수 없다**.
+     *
+     * 원문 토큰(`inviteToken`)은 여기 없다. 이 화면이 쓰는 것은 짧은 링크를 만드는 코드
+     * 하나이고, 쓰지도 않는 값을 payload 에 실으면 감추는 의미가 사라진다 — 판정은 서버
+     * 투영(`ContactDetailScreen`)이 하고 여기는 받은 것만 그린다.
+     */
+    inviteCode: string | null;
     responseId: string | null;
     /** 수정 대상 응답이 재응답 허용 대상 상태인지 — 버튼 노출 판정 (respondedAt 링크 누락 대비). */
     responseReeditable?: boolean;
@@ -80,8 +91,8 @@ interface ContactDetailFormProps {
   /** 단건 메일 발송 다이얼로그용 (편집 모드에서만 의미). */
   mailSend?: { templates: MailTemplateOption[]; disabledReason: string | null };
   /**
-   * 문자 발송 현황 카드와 단건 문자 발송 창 (편집 모드에서만). **게스트에게는 내리지 않는다** — 문자
-   * 표면은 게스트에게 닫혀 있다. 없으면 카드를 그리지 않는다. 메일 기록(`mailHistory`)과 따로다.
+   * 문자 발송 현황 카드와 단건 문자 발송 창 (편집 모드에서만). 서버가 `permissions.sms`(`mail.send`) 일 때만
+   * 읽어 내린다 — 외주 링크에는 읽지도 내리지도 않는다. 없으면 카드를 그리지 않는다. 메일 기록(`mailHistory`)과 따로다.
    */
   sms?: {
     history: SmsHistoryRow[];
@@ -90,26 +101,32 @@ interface ContactDetailFormProps {
     templates: SmsTemplateOption[];
     disabledReason: string | null;
   };
-  /** 응답 초기화 버튼 노출 — authed 전용 RPC 라 게스트는 false. */
-  canReset?: boolean;
   /**
-   * 「컨택원」 드롭다운 (편집 모드에서만). 게스트에게는 내리지 않는다 — 내부 실사 운영 정보.
+   * 이 주체가 이 화면에서 무엇을 할 수 있는가 — 서버가 판정을 풀어 넘긴 것 (티켓 08).
+   *
+   * 클라이언트 컴포넌트라 capability 집합을 그대로 받을 수 없어 불리언 묶음으로 온다.
+   * 푸는 자리는 `contactDetailPermissions` 한 곳이다.
+   */
+  permissions: ContactDetailPermissions;
+  /**
+   * 「컨택원」 드롭다운 (편집 모드에서만). 내부 콘솔만 내린다 — 내부 실사 운영 정보라
+   * 외주 실사 링크 콘솔에는 없다.
    */
   assignment?: { currentId: string | null; options: ContactAssignmentOption[] };
 }
 
 export function ContactDetailForm({
   surveyId,
+  basePath,
   scheme,
   resultCodes,
-  systemFieldKeys,
   initial,
   mailHistory = [],
   editLogs = [],
   targetEditLogs = [],
   mailSend,
   sms,
-  canReset = false,
+  permissions,
   assignment,
 }: ContactDetailFormProps) {
   const router = useRouter();
@@ -220,7 +237,7 @@ export function ContactDetailForm({
       try {
         await client.contacts.targets.remove({ surveyId, id: initial.id });
         // 삭제 후엔 dirty 무시 → router.push 직접
-        router.push(contactsListHref(surveyId, listQuery));
+        router.push(contactsListHref(operationsPaths(basePath).contacts, listQuery));
       } catch (e) {
         setError((e as Error).message);
       }
@@ -287,11 +304,25 @@ export function ContactDetailForm({
     // React Compiler 는 try 본문의 conditional spread·논리연산·optional call 을 낮추지
     // 못한다. 페이로드 조각과 ref 스냅샷·편집 대상을 try 밖에서 확정해 두고 안에서는 값만 쓴다.
     const piiPatch = updatesForAction !== undefined ? { piiUpdates: updatesForAction } : {};
-    const systemFieldsPatch = systemFieldKeys !== undefined ? { systemFieldKeys } : {};
     const editTarget = isEdit && initial ? initial : null;
     startTransition(async () => {
       try {
-        if (editTarget) {
+        if (editTarget && !permissions.editInfo) {
+          // **메모·연락 방법만 쓰는 좁은 표면**이다(`contacts.targets.setMemo`).
+          // 형제 `update` 와 요구 capability 가 다른 것이 그 표면의 존재 이유이고
+          // (writeAttempts ↔ editInfo), 여기서 `update` 를 부르면 정보 수정 권한이 없는 주체가
+          // 거부당한다 — 화면은 메모만 고쳤는데 저장이 실패한다.
+          await client.contacts.targets.setMemo({
+            surveyId,
+            id: editTarget.id,
+            memo,
+            contactMethod,
+          });
+          const attemptCard = attemptCardRef.current;
+          if (attemptCard) await attemptCard.flushIfSelected();
+          router.refresh();
+          setSuccessMessage('저장 완료');
+        } else if (editTarget) {
           await client.contacts.targets.update({
             id: editTarget.id,
             surveyId,
@@ -299,10 +330,10 @@ export function ContactDetailForm({
             ...piiPatch,
             memo,
             contactMethod,
-            ...systemFieldsPatch,
           });
-          // I2: localScheme 이 prop scheme 과 다르면 컬럼 스킴도 함께 저장
-          if (!schemeEqual(localScheme, scheme)) {
+          // I2: localScheme 이 prop scheme 과 다르면 컬럼 스킴도 함께 저장. 컬럼 토글은 명단 관리
+          // 권한에만 그려지지만, 정보 수정만 가진 주체(외주 링크)의 저장이 컬럼 표면을 부르지 않게 한 번 더 묻는다.
+          if (permissions.manageContacts && !schemeEqual(localScheme, scheme)) {
             await client.contacts.columns.update({ surveyId, scheme: localScheme });
           }
           // 회차 라디오 선택돼 있으면 함께 추가 선택 안 됐으면 silent no-op.
@@ -320,12 +351,11 @@ export function ContactDetailForm({
             ...piiPatch,
             memo,
             contactMethod,
-            ...systemFieldsPatch,
           });
           // 신규 저장 성공 → 방금 만든 대상의 상세 페이지로 이동.
           // new 페이지에 머물면 폼 입력이 남아 isDirty 가 계속 true → 목록 이동 시
           // confirm alert 오발생 + 재저장 시 중복 생성. push 로 떠나 둘 다 해소.
-          router.push(contactDetailHref(surveyId, created.id, listQuery));
+          router.push(contactDetailHref(operationsPaths(basePath).contacts, created.id, listQuery));
         }
       } catch (e) {
         setError((e as Error).message);
@@ -335,7 +365,7 @@ export function ContactDetailForm({
 
   function goList() {
     if (!confirmIfDirty()) return;
-    router.push(contactsListHref(surveyId, listQuery));
+    router.push(contactsListHref(operationsPaths(basePath).contacts, listQuery));
   }
 
   return (
@@ -361,6 +391,7 @@ export function ContactDetailForm({
         <div>
           <ContactInfoCard
             surveyId={surveyId}
+            basePath={basePath}
             resid={initial?.resid ?? null}
             scheme={localScheme}
             attrs={attrs}
@@ -372,9 +403,12 @@ export function ContactDetailForm({
             responseId={initial?.responseId ?? null}
             responseReeditable={initial?.responseReeditable ?? false}
             inviteCode={initial?.inviteCode ?? null}
-            canReset={canReset && isEdit}
+            readOnlyFields={!permissions.editInfo}
+            canWriteMemo={permissions.writeAttempts}
+            canEditResponses={permissions.editResponses && isEdit}
+            canManageResponses={permissions.manageResponses && isEdit}
             assignmentControl={
-              isEdit && initial && assignment ? (
+              isEdit && initial && assignment && permissions.manageContacts ? (
                 <ContactAssignmentSelect
                   surveyId={surveyId}
                   contactTargetId={initial.id}
@@ -383,7 +417,7 @@ export function ContactDetailForm({
                 />
               ) : undefined
             }
-            {...(isEdit && onColumnToggle !== undefined ? { onColumnToggle } : {})}
+            {...(isEdit && permissions.manageContacts ? { onColumnToggle } : {})}
             onAttrsChange={setAttrs}
             onPiiChange={(k, v) => setPiiValues((prev) => ({ ...prev, [k]: v }))}
             onMemoChange={(m) => setMemo(m)}
@@ -393,7 +427,7 @@ export function ContactDetailForm({
             <Button variant="outline" onClick={goList}>
               목록
             </Button>
-            {isEdit && (
+            {isEdit && permissions.manageContacts && (
               <Button
                 variant="outline"
                 onClick={remove}
@@ -407,9 +441,18 @@ export function ContactDetailForm({
               <CopyInviteUrlButton inviteCode={initial.inviteCode} />
             )}
             <span className="flex-1" />
-            <Button onClick={save} disabled={isPending}>
-              {isPending ? '저장 중…' : '저장'}
-            </Button>
+            {/* 정보를 못 고치는 주체에게 남는 저장은 메모·연락 방법뿐이라 그렇게 적는다 —
+                「저장」이라고 쓰면 화면의 값 전부가 간다고 읽힌다. 회차는 자기 버튼이 따로
+                있어 이 버튼이 눌린다고 회차가 쌓이지 않는다(AC). */}
+            {(permissions.editInfo || permissions.writeAttempts) && (
+              <Button onClick={save} disabled={isPending}>
+                {isPending
+                  ? '저장 중…'
+                  : permissions.editInfo
+                    ? '저장'
+                    : '메모 저장'}
+              </Button>
+            )}
           </div>
           {isEdit && (
             <div className="mt-4">
@@ -421,32 +464,38 @@ export function ContactDetailForm({
         <div className="space-y-4">
           {isEdit && initial ? (
             <>
-              <ContactAttemptAddCard
-                ref={attemptCardRef}
-                contactTargetId={initial.id}
-                surveyId={surveyId}
-                resultCodes={resultCodes}
-              />
+              {permissions.writeAttempts && (
+                <ContactAttemptAddCard
+                  ref={attemptCardRef}
+                  contactTargetId={initial.id}
+                  surveyId={surveyId}
+                  resultCodes={resultCodes}
+                />
+              )}
               <ContactAttemptHistoryCard
                 contactTargetId={initial.id}
                 surveyId={surveyId}
                 attempts={initial.attempts}
                 resultCodes={resultCodes}
+                canDelete={permissions.writeAttempts}
               />
-              <ContactMailHistoryCard
-                rows={mailHistory}
-                action={
-                  mailSend ? (
-                    <SendSingleMailDialog
-                      surveyId={surveyId}
-                      contactTargetId={initial.id}
-                      templates={mailSend.templates}
-                      disabledReason={mailSend.disabledReason}
-                    />
-                  ) : undefined
-                }
-              />
-              {sms ? (
+              {/* 발송 이력은 메일 탭 열람자와 단건 발송자가 함께 본다 — 외주 링크는 후자다(ADR-0027). */}
+              {permissions.viewMail && (
+                <ContactMailHistoryCard
+                  rows={mailHistory}
+                  action={
+                    mailSend && permissions.sendMail ? (
+                      <SendSingleMailDialog
+                        surveyId={surveyId}
+                        contactTargetId={initial.id}
+                        templates={mailSend.templates}
+                        disabledReason={mailSend.disabledReason}
+                      />
+                    ) : undefined
+                  }
+                />
+              )}
+              {sms && permissions.sms ? (
                 <ContactSmsHistoryCard
                   rows={sms.history}
                   columnLabels={sms.columnLabels}
@@ -460,7 +509,12 @@ export function ContactDetailForm({
                   }
                 />
               ) : null}
-              <ContactEditHistoryCard rows={editLogs} hasResponse={initial.responseId != null} />
+              {/* 편집 이력에는 **고친 사람의 이메일**이 실린다 — 응답 원문을 볼 수 없는
+                  주체에게 내부 담당자 명단을 흘릴 이유가 없다. 외주 링크에게는 이메일을 걷은
+                  행이 온다(ContactDetailScreen 의 투영). */}
+              {permissions.editResponses && (
+                <ContactEditHistoryCard rows={editLogs} hasResponse={initial.responseId != null} />
+              )}
             </>
           ) : (
             <div className="rounded-lg border bg-slate-50 p-5 text-sm text-slate-500">

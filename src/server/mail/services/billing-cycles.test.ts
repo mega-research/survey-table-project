@@ -4,6 +4,7 @@ import {
   cycleStartFor,
   findPeriodFor,
   kstYmd,
+  kstYmdHm,
   nextCycleStart,
   toPeriodSpecs,
   type PeriodInputRow,
@@ -145,5 +146,35 @@ describe('nextCycleStart', () => {
 describe('kstYmd', () => {
   it('KST 자정의 UTC Date 를 YYYY-MM-DD 로 출력', () => {
     expect(kstYmd(new Date(Date.UTC(2026, 4, 14, 15)))).toBe('2026-05-15'); // UTC 5-14 15:00 = KST 5-15 00:00
+  });
+});
+
+describe('경계는 UTC 자정 (Resend 초기화 시각 = 한국 시간 오전 9시)', () => {
+  const periods = toPeriodSpecs([row('2026-05-21', 21)]);
+
+  it('한국 시간 결제일 08:59 발송은 앞 주기', () => {
+    const at = new Date(Date.UTC(2026, 10, 20, 23, 59)); // KST 11-21 08:59
+    expect(cycleStartFor(at, periods).toISOString()).toBe('2026-10-21T00:00:00.000Z');
+  });
+
+  it('한국 시간 결제일 09:00 발송은 새 주기', () => {
+    const at = new Date(Date.UTC(2026, 10, 21, 0, 0)); // KST 11-21 09:00
+    expect(cycleStartFor(at, periods).toISOString()).toBe('2026-11-21T00:00:00.000Z');
+  });
+
+  it('다음 주기 시작도 UTC 자정', () => {
+    const start = cycleStartFor(new Date(Date.UTC(2026, 11, 25)), periods);
+    expect(nextCycleStart(start, periods).toISOString()).toBe('2027-01-21T00:00:00.000Z');
+  });
+
+  it('period 시작일 자체가 UTC 자정', () => {
+    expect(periods[0]!.startUtcMs).toBe(Date.UTC(2026, 4, 21));
+  });
+});
+
+describe('kstYmdHm', () => {
+  it('UTC 자정 경계를 한국 시간 오전 9시로 보여 준다', () => {
+    expect(kstYmdHm(new Date(Date.UTC(2026, 10, 21)))).toBe('2026-11-21 09:00');
+    expect(kstYmdHm(new Date(Date.UTC(2026, 11, 21) - 60_000))).toBe('2026-12-21 08:59');
   });
 });

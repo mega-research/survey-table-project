@@ -29,12 +29,12 @@ function recipient(overrides: Partial<SmsRecipientRow>): SmsRecipientRow {
 function renderTable(rows: SmsRecipientRow[], fallbackCampaignHref?: string) {
   render(
     <SmsRecipientsTable
-      basePath="/admin/surveys/sv-1/operations/sms/campaigns/c-1"
+      basePath="/surveys/sv-1/operations/sms/campaigns/c-1"
       rows={rows}
       total={rows.length}
       page={1}
       pageSize={25}
-      displayColumns={[{ key: '업체명', label: '업체명', kind: 'attrs' }]}
+      displayColumns={[{ key: '업체명', label: '업체명', kind: 'attrs', source: 'attrs.업체명' }]}
       showResid
       {...(fallbackCampaignHref ? { fallbackCampaignHref } : {})}
     />,
@@ -105,7 +105,7 @@ describe('문자 수신자 표 — 다음 순위로 보내기', () => {
         }),
         recipient({ id: 'r-2', resid: 2, ...dead, fallback: null }),
       ],
-      '/admin/surveys/sv-1/operations/sms/campaigns/fb-1',
+      '/surveys/sv-1/operations/sms/campaigns/fb-1',
     );
 
     const rows = screen.getAllByRole('row').slice(1);
@@ -113,7 +113,7 @@ describe('문자 수신자 표 — 다음 순위로 보내기', () => {
     expect(within(rows[0]!).getByText(/다음 순위로 보냄 — 대표자 휴대폰 010-\*{4}-0002/)).toBeInTheDocument();
     expect(within(rows[0]!).getByRole('link', { name: '대체 회차 보기' })).toHaveAttribute(
       'href',
-      '/admin/surveys/sv-1/operations/sms/campaigns/fb-1',
+      '/surveys/sv-1/operations/sms/campaigns/fb-1',
     );
     // 다음 순위로 나가지 않은 없는 번호 줄에는 그 안내가 없다
     expect(within(rows[1]!).queryByText(/다음 순위로 보냄/)).not.toBeInTheDocument();

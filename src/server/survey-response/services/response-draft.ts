@@ -1,10 +1,16 @@
+import { ORPCError } from '@orpc/server';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import 'server-only';
 
 import { db } from '@/db';
 import { surveyResponses } from '@/db/schema';
-import { encryptAnswerForQuestion, type QuestionPiiFlag } from '@/lib/crypto/response-pii';
+import {
+  encryptAnswerForQuestion,
+  encryptOptTextsSidecar,
+  type QuestionPiiFlag,
+} from '@/lib/crypto/response-pii';
 import { logger } from '@/lib/logger';
+import { OPT_TEXTS_KEY } from '@/lib/option-text-read';
 import { sanitizeRootSidecar, splitRootSidecars } from '@/lib/survey/response-sidecars';
 import { isOpenResponseStatus, openResponseStatusValues } from '@/shared/contracts/survey-response';
 
@@ -14,13 +20,14 @@ import {
   loadQuestionPiiFlags,
   loadResponseRowForMutation,
 } from './response-answer-write';
+import { responseResetError } from './response-reset';
 import { SurveyNotAcceptingResponsesError } from './response-gate';
 import {
   classifyQuestionMembershipError,
   syncTestVersionBeforeWrite,
   TestResponseVersionPrunedError,
 } from './response-version-snapshot';
-import { assertAnswerValueSize } from './submitted-answers';
+import { assertAnswerValueSize, loadPiiTargets } from './submitted-answers';
 import { lockAndAssertResponseMutation } from './test-target-attempt';
 
 /**
@@ -65,7 +72,8 @@ function activeRowTouch() {
  * 않기 위한 의도된 선택이다.
  */
 export async function applyDraftAnswersUpdate(
-  executor: { update: typeof db.update },
+  // 0행 사유 판정(judgeDraftZeroRow)도 이 실행자로 읽는다 — 테스트 행의 트랜잭션이 잠금을 쥔 채 풀에서 연결을 하나 더 기다리지 않게.
+  executor: Pick<typeof db, 'update' | 'execute'>,
   responseId: string,
   questionIds: string[],
   storedAnswers: Record<string, unknown>,
@@ -94,7 +102,7 @@ export async function applyDraftAnswersUpdate(
         ),
       )
       .returning();
-    if (!updated) return judgeDraftZeroRow(responseId, seq);
+    if (!updated) return judgeDraftZeroRow(executor, responseId, seq);
     return 'applied';
   }
   const idList = sql.join(
@@ -142,41 +150,49 @@ export async function applyDraftAnswersUpdate(
     )
     .returning();
 
-  if (!updated) return judgeDraftZeroRow(responseId, seq);
+  if (!updated) return judgeDraftZeroRow(executor, responseId, seq);
   return 'applied';
 }
 
 /**
- * 답변 UPDATE 0행의 사유 판별 — seq 가드 때문인지(그 사이 더 새로운 쓰기가 선점 = stale),
- * 행이 종결(완료 등)돼서인지(concluded — 잔여 화면 안내로 접는다), 그 외(삭제/부재 =
- * 기존 throw 의미론 유지)인지 구분한다.
+ * 답변 UPDATE 0행의 사유 판별 — 행이 지워졌는지(삭제 · 부재 = 응답 초기화 신호), seq 가드 때문인지
+ * (그 사이 더 새로운 쓰기가 선점 = stale), 행이 종결(완료 등)돼서인지(concluded — 잔여 화면 안내로 접는다) 구분한다.
+ * **삭제가 순번보다 먼저다** — 지운 응답은 순번이 밀렸어도 응답자에게 초기화를 알려야 한다(순번 밀림은 화면이 조용히 넘긴다,
+ * 아키텍처 리뷰 D4 · 12/04 사용자 결정). 읽은 뒤 저장 사이에 지운 경합이 여기로 온다.
  */
 async function judgeDraftZeroRow(
+  executor: Pick<typeof db, 'execute'>,
   responseId: string,
   seq: number | undefined,
 ): Promise<'stale' | 'concluded'> {
-  const rows = await db.execute<{ draft_seq: string | null; status: string; deleted: boolean }>(sql`
+  const rows = await executor.execute<{ draft_seq: string | null; status: string; deleted: boolean }>(sql`
     SELECT metadata->>'draftSeq' AS draft_seq, status, (deleted_at IS NOT NULL) AS deleted
     FROM survey_responses WHERE id = ${responseId}
   `);
   const row = rows[0];
-  if (seq !== undefined && row?.draft_seq != null && Number(row.draft_seq) > seq) return 'stale';
+  if (!row || row.deleted) throw responseResetError();
+  if (seq !== undefined && row.draft_seq != null && Number(row.draft_seq) > seq) return 'stale';
   // 종결(완료·스크린아웃 등) 행에 대한 잔여 화면의 쓰기 — 에러가 아니라 "이미 완료됨" 신호.
-  if (row && !row.deleted && !isOpenResponseStatus(row.status)) return 'concluded';
-  throw new Error('응답을 수정할 수 없습니다.');
+  if (!isOpenResponseStatus(row.status)) return 'concluded';
+  throw new ORPCError('CONFLICT', { message: '응답을 수정할 수 없습니다.' });
 }
 
-type DraftSeqClaim = 'claimed' | 'stale' | 'not_found';
+type DraftSeqClaim = 'claimed' | 'stale';
 
 
 /**
  * draft 쓰기 순번을 선점한다.
  *
  * 저장된 draftSeq 보다 큰 요청만 통과시키고 그 자리에서 값을 올린다. 단일 UPDATE 라
- * 동시 요청에도 하나만 통과한다. 0행이면 seq 가 밀렸거나 행이 없는 것이므로 구분해서
- * 돌려준다 — 행 부재는 기존 에러 경로를 그대로 타야 하기 때문이다.
+ * 동시 요청에도 하나만 통과한다. 지운 행(휴지통)은 선점하지 않는다 — 0행이면 seq 가 밀렸거나 행이 없거나 지운 것이고,
+ * 없거나 지웠으면 순번과 무관하게 응답 초기화 신호를 던진다(judgeDraftZeroRow 와 같은 순서 — 삭제가 먼저). 지운 응답은 순번이
+ * 밀렸어도 초기화를 알려야 한다 — 순번 밀림은 화면이 조용히 넘긴다(아키텍처 리뷰 D4 · 12/04 사용자 결정).
  */
-async function claimDraftSeq(responseId: string, seq: number): Promise<DraftSeqClaim> {
+async function claimDraftSeq(
+  responseId: string,
+  seq: number,
+  retriedAfterRestore = false,
+): Promise<DraftSeqClaim> {
   const claimed = await db.execute<{ id: string }>(sql`
     UPDATE survey_responses
     SET metadata = jsonb_set(
@@ -186,15 +202,24 @@ async function claimDraftSeq(responseId: string, seq: number): Promise<DraftSeqC
       true
     )
     WHERE id = ${responseId}
+      AND deleted_at IS NULL
       AND COALESCE((metadata->>'draftSeq')::bigint, 0) < ${seq}
     RETURNING id
   `);
   if (claimed.length > 0) return 'claimed';
 
-  const existing = await db.execute<{ id: string }>(sql`
-    SELECT id FROM survey_responses WHERE id = ${responseId} LIMIT 1
+  const existing = await db.execute<{ deleted: boolean; draft_seq: string | null; is_test: boolean }>(sql`
+    SELECT (deleted_at IS NOT NULL) AS deleted, metadata->>'draftSeq' AS draft_seq, is_test
+    FROM survey_responses WHERE id = ${responseId} LIMIT 1
   `);
-  return existing.length > 0 ? 'stale' : 'not_found';
+  const row = existing[0];
+  if (!row || row.deleted) throw responseResetError();
+  // 선점(휴지통이라 0행)과 이 조회 사이에 운영자가 복원했다 — 순번이 정말 밀린 게 아니면 한 번 더 선점한다(Codex 리뷰). 실응답만 —
+  // 테스트 행은 시도 소유권을 보기 전이라, 옛 요청이 대상자 테스트 새 시도의 순번 하한을 올리면 안 된다.
+  if (!retriedAfterRestore && !row.is_test && Number(row.draft_seq ?? 0) < seq) {
+    return claimDraftSeq(responseId, seq, true);
+  }
+  return 'stale';
 }
 
 /**
@@ -217,10 +242,10 @@ export async function saveDraftResponse(
   input: SaveDraftResponseInput,
 ): Promise<{ applied: boolean; concluded?: boolean }> {
   if (input.seq !== undefined) {
+    // 지운 응답(없음 · 휴지통)은 선점하지 않고 순번과 무관하게 응답 초기화 신호를 던진다(claimDraftSeq).
     const claim = await claimDraftSeq(input.responseId, input.seq);
     // 더 새로운 쓰기가 이미 반영됐다. 지연 도착한 이 요청을 적용하면 최신 답변을 덮는다.
     if (claim === 'stale') return { applied: false };
-    // 'not_found' 는 그대로 진행시켜 아래 응답 행 조회의 기존 에러 경로를 타게 한다.
   }
 
   const entries = Object.entries(input.answers);
@@ -244,7 +269,9 @@ export async function saveDraftResponse(
     );
   }
 
-  // #5 변조 가드 2: 응답 행 조회. 배치 전체가 같은 행이라 1회면 충분하다.
+  // #5 변조 가드 2: 응답 행 조회. 배치 전체가 같은 행이라 1회면 충분하다. **선점 뒤에** 읽는다 — 소속 검증에 쓸 버전은
+  // 선점한 행의 것이어야 한다(먼저 읽으면 다른 탭의 재개 이관과 겹쳐 옛 버전으로 검증한 답이 들어간다, Codex 리뷰).
+  // 지운 행이면 여기서도 응답 초기화 신호다 — 설문 중단 판정보다 먼저다.
   const responseRow = await loadResponseRowForMutation(input.responseId);
   // 테스트 응답이면 테스트 버전을 지금 저장본에 맞춘다 — 바뀌었으면 아래 소속 검증이 안내로 접힌다.
   await syncTestVersionBeforeWrite(responseRow);
@@ -275,11 +302,23 @@ export async function saveDraftResponse(
     assertAnswerValueSize(storedValue);
     storedAnswers[questionId] = storedValue;
   }
+  // 기타·상세 기재 사이드카에 보기형 표의 개인정보 입력 칸이 실릴 수 있다 — 표 칸과 같은 대상으로 암호화한다.
+  // 사이드카가 실린 배치에서만 대상을 읽는다(대부분의 중간 저장은 사이드카가 없다).
+  const optTextsTargets = sidecarEntries.some(([key]) => key === OPT_TEXTS_KEY)
+    ? await loadPiiTargets(responseRow.versionId, responseRow.surveyId)
+    : null;
   for (const [key, value] of sidecarEntries) {
     // 빈 사이드카도 그대로 기록한다 — 응답자가 기재를 전부 지운 draft 가 서버에
     // 반영되어야 한다(기존 __optTexts__ 동작 유지).
     const sanitized = sanitizeRootSidecar(key, value);
-    if (sanitized) storedAnswers[key] = sanitized;
+    if (!sanitized) continue;
+    const storedSidecar =
+      key === OPT_TEXTS_KEY && optTextsTargets
+        ? encryptOptTextsSidecar(sanitized, optTextsTargets.cellIds)
+        : sanitized;
+    // 답과 같은 기준으로 저장값(암호화 뒤)을 잰다 — 중간 저장만 통과하고 완료에서 사이드카가 통째로 빠지지 않게.
+    assertAnswerValueSize(storedSidecar);
+    storedAnswers[key] = storedSidecar;
   }
   const questionIds = answerEntries.map(([questionId]) => questionId);
 

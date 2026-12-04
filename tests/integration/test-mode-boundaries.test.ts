@@ -38,12 +38,23 @@ vi.mock('@/server/read-models/contacts', async (importOriginal) => {
   };
 });
 
-vi.mock('@/lib/supabase/server', () => ({
-  createClient: vi.fn(async () => ({
-    auth: {
-      getUser: vi.fn(async () => ({ data: { user: authState.user }, error: null })),
-    },
-  })),
+vi.mock('@/lib/auth', () => ({
+  requireAuth: vi.fn(async () => {
+    if (!authState.user) throw new Error('인증이 필요합니다.');
+    return {
+      id: authState.user.id,
+      email: 'a@b.com',
+      name: '테스트',
+      status: 'active',
+      isSuperadmin: false,
+    };
+  }),
+}));
+
+// 설문 관문(티켓 11)은 통과로 둔다 — 이 파일의 관심사가 아니다. 관문 자체는
+// src/server/rest-survey-access.test.ts 와 export-route-auth.test.ts 가 본다.
+vi.mock('@/server/rest-survey-access', () => ({
+  checkScopedSurveyCapabilityRest: vi.fn(async () => null),
 }));
 
 vi.mock('@/db', () => ({
@@ -115,7 +126,6 @@ function expectTestOnly(where: unknown) {
 }
 
 beforeEach(() => {
-  delete process.env['ADMIN_USER_IDS'];
   authState.user = { id: 'admin' };
   scopeState.value = 'real';
   responseWhereArgs.length = 0;
@@ -164,9 +174,9 @@ describe('테스트 모드 최종 읽기 경계', () => {
     expect([sav.status, raw.status, preview.status]).toEqual([200, 200, 200]);
     expect(responseWhereArgs).toHaveLength(3);
     responseWhereArgs.forEach(expectRealOnly);
-    // select 3건 = sav count 가드 + raw count 선가드 + 컨택 통계(real 스코프).
-    // 컨택 통계도 targetScopeCondition 으로 is_test 조건을 갖게 돼 전건 검증 가능.
-    expect(selectWhereArgs).toHaveLength(3);
+    // select 4건 = sav count 가드 + raw count 선가드 + 컨택 통계(raw 메타 열, real 스코프) + 컨택 통계(분할 미리보기의
+    // 시트 메타 열 수 — 「분할 불가」 판정). 컨택 통계도 targetScopeCondition 으로 is_test 조건을 갖게 돼 전건 검증 가능.
+    expect(selectWhereArgs).toHaveLength(4);
     selectWhereArgs.forEach(expectRealOnly);
   });
 
@@ -190,7 +200,7 @@ describe('테스트 모드 최종 읽기 경계', () => {
     expect([sav.status, raw.status, preview.status]).toEqual([200, 200, 200]);
     expect(responseWhereArgs).toHaveLength(3);
     responseWhereArgs.forEach(expectTestOnly);
-    expect(selectWhereArgs).toHaveLength(3);
+    expect(selectWhereArgs).toHaveLength(4);
     selectWhereArgs.forEach(expectTestOnly);
   });
 

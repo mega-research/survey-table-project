@@ -88,7 +88,7 @@ describe('useSessionRecovery invite 크로스 기기 회복', () => {
       surveyId: 'survey-1',
       sessionId: 'fresh-session',
       inviteToken: 'invite-1',
-    });
+    }, expect.anything());
     expect(setResponses).toHaveBeenCalledWith({ q1: '저장된 답' });
     // 이후 같은 브라우저 재진입이 saved-session 경로를 타도록 키가 저장된다.
     expect(window.localStorage.getItem(sessionStorageKey('survey-1', 'invite-1'))).toBe(
@@ -150,7 +150,7 @@ describe('useSessionRecovery invite 크로스 기기 회복', () => {
         surveyId: 'survey-1',
         sessionId: 'saved-session',
         inviteToken: 'invite-1',
-      }),
+      }, expect.anything()),
     );
   });
 });

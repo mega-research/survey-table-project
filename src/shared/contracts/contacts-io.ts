@@ -4,12 +4,17 @@
 import * as z from 'zod';
 
 import { PII_FIELD_TYPES, type PiiFieldType } from '@/lib/crypto/pii-fields';
+import type { ContactsSortDir, ContactsSortKey } from '@/lib/operations/contacts-format';
+import type { ClientFilterClause, ColumnCandidateWithPii } from '@/lib/operations/filter-shared';
 import type {
+  ContactColumnScheme,
+  ContactResultCode,
   ContactTargetEditAction,
   ContactTargetEditChange,
   ContactUploadMode,
 } from '@/shared/contracts/contacts';
 import type { MailCampaignKind, MailRecipientStatus } from '@/shared/contracts/mail';
+import type { LinkClickState } from '@/shared/contracts/mail-io';
 import type { ResponseEditChange } from '@/shared/contracts/survey-response';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -150,14 +155,93 @@ export interface ContactAssignmentMatchesResult {
   pageSize: number;
 }
 
+/**
+ * 외주 담당 범위(fieldwork share) — 연구원 화면의 모양 (ADR-0035, fieldwork-multi-company 티켓 03).
+ * 내부 표면(`survey.manageAccess`)만 받는다 — 이름표가 실려 있어 링크 세션이 여는 표면에는 나가지 않는다.
+ */
+export interface FieldworkShareLinkRow {
+  linkId: string;
+  /** 이름표 또는 「링크 N」(`fieldworkLinkName`). */
+  name: string;
+  /** 나눈 적 있음 — false 면 이 링크는 설문 전체를 본다. */
+  divided: boolean;
+  /** 지금 범위의 인원(나누지 않았으면 0). */
+  count: number;
+  /** 마지막으로 적용한 시각 — 나누지 않았으면 null. */
+  appliedAt: Date | null;
+}
+
+export interface FieldworkShareListResult {
+  links: FieldworkShareLinkRow[];
+}
+
+/**
+ * 담당 범위 적용의 겹침 처리 — 조건 결과 중 **이 링크에 아직 없고 다른 열린 외주 링크에 있는** 대상을
+ * 어떻게 할지(티켓 04). 적용 입력의 필수 값이다(기본값 없음).
+ *
+ * - `take` 가져오기 — 이쪽에 넣고 그 링크에서 뺀다
+ * - `keep` 남겨 두기 — 이쪽에 넣지 않는다(나머지만 적용)
+ * - `joint` 같이 맡기기 — 양쪽에 둔다(이름이 `share` 가 아닌 것은 담당 범위 `FieldworkShare` 와 헷갈리지 않게다.
+ *   저장되지 않는 입력값이라 개명이 데이터에 남지 않는다 — `share_clauses` 는 조건만 담는다)
+ *
+ * 이미 이 링크와 다른 링크가 같이 맡고 있는 대상은 겹침이 아니다 — 무엇을 골라도 그대로 남는다.
+ * 의미론은 `features/operations/contacts/shares/share-overlap` 의 `shareTargetOutcome`.
+ */
+export const FIELDWORK_SHARE_OVERLAPS = ['take', 'keep', 'joint'] as const;
+export type FieldworkShareOverlap = (typeof FIELDWORK_SHARE_OVERLAPS)[number];
+
+/** 나누기 미리보기·적용 결과 — 둘이 같은 모양이다(적용은 적용 시점에 조건을 다시 계산한 실제 결과). */
+export interface FieldworkShareChangeSummary {
+  /** 조건에 맞는 대상 */
+  matched: number;
+  /** 적용 전 이 링크의 범위 */
+  current: number;
+  /** 어느 열린 링크에도 없다가 새로 들어오는 대상 */
+  incoming: number;
+  /** 겹침 — 조건 결과 중 이 링크에 없고 다른 열린 외주 링크에 있는 대상(서로 다른 사람 수) */
+  overlap: number;
+  /** 겹침의 링크별 인원(이름은 이름표 또는 「링크 N」). 두 링크가 같이 맡은 대상은 양쪽에 센다 */
+  fromOthers: Array<{ linkId: string; name: string; count: number }>;
+  /** 조건 밖이라 이 링크에서 빠지는 대상 */
+  leaving: number;
+}
+
+/** 적용 결과 — 고른 겹침 처리와 적용 뒤 이 링크의 실제 인원(트랜잭션 안에서 다시 센 값). */
+export interface FieldworkShareApplyResult extends FieldworkShareChangeSummary {
+  overlapChoice: FieldworkShareOverlap;
+  after: number;
+}
+
+/** 담당 범위 수정 화면 오른쪽 대상 목록 한 줄 — 「현재 링크」 열은 그 대상이 지금 속한 열린 링크 이름들. */
+export interface FieldworkShareMatchRow {
+  id: string;
+  resid: number;
+  attrs: Record<string, string>;
+  piiMaskHints: Record<string, { fieldType: PiiFieldType; maskHint: string | null }>;
+  links: string[];
+}
+
+export interface FieldworkShareMatchesResult {
+  rows: FieldworkShareMatchRow[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
 export interface ContactsRow {
   id: string;
   resid: number;
   groupValue: string | null;
-  /** attrs 통째 (비PII 만 포함됨 — PII 는 piiMaskHints 에) */
+  /** attrs 통째 (비PII 만 포함됨 — PII 는 piiMaskHints·piiPlain 에) */
   attrs: Record<string, string>;
   /** PII 컬럼별 마스킹 힌트 (columnKey → { fieldType, maskHint }) */
   piiMaskHints: Record<string, { fieldType: PiiFieldType; maskHint: string | null }>;
+  /**
+   * PII 컬럼별 평문 (columnKey → 평문). **조사 대상 목록 화면만** 채운다 — 표시 중인 열, 이 쪽 행만 복호화한다
+   * (2026-11-11 결정: 목록을 여는 계정은 상세에서 이미 평문을 본다). 필드가 없거나 그 열이 빠져 있으면
+   * (복호화 실패 포함) 표는 마스킹 힌트로 그린다. 컨택원 수정 화면·메일 표는 싣지 않는다.
+   */
+  piiPlain?: Record<string, string>;
   /** 최신 attempt result_code (없으면 null) */
   latestResultCode: string | null;
   latestAttemptNo: number | null;
@@ -169,13 +253,31 @@ export interface ContactsRow {
   /**
    * 유효 메일 상태 — 수신거부 판정(unsubscribed_at 또는 최근 결과코드 수신거부)이면 발송 이력과
    * 무관하게 'skipped_unsubscribed', 아니면 최신(created_at DESC) 수신 상태. 발송 이력 없으면 null.
-   * 필터의 수신거부 판정과 같은 축(effectiveMailStatusExpr).
+   * 필터·정렬과 같은 표현식(effectiveMailStatusExpr) 기준.
    */
   latestMailStatus: MailRecipientStatus | null;
+  /**
+   * 링크 클릭 상태 — 어느 발송 회차에서든 메일의 설문 링크를 눌렀으면 'clicked', 발송 이력은 있는데 누르지
+   * 않았으면 'not_clicked', 발송 이력이 없으면 null. 필터와 같은 식(linkClickStateExpr).
+   */
+  linkClick: LinkClickState | null;
+  /**
+   * 초대 토큰 — 그 사람의 응답 화면 주소다.
+   *
+   * **운영 콘솔의 표는 이 값을 쓰지 않는다.** 소비자는 옛 실사 콘솔의 투영
+   * (`read-models/fieldwork-contacts`)뿐이고, 거기서 「대행해도 되는가」 판정에 따라
+   * null 로 접힌다. 여기 남아 있는 것은 스펙의 「조사 대상 목록에 새 투영을 만들지 않는다」
+   * (ADR-0026 §5)를 지킨 결과이고, 그래서 이 행을 받는 화면은 payload 에 토큰을 싣는다.
+   *
+   * **권한이 넓어지는 것은 아니다** — 이 행을 받는 주체는 전부 `contacts.view` 를 가졌고,
+   * 단건 상세에서 같은 링크를 정식으로 본다(외주 실사 링크는 대리 응답 자격도 갖는다).
+   * 게스트 콘솔처럼 그 자격이 **없는** 청중에게는 값을 지운 별도 투영이 따로 있다
+   * (`read-models/guest-contacts`). 새 청중을 이 행에 붙일 때 그 구분을 먼저 볼 것.
+   */
   inviteToken: string;
   createdAt: Date;
   /**
-   * 지금 맡은 컨택원. 배정 없음이면 null. 게스트 목록은 컨택원을 싣지 않아 늘 null 이다
+   * 지금 맡은 컨택원. 배정 없음이면 null. 외부 주체 목록은 컨택원을 싣지 않아 늘 null 이다
    * (내부 실사 운영 정보 — CONTEXT.md 「컨택원」).
    */
   assignment: { id: string; name: string } | null;
@@ -197,7 +299,10 @@ export interface ContactAttemptRow {
   attemptNo: number;
   resultCode: string;
   note: string | null;
-  /** 기록자 이메일 스냅샷 — 기록자 기능(0152) 전에 적힌 회차는 null(화면은 「-」). */
+  /**
+   * 기록자 이메일 스냅샷 — 기록자 기능(0152) 전에 적힌 회차는 null(화면은 「-」). 외주 링크가 넣은
+   * 회차는 「외주」이고, 내부 콘솔에서는 「외주 · <링크 이름>」으로 읽어 싣는다(티켓 02).
+   */
   createdByEmail: string | null;
   createdAt: Date;
 }
@@ -221,7 +326,13 @@ export interface MailHistoryRow {
 export interface ResponseEditLogRow {
   id: string;
   action: 'edit' | 'reset' | 'reedit_allow';
+  /**
+   * 기록자 글자. 계정이면 이메일, 링크가 고친 행이면 **내부 콘솔에서만** 「외주 · <링크 이름>」을
+   * 서버가 채운다(fieldwork-multi-company 티켓 02). 외주 콘솔은 전부 걷어 null 이다.
+   */
   editorEmail: string | null;
+  /** 외주 실사 링크가 고친 행인가 (0133, ADR-0027) — 계정이 없어 이메일 대신 「외주」로 읽는다. */
+  byFieldworkLink: boolean;
   changedQuestions: ResponseEditChange[];
   changedCount: number;
   createdAt: Date;
@@ -410,3 +521,52 @@ export const SavePriorAnswerImportConfigInput = z.object({
   valueAliases: z.record(z.string(), z.record(z.string(), z.string())),
 });
 export type SavePriorAnswerImportConfigInput = z.infer<typeof SavePriorAnswerImportConfigInput>;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 조사 대상 목록 화면의 재료 — 두 라우트 트리가 같은 화면을 렌더하기 위한 경계 모양
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * 조사 대상 목록 한 페이지를 그리는 데 필요한 것 전부 (ADR-0026, 티켓 06).
+ *
+ * 내부 콘솔과 외주 실사 링크 트리(`/fw`)가 **같은 화면 정의**를 쓴다. 조립은 read-model
+ * (`server/read-models/contacts-list-page`)이 하고 렌더는 UI
+ * (`features/operations/contacts/contacts-list-view`)가 하는데, 둘은 서로를 import 할 수
+ * 없으므로(서버↔UI 경계) 그 사이의 모양이 여기 산다 — 이 파일이 원래 하는 일이다.
+ *
+ * `basePath`·`capabilities` 는 여기 없다. **주체와 주소는 라우트가 아는 것**이고 조회 결과가
+ * 아니다 — 한 덩어리로 묶으면 로더가 「어느 트리에서 불렸는가」를 알아야 한다.
+ */
+export interface ContactsListPageData {
+  /**
+   * 컬럼 스킴 — **null 이면 아직 명단이 없다**(업로드 전). 화면이 빈 상태로 갈라진다.
+   */
+  scheme: ContactColumnScheme | null;
+  resultCodes: ContactResultCode[];
+  columnCandidates: ColumnCandidateWithPii[];
+  /** 「현재 컨택원」 필터·열 머리 선택지 (컨택원 순서). 컨택원을 싣지 않는 목록은 빈 배열. */
+  assignmentOptions: ContactAssignmentOption[];
+  /** 필터바가 되그릴 초기 절 — URL 에서 읽은 것 그대로. */
+  initialClauses: ClientFilterClause[];
+  rows: ContactsRow[];
+  total: number;
+  /** 서버가 범위로 자른 페이지 번호 — URL 값이 아니다. */
+  page: number;
+  pageSize: number;
+  sort: ContactsSortKey;
+  dir: ContactsSortDir;
+  /** 필터가 걸려 있는가 — 빈 목록 문구가 갈린다. */
+  hasFilter: boolean;
+  /** 테스트 파티션을 보고 있는가 — 업로드가 막히는 유일한 사유다. */
+  isTestScope: boolean;
+}
+
+/**
+ * 명단 교체 업로드가 풀 담당 범위 한 줄 — 「풀릴 담당 범위: 프롬 N명 · 프라임 M명」(fieldwork-multi-company
+ * 티켓 09). 열린 외주 링크 중 범위가 1명 이상인 것만, 발급 순. 이름은 내부 화면 이름이다.
+ */
+export interface FieldworkShareReleaseRow {
+  linkId: string;
+  name: string;
+  count: number;
+}

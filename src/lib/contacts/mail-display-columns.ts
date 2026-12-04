@@ -1,4 +1,8 @@
-import type { ContactColumnDef, ContactColumnScheme } from '@/shared/contracts/contacts';
+import type {
+  ContactColumnDef,
+  ContactColumnScheme,
+  ContactColumnSource,
+} from '@/shared/contracts/contacts';
 import { attrsKeyOf, piiKeyOf } from '@/lib/operations/contacts-format';
 
 /**
@@ -7,8 +11,8 @@ import { attrsKeyOf, piiKeyOf } from '@/lib/operations/contacts-format';
  *
  * - 명단 속성(attrs.*) 열: 켜면 attrs 값을 그린다.
  * - 개인정보(pii.*) 열: 켜면 조사 대상 목록과 같은 마스킹 힌트를 그린다(평문 복호화 없음).
- * - 컨택원(system.contact_owner): 켜면 대상이 지금 맡겨진 컨택원 이름을 그린다. 내부 실사 정보라 게스트
- *   화면에는 켜 두어도 나오지 않는다 — 페이지가 `includeContactOwner` 를 게스트에게 끈다.
+ * - 컨택원(system.contact_owner): 켜면 대상이 지금 맡겨진 컨택원 이름을 그린다. 내부 실사 정보라 외부 주체
+ *   화면에는 켜 두어도 나오지 않는다 — 페이지가 `includeContactOwner` 를 외부 주체에게 끈다.
  * - 시스템ID(system.resid): 표의 맨 앞 고정 열이다. 기본으로 보이고, 끄면 `showInMail: false` 로 숨긴다 —
  *   다른 열과 기본값이 반대인 것은 이 스위치가 생기기 전부터 늘 보이던 열이라서다.
  */
@@ -22,6 +26,8 @@ export interface MailDisplayColumn {
   /** 컬럼 설정의 표시 라벨 */
   label: string;
   kind: 'attrs' | 'pii' | 'owner';
+  /** 조사 대상 열의 source — 미리보기 깔때기가 조사 대상 목록의 같은 열과 같은 필터로 해석되게 그대로 넘긴다 */
+  source: ContactColumnSource;
 }
 
 const CONTACT_OWNER_SOURCE = 'system.contact_owner';
@@ -68,7 +74,7 @@ export function toggleShowInMail(col: ContactColumnDef): ContactColumnDef {
  * 컬럼 스킴 → 메일 표 표시 컬럼 목록 (order 오름차순). 시스템ID 는 맨 앞 고정 열이라 여기 넣지 않는다
  * (`resolveMailShowsResid`). 조사 대상 목록의 hidden 은 보지 않는다 —
  * 목록에서 숨긴 컬럼이라도 메일 표에는 따로 올릴 수 있어야 하기 때문.
- * 컨택원 열은 `includeContactOwner` 를 켠 호출(게스트가 아닌 화면)에만 나온다.
+ * 컨택원 열은 `includeContactOwner` 를 켠 호출(외부 주체가 아닌 화면)에만 나온다.
  */
 export function resolveMailDisplayColumns(
   scheme: ContactColumnScheme | null | undefined,
@@ -82,12 +88,17 @@ export function resolveMailDisplayColumns(
     .sort((a, b) => a.order - b.order)
     .map((c) => {
       if (isContactOwnerColumn(c)) {
-        return { key: 'contact_owner', label: c.label, kind: 'owner' as const };
+        return { key: 'contact_owner', label: c.label, kind: 'owner' as const, source: c.source };
       }
       const piiKey = piiKeyOf(c.source);
       return piiKey !== null
-        ? { key: piiKey, label: c.label, kind: 'pii' as const }
-        : { key: attrsKeyOf(c.source) as string, label: c.label, kind: 'attrs' as const };
+        ? { key: piiKey, label: c.label, kind: 'pii' as const, source: c.source }
+        : {
+            key: attrsKeyOf(c.source) as string,
+            label: c.label,
+            kind: 'attrs' as const,
+            source: c.source,
+          };
     });
 }
 

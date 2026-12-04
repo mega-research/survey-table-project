@@ -1,3 +1,4 @@
+import ExcelJS from 'exceljs';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { and, count, eq } from 'drizzle-orm';
@@ -8,40 +9,46 @@ import { completedResponse, notDeletedResponse } from '@/server/response-filters
 import {
   loadOperationsDataScope,
   responseScopeCondition,
-  testFlagForScope,
 } from '@/server/data-scope';
 import { decryptQuestionResponses } from '@/lib/crypto/response-pii';
-import { normalizeQuestions } from '@/lib/question';
 import { normalizePassParamNames } from '@/lib/survey/end-redirect';
 import { requireAuth } from '@/lib/auth';
-import { canAccessSurvey, isGuestUser } from '@/lib/auth/guest-grants';
+import { checkScopedSurveyCapabilityRest } from '@/server/rest-survey-access';
+import {
+  collectPiiAnswerFormats,
+  maskContactPiiValues,
+  maskPiiAnswers,
+} from '@/lib/crypto/export-pii-mask';
+import type { PiiFieldType } from '@/lib/crypto/pii-fields';
 import { withRouteLogging, type RouteLogContext } from '@/lib/logger';
-import { generateRawDataWorkbook, toSpssColumnOptions } from '@/lib/analytics/raw-workbook';
-import { applyExportRowExclusions } from '@/lib/analytics/export-exclusions';
+import {
+  autoFitRawColumns,
+  buildRawMetaHeaders,
+  generateRawDataWorkbook,
+  styleHeaderRows,
+} from '@/lib/analytics/raw-workbook';
 import {
   MAX_EXPORT_RESPONSES,
   buildRawExportContext,
+  loadExportVariableFacts,
   loadFieldCompletedCodes,
-  loadLanguageSetLocales,
   loadRawExportRows,
-  loadUnusedColumnIds,
-  loadUsedRepeatCounts,
   type RawExportLoadOptions,
   type RawExportLoadResult,
 } from './raw-export-load';
+import { loadResponseListTable } from './response-list-load';
 import { selectRawExportContactColumns } from '@/lib/operations/profile-columns-format';
 import { getContactColumnScheme } from '@/server/read-models/contacts';
 import { buildSplitWorkbook } from '@/lib/analytics/split-workbook';
 import { planSplit } from '@/lib/analytics/split-export';
-import { loadChangeConfirmQuestionIds } from '@/server/contacts/services/contact-prior-answers';
-import { hydrateQuestionsForSpss } from '@/lib/spss/hydrate-questions';
+import { planExportVariables, prepareExportQuestions } from '@/lib/analytics/export-variable-plan';
 import { isSpssVarNameError } from '@/lib/spss/variable-name-guard';
 import { SurveySubmission } from '@/types/survey';
 
 // Vercel serverless 최대 실행시간 30초 (기본 10초)
 export const maxDuration = 30;
 
-const ALLOWED_EXPORT_TYPES = ['sav', 'raw', 'raw-split', 'sps'] as const;
+const ALLOWED_EXPORT_TYPES = ['sav', 'raw', 'raw-split', 'sps', 'response-list'] as const;
 type ExportType = (typeof ALLOWED_EXPORT_TYPES)[number];
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -67,21 +74,26 @@ async function handleExport(
   { params }: { params: Promise<{ surveyId: string }> },
 ) {
   try {
-    // 인증 + 게스트 설문 스코프 가드. oRPC authed 미들웨어와 동일한 canAccessSurvey 를
-    // 적용해, ADMIN_USER_IDS 로 어드민을 잠갔을 때 이 REST 라우트가 형제 우회 경로가
-    // 되지 않도록 한다(게스트는 grant 된 설문만, 그 외 임의 인증사용자는 전체 차단).
+    // 인증 + 설문 관문. requireAuth 가 세션 + active + **내부 계정**을 보장하고, 관문이
+    // capability(export.download)로 판정한다 — oRPC 표면과 같은 정책이라 이 REST 라우트가
+    // 형제 우회 경로가 되지 않는다. 게스트·실사에게 export 는 항상 차단이다(스펙 §8):
+    // 문 앞에서 유형으로 한 번, 들어와도 capability 로 한 번 (티켓 21).
+    // role 이 상수인 것도 그 결과다 — 이 문을 지난 사람은 언제나 내부 계정이다.
     const user = await requireAuth();
     const { surveyId } = await params;
     // 다운로드 발생 사실 자체를 access 로그에 남긴다 — 법정 감사기록(접속기록)과는
     // 별개의 운영 기록. 로그에는 쿼리 파라미터·행수만 싣는다 (응답 본문 금지).
     ctx.bind({
       userId: user.id,
-      role: isGuestUser(user.id) ? 'guest' : 'admin',
+      role: 'admin',
       surveyId,
     });
-    if (!canAccessSurvey(user.id, surveyId)) {
-      return NextResponse.json({ error: '권한이 없습니다.' }, { status: 403 });
-    }
+    const denied = await checkScopedSurveyCapabilityRest(user, surveyId, 'export.download');
+    if (denied) return denied;
+    // 개인정보 가리기(lib/crypto/export-pii-mask)는 외부 주체가 받는 파일용 장치다. 이 문을 지나는 사람은
+    // 언제나 내부 계정이라(위 주석) 지금은 켜지는 길이 없다 — 운영(main)에서는 보기 전용 게스트의 응답 내역
+    // 목록이 이 장치로 가려져 나간다. 외부 주체(클라이언트 링크)에게 이 주소를 열게 되면 여기서 켠다.
+    const maskPii = false as boolean;
 
     const type = request.nextUrl.searchParams.get('type') as ExportType | null;
     if (type) ctx.bind({ exportType: type });
@@ -117,39 +129,111 @@ async function handleExport(
     const scope = await loadOperationsDataScope(surveyId);
     ctx.bind({ scope });
 
+    // 0. 응답 내역 목록 xlsx — 응답 내역 화면의 열 그대로 한 시트. 답은 싣지 않는다(response-list-load).
+    if (type === 'response-list') {
+      const loaded = await loadResponseListTable(surveyId, scope, {
+        maskPii,
+        // 고객 계정(시작일시·소요시간을 감추는 열람 주체)은 이 주소를 지나지 않는다 — export.download 는 내부 계정의 칸이다.
+        forClient: false,
+      });
+      if (loaded.kind === 'too_many') {
+        return NextResponse.json(
+          { error: `응답이 ${MAX_EXPORT_RESPONSES.toLocaleString()}건을 초과하여 내보내기할 수 없습니다. (현재 ${loaded.total.toLocaleString()}건)` },
+          { status: 413 },
+        );
+      }
+      ctx.bind({ rowCount: loaded.rows.length, columnCount: loaded.headers.length });
+      const workbook = new ExcelJS.Workbook();
+      const ws = workbook.addWorksheet('응답 내역');
+      ws.addRow(loaded.headers);
+      for (const row of loaded.rows) ws.addRow(row);
+      styleHeaderRows(ws, [1], loaded.headers.length);
+      autoFitRawColumns(ws, loaded.headers.length);
+      const buffer = await workbook.xlsx.writeBuffer();
+      const listDate = new Date().toISOString().slice(0, 10);
+      const listFilename = `${encodeURIComponent(surveyData.title)}_${encodeURIComponent('응답내역')}_${listDate}.xlsx`;
+      return new NextResponse(buffer as ArrayBuffer, {
+        headers: {
+          'Content-Disposition': `attachment; filename="${listFilename}"`,
+          'Content-Type': XLSX_MIME,
+          // 화면의 열 설정에 명단 값이 들어갈 수 있다 — 캐시에 남기지 않는다.
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
+
     // 조사 대상 명단 열 — Raw Data 계열(raw/raw-split)에 항상 붙는다. 열은 응답 내역 컬럼 설정에서
     // 표시 중인 attrs·pii 열이라 토글이 없고, 설정이 없거나 명단 미업로드면 열 0개로 정상 진행한다.
-    // 조사 대상 명단 열은 PII 평문이 나가는 경로다: 인증·게스트 가드는 contacts/export 와 같고
-    // (requireAuth + canAccessSurvey, 위), 복호화도 같은 decryptPiiForExport 를 로더가 탄다.
+    // 조사 대상 명단 열은 PII 평문이 나가는 경로다: 인증·관문은 contacts/export 와 같고
+    // (requireAuth + export.download 관문, 위), 복호화도 같은 decryptPiiForExport 를 로더가 탄다.
     // 로그에는 열 수만 싣는다 — 라벨·값·컨택 id 금지.
     const isRawExport = type === 'raw' || type === 'raw-split';
+    const contactScheme = isRawExport ? await getContactColumnScheme(surveyId, scope) : null;
     const contactColumns = isRawExport
-      ? selectRawExportContactColumns(
-          await getContactColumnScheme(surveyId, scope),
-          surveyData.profileColumns ?? null,
-        )
+      ? selectRawExportContactColumns(contactScheme, surveyData.profileColumns ?? null)
       : [];
+    // 가릴 명단 열 — 내보내는 개인정보 열과 그 종류(스킴의 piiType). 종류가 없으면 마지막 글자 가리기.
+    const piiTypeBySource = new Map<string, PiiFieldType | undefined>(
+      contactColumns
+        .filter((c) => c.kind === 'pii')
+        .map((c) => [
+          c.source,
+          contactScheme?.columns.find((col) => col.source === c.source)?.piiType,
+        ]),
+    );
     const piiColumnCount = contactColumns.filter((c) => c.kind === 'pii').length;
     ctx.bind({ contactColumnCount: contactColumns.length, piiColumnCount });
     // PII 평문 응답 캐시 방지 — 조사 대상 엑셀과 같은 이유. pii 열이 없으면 기존 헤더 그대로.
     const piiHeaders = piiColumnCount > 0 ? { 'Cache-Control': 'no-store' } : {};
 
-    // strip된 셀/옵션 파생 필드 hydrate (cellCode, exportLabel, optionCode 복원)
-    // 이후 일회성 export 행 제외 적용 — 등재된 설문 외에는 원본 그대로 통과
-    const hydratedQuestions = applyExportRowExclusions(
-      surveyId,
-      hydrateQuestionsForSpss(normalizeQuestions(surveyData.questions)),
-    );
+    // 내보내기 변수 계획의 준비 사슬(정규화 → 보기·칸 코드 채우기 → 일회성 행 제외 → order 정렬) — 행을 읽기 전에
+    // 필요하므로(이월값 판정 · 개인정보 가리기 재료) 먼저 한 번 돌리고, 계획은 행을 읽은 뒤 이 문항으로 세운다.
+    // 모든 형식(raw · raw-split · sps · sav)의 쓰임이 같은 행 제외를 건다.
+    const hydratedQuestions = prepareExportQuestions('raw', surveyId, surveyData.questions);
 
-    // 공유 변수명(ADR 0034) — 언어 묶음끼리 같은 변수명을 한 열로. 모든 형식이 같은 맵을 쓴다.
-    const languageSetLocales = await loadLanguageSetLocales(surveyId, hydratedQuestions);
+    // 게스트용 가리기 재료 — 개인정보 표시가 붙은 문항·표 입력 칸(현재 빌더 구조 기준).
+    const piiAnswerFormats = collectPiiAnswerFormats(hydratedQuestions);
+    // Raw 행의 명단 값을 가린다. 답은 로더가 가린다(`maskAnswers` — 저장된 모양을 아는 자리가 거기다).
+    const maskRawRows = <T extends { contactValues?: Readonly<Record<string, string>> }>(
+      rows: T[],
+    ): T[] =>
+      maskPii
+        ? rows.map((row) =>
+            row.contactValues
+              ? { ...row, contactValues: maskContactPiiValues(row.contactValues, piiTypeBySource) }
+              : row,
+          )
+        : rows;
+
+    // 변수 계획의 사실 — 문항 그룹(언어 묶음 · 공유 변수명 ADR 0034)과 변동 확인 대상(모수와 같은 스코프 파티션).
+    // 형식마다 행 수 검사를 통과한 **뒤에** 한 번 읽는다 — 변동 확인 집계는 이월 응답을 펼쳐 세므로 413 으로 끝날 요청에 쓰지 않는다.
+    let variableFactsLoad: ReturnType<typeof loadExportVariableFacts> | null = null;
+    // 이 쓰임의 변수 계획 — 사용 벌 · 안 쓴 열은 그 형식이 파일에 싣는 행으로 판정한다(형식마다 모수가 다르다).
+    const planVariables = async (
+      use: 'raw' | 'rawSplit' | 'sps' | 'sav',
+      rows: ReadonlyArray<{ questionResponses: Record<string, unknown> }>,
+    ) => {
+      variableFactsLoad ??= loadExportVariableFacts(surveyId, scope);
+      const variableFacts = await variableFactsLoad;
+      return planExportVariables({
+        use,
+        prepared: hydratedQuestions,
+        groups: variableFacts.groups,
+        facts: {
+          changeConfirmQuestionIds: variableFacts.changeConfirmQuestionIds,
+          columnUsage: { kind: 'rows', rows },
+        },
+      });
+    };
 
     // 패널 회원 ID 등 이어 넘길 값 열 — 현재 설정 기준(설정에서 지우면 열도 빠진다, 값은 DB 에 남는다).
     // 설정이 없는 설문은 키 자체를 싣지 않아 옵션 모양이 도입 전과 같다.
     const entryParamNames = normalizePassParamNames(surveyData.endRedirects?.passParams);
     // 실사완료 코드 — 「미응답자 포함」을 꺼도 컨택결과코드 1 인 대상은 넣는다. 켜면 어차피 전부라 읽지 않는다.
+    // .sps 도 Raw 와 같은 행을 읽는다 — 실사완료 대상의 이월값이 살린 열이 사전에서 빠지지 않게(쓰임 sps = raw).
+    const readsRawRows = isRawExport || type === 'sps';
     const fieldCompletedCodes =
-      isRawExport && !includeNonRespondents ? await loadFieldCompletedCodes(surveyId) : [];
+      readsRawRows && !includeNonRespondents ? await loadFieldCompletedCodes(surveyId) : [];
     const rawOptions: RawExportLoadOptions = {
       includeNonRespondents,
       includePriorAnswers,
@@ -158,8 +242,13 @@ async function handleExport(
       // 「이월값 불러오기」를 끈 문항 판정 — 현재 빌더 설정 기준
       questions: hydratedQuestions,
       ...(entryParamNames.length > 0 ? { entryParamNames } : {}),
-      // 다국어 설문만 키를 싣는다 — 그 밖의 설문은 옵션 모양이 도입 전과 같다.
-      ...(languageSetLocales.size > 0 ? { languageSetLocales } : {}),
+      // 게스트만 — 관리자는 키 자체가 없어 옵션 모양이 도입 전과 같다.
+      ...(maskPii
+        ? {
+            maskAnswers: (plain: Record<string, unknown>, stored: Record<string, unknown> | null) =>
+              maskPiiAnswers(plain, piiAnswerFormats, stored),
+          }
+        : {}),
     };
 
     // 2. 응답 데이터 조회 (sav 전용 공용 블록)
@@ -196,48 +285,43 @@ async function handleExport(
         ),
         orderBy: (responses, { desc }) => [desc(responses.createdAt)],
       });
-      responses = rawFetched.map((r) => ({
-        ...r,
-        questionResponses: decryptQuestionResponses(
+      responses = rawFetched.map((r) => {
+        const plain = decryptQuestionResponses(
           (r.questionResponses ?? {}) as Record<string, unknown>,
           { responseId: r.id },
-        ),
-      }));
+        );
+        return {
+          ...r,
+          questionResponses: maskPii
+            ? maskPiiAnswers(
+                plain,
+                piiAnswerFormats,
+                (r.questionResponses ?? {}) as Record<string, unknown>,
+              )
+            : plain,
+        };
+      });
       ctx.bind({ rowCount: responses.length });
     }
 
     const dateSlice = new Date().toISOString().slice(0, 10);
     const safeTitle = encodeURIComponent(surveyData.title);
 
-    // 3-0. SPSS 보조 문법 .sps 파일 (표시 형식 FORMATS + 복수응답 세트 MRSETS - .sav 보조 파일)
+    // 3-0. SPSS 변수 사전 문법 .sps — 엑셀 Raw Data 를 SPSS 로 읽은 뒤 돌린다(라벨·결측·측정수준·형식·복수응답 세트)
     if (type === 'sps') {
-      const { generateSPSSColumns } = await import('@/lib/analytics/spss-excel-export');
-      const { generateMrsetsSyntax } = await import('@/lib/spss/mrsets-syntax');
-      // 변동 확인 변수는 MRSETS·FORMATS 대상이 아니지만, 같은 설문의 변수 집합이
-      // 내보내기 형식마다 갈리지 않도록 여기서도 같은 옵션으로 만든다.
-      // 파티션은 다른 내보내기 형식과 동일하게 현재 스코프를 따른다.
-      const changeConfirmQuestionIds = await loadChangeConfirmQuestionIds(surveyId, {
-        isTest: testFlagForScope(scope),
-      });
-      // 행 반복의 뒤쪽 미사용 벌은 .sav 에서 열이 없다 — 여기서도 같은 판정을 써야
-      // FORMATS 가 존재하지 않는 변수를 가리키지 않는다. 빈 맵이면 전 벌을 낸다.
-      const usedRepeatCounts = await loadUsedRepeatCounts(surveyId, scope, hydratedQuestions);
-      // 안 쓴 열 빼기도 .sav 와 같은 판정이어야 FORMATS 가 없는 변수를 가리키지 않는다
-      const unusedColumnIds = await loadUnusedColumnIds(surveyId, scope, hydratedQuestions);
-      const syntax = generateMrsetsSyntax(
-        generateSPSSColumns(hydratedQuestions, {
-          changeConfirmQuestionIds,
-          languageSetLocales,
-          ...(usedRepeatCounts.size > 0 ? { usedRepeatCounts } : {}),
-          ...(unusedColumnIds.size > 0 ? { unusedColumnIds } : {}),
-        }),
-        hydratedQuestions,
-      );
+      const { generateSpssSyntax } = await import('@/lib/spss/sps-syntax');
+      // .sps 는 Raw 엑셀을 SPSS 로 읽은 데이터에 돌린다 — 변수 집합이 Raw 3행과 같아야 한다(쓰임 sps = raw).
+      // 같은 옵션(미응답 행·이월 응답)으로 같은 행을 읽어 그 행으로 계획을 세운다. 완료 응답만 세면
+      // 진행 중·이월 값으로만 채워진 벌·열이 Raw 에는 있고 사전에는 없다.
+      const loaded = await loadRawExportRows(surveyId, scope, rawOptions);
+      if (loaded.kind === 'too_many') return tooManyRowsResponse(loaded, includeNonRespondents);
+      const variablePlan = await planVariables('sps', maskRawRows(loaded.rows));
+      const syntax = generateSpssSyntax(variablePlan.columns, variablePlan.questions);
       if (syntax === null) {
         return NextResponse.json(
           {
             error:
-              '복수응답(checkbox) 변수와 숫자 표시 형식 설정이 없어 .sps 문법을 생성할 항목이 없습니다.',
+              '내보낼 변수가 없어 .sps 문법을 만들 수 없습니다.',
           },
           { status: 400 },
         );
@@ -254,7 +338,7 @@ async function handleExport(
     if (type === 'raw') {
       const loaded = await loadRawExportRows(surveyId, scope, rawOptions);
       if (loaded.kind === 'too_many') return tooManyRowsResponse(loaded, includeNonRespondents);
-      const { rows } = loaded;
+      const rows = maskRawRows(loaded.rows);
       ctx.bind({ rowCount: rows.length, nonRespondentCount: loaded.nonRespondentCount });
       const exportCtx = await buildRawExportContext(
         surveyId,
@@ -262,7 +346,7 @@ async function handleExport(
         surveyData.questions,
         rawOptions,
       );
-      const workbook = generateRawDataWorkbook(hydratedQuestions, rows, exportCtx);
+      const workbook = generateRawDataWorkbook(await planVariables('raw', rows), rows, exportCtx);
       // exceljs 워크북 — 셀 스타일(헤더 색상/병합) 지원을 위해 XLSX 대신 사용.
       const buffer = await workbook.xlsx.writeBuffer();
       const filename = `${safeTitle}_RawData_${dateSlice}.xlsx`;
@@ -290,7 +374,7 @@ async function handleExport(
 
       const loaded = await loadRawExportRows(surveyId, scope, rawOptions);
       if (loaded.kind === 'too_many') return tooManyRowsResponse(loaded, includeNonRespondents);
-      const { rows } = loaded;
+      const rows = maskRawRows(loaded.rows);
 
       const exportCtx = await buildRawExportContext(
         surveyId,
@@ -298,9 +382,17 @@ async function handleExport(
         surveyData.questions,
         rawOptions,
       );
-      // 한계 판정은 실제 워크북과 같은 변수 집합으로 해야 한다 — 변동 확인 변수를 빼고
-      // 세면 통과했다가 워크북 생성에서 열 한계를 넘는다.
-      const plan = planSplit(hydratedQuestions, basis, {}, toSpssColumnOptions(exportCtx));
+      // 한계 판정과 워크북이 같은 변수 계획(워크북에 싣는 행으로 판정한 사용 벌 · 안 쓴 열)을 쓴다 — 실제로는
+      // 들어가는 분할이 413 으로 막히지 않는다(Q12).
+      const variablePlan = await planVariables('rawSplit', rows);
+      // 시트 폭은 메타 열까지 — 워크북과 같은 활성 메타 열 수로 판정한다(메타 열을 1개로 세면 생성에서 깨진다).
+      const plan = planSplit(
+        variablePlan.questions,
+        basis,
+        {},
+        variablePlan.options,
+        buildRawMetaHeaders(exportCtx).length,
+      );
       if (plan.exceedsExcelLimit) {
         return NextResponse.json(
           { error: '선택한 기준으로는 일부 시트가 Excel 열 한계를 초과합니다. 다른 기준을 선택해 주세요.' },
@@ -309,7 +401,7 @@ async function handleExport(
       }
 
       ctx.bind({ rowCount: rows.length, nonRespondentCount: loaded.nonRespondentCount });
-      const workbook = buildSplitWorkbook(hydratedQuestions, rows, basis, exportCtx);
+      const workbook = buildSplitWorkbook(variablePlan, rows, basis, exportCtx);
       const buffer = await workbook.xlsx.writeBuffer();
       const basisCode = basisQuestion.questionCode ?? 'split';
       // Content-Disposition 헤더는 ByteString만 허용 → 한글 리터럴/코드는 퍼센트 인코딩.
@@ -327,15 +419,9 @@ async function handleExport(
     // 4. SPSS .sav는 별도 바이너리 응답
     if (type === 'sav') {
       const { generateSavBuffer } = await import('@/lib/spss/sav-builder');
-      // 추적조사 변동 확인 변수 — .sav 모수와 같은 스코프 파티션의 이월 응답을 본다.
-      const changeConfirmQuestionIds = await loadChangeConfirmQuestionIds(surveyId, {
-        isTest: testFlagForScope(scope),
-      });
-      const savBuffer = await generateSavBuffer(
-        hydratedQuestions,
-        responses as unknown as SurveySubmission[],
-        { changeConfirmQuestionIds, languageSetLocales },
-      );
+      // 사용 벌 · 안 쓴 열은 .sav 가 담는 완료 응답으로 판정한다(쓰임 sav — Raw 와 범위가 다르다).
+      const submissions = responses as unknown as SurveySubmission[];
+      const savBuffer = await generateSavBuffer(await planVariables('sav', submissions), submissions);
       return new NextResponse(new Uint8Array(savBuffer), {
         headers: {
           'Content-Disposition': `attachment; filename="${safeTitle}_SPSS_${dateSlice}.sav"`,

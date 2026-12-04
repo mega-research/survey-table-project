@@ -14,14 +14,14 @@ import { reconcileSmsBatch } from './campaign-reconcile';
 import { closeUnconfirmedSmsRecipients } from './recipient-transition';
 
 /**
- * 문자 대체 발송 정기 점검(`smsFallbackSweeper`, 10분마다)이 하는 일 넷 — 즉시 경로가 놓친 것을 메운다.
+ * 문자 대체 발송 정기 점검(`smsFallbackSweeper`, 한국 시간 8~21시 매시)이 하는 일 넷 — 즉시 경로가 놓친 것을 메운다.
  *
  * 1) **처리 대기 표식이 남은 수신자** (`confirmPendingSmsFallbacks`) — 없는 번호 전이는 커밋됐는데
  *    대체 발송이 아직 나가지 않은 수신자다. 까닭은 셋이다: 웹훅만으로 정해져 조회 확인을 기다린다 ·
  *    발송 가능 판정이 보류했다 · 요청이 DB 오류 · 프로세스 종료로 빠졌다. 어느 쪽이든 그 수신자의
  *    **발송 묶음을 한 번 조회**한다(`reconcileSmsBatch`) — 조회가 없는 번호를 확인하면 그 안에서 대체
  *    발송이 요청되고, 다른 결과면 표식이 거둬진다. 발송 가능 판정이 아직 「보류」면 조회도 하지 않고
- *    넘어간다(밤새 10분마다 같은 묶음을 조회하지 않게) — 표식은 그대로 남아 다음 점검이 다시 본다.
+ *    넘어간다(밤새 매시 같은 묶음을 조회하지 않게) — 표식은 그대로 남아 다음 점검이 다시 본다.
  *
  * 2) **큐에 오르지 못한 발송 묶음** (`listStalledSmsBatches`) — 회차 · 묶음 · 수신자를 커밋한 뒤
  *    `sms/campaign.queued` 를 따로 낸다. 그 발행이 유실되면 묶음이 「만듦」 단계에, 회차가 「대기」에

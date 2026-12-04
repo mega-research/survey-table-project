@@ -3,14 +3,8 @@ import ExcelJS from 'exceljs';
 import { HEADER_BORDER, HEADER_FILL, HEADER_FONT } from '@/lib/analytics/export-styles';
 import { columnCellLabel } from '@/lib/analytics/column-cell-label';
 import { buildCodebookValueLabel, formatExcelDateTime } from '@/lib/analytics/raw-export-helpers';
-import {
-  type SPSSExportColumn,
-  type SpssColumnOptions,
-  buildDataRow,
-  generateSPSSColumns,
-} from '@/lib/analytics/spss-excel-export';
-import { collectUsedRepeatCounts } from '@/lib/analytics/row-repeat-usage';
-import { collectUnusedColumnIds } from '@/lib/analytics/unused-column-usage';
+import type { ExportVariablePlan } from '@/lib/analytics/export-variable-plan';
+import { type SPSSExportColumn, buildDataRow } from '@/lib/analytics/spss-excel-export';
 import type { RawExportContactColumn } from '@/lib/operations/contacts-format';
 import { type Platform, formatPlatformKo } from '@/lib/operations/parse-ua';
 import {
@@ -24,7 +18,6 @@ import { buildLabel } from '@/lib/spss/variable-meta';
 import { buildInviteUrl } from '@/lib/survey-url';
 import type { ContactResultCode } from '@/shared/contracts/contacts';
 import { Question, SurveySubmission } from '@/types/survey';
-import type { SurveyLocale } from '@/types/survey-locale';
 
 // ============================================================
 // Raw Data 워크북
@@ -89,11 +82,6 @@ export interface RawExportContext {
    */
   questionMeta: ReadonlyMap<string, { order: number; label: string }>;
   /**
-   * 변동 확인 변수를 붙일 문항 id (추적조사). 이월 응답이 없는 설문에서는 비어 있고,
-   * 그때 컬럼 출력은 이 기능 도입 전과 완전히 같다.
-   */
-  changeConfirmQuestionIds?: ReadonlySet<string>;
-  /**
    * 조사 대상 명단 열 — 응답 내역 컬럼 설정에서 표시 중인 attrs·pii 열. IP 해시와 개별 URL 사이에
    * 들어간다. 비어 있거나 없으면 명단 열이 없는 열 구성이다.
    */
@@ -103,53 +91,6 @@ export interface RawExportContext {
    * 이름 그대로 한 열씩 붙는다. 비어 있거나 없으면 열이 없다.
    */
   entryParamNames?: readonly string[];
-  /**
-   * 반복 블록별 "실제로 쓰인 최대 벌" — 뒤쪽 미사용 벌의 열을 빼는 판정.
-   * 워크북 빌더가 진입부에서 모수 전체를 1회 스캔해 채운다(withExportColumnUsage).
-   * 모든 시트가 같은 맵을 공유해야 파일 안에서 열 구성이 갈리지 않는다.
-   */
-  usedRepeatCounts?: ReadonlyMap<string, number>;
-  /** 안 쓴 열 빼기 — 아무도 채우지 않은 「안 쓰면 뺀다」 열(질문 id → 열 id). 채우는 자리는 위와 같다. */
-  unusedColumnIds?: ReadonlyMap<string, ReadonlySet<string>>;
-  /**
-   * 문항 id → 언어 묶음의 언어 (`resolveLanguageSetLocales`). 공유 변수명을 한 열로 합친다
-   * (CONTEXT.md 「공유 변수명」). 다국어 설문이 아니면 비어 있거나 없고, 열 구성은 그대로다.
-   */
-  languageSetLocales?: ReadonlyMap<string, SurveyLocale>;
-}
-
-/**
- * 워크북 컨텍스트에서 컬럼 생성 옵션을 뽑는다.
- * 호출부마다 조건부 spread 를 반복하면 옵션이 하나 늘 때마다 드리프트가 생긴다.
- */
-export function toSpssColumnOptions(ctx: RawExportContext): SpssColumnOptions {
-  return {
-    ...(ctx.changeConfirmQuestionIds
-      ? { changeConfirmQuestionIds: ctx.changeConfirmQuestionIds }
-      : {}),
-    ...(ctx.usedRepeatCounts ? { usedRepeatCounts: ctx.usedRepeatCounts } : {}),
-    ...(ctx.unusedColumnIds ? { unusedColumnIds: ctx.unusedColumnIds } : {}),
-    ...(ctx.languageSetLocales ? { languageSetLocales: ctx.languageSetLocales } : {}),
-  };
-}
-
-/**
- * 내보낼 열을 줄이는 두 스캔(행 반복 사용 벌 · 안 쓴 열)을 컨텍스트에 얹는다 — 워크북 빌더
- * 진입부에서 한 번만 부른다. 파일별이 아니라 **모수 전체**를 세야 분할 내보내기의 파일 간
- * 열 구성이 같다.
- */
-export function withExportColumnUsage(
-  ctx: RawExportContext,
-  questions: Question[],
-  rows: readonly RawExportResponseRow[],
-): RawExportContext {
-  const usedRepeatCounts = collectUsedRepeatCounts(questions, rows);
-  const unusedColumnIds = collectUnusedColumnIds(questions, rows);
-  return {
-    ...ctx,
-    ...(usedRepeatCounts.size > 0 ? { usedRepeatCounts } : {}),
-    ...(unusedColumnIds.size > 0 ? { unusedColumnIds } : {}),
-  };
 }
 
 /** 응답값이 실제 입력으로 간주되는지 — 빈 문자열/빈 배열/빈 객체는 미입력. */
@@ -444,15 +385,17 @@ export function addResponseListSheet(
  * - 코딩북: 변수 정의 + 값 라벨
  * rows 는 started_at ASC 정렬된 동일 모수.
  */
+/**
+ * 변수 열 · 순서 · 쓰인 벌 · 안 쓴 열 · 언어 합치기는 내보내기 변수 계획(`export-variable-plan`)이 정한다 — 워크북은
+ * 계획의 준비된 문항과 열을 그대로 쓴다. 계획은 이 워크북에 싣는 행과 같은 행으로 세워야 한다(Raw 내보내기 모수).
+ */
 export function generateRawDataWorkbook(
-  questions: Question[],
+  variables: ExportVariablePlan,
   rows: RawExportResponseRow[],
   ctx: RawExportContext,
 ): ExcelJS.Workbook {
-  // 질문은 order 순으로 정렬해 컬럼/코딩북 순서를 설문 표시 순서와 일치시킨다.
-  const sortedQuestions = [...questions].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  const exportCtx = withExportColumnUsage(ctx, sortedQuestions, rows);
-  const columns = generateSPSSColumns(sortedQuestions, toSpssColumnOptions(exportCtx));
+  const sortedQuestions: Question[] = variables.questions;
+  const columns = variables.columns;
   const questionMap = new Map(sortedQuestions.map((q) => [q.id, q]));
 
   const workbook = new ExcelJS.Workbook();

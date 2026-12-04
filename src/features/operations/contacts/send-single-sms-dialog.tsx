@@ -4,10 +4,11 @@ import { useEffect, useRef, useState, useTransition } from 'react';
 
 import { useRouter } from 'next/navigation';
 
-import { AlertTriangle, Loader2, Send } from 'lucide-react';
+import { AlertTriangle, Send } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
 import {
   Dialog,
   DialogContent,
@@ -172,19 +173,21 @@ export function SendSingleSmsDialog({ surveyId, contactTargetId, templates, disa
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={(e) => {
-            // 이 버튼은 <summary> 안에 그려진다 — 카드 머리에 걸릴 수 있는 다른 클릭 처리로 이벤트가
-            // 새지 않게 막는다(메일 단건 창과 같은 방어). 창을 여는 것은 이 버튼 자신의 처리라 그대로다.
-            e.stopPropagation();
-          }}
-        >
-          문자 보내기
-        </Button>
+      <DialogTrigger
+        render={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={(e) => {
+              // 이 버튼은 <summary> 안에 그려진다 — 카드 머리에 걸릴 수 있는 다른 클릭 처리로 이벤트가
+              // 새지 않게 막는다(메일 단건 창과 같은 방어). 창을 여는 것은 이 버튼 자신의 처리라 그대로다.
+              e.stopPropagation();
+            }}
+          />
+        }
+      >
+        문자 보내기
       </DialogTrigger>
       <DialogContent className="flex max-h-[90vh] max-w-[720px] flex-col gap-0 p-0">
         <DialogHeader className="border-b border-gray-200 px-6 pt-6 pb-4">
@@ -220,7 +223,7 @@ export function SendSingleSmsDialog({ surveyId, contactTargetId, templates, disa
               role="status"
               className="flex items-center justify-center gap-2 py-8 text-sm text-gray-500"
             >
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+              <Spinner aria-hidden className="size-4" />
               <span>번호 정보를 불러오는 중...</span>
             </div>
           )}
@@ -375,7 +378,7 @@ export function SendSingleSmsDialog({ surveyId, contactTargetId, templates, disa
             <Button type="button" className="shrink-0" onClick={handleSend} disabled={!canSend}>
               {isPending ? (
                 <>
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden />
+                  <Spinner aria-hidden className="mr-1.5 size-3.5" />
                   발송 중...
                 </>
               ) : (

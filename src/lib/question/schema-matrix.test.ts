@@ -24,6 +24,7 @@ import {
   isTableQuestion,
   isTextQuestion,
   isTextareaQuestion,
+  normalizeQuestion,
   toFlatQuestion,
 } from '@/lib/question';
 import type { QuestionVariant } from '@/lib/question';
@@ -44,6 +45,7 @@ const BASE_KEYS = [
   'titleHtml',
   'collapseButtonLabel',
   'collapseAttachToPrevious',
+  'distinctGroup',
   'description',
   'required',
   'groupId',
@@ -82,7 +84,10 @@ const MOBILE_TABLE_DISPLAY_KEYS = [
   'mobileDrilldownOmitLeadingColumns',
   'mobileDrilldownRepeatHeaderStartRow',
   'mobileDrilldownRepeatHeaderEndRow',
+  'mobileDrilldownReverseColumns',
+  'mobileDrilldownColumnsPerView',
   'mobileItemCardBlockColumns',
+  'scaleSliderInTable',
 ];
 
 function shapeKeys(schema: { shape: Record<string, unknown> }): string[] {
@@ -126,6 +131,7 @@ describe('유형별 필드 매트릭스 (실측 박제)', () => {
         'choiceGroups',
         'scaleMeanEnabled',
         'defaultValueTemplate',
+        'scaleSlider',
       ]),
     );
   });
@@ -187,6 +193,39 @@ describe('유형별 필드 매트릭스 (실측 박제)', () => {
     expect(shapeKeys(NoticeQuestionSchema)).toEqual(
       sorted([...BASE_KEYS, 'noticeContent', 'requiresAcknowledgment']),
     );
+  });
+});
+
+describe('문항의 슬라이더 방향 — 라디오 문항 전용 필드', () => {
+  it.each(['positive-right', 'positive-left'] as const)(
+    '라디오 문항의 %s 는 strict parse 를 지나도 남는다',
+    (direction) => {
+      const question = makeQuestion.radio({ scaleSlider: direction });
+      expect(QuestionVariantSchema.parse(question)).toEqual(question);
+    },
+  );
+
+  it('라디오가 아닌 유형에 실려 온 값은 strict parse 가 걷어 낸다', () => {
+    for (const question of makeAllQuestionVariants()) {
+      if (question.type === 'radio') continue;
+      const parsed = QuestionVariantSchema.parse({ ...question, scaleSlider: 'positive-right' });
+      expect('scaleSlider' in parsed, `${question.type} 에 남으면 안 된다`).toBe(false);
+    }
+  });
+
+  it('어휘에 없는 값은 strict parse 가 거부한다', () => {
+    const question = { ...makeQuestion.radio(), scaleSlider: 'sideways' };
+    expect(QuestionVariantSchema.safeParse(question).success).toBe(false);
+  });
+
+  it('꺼진 값(null)은 strict 정규화에서 키째 빠진다', () => {
+    const normalized = normalizeQuestion({ ...makeQuestion.radio(), scaleSlider: null }, 'strict');
+    expect('scaleSlider' in normalized).toBe(false);
+  });
+
+  it('보관함·스냅샷 읽기(보존 모드)는 값을 건드리지 않는다', () => {
+    const stored = { ...makeQuestion.radio(), scaleSlider: 'positive-left' };
+    expect(normalizeQuestion(stored)).toEqual(stored);
   });
 });
 
@@ -312,5 +351,61 @@ describe('분류 가드', () => {
     expect(() => assertNeverQuestionType('file-upload' as never)).toThrow(
       '처리되지 않은 질문 유형',
     );
+  });
+});
+
+describe('조각 좌우 반전 · 조각 한 화면 칸 수 — 표를 그리는 문항의 모바일 표시 필드', () => {
+  it.each([3, 4, 5, 6])('칸 수 %i 는 strict parse 를 지나도 남는다', (count) => {
+    const question = makeQuestion.table({
+      mobileDrilldownReverseColumns: true,
+      mobileDrilldownColumnsPerView: count,
+    });
+    expect(QuestionVariantSchema.parse(question)).toEqual(question);
+  });
+
+  it.each([2, 7, 4.5, -1])('범위 밖 칸 수 %s 는 strict parse 가 거부한다', (count) => {
+    const question = { ...makeQuestion.table(), mobileDrilldownColumnsPerView: count };
+    expect(QuestionVariantSchema.safeParse(question).success).toBe(false);
+  });
+
+  it('꺼진 칸 수(null)는 strict 정규화에서 키째 빠진다', () => {
+    const normalized = normalizeQuestion(
+      { ...makeQuestion.table(), mobileDrilldownColumnsPerView: null },
+      'strict',
+    );
+    expect('mobileDrilldownColumnsPerView' in normalized).toBe(false);
+  });
+
+  it('표를 그리지 않는 유형에 실려 온 값은 strict parse 가 걷어 낸다', () => {
+    for (const question of makeAllQuestionVariants()) {
+      if (['radio', 'checkbox', 'table'].includes(question.type)) continue;
+      const parsed = QuestionVariantSchema.parse({
+        ...question,
+        mobileDrilldownReverseColumns: true,
+        mobileDrilldownColumnsPerView: 6,
+      });
+      expect('mobileDrilldownReverseColumns' in parsed, `${question.type}`).toBe(false);
+      expect('mobileDrilldownColumnsPerView' in parsed, `${question.type}`).toBe(false);
+    }
+  });
+});
+
+describe('표 안 슬라이더 — 표를 그리는 문항의 표시 필드', () => {
+  it.each(['table', 'radio', 'checkbox'] as const)('%s 문항의 값은 strict parse 를 지나도 남는다', (type) => {
+    const question = makeQuestion[type]({ scaleSliderInTable: true });
+    expect(QuestionVariantSchema.parse(question)).toEqual(question);
+  });
+
+  it('끈 값(false)도 그대로 남는다 — 빌더의 「끄기」는 false 를 쓴다', () => {
+    const question = makeQuestion.table({ scaleSliderInTable: false });
+    expect(QuestionVariantSchema.parse(question)).toEqual(question);
+  });
+
+  it('표를 그리지 않는 유형에 실려 온 값은 strict parse 가 걷어 낸다', () => {
+    for (const question of makeAllQuestionVariants()) {
+      if (['radio', 'checkbox', 'table'].includes(question.type)) continue;
+      const parsed = QuestionVariantSchema.parse({ ...question, scaleSliderInTable: true });
+      expect('scaleSliderInTable' in parsed, `${question.type}`).toBe(false);
+    }
   });
 });

@@ -27,11 +27,9 @@ export function ScaleMeanPickerDialog({ surveyId, candidates }: Props) {
   const [open, setOpen] = useState(false);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant="outline" size="sm">
-          <ListChecks className="mr-2 h-4 w-4" />
-          문항 선택
-        </Button>
+      <DialogTrigger render={<Button variant="outline" size="sm" />}>
+        <ListChecks className="mr-2 h-4 w-4" />
+        문항 선택
       </DialogTrigger>
       <DialogContent className="sm:max-w-[640px]">
         <DialogHeader>

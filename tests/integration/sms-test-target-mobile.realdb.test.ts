@@ -21,7 +21,7 @@ vi.mock('next/headers', () => ({
   }),
 }));
 // 실DB 테스트에는 요청 세션이 없어 담당자(게스트 아님)로 고정한다.
-vi.mock('@/lib/auth/guest-viewer', () => ({ isGuestViewer: () => Promise.resolve(false) }));
+vi.mock('@/lib/auth/external-viewer', () => ({ isExternalViewer: () => Promise.resolve(false) }));
 
 import { db } from '@/db';
 import { contactPii, contactTargets, surveys as surveysTable } from '@/db/schema';

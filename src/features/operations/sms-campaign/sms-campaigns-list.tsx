@@ -8,6 +8,7 @@ import type { SmsCampaignListRow } from '@/shared/contracts/sms-io';
 
 import { SmsSimulatedBadge } from './sms-simulated-banner';
 import { SMS_CAMPAIGN_STATUS_META, smsCampaignCostText } from './sms-status';
+import { internalOperationsPaths } from '@/utils/operations-paths';
 
 interface Props {
   surveyId: string;
@@ -21,7 +22,7 @@ function num(n: number) {
 
 /** 문자 회차 목록 — 단체 회차만. 건수는 수신자 기록에서 센 값이다. */
 export function SmsCampaignsList({ surveyId, rows }: Props) {
-  const base = `/admin/surveys/${surveyId}/operations/sms/campaigns`;
+  const base = internalOperationsPaths(surveyId).smsCampaigns;
 
   if (rows.length === 0) {
     return (

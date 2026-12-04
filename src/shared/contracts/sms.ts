@@ -1,7 +1,7 @@
 // 문자 어휘 계약 — sms_campaigns · sms_send_batches · sms_recipients · sms_optout_numbers 의 CHECK 어휘.
 // DB 스키마($type<>)·서버·UI 가 공유한다. 런타임 의존 없음(리터럴 상수 제외).
 //
-// 어휘마다 사본이 셋이다 — 이 배열 · 스키마 `check()`(src/db/schema/sms.ts) · 마이그레이션(0158 · 0159).
+// 어휘마다 사본이 셋이다 — 이 배열 · 스키마 `check()`(src/db/schema/sms.ts) · 마이그레이션(0182 · 0183).
 // 값을 늘리면 셋을 함께 고친다(루트 AGENTS.md 주의사항 1). `sms-vocabulary.test.ts` 가
 // 이 배열과 마이그레이션 · 스키마의 목록이 같은지 대조한다.
 

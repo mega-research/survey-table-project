@@ -2,7 +2,7 @@
 
 import { type ChangeEvent, type FormEvent, useRef, useState } from 'react';
 
-import { Loader2, Search, Upload } from 'lucide-react';
+import { Search, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 
 import {
@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { LocalDateTime } from '@/components/ui/local-date-time';
+import { Spinner } from '@/components/ui/spinner';
 import {
   PAGER_ITEM_CLASS,
   PAGER_STATUS_CLASS,
@@ -192,7 +193,7 @@ export function SmsOptoutManager() {
               onClick={() => fileRef.current?.click()}
             >
               {importMutation.isPending ? (
-                <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden />
+                <Spinner aria-hidden className="mr-1 size-3.5" />
               ) : (
                 <Upload className="mr-1 h-3.5 w-3.5" aria-hidden />
               )}
@@ -234,7 +235,7 @@ export function SmsOptoutManager() {
             <tbody className={stale ? 'opacity-60' : undefined}>
               {listQuery.isPending ? (
                 <NoticeRow>
-                  <Loader2 className="mx-auto h-5 w-5 animate-spin text-gray-300" aria-label="읽는 중" />
+                  <Spinner aria-label="읽는 중" className="mx-auto size-5 text-gray-300" />
                 </NoticeRow>
               ) : listQuery.isError ? (
                 <NoticeRow>
@@ -325,18 +326,16 @@ export function SmsOptoutManager() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>수신거부 번호를 목록에서 지우시겠습니까?</AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-2 text-sm text-gray-600">
-                <p>
-                  <span className="font-medium text-gray-900 tabular-nums">
-                    {removeTarget?.phoneMask}
-                  </span>{' '}
-                  을(를) 지웁니다. 이 번호는 다음 발송부터 다시 문자 대상이 됩니다.
-                </p>
-                <p className="rounded-md bg-amber-50 px-3 py-2 text-amber-900">
-                  {SMS_OPTOUT_REMOVE_NOTICE}
-                </p>
-              </div>
+            <AlertDialogDescription render={<div />} className="space-y-2 text-sm text-gray-600">
+              <p>
+                <span className="font-medium text-gray-900 tabular-nums">
+                  {removeTarget?.phoneMask}
+                </span>{' '}
+                을(를) 지웁니다. 이 번호는 다음 발송부터 다시 문자 대상이 됩니다.
+              </p>
+              <p className="rounded-md bg-amber-50 px-3 py-2 text-amber-900">
+                {SMS_OPTOUT_REMOVE_NOTICE}
+              </p>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

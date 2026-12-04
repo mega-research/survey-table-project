@@ -234,6 +234,110 @@ describe('useDuplicateGuard - checkOnEntry effect', () => {
 // I-2: skip(유효 테스트 세션)은 entry-check 진행 상태(checking)만 ok 로 우회하고,
 // 사후에 외부(쿼터 마감 / 봇가드 / 무효 테스트 토큰)가 set 한 blocked 는 마스킹하지 않고 노출한다.
 // (skip 의 목적은 checkOnEntry 네트워크 호출 억제 + checking 우회이지 blocked 은폐가 아님.)
+describe('useDuplicateGuard - 종료된 설문의 첫 화면 (ADR-0030)', () => {
+  // 종료는 「새 응답만」 닫는다. 그래서 첫 화면에서 막아도 되는 것은 **이어갈 응답이 없다고
+  // 확인된 방문자**뿐이다 — 응답하던 사람을 첫 화면에서 막으면 쓰던 답을 잃는다.
+  const SAVED_KEY = 'survey-session:survey-1';
+
+  beforeEach(() => {
+    checkOnEntry.mockReset();
+    checkOnEntry.mockResolvedValue({ blocked: false });
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+  });
+
+  it('초대 없이 처음 온 방문자는 응답을 받지 않는다는 안내로 막힌다', async () => {
+    const { result } = renderHook(() =>
+      useDuplicateGuard(
+        baseArgs({ signals, closedEntry: { isClosed: true, resumableByInvite: null } }),
+      ),
+    );
+    await waitFor(() =>
+      expect(result.current.duplicateStatus).toEqual({ kind: 'blocked', reason: 'not_accepting' }),
+    );
+    expect(checkOnEntry).not.toHaveBeenCalled();
+  });
+
+  it('이 브라우저에 진행하던 세션이 남아 있으면 막지 않는다 — 회복이 이어 준다', async () => {
+    window.localStorage.setItem(SAVED_KEY, 'session-saved');
+    const { result } = renderHook(() =>
+      useDuplicateGuard(
+        baseArgs({ signals, closedEntry: { isClosed: true, resumableByInvite: null } }),
+      ),
+    );
+    await waitFor(() => expect(result.current.duplicateStatus).toEqual({ kind: 'ok' }));
+    expect(checkOnEntry).toHaveBeenCalledTimes(1);
+  });
+
+  it('초대 링크로 왔고 그 대상에게 진행 중 응답이 없으면 막힌다', async () => {
+    const { result } = renderHook(() =>
+      useDuplicateGuard(
+        baseArgs({
+          signals,
+          inviteToken: 'invite-1',
+          closedEntry: { isClosed: true, resumableByInvite: false },
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(result.current.duplicateStatus).toEqual({ kind: 'blocked', reason: 'not_accepting' }),
+    );
+    expect(checkOnEntry).not.toHaveBeenCalled();
+  });
+
+  it('초대 링크의 대상에게 진행 중 응답이 있으면 막지 않는다 (다른 기기에서 이어가기 포함)', async () => {
+    const { result } = renderHook(() =>
+      useDuplicateGuard(
+        baseArgs({
+          signals,
+          inviteToken: 'invite-1',
+          closedEntry: { isClosed: true, resumableByInvite: true },
+        }),
+      ),
+    );
+    await waitFor(() => expect(result.current.duplicateStatus).toEqual({ kind: 'ok' }));
+    expect(checkOnEntry).toHaveBeenCalledTimes(1);
+  });
+
+  it('신호 수집을 기다리지 않고 막는다 — 판정에 필요한 것이 설문과 세션뿐이다', async () => {
+    const { result } = renderHook(() =>
+      useDuplicateGuard(
+        baseArgs({ signals: null, closedEntry: { isClosed: true, resumableByInvite: null } }),
+      ),
+    );
+    await waitFor(() =>
+      expect(result.current.duplicateStatus).toEqual({ kind: 'blocked', reason: 'not_accepting' }),
+    );
+  });
+
+  it('유효 테스트 세션은 종료된 설문에서도 통과한다', () => {
+    const { result } = renderHook(() =>
+      useDuplicateGuard(
+        baseArgs({
+          signals,
+          skip: true,
+          closedEntry: { isClosed: true, resumableByInvite: null },
+        }),
+      ),
+    );
+    expect(result.current.duplicateStatus).toEqual({ kind: 'ok' });
+  });
+
+  it('종료되지 않은 설문은 종전대로 중복 검사만 한다', async () => {
+    const { result } = renderHook(() =>
+      useDuplicateGuard(
+        baseArgs({ signals, closedEntry: { isClosed: false, resumableByInvite: null } }),
+      ),
+    );
+    await waitFor(() => expect(result.current.duplicateStatus).toEqual({ kind: 'ok' }));
+    expect(checkOnEntry).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('useDuplicateGuard - skip 이어도 blocked 는 노출한다 (I-2)', () => {
   afterEach(() => {
     vi.clearAllMocks();
@@ -276,6 +380,58 @@ describe('useDuplicateGuard - skip 이어도 blocked 는 노출한다 (I-2)', ()
   });
 });
 
+// 응답 초기화 안내는 끝 상태다 — 늦게 온 쿼터 마감 · 중단 재조회 · 이미 완료가 덮으면 응답자는 「확인」을 못 보고
+// 쿼터 종료 주소로 나가거나 다른 안내를 본다(Codex 리뷰). 페이지를 다시 열 때까지 그대로다.
+describe('useDuplicateGuard - 응답 초기화 안내는 덮이지 않는다', () => {
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('응답 초기화 뒤 늦게 온 쿼터 마감 · 이미 완료 · 함수형 갱신을 무시한다', () => {
+    const { result } = renderHook(() => useDuplicateGuard(baseArgs({ skip: true, signals })));
+    act(() => {
+      result.current.setDuplicateStatus({ kind: 'blocked', reason: 'response_reset' });
+    });
+    act(() => {
+      result.current.setDuplicateStatus({ kind: 'blocked', reason: 'quota_closed' });
+      result.current.setDuplicateStatus({ kind: 'blocked', reason: 'response_concluded' });
+      result.current.setDuplicateStatus(() => ({ kind: 'ok' }));
+    });
+    expect(result.current.duplicateStatus).toEqual({ kind: 'blocked', reason: 'response_reset' });
+  });
+
+  it('늦게 끝난 진입 중복 검사(ok)도 응답 초기화 안내를 다시 열지 않는다', async () => {
+    let finishEntry: (v: unknown) => void = () => {};
+    checkOnEntry.mockReset().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishEntry = resolve;
+        }),
+    );
+    const { result } = renderHook(() => useDuplicateGuard(baseArgs({ signals })));
+    await waitFor(() => expect(checkOnEntry).toHaveBeenCalled());
+    act(() => {
+      result.current.setDuplicateStatus({ kind: 'blocked', reason: 'response_reset' });
+    });
+    await act(async () => {
+      finishEntry({ blocked: false });
+      await Promise.resolve();
+    });
+    expect(result.current.duplicateStatus).toEqual({ kind: 'blocked', reason: 'response_reset' });
+  });
+
+  it('다른 차단은 지금처럼 바뀐다 — 쿼터 마감 뒤 응답 초기화도 선다', () => {
+    const { result } = renderHook(() => useDuplicateGuard(baseArgs({ skip: true, signals })));
+    act(() => {
+      result.current.setDuplicateStatus({ kind: 'blocked', reason: 'quota_closed' });
+    });
+    act(() => {
+      result.current.setDuplicateStatus({ kind: 'blocked', reason: 'response_reset' });
+    });
+    expect(result.current.duplicateStatus).toEqual({ kind: 'blocked', reason: 'response_reset' });
+  });
+});
+
 // 중단 감지 공통 헬퍼 — mutation catch 3곳(첫 답변 create / blank+complete / resume)의 단일 진입점.
 describe('handlePausedMutationError', () => {
   // 헬퍼 인자 기본값. 각 테스트가 필요한 필드만 override 한다.
@@ -283,8 +439,8 @@ describe('handlePausedMutationError', () => {
     over: Partial<Parameters<typeof handlePausedMutationError>[0]> = {},
   ) {
     return {
-      // oRPC RPCHandler 가 비-ORPCError 를 마스킹한 형태 (사유 소실).
-      err: new Error('Internal server error'),
+      // oRPC RPCHandler 가 비-ORPCError 를 마스킹한 형태 (사유 소실) — 클라이언트에는 code·status 가 있는 RPC 오류로 온다.
+      err: Object.assign(new Error('Internal server error'), { code: 'INTERNAL_SERVER_ERROR', status: 500 }),
       surveyId: 'survey-1' as string | undefined,
       testToken: null as string | null,
       isTestSession: false,
@@ -314,6 +470,12 @@ describe('handlePausedMutationError', () => {
     expect(forResponse).not.toHaveBeenCalled();
   });
 
+  it('연결 실패(서버가 답하지 않음)면 중단 여부를 다시 묻지 않는다 — 끊긴 휴대폰에서 그 조회가 실패 집계를 붙잡았다', async () => {
+    const args = pausedArgs({ err: new TypeError('Failed to fetch') });
+    await expect(handlePausedMutationError(args)).resolves.toBe(false);
+    expect(forResponse).not.toHaveBeenCalled();
+  });
+
   it('(b) 마스킹된 에러 + 재조회 isPaused=true 면 true + blocked 전환', async () => {
     forResponse.mockResolvedValue({
       control: { isPaused: true, pausedMessage: null, testSession: 'none' },
@@ -322,7 +484,7 @@ describe('handlePausedMutationError', () => {
 
     await expect(handlePausedMutationError(args)).resolves.toBe(true);
     expect(forResponse).toHaveBeenCalledTimes(1);
-    expect(forResponse).toHaveBeenCalledWith({ surveyId: 'survey-1' });
+    expect(forResponse).toHaveBeenCalledWith({ surveyId: 'survey-1' }, expect.anything());
     expect(args.setDuplicateStatus).toHaveBeenCalledWith({
       kind: 'blocked',
       reason: 'survey_paused',
@@ -395,7 +557,7 @@ describe('handlePausedMutationError', () => {
     const args = pausedArgs({ testToken: 'tok-1' });
 
     await expect(handlePausedMutationError(args)).resolves.toBe(true);
-    expect(forResponse).toHaveBeenCalledWith({ surveyId: 'survey-1', testToken: 'tok-1' });
+    expect(forResponse).toHaveBeenCalledWith({ surveyId: 'survey-1', testToken: 'tok-1' }, expect.anything());
   });
 });
 

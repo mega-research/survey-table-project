@@ -388,7 +388,7 @@ describe('대상자 테스트 응답 세션', () => {
       surveyId: 'survey-1',
       sessionId: 'new-page-session',
       inviteToken: 'invite-a',
-    });
+    }, expect.anything());
     expect(setResponses).toHaveBeenCalledWith({ q1: '기존 답' });
     expect(setCurrentResponseId).toHaveBeenCalledWith('response-1');
     expect(fetchMock).not.toHaveBeenCalled();
@@ -839,7 +839,7 @@ describe('대상자 테스트 응답 세션', () => {
       surveyId: 'survey-1',
       sessionId: 'old-page-session',
       inviteToken: 'invite-terminal',
-    });
+    }, expect.anything());
     expect(
       window.localStorage.getItem('survey-session:survey-1:invite:invite-terminal'),
     ).toBeNull();
@@ -894,7 +894,7 @@ describe('대상자 테스트 응답 세션', () => {
           questionId: 'q2',
           attemptId: expect.any(String),
           sessionId: expect.any(String),
-        }),
+        }), expect.anything(),
       ),
     );
     await waitFor(() => expect(stepVisit).toHaveBeenCalledTimes(1));

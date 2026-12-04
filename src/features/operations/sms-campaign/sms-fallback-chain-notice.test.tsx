@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { SmsFallbackChainNotice, smsCampaignHeading } from './sms-fallback-chain-notice';
 
-const BASE = '/admin/surveys/sv-1/operations/sms/campaigns';
+const BASE = '/surveys/sv-1/operations/sms/campaigns';
 
 describe('smsCampaignHeading — 회차 상세의 제목', () => {
   it('단체 회차는 회차 번호다', () => {

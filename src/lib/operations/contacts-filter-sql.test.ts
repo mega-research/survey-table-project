@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { sql as sqlTag } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 
-import { buildContactsFilterSql, latestResultUnsubscribedSql } from '@/lib/operations/contacts-filter-sql.server';
+import {
+  buildClauseSql,
+  buildContactsFilterSql,
+  latestResultUnsubscribedSql,
+} from '@/lib/operations/contacts-filter-sql.server';
 import type { FilterClause } from '@/lib/operations/filter-shared';
 
 const dialect = new PgDialect();
@@ -442,6 +446,37 @@ describe('attrsNaturalSortExprs — attrs 자연 정렬 표현식', () => {
     expect(textQ.sql).toContain('"contact_targets".attrs');
     expect(textQ.sql).not.toContain('::numeric');
   });
+
+  it('숫자 판정과 캐스트는 앞뒤 공백을 뗀 같은 값으로 한다 — 끝 공백 붙은 ID 가 숫자 무리에서 빠지지 않게', async () => {
+    const { attrsNaturalSortExprs } = await import('@/lib/operations/contacts-filter-sql.server');
+    const [numeric] = attrsNaturalSortExprs('ID');
+    const q = dialect.sqlToQuery(numeric);
+    const trimmed = `btrim("contact_targets".attrs->>$1, E' \\t\\r\\n')`;
+    expect(q.sql).toContain(`CASE WHEN ${trimmed} ~`);
+    expect(q.sql.replace(/\$\d+/g, '$1')).toContain(`THEN (${trimmed})::numeric`);
+    // 떼지 않은 원본을 그대로 캐스트하는 자리가 남아 있으면 안 된다.
+    expect(q.sql).not.toMatch(/THEN \("contact_targets"\.attrs->>\$\d+\)::numeric/);
+  });
+});
+
+describe('defaultSortOrderExprs — 기본 정렬 열 ORDER BY 조각', () => {
+  it('attrs 키면 숫자 → 글자 순서쌍을 오름차순·NULLS LAST 로 낸다', async () => {
+    const { defaultSortOrderExprs } = await import('@/lib/operations/contacts-filter-sql.server');
+    const exprs = defaultSortOrderExprs('attrs.ID').map((e) => dialect.sqlToQuery(e));
+    expect(exprs).toHaveLength(2);
+    expect(exprs[0]!.sql).toContain('::numeric END) ASC NULLS LAST');
+    expect(exprs[0]!.params).toContain('ID');
+    expect(exprs[1]!.sql).toBe(
+      `btrim("contact_targets".attrs->>$1, E' \\t\\r\\n') ASC NULLS LAST`,
+    );
+  });
+
+  it('시스템ID·빈 값이면 아무것도 붙이지 않는다 — 그 표의 종전 순서 그대로', async () => {
+    const { defaultSortOrderExprs } = await import('@/lib/operations/contacts-filter-sql.server');
+    expect(defaultSortOrderExprs('resid')).toEqual([]);
+    expect(defaultSortOrderExprs(undefined)).toEqual([]);
+    expect(defaultSortOrderExprs(null)).toEqual([]);
+  });
 });
 
 describe('buildContactsFilterSql — 메일 필터 (유효 메일 상태)', () => {
@@ -581,5 +616,38 @@ describe('「현재 컨택원」 절 SQL', () => {
     );
     expect(q.sql).toContain('"contact_targets".assignment_id IN (');
     expect(q.sql).toContain('OR "contact_targets".assignment_id IS NULL');
+  });
+});
+
+describe('buildClauseSql — 열 종류 디스패치 순서', () => {
+  const sub = { source: 'attrs.지역', mode: 'text' as const, value: '서울' };
+
+  it('전체 검색(system.all + any)은 하위 조건으로 전개된다', () => {
+    const q = dialect.sqlToQuery(
+      buildClauseSql({ source: 'system.all', mode: 'any', value: '서울', subConditions: [sub] }),
+    );
+    expect(q.sql).toContain('ILIKE');
+  });
+
+  it('시스템ID 는 ID 목록만 받는다 — any 로 와도 하위 조건을 통과시키지 않고 FALSE 다', () => {
+    const q = dialect.sqlToQuery(
+      buildClauseSql({ source: 'system.resid', mode: 'any', value: '서울', subConditions: [sub] }),
+    );
+    expect(q.sql.trim()).toBe('FALSE');
+  });
+
+  it('페이지 훅(refs.extra)이 공용 분기보다 먼저다', () => {
+    const q = dialect.sqlToQuery(
+      buildClauseSql(
+        { source: 'system.resid', mode: 'idlist', value: '1', ranges: [{ from: 1, to: 1 }] },
+        {
+          resid: sqlTag`r`,
+          attrs: sqlTag`a`,
+          contactId: sqlTag`c`,
+          extra: () => sqlTag`EXTRA`,
+        },
+      ),
+    );
+    expect(q.sql.trim()).toBe('EXTRA');
   });
 });
