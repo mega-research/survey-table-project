@@ -2008,18 +2008,18 @@ function SurveyResponseFlowActive({
       deferredLanguageAdvanceRef.current = null;
       // 화면이 내려갔다(다른 응답 · 다른 초대로 갈아 끼움) — 떠난 화면의 넘김 · 제출은 하지 않는다.
       if (!flowMountedRef.current) return;
-      if (languageAdvance?.isSuperseded()) {
-        // 판정은 낡은 답(이전에 고른 언어)으로 받았다 — 버리고 지금 답으로 다시 판정·넘김한다.
-        // 서버가 이미 마감으로 기록했다면 다시 받은 판정도 마감이다(재호출 멱등).
-        quotaCheckedRef.current = false;
-        languageAdvance.retry();
-        return;
-      }
-      // 마감은 답이 바뀌었어도 따른다 — 서버가 판정하면서 이 응답을 쿼터마감으로 기록했고, 이후 판정은 답과
-      // 무관하게 마감이다(`checkQuota` 재호출 멱등). 버리면 종결된 응답에 입력을 계속 받는다.
+      // 마감은 답이 바뀌었어도(언어를 다시 골랐어도) 따른다 — 서버가 판정하면서 이 응답을 쿼터마감으로 기록했고,
+      // 이후 판정은 답과 무관하게 마감이다(`checkQuota` 재호출 멱등). 버리고 다시 보낸 판정이 실패하면 통과(fail-open)라
+      // 종결된 응답에 입력을 계속 받는다.
       if (res?.blocked) {
         setQuotaClosedMessage(res.closedMessage);
         setDuplicateStatus({ kind: 'blocked', reason: 'quota_closed' });
+        return;
+      }
+      if (languageAdvance?.isSuperseded()) {
+        // 판정은 낡은 답(이전에 고른 언어)으로 받았다 — 버리고 지금 답으로 다시 판정·넘김한다.
+        quotaCheckedRef.current = false;
+        languageAdvance.retry();
         return;
       }
       if (deferredAdvance) {

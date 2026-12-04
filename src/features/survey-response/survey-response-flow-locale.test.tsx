@@ -787,6 +787,47 @@ describe('응답 화면의 현재 언어', () => {
       expect(lastCall.answers['lang']).toBe('1');
     });
 
+    it('판정을 기다리는 사이 다른 언어를 골라도 첫 판정이 마감이면 마감 화면이다 — 서버가 이미 쿼터마감으로 기록했다', async () => {
+      window.localStorage.clear();
+      useSurveyResponseStore.getState().resetResponseState();
+      const survey = {
+        ...buildSurvey(MULTILINGUAL_QUESTIONS, null, LANGUAGE_SETS),
+        quotaGate: { questionIds: [], checkWithoutQuestions: true },
+      } as Survey;
+      rpc.forResponse.mockResolvedValue({
+        survey,
+        versionId: 'version-1',
+        control: { isPaused: false, pausedMessage: null, testSession: 'none', testSessionKind: null },
+      });
+      rpc.attrsLookup.mockResolvedValue({});
+      rpc.createWithFirstAnswer.mockResolvedValue({ kind: 'created', id: 'response-1', contactTargetId: null });
+      rpc.saveDraft.mockResolvedValue({ ok: true });
+      let resolveFirst!: (v: { blocked: boolean; closedMessage: string | null }) => void;
+      rpc.quotaCheck.mockReset();
+      rpc.quotaCheck
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveFirst = resolve;
+            }),
+        )
+        // 다시 보낸 판정이 실패하면 통과(fail-open)라, 첫 마감을 버리면 다음 쪽이 열린다
+        .mockRejectedValue(new Error('network'));
+
+      render(<SurveyResponseFlow surveyIdentifier="lang-survey" inviteToken={null} testToken={null} />);
+      fireEvent.click(await screen.findByText('中文'));
+      await waitFor(() => expect(rpc.quotaCheck).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByText('한국어'));
+      await act(async () => {});
+      await act(async () => {
+        resolveFirst({ blocked: true, closedMessage: '모집 마감' });
+      });
+
+      expect(await screen.findByText('모집 마감')).toBeInTheDocument();
+      expect(screen.queryByPlaceholderText('ko-1 입력')).toBeNull();
+      expect(rpc.quotaCheck).toHaveBeenCalledTimes(1);
+    });
+
     it('일반 쪽의 판정을 기다리는 사이 「언어 변경」으로 가서 고른 언어는 판정이 끝나면 그 언어판으로 넘어간다', async () => {
       window.localStorage.clear();
       useSurveyResponseStore.getState().resetResponseState();
