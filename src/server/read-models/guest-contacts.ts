@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { attrsKeyOf, CONTACTS_PAGE_SIZE, piiKeyOf } from '@/lib/operations/contacts-format';
+import { contactColumnDefinitionOf } from '@/lib/operations/filter-shared';
 import { mapStatusPill } from '@/lib/operations/profiles-format';
 import type { ContactColumnDef } from '@/shared/contracts/contacts';
 import type { GuestContactRow, GuestContactsPage } from '@/shared/contracts/workspace-io';
@@ -26,8 +27,6 @@ import { getContactColumnScheme, listContactsForSurvey } from './contacts';
  * 이 화면이 뒤늦게 추측하면 컬럼마다 답이 갈린다.
  */
 
-/** 게스트에게 보이지 않는 컬럼 — 메일 축(수신 상황·링크 클릭)은 스펙 §5 에서 항상 차단이다. */
-const HIDDEN_SOURCES = new Set(['system.email_count', 'system.link_click']);
 
 export async function listGuestContacts(
   surveyId: string,
@@ -64,7 +63,11 @@ export async function listGuestContacts(
 /** 숨김이 아니고 게스트에게 열린 컬럼만, 스킴이 정한 순서대로. */
 function visibleColumns(columns: readonly ContactColumnDef[]): ContactColumnDef[] {
   return columns
-    .filter((column) => !column.hidden && !HIDDEN_SOURCES.has(column.source))
+    // 게스트에게 보이지 않는 열 — 메일 축(수신 상황·링크 클릭)은 스펙 §5 에서 항상 차단이다(열 정의 표).
+    .filter(
+      (column) =>
+        !column.hidden && contactColumnDefinitionOf(column.source)?.hiddenInGuestConsole !== true,
+    )
     .slice()
     .sort((a, b) => a.order - b.order);
 }

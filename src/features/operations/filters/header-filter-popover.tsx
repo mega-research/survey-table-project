@@ -22,9 +22,13 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import type { ContactResultCode } from '@/shared/contracts/contacts';
 import type { PiiFieldType } from '@/lib/crypto/pii-fields';
 import { useSearchParamsMutator } from '@/features/operations/hooks/use-search-params-mutator';
-import { FILTER_SOURCE, placeholderFor, webFilterOptionsFor } from '@/lib/operations/filter-shared';
 import {
-  contactResultFilterOptions,
+  contactColumnChoices,
+  contactColumnDefinitionOf,
+  FILTER_SOURCE,
+  placeholderFor,
+} from '@/lib/operations/filter-shared';
+import {
   FILTER_NONE_LABEL,
   FILTER_NONE_TOGGLE_LABEL,
   FILTER_NONE_VALUE,
@@ -44,12 +48,14 @@ import { client } from '@/shared/lib/rpc';
 
 interface Props {
   surveyId: string;
-  /** attrs.* | pii.* | answer.* | system.contact_result | system.web | fixedOptions 지정 source */
+  /** 조사 대상 열(열 정의 표가 깔때기를 세우는 열) | answer.* | fixedOptions 지정 source */
   source: string;
   label: string;
   piiType?: PiiFieldType;
-  /** system.contact_result 체크박스 옵션 — 조사 대상 전용. */
+  /** 결과코드 열의 선택지 재료 — 조사 대상 전용. */
   resultCodeOptions?: ContactResultCode[];
+  /** 컨택원 열의 선택지 재료(컨택원 순서) — 끝에 「— (없음)」이 붙는다. 조사 대상 전용. */
+  assignmentOptions?: ReadonlyArray<{ id: string; name: string }>;
   /**
    * 페이지 전용 source 의 고정 옵션 체크박스 (예: 응답 내역 status).
    * 지정하면 source 형태와 무관하게 in 모드 체크박스로 동작한다.
@@ -79,16 +85,27 @@ interface Props {
   resetParams?: string[];
 }
 
-type Kind = 'attrs' | 'pii' | 'answer' | 'result' | 'web' | 'fixed';
+type Kind = 'attrs' | 'pii' | 'answer' | 'choices' | 'fixed';
 
+/**
+ * 깔때기 종류 — 페이지 전용 고정 선택지가 먼저, 응답 내역 응답값 열, 그다음 조사 대상 열은 열 정의 표
+ * (`CONTACT_COLUMN_DEFINITIONS`)의 필터 모드를 따른다. 깔때기가 서지 않는 열이면 null.
+ */
 function kindOf(source: string, hasFixedOptions: boolean): Kind | null {
   if (hasFixedOptions) return 'fixed';
-  if (source.startsWith(FILTER_SOURCE.ATTRS_PREFIX)) return 'attrs';
-  if (source.startsWith(FILTER_SOURCE.PII_PREFIX)) return 'pii';
   if (source.startsWith(FILTER_SOURCE.ANSWER_PREFIX)) return 'answer';
-  if (source === FILTER_SOURCE.CONTACT_RESULT) return 'result';
-  if (source === FILTER_SOURCE.WEB) return 'web';
-  return null;
+  const definition = contactColumnDefinitionOf(source);
+  if (!definition?.headerFilter) return null;
+  switch (definition.filterMode) {
+    case 'choices':
+      return 'choices';
+    case 'values':
+      return 'attrs';
+    case 'exact':
+      return 'pii';
+    case 'idlist':
+      return null;
+  }
 }
 
 /**
@@ -98,7 +115,7 @@ function kindOf(source: string, hasFixedOptions: boolean): Kind | null {
  * - attrs 고카디널리티(truncated): 부분검색 입력 폴백
  * - pii: 전문 일치 입력 (blind index — distinct 열거 불가)
  * - answer(응답 내역 응답값 열): 부분검색 입력 — 응답자가 적은 글자라 고유값이 많다
- * - system.contact_result / system.web: 고정 옵션 체크박스
+ * - 고정 선택지 열(결과코드·응답·메일·링크 클릭·컨택원): `contactColumnChoices` 체크박스
  *
  * 적용 시 빌더(col/q/op) 필터가 활성이면 경고 다이얼로그 후 빌더 조건을 폐기한다
  * (필터 모드 상호배타). distinct 조회는 첫 열기(또는 hover 프리페치) 시 1회 +
@@ -109,6 +126,7 @@ export function HeaderFilterPopover({
   source,
   label,
   resultCodeOptions = [],
+  assignmentOptions,
   fixedOptions,
   maxValueLength,
   onApplyParams,
@@ -148,8 +166,7 @@ export function HeaderFilterPopover({
   if (kind == null) return null;
 
   const isCheckboxKind =
-    kind === 'result' ||
-    kind === 'web' ||
+    kind === 'choices' ||
     kind === 'fixed' ||
     (kind === 'attrs' && data != null && !data.truncated);
   const isTextKind =
@@ -158,22 +175,23 @@ export function HeaderFilterPopover({
   const checkboxOptions: Array<{ value: string; optionLabel: string }> =
     kind === 'fixed'
       ? (fixedOptions ?? []).map((o) => ({ value: o.value, optionLabel: o.label }))
-      : kind === 'result'
-        ? contactResultFilterOptions(resultCodeOptions).map((o) => ({
-            value: o.value,
-            optionLabel: o.label,
-          }))
-        : kind === 'web'
-          ? // 레거시 값 노출 규칙은 webFilterOptionsFor 주석 참조.
-            webFilterOptionsFor(selected).map((o) => ({ value: o.value, optionLabel: o.label }))
-          : [
-              ...(data?.values ?? []).map((v) => ({ value: v, optionLabel: v })),
-              // 비어 있는 행이 실제로 있을 때만 노출. 실제 값이 센티널 문자열을 선점하면
-              // 실제 값이 이기므로(파서 우선순위) 모호한 항목은 내밀지 않는다.
-              ...(data?.hasEmpty && !(data?.values ?? []).includes(FILTER_NONE_VALUE)
-                ? [{ value: FILTER_NONE_VALUE, optionLabel: FILTER_NONE_LABEL }]
-                : []),
-            ];
+      : kind === 'choices'
+        ? // 응답 상태의 레거시 값 노출 규칙은 webFilterOptionsFor 주석 참조 — 지금 고른 값을 넘긴다.
+          (
+            contactColumnChoices(source, {
+              resultCodes: resultCodeOptions,
+              ...(assignmentOptions !== undefined ? { assignmentOptions } : {}),
+              current: selected,
+            }) ?? []
+          ).map((o) => ({ value: o.value, optionLabel: o.label }))
+        : [
+            ...(data?.values ?? []).map((v) => ({ value: v, optionLabel: v })),
+            // 비어 있는 행이 실제로 있을 때만 노출. 실제 값이 센티널 문자열을 선점하면
+            // 실제 값이 이기므로(파서 우선순위) 모호한 항목은 내밀지 않는다.
+            ...(data?.hasEmpty && !(data?.values ?? []).includes(FILTER_NONE_VALUE)
+              ? [{ value: FILTER_NONE_VALUE, optionLabel: FILTER_NONE_LABEL }]
+              : []),
+          ];
 
   const handleOpenChange = (next: boolean) => {
     setOpen(next);

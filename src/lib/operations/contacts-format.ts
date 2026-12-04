@@ -9,7 +9,7 @@
 
 import type { ContactColumnDef, ContactColumnScheme } from '@/shared/contracts/contacts';
 
-import { LINK_CLICK_COLUMN_LABEL } from './filter-shared';
+import { LINK_CLICK_COLUMN_LABEL, contactColumnDefinitionOf } from './filter-shared';
 
 /**
  * system.resid 컬럼의 기본 표시 라벨.
@@ -95,15 +95,18 @@ export function withLinkClickColumn<T extends ContactColumnScheme>(scheme: T): T
 }
 
 /**
- * 「컨택원」 열을 뺀 스킴 — 외부 주체 화면용. 컨택원은 내부 실사 운영 정보라 외부 주체에게는
- * 목록 열·필터 후보·상세 어디에도 보이지 않는다(CONTEXT.md 「컨택원」).
+ * 내부 전용 열(「컨택원」)을 뺀 스킴 — 외부 주체 화면용. 컨택원은 내부 실사 운영 정보라 외부 주체에게는
+ * 목록 열·필터 후보·상세 어디에도 보이지 않는다(CONTEXT.md 「컨택원」). 어느 열이 내부 전용인지는
+ * 열 정의 표(`CONTACT_COLUMN_DEFINITIONS` 의 `internalOnly`)가 답한다.
  */
 export function withoutContactOwnerColumn<T extends ContactColumnScheme>(
   scheme: T | null,
 ): T | null {
   if (!scheme) return scheme;
-  if (!scheme.columns.some((c) => c.source === 'system.contact_owner')) return scheme;
-  return { ...scheme, columns: scheme.columns.filter((c) => c.source !== 'system.contact_owner') };
+  const isInternalOnly = (source: string) =>
+    contactColumnDefinitionOf(source)?.internalOnly === true;
+  if (!scheme.columns.some((c) => isInternalOnly(c.source))) return scheme;
+  return { ...scheme, columns: scheme.columns.filter((c) => !isInternalOnly(c.source)) };
 }
 
 /**

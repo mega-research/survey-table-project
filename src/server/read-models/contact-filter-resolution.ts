@@ -10,7 +10,7 @@ import {
 } from '@/lib/operations/contacts-format';
 import {
   CAMPAIGN_HEADER_FILTER_COLUMNS,
-  FILTER_SOURCE,
+  isMailAxisColumn,
   parseIdListToken,
   type ColumnCandidateWithPii,
   type FilterClause,
@@ -363,11 +363,8 @@ function withoutMailColumns(
   scheme: NormalizedContactColumnScheme | null,
 ): NormalizedContactColumnScheme | null {
   if (!scheme) return scheme;
-  // 링크 클릭도 메일 축이다 — 메일 열과 함께 뺀다.
-  const columns = scheme.columns.filter(
-    (column) =>
-      column.source !== FILTER_SOURCE.EMAIL && column.source !== FILTER_SOURCE.LINK_CLICK,
-  );
+  // 메일 축 열(수신 상황 · 링크 클릭)은 열 정의 표가 답한다.
+  const columns = scheme.columns.filter((column) => !isMailAxisColumn(column.source));
   return columns.length === scheme.columns.length ? scheme : { ...scheme, columns };
 }
 

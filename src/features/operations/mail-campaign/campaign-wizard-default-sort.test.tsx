@@ -31,8 +31,8 @@ vi.mock('@/shared/lib/rpc', () => ({
 
 const template = { id: 'tpl-1', name: '기본 템플릿', subject: '설문 안내' } as MailTemplate;
 const mailColumns: MailDisplayColumn[] = [
-  { key: 'ID', label: '업체 ID', kind: 'attrs' },
-  { key: '업소명', label: '업소명', kind: 'attrs' },
+  { key: 'ID', label: '업체 ID', kind: 'attrs', source: 'attrs.ID' },
+  { key: '업소명', label: '업소명', kind: 'attrs', source: 'attrs.업소명' },
 ];
 
 function renderWizard(sort: CampaignListSortKey, defaultSortKey: CampaignListSortKey) {

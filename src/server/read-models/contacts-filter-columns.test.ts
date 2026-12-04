@@ -3,8 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { buildClauseSql } from '@/lib/operations/contacts-filter-sql.server';
 import {
+  CONTACT_COLUMN_DEFINITIONS,
   FILTER_NONE_VALUE,
   FILTER_NOT_NONE_VALUE,
+  contactColumnKindOf,
+  type ContactColumnDefinition,
+  type ContactColumnKind,
   HEADER_FILTER_MODES,
   HEADER_FILTER_VALUE_SEPARATOR as SEP,
   defaultFilterValueForSource,
@@ -12,7 +16,11 @@ import {
   type HeaderFilterMode,
 } from '@/lib/operations/filter-shared';
 import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
-import type { ContactColumnScheme, ContactResultCode } from '@/shared/contracts/contacts';
+import {
+  CONTACT_SYSTEM_COLUMN_SOURCES,
+  type ContactColumnScheme,
+  type ContactResultCode,
+} from '@/shared/contracts/contacts';
 
 import { loadContactFilterContext } from './contact-filter-resolution';
 import { buildColumnCandidates } from './contacts';
@@ -290,5 +298,124 @@ describe('조사 대상 열 대조 표 — 후보에 서는 조건', () => {
       'system.link_click',
       'system.contact_result',
     ]);
+  });
+});
+
+/**
+ * 열 정의 표(`CONTACT_COLUMN_DEFINITIONS`) = 위 대조 표가 확인한 동작. 표의 칸을 바꾸면 여기와 위 동작 단언이
+ * 함께 움직여야 한다 — 칸만 바꾸고 동작이 따라가지 않거나 그 반대면 둘 중 하나가 빨개진다.
+ */
+describe('조사 대상 열 정의 표', () => {
+  const ON = {
+    mailAxis: false,
+    internalOnly: false,
+    inAssignmentEditor: true,
+    hiddenInGuestConsole: false,
+    hiddenInFieldworkAccountConsole: false,
+  };
+  const EXPECTED_DEFINITIONS: Record<ContactColumnKind, ContactColumnDefinition> = {
+    'system.resid': {
+      filterMode: 'idlist',
+      headerFilter: false,
+      choices: null,
+      emptyChoiceValue: null,
+      defaultValue: '',
+      sortKey: 'resid',
+      ...ON,
+    },
+    'system.contact_result': {
+      filterMode: 'choices',
+      headerFilter: true,
+      choices: 'resultCodes',
+      emptyChoiceValue: FILTER_NONE_VALUE,
+      defaultValue: '',
+      sortKey: null,
+      ...ON,
+    },
+    'system.web': {
+      filterMode: 'choices',
+      headerFilter: true,
+      choices: 'web',
+      emptyChoiceValue: 'none',
+      defaultValue: 'completed',
+      sortKey: 'webActivity',
+      ...ON,
+    },
+    'system.email_count': {
+      filterMode: 'choices',
+      headerFilter: true,
+      choices: 'mail',
+      emptyChoiceValue: 'none',
+      defaultValue: 'delivered',
+      sortKey: 'mailStatus',
+      ...ON,
+      mailAxis: true,
+      hiddenInGuestConsole: true,
+      hiddenInFieldworkAccountConsole: true,
+    },
+    'system.link_click': {
+      filterMode: 'choices',
+      headerFilter: true,
+      choices: 'linkClick',
+      emptyChoiceValue: 'none',
+      defaultValue: 'not_clicked',
+      sortKey: null,
+      ...ON,
+      mailAxis: true,
+      inAssignmentEditor: false,
+      hiddenInGuestConsole: true,
+      hiddenInFieldworkAccountConsole: true,
+    },
+    'system.contact_owner': {
+      filterMode: 'choices',
+      headerFilter: true,
+      choices: 'assignments',
+      emptyChoiceValue: FILTER_NONE_VALUE,
+      defaultValue: '',
+      sortKey: 'owner',
+      ...ON,
+      internalOnly: true,
+      hiddenInFieldworkAccountConsole: true,
+    },
+    attrs: {
+      filterMode: 'values',
+      headerFilter: true,
+      choices: null,
+      emptyChoiceValue: null,
+      defaultValue: '',
+      sortKey: 'byColumn',
+      ...ON,
+    },
+    pii: {
+      filterMode: 'exact',
+      headerFilter: true,
+      choices: null,
+      emptyChoiceValue: null,
+      defaultValue: '',
+      sortKey: null,
+      ...ON,
+    },
+  };
+
+  it('정의 표가 기대 표와 같다', () => {
+    expect(CONTACT_COLUMN_DEFINITIONS).toEqual(EXPECTED_DEFINITIONS);
+  });
+
+  it('열 종류는 계약의 시스템 열 전부 + 명단 열 + 개인정보 열이다', () => {
+    expect(Object.keys(CONTACT_COLUMN_DEFINITIONS).sort()).toEqual(
+      [...CONTACT_SYSTEM_COLUMN_SOURCES, 'attrs', 'pii'].sort(),
+    );
+    expect(ALL_SOURCES.map((s) => contactColumnKindOf(s))).toEqual([
+      'system.resid',
+      'attrs',
+      'pii',
+      'system.contact_result',
+      'system.email_count',
+      'system.link_click',
+      'system.web',
+      'system.contact_owner',
+    ]);
+    expect(contactColumnKindOf('system.all')).toBeNull();
+    expect(contactColumnKindOf('answer.q1')).toBeNull();
   });
 });

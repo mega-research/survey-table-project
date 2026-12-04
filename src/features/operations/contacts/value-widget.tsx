@@ -17,16 +17,12 @@ import {
   FILTER_NONE_VALUE,
   FILTER_NOT_NONE_TOGGLE_LABEL,
   FILTER_NOT_NONE_VALUE,
-  FILTER_SOURCE,
-  LINK_CLICK_FILTER_OPTIONS,
-  MAIL_FILTER_OPTIONS,
-  contactResultFilterOptions,
+  contactColumnChoices,
+  contactColumnDefinitionOf,
   decodeMultiClauseValue,
-  defaultFilterValueForSource,
   encodeMultiClauseValue,
   placeholderFor,
-  webFilterOptionsFor,
-  withNoneOption,
+  type ContactColumnChoiceSource,
 } from '@/lib/operations/filter-shared';
 import { isIdListSource } from './id-list-paste';
 import type { ContactResultCode } from '@/shared/contracts/contacts';
@@ -72,7 +68,8 @@ export function ValueWidget(props: Props) {
   const toggleId = useId();
   const togglable =
     emptyToggles &&
-    (source.startsWith(FILTER_SOURCE.ATTRS_PREFIX) || source.startsWith(FILTER_SOURCE.PII_PREFIX));
+    // 빈 값이 있을 수 있는 열 — 명단 열·개인정보 열.
+    ['values', 'exact'].includes(contactColumnDefinitionOf(source)?.filterMode ?? '');
   if (!togglable) return <ValueInput {...props} />;
 
   const emptyMode = emptyModeOf(value);
@@ -105,11 +102,20 @@ export function ValueWidget(props: Props) {
 }
 
 /**
+ * 고정 선택지 열의 선택 상자 모양 — 값이 데이터에서 오는 목록(결과코드 · 컨택원)은 길어질 수 있어 자리표시자와
+ * 높이 상한을 둔다. 고정 어휘 셋은 고른 직후 값이 있어 자리표시자가 없다.
+ */
+const CHOICE_SELECT_LOOK: Record<ContactColumnChoiceSource, { placeholder?: string; scroll?: boolean }> = {
+  resultCodes: { placeholder: '결과코드 선택', scroll: true },
+  assignments: { placeholder: '컨택원 선택', scroll: true },
+  web: {},
+  mail: {},
+  linkClick: {},
+};
+
+/**
  * 컬럼 source 에 따라 다른 입력 위젯 렌더.
- * - system.contact_result -> 결과코드 dropdown (+ "결과 없음")
- * - system.web -> 응답 완료/미응답 dropdown
- * - system.link_click -> 링크 클릭 있음/없음/발송 이력 없음 dropdown
- * - system.contact_owner -> 컨택원 dropdown (+ "— (없음)")
+ * - 고정 선택지 열(결과코드·응답·메일·링크 클릭·컨택원) -> 선택 상자 (`contactColumnChoices`)
  * - system.resid / attrs.* -> ID 목록 입력 (IdListInput — 엑셀 붙여넣기·인식 개수·경고)
  * - 그 외 (pii.*) -> text input
  */
@@ -125,28 +131,16 @@ function ValueInput({
   idListCompact = false,
   disabled = false,
 }: Props & { disabled?: boolean }) {
+  const choiceContext = { resultCodes: resultCodeOptions, assignmentOptions };
   // 여러 값(오른쪽 값 목록에서 체크한 값들) — 칩으로 보이고 × 로 하나씩 뺀다.
   const multi = decodeMultiClauseValue(value);
   if (multi) {
     const labelOf = (v: string): string => {
       if (v === FILTER_NONE_VALUE) return FILTER_NONE_LABEL;
       if (v === FILTER_NOT_NONE_VALUE) return FILTER_NOT_NONE_TOGGLE_LABEL;
-      if (source === FILTER_SOURCE.CONTACT_OWNER) {
-        return assignmentOptions.find((o) => o.id === v)?.name ?? v;
-      }
-      if (source === FILTER_SOURCE.CONTACT_RESULT) {
-        return resultCodeOptions.find((o) => o.code === v)?.label ?? v;
-      }
-      if (source === FILTER_SOURCE.WEB) {
-        return webFilterOptionsFor([v]).find((o) => o.value === v)?.label ?? v;
-      }
-      if (source === FILTER_SOURCE.EMAIL) {
-        return MAIL_FILTER_OPTIONS.find((o) => o.value === v)?.label ?? v;
-      }
-      if (source === FILTER_SOURCE.LINK_CLICK) {
-        return LINK_CLICK_FILTER_OPTIONS.find((o) => o.value === v)?.label ?? v;
-      }
-      return v;
+      // 고정 선택지 열은 그 선택지의 글자(응답 상태의 레거시 값도 그 의미의 글자로) — 그 밖은 값 그대로.
+      const choices = contactColumnChoices(source, { ...choiceContext, current: [v] });
+      return choices?.find((o) => o.value === v)?.label ?? v;
     };
     return (
       <div
@@ -173,130 +167,30 @@ function ValueInput({
     );
   }
 
-  if (source === FILTER_SOURCE.CONTACT_OWNER) {
-    return (
-      <Select
-        items={[
-          ...withNoneOption(assignmentOptions.map((o) => ({ value: o.id, label: o.name }))).map(
-            (o) => ({ value: o.value, label: o.label }),
-          ),
-        ]}
-        value={value || null}
-        onValueChange={(value) => {
-          if (value !== null) onChange(value);
-        }}
-      >
-        <SelectTrigger id={inputId} className="h-10 w-[260px]">
-          <SelectValue placeholder="컨택원 선택" />
-        </SelectTrigger>
-        <SelectContent className="max-h-72">
-          {withNoneOption(assignmentOptions.map((o) => ({ value: o.id, label: o.name }))).map(
-            (o) => (
-              <SelectItem key={o.value} value={o.value}>
-                {o.label}
-              </SelectItem>
-            ),
-          )}
-        </SelectContent>
-      </Select>
-    );
-  }
-
-  if (source === FILTER_SOURCE.CONTACT_RESULT) {
-    return (
-      <Select
-        items={[
-          ...contactResultFilterOptions(resultCodeOptions).map((o) => ({
-            value: o.value,
-            label: o.label,
-          })),
-        ]}
-        value={value || null}
-        onValueChange={(value) => {
-          if (value !== null) onChange(value);
-        }}
-      >
-        <SelectTrigger id={inputId} className="h-10 w-[260px]">
-          <SelectValue placeholder="결과코드 선택" />
-        </SelectTrigger>
-        <SelectContent className="max-h-72">
-          {contactResultFilterOptions(resultCodeOptions).map((o) => (
-            <SelectItem key={o.value} value={o.value}>
-              {o.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    );
-  }
-
-  if (source === FILTER_SOURCE.LINK_CLICK) {
-    return (
-      <Select
-        items={[...LINK_CLICK_FILTER_OPTIONS.map((o) => ({ value: o.value, label: o.label }))]}
-        value={value || defaultFilterValueForSource(source)}
-        onValueChange={(value) => {
-          if (value !== null) onChange(value);
-        }}
-      >
-        <SelectTrigger id={inputId} className="h-10 w-[260px]">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {LINK_CLICK_FILTER_OPTIONS.map((o) => (
-            <SelectItem key={o.value} value={o.value}>
-              {o.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    );
-  }
-
-  if (source === FILTER_SOURCE.EMAIL) {
-    return (
-      <Select
-        items={[...MAIL_FILTER_OPTIONS.map((o) => ({ value: o.value, label: o.label }))]}
-        value={value || defaultFilterValueForSource(source)}
-        onValueChange={(value) => {
-          if (value !== null) onChange(value);
-        }}
-      >
-        <SelectTrigger id={inputId} className="h-10 w-[260px]">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {MAIL_FILTER_OPTIONS.map((o) => (
-            <SelectItem key={o.value} value={o.value}>
-              {o.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    );
-  }
-
-  if (source === FILTER_SOURCE.WEB) {
+  // 고정 선택지 열(결과코드·응답·메일·링크 클릭·컨택원) — 선택지와 고른 직후 값은 열 정의 표가 정한다.
+  const choiceSource = contactColumnDefinitionOf(source)?.choices ?? null;
+  const choices = contactColumnChoices(source, {
+    ...choiceContext,
     // 레거시 값 노출 규칙은 webFilterOptionsFor 주석 참조. 사용자가 새 옵션을
     // 고르는 순간부터 레거시 항목은 목록에서 사라진다.
+    current: value ? [value] : [],
+  });
+  if (choiceSource && choices) {
+    const look = CHOICE_SELECT_LOOK[choiceSource];
     return (
       <Select
-        items={[
-          ...webFilterOptionsFor(value ? [value] : []).map((o) => ({
-            value: o.value,
-            label: o.label,
-          })),
-        ]}
-        value={value || defaultFilterValueForSource(source)}
+        items={choices}
+        // 고른 직후 값이 없는 열(빈 문자열)은 자리표시자를 보인다.
+        value={value || contactColumnDefinitionOf(source)?.defaultValue || null}
         onValueChange={(value) => {
           if (value !== null) onChange(value);
         }}
       >
         <SelectTrigger id={inputId} className="h-10 w-[260px]">
-          <SelectValue />
+          <SelectValue {...(look.placeholder ? { placeholder: look.placeholder } : {})} />
         </SelectTrigger>
-        <SelectContent>
-          {webFilterOptionsFor(value ? [value] : []).map((o) => (
+        <SelectContent {...(look.scroll ? { className: 'max-h-72' } : {})}>
+          {choices.map((o) => (
             <SelectItem key={o.value} value={o.value}>
               {o.label}
             </SelectItem>

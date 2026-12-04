@@ -52,7 +52,11 @@ import {
   mailStatusRankExpr,
   matchedResponseSubquery,
 } from '@/lib/operations/contacts-filter-sql.server';
-import { type ColumnCandidateWithPii, FILTER_SOURCE } from '@/lib/operations/filter-shared';
+import {
+  type ColumnCandidateWithPii,
+  FILTER_SOURCE,
+  contactColumnDefinitionOf,
+} from '@/lib/operations/filter-shared';
 import { mergeChangeLabels } from '@/lib/operations/response-edit-diff';
 import {
   type OperationsDataScope,
@@ -440,17 +444,15 @@ export function buildColumnCandidates(
   opts: { includeContactOwner?: boolean; includeLinkClick?: boolean } = {},
 ): ColumnCandidateWithPii[] {
   const columns = (scheme?.columns ?? [])
-    .filter(
-      (c) =>
-        c.source === FILTER_SOURCE.RESID ||
-        c.source === FILTER_SOURCE.CONTACT_RESULT ||
-        c.source === FILTER_SOURCE.WEB ||
-        c.source === FILTER_SOURCE.EMAIL ||
-        (opts.includeLinkClick === true && c.source === FILTER_SOURCE.LINK_CLICK) ||
-        (opts.includeContactOwner === true && c.source === FILTER_SOURCE.CONTACT_OWNER) ||
-        c.source.startsWith(FILTER_SOURCE.ATTRS_PREFIX) ||
-        c.source.startsWith(FILTER_SOURCE.PII_PREFIX),
-    )
+    .filter((c) => {
+      // 켜는 조건은 열 정의 표가 답한다 — 내부 전용 열(컨택원)은 includeContactOwner,
+      // 컨택원 수정 화면이 받지 않는 열(링크 클릭)은 includeLinkClick 을 켠 표면만 받는다.
+      const def = contactColumnDefinitionOf(c.source);
+      if (!def) return false;
+      if (def.internalOnly && opts.includeContactOwner !== true) return false;
+      if (!def.inAssignmentEditor && opts.includeLinkClick !== true) return false;
+      return true;
+    })
     .map((c) => ({
       source: c.source,
       label: c.label,

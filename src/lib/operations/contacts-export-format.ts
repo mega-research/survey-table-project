@@ -2,7 +2,11 @@ import type { ContactColumnScheme } from '@/shared/contracts/contacts';
 import type { MailRecipientStatus } from '@/shared/contracts/mail';
 import type { LinkClickState } from '@/shared/contracts/mail-io';
 import type { SurveyCapability } from '@/shared/contracts/workspace';
-import { LINK_CLICK_COLUMN_LABEL, linkClickLabel } from '@/lib/operations/filter-shared';
+import {
+  LINK_CLICK_COLUMN_LABEL,
+  isMailAxisColumn,
+  linkClickLabel,
+} from '@/lib/operations/filter-shared';
 import { recipientStatusMeta } from '@/lib/operations/recipient-status';
 import { formatExportStatusLabel } from '@/lib/operations/profiles-format';
 import { buildInviteUrl } from '@/lib/survey-url';
@@ -37,9 +41,6 @@ export interface ExportColumn {
   source: string;
   label: string;
 }
-
-/** 메일 축 열 — 메일 탭을 못 보는 주체(외주 실사 링크)에게는 후보로 올리지 않는다. */
-const MAIL_SOURCES = new Set(['system.email_count', 'system.link_click']);
 
 /**
  * 누가 받는가에 따라 줄어드는 후보 — 다이얼로그(화면)와 라우트(서버)가 **같은 값**을 넘겨야 화면에 없는
@@ -79,7 +80,7 @@ export function buildDownloadCandidates(
   options: DownloadCandidateOptions = INTERNAL_DOWNLOAD_OPTIONS,
 ): DownloadColumnCandidate[] {
   const allowed = (source: string) =>
-    !EXCLUDED_SOURCES.has(source) && (options.canViewMail || !MAIL_SOURCES.has(source));
+    !EXCLUDED_SOURCES.has(source) && (options.canViewMail || !isMailAxisColumn(source));
   const candidates: DownloadColumnCandidate[] = [...(scheme.columns ?? [])]
     .filter((c) => allowed(c.source) && !(options.visibleOnly && c.hidden))
     .sort((a, b) => a.order - b.order)

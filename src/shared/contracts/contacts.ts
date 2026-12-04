@@ -13,20 +13,41 @@ export interface ContactColumnScheme {
   columns: ContactColumnDef[];
 }
 
+/**
+ * 조사 대상 목록의 시스템 열 — 열 이름의 정본은 이 객체 하나다. 필터 어휘(`FILTER_SOURCE`)·열 정의 표
+ * (`lib/operations/filter-shared` 의 `CONTACT_COLUMN_DEFINITIONS`)·서버 adapter·업로드의 운영 열 자리가 여기서 파생한다.
+ * 열을 더하면 그 표들의 빠진 칸을 tsc 가 호명한다. 값은 `surveys.contact_columns` JSONB 에 그대로 저장되므로 바꾸지 않는다.
+ */
+export const CONTACT_SYSTEM_COLUMN = {
+  RESID: 'system.resid',
+  CONTACT_RESULT: 'system.contact_result',
+  WEB: 'system.web',
+  EMAIL: 'system.email_count',
+  /** 링크 클릭 — 어느 발송 회차에서든 메일의 설문 링크를 눌렀는가(CONTEXT.md 「링크 클릭」). */
+  LINK_CLICK: 'system.link_click',
+  /**
+   * 현재 컨택원 — 값은 컨택원 id, 배정 없음은 FILTER_NONE_VALUE. 파서가 이 설문·파티션의
+   * 컨택원 id 로 검증한다(ParseExtraHooks.assignmentIds). 외부 주체 표면 후보에는 넣지 않는다.
+   */
+  CONTACT_OWNER: 'system.contact_owner',
+} as const;
+
+export type ContactSystemColumnSource =
+  (typeof CONTACT_SYSTEM_COLUMN)[keyof typeof CONTACT_SYSTEM_COLUMN];
+
+/** 시스템 열 전부 — 시스템ID 와 운영 열. */
+export const CONTACT_SYSTEM_COLUMN_SOURCES: readonly ContactSystemColumnSource[] =
+  Object.values(CONTACT_SYSTEM_COLUMN);
+
+/** 조사 대상 열의 source — 시스템 열 · 명단 열(`attrs.<키>`) · 개인정보 열(`pii.<키>`). */
+export type ContactColumnSource = ContactSystemColumnSource | `attrs.${string}` | `pii.${string}`;
+
 export interface ContactColumnDef {
   /** attrs 의 키 또는 system 식별자 */
   key: string;
   /** 표 헤더 라벨 (사용자 편집 가능) */
   label: string;
-  source:
-    | `attrs.${string}`
-    | 'system.resid'
-    | 'system.contact_result'
-    | 'system.email_count'
-    | 'system.link_click'
-    | 'system.web'
-    | 'system.contact_owner'
-    | `pii.${string}`;
+  source: ContactColumnSource;
   order: number;
   /** 숨김 (운영 컬럼 일부는 hide 불가 — UI 가드) */
   hidden?: boolean;

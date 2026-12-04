@@ -98,9 +98,9 @@ describe('CampaignWizard 메일 표시 컬럼', () => {
     renderWizard(
       [candidate({ id: 'ct-1', resid: 1, attrs: { 전시회: 'A' } })],
       [
-        { key: '전시회', label: '전시회명', kind: 'attrs' },
-        { key: '담당자', label: '담당자', kind: 'pii' },
-        { key: 'contact_owner', label: '컨택원', kind: 'owner' },
+        { key: '전시회', label: '전시회명', kind: 'attrs', source: 'attrs.전시회' },
+        { key: '담당자', label: '담당자', kind: 'pii', source: 'pii.담당자' },
+        { key: 'contact_owner', label: '컨택원', kind: 'owner', source: 'system.contact_owner' },
       ],
     );
 
@@ -117,7 +117,7 @@ describe('CampaignWizard 메일 표시 컬럼', () => {
         candidate({ id: 'ct-1', resid: 1, attrs: { 리스트ID: 'L-001' } }),
         candidate({ id: 'ct-2', resid: 2, attrs: {} }),
       ],
-      [{ key: '리스트ID', label: '리스트 ID', kind: 'attrs' }],
+      [{ key: '리스트ID', label: '리스트 ID', kind: 'attrs', source: 'attrs.리스트ID' }],
     );
 
     // [0] 체크박스, [1] 시스템ID, [2] 리스트 ID
@@ -140,7 +140,7 @@ describe('CampaignWizard 메일 표시 컬럼', () => {
         candidate({ id: 'x-1', attrs: { 대표자명: '평문' }, piiMasks: { 대표자명: '김*수' } }),
         candidate({ id: 'x-2', piiMasks: {} }),
       ],
-      [{ key: '대표자명', label: '대표자', kind: 'pii' }],
+      [{ key: '대표자명', label: '대표자', kind: 'pii', source: 'pii.대표자명' }],
     );
 
     expect(columnCells('대표자')).toEqual(['김*수', '—']);
@@ -152,7 +152,7 @@ describe('CampaignWizard 메일 표시 컬럼', () => {
         candidate({ id: 'o-1', assignmentName: '이메일 갱신' }),
         candidate({ id: 'o-2', assignmentName: null }),
       ],
-      [{ key: 'contact_owner', label: '컨택원', kind: 'owner' }],
+      [{ key: 'contact_owner', label: '컨택원', kind: 'owner', source: 'system.contact_owner' }],
     );
 
     expect(columnCells('컨택원')).toEqual(['이메일 갱신', '—']);

@@ -67,9 +67,6 @@ import {
   FILTER_SOURCE,
   HEADER_FILTER_VALUE_MAX_LENGTH,
   LINK_CLICK_COLUMN_LABEL,
-  LINK_CLICK_FILTER_OPTIONS,
-  MAIL_FILTER_OPTIONS,
-  withNoneOption,
 } from '@/lib/operations/filter-shared';
 import { internalOperationsPaths } from '@/utils/operations-paths';
 
@@ -515,7 +512,7 @@ export function CampaignWizard({
                         )}
                         <PreviewHeaderFilter
                           surveyId={surveyId}
-                          source={mailColumnFilterSource(c)}
+                          source={c.source}
                           label={c.label}
                           resultCodeOptions={resultCodeOptions}
                           assignmentOptions={assignmentOptions}
@@ -816,14 +813,6 @@ function ResponseCell({
   return <StatusPill pill={pill} />;
 }
 
-/** 메일 표시 열의 깔때기 source — 조사 대상 목록의 같은 열과 같은 값이라 서버가 같은 후보로 해석한다. */
-function mailColumnFilterSource(column: MailDisplayColumn): string {
-  if (column.kind === 'owner') return FILTER_SOURCE.CONTACT_OWNER;
-  return column.kind === 'pii'
-    ? `${FILTER_SOURCE.PII_PREFIX}${column.key}`
-    : `${FILTER_SOURCE.ATTRS_PREFIX}${column.key}`;
-}
-
 /**
  * 미리보기 표 헤더의 깔때기 필터 — 조사 대상 목록과 같은 HeaderFilterPopover 를
  * 그대로 쓴다 (URL hcol/hm/hv 직렬화·빌더 상호배타 경고 포함). 고정 열의 라벨은 서버 파싱
@@ -853,28 +842,9 @@ function PreviewHeaderFilter({
       label={label}
       // 이 화면의 조건은 캠페인 스냅샷으로 다시 나간다(필터 결과 전체 선택·발송) — 스냅샷이 받는 길이까지만.
       maxValueLength={HEADER_FILTER_VALUE_MAX_LENGTH}
-      // system.email_count · 컨택원은 popover 의 kind 분기에 없어 고정 옵션 주입이 필요하다.
-      {...(source === FILTER_SOURCE.EMAIL
-        ? {
-            fixedOptions: MAIL_FILTER_OPTIONS.map((o) => ({ value: o.value, label: o.label })),
-          }
-        : {})}
-      {...(source === FILTER_SOURCE.LINK_CLICK
-        ? {
-            fixedOptions: LINK_CLICK_FILTER_OPTIONS.map((o) => ({
-              value: o.value,
-              label: o.label,
-            })),
-          }
-        : {})}
-      {...(source === FILTER_SOURCE.CONTACT_OWNER
-        ? {
-            fixedOptions: withNoneOption(
-              assignmentOptions.map((o) => ({ value: o.id, label: o.name })),
-            ),
-          }
-        : {})}
+      // 선택지는 열 정의 표가 정한다(조사 대상 목록과 같은 깔때기) — 재료만 넘긴다.
       resultCodeOptions={resultCodeOptions}
+      assignmentOptions={assignmentOptions}
     />
   );
 }

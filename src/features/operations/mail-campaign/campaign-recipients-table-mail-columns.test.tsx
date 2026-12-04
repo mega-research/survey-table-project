@@ -86,7 +86,7 @@ describe('CampaignRecipientsTable 메일 표시 컬럼', () => {
         recipient({ id: 'r-1', contactResid: 1, contactAttrs: { 리스트ID: 'L-001' } }),
         recipient({ id: 'r-2', contactTargetId: null, contactResid: null, contactAttrs: {} }),
       ],
-      [{ key: '리스트ID', label: '리스트 ID', kind: 'attrs' }],
+      [{ key: '리스트ID', label: '리스트 ID', kind: 'attrs', source: 'attrs.리스트ID' }],
     );
 
     // [0] 시스템ID, [1] 리스트 ID
@@ -108,7 +108,7 @@ describe('CampaignRecipientsTable 메일 표시 컬럼', () => {
         recipient({ id: 'x-1', contactAttrs: { 대표자명: '평문' }, contactPiiMasks: { 대표자명: '김*수' } }),
         recipient({ id: 'x-2', contactPiiMasks: {} }),
       ],
-      [{ key: '대표자명', label: '대표자', kind: 'pii' }],
+      [{ key: '대표자명', label: '대표자', kind: 'pii', source: 'pii.대표자명' }],
     );
 
     expect(columnCells('대표자')).toEqual(['김*수', '—']);

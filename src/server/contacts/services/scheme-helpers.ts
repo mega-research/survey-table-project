@@ -3,7 +3,13 @@ import 'server-only';
 
 import { db } from '@/db';
 import { surveys } from '@/db/schema';
-import type { ContactColumnDef, ContactColumnScheme, ContactUploadMapping } from '@/shared/contracts/contacts';
+import {
+  CONTACT_SYSTEM_COLUMN,
+  CONTACT_SYSTEM_COLUMN_SOURCES,
+  type ContactColumnDef,
+  type ContactColumnScheme,
+  type ContactUploadMapping,
+} from '@/shared/contracts/contacts';
 import { piiKeyOf } from '@/lib/operations/contacts-format';
 import type { NormalizedContactColumnScheme } from '@/lib/operations/contacts-format';
 import { normalizeContactColumnScheme } from '@/lib/operations/contacts-format';
@@ -58,13 +64,10 @@ export async function sanitizeAttrsAgainstPii(
   return sanitizeAttrsAgainstPiiScheme(attrs, scheme);
 }
 
-const OPERATION_COLUMN_SOURCES = new Set([
-  'system.contact_result',
-  'system.email_count',
-  'system.link_click',
-  'system.web',
-  'system.contact_owner',
-]);
+/** 운영 열 — 시스템 열에서 시스템ID 를 뺀 것. 업로드가 새 명단 열을 이 열들 앞에 끼운다. */
+const OPERATION_COLUMN_SOURCES: ReadonlySet<string> = new Set(
+  CONTACT_SYSTEM_COLUMN_SOURCES.filter((source) => source !== CONTACT_SYSTEM_COLUMN.RESID),
+);
 
 /**
  * 병합/추가 업로드용 스킴 갱신: 신규 헤더만 운영 컬럼 앞에 삽입.

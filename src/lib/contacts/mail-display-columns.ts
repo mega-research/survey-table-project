@@ -1,4 +1,8 @@
-import type { ContactColumnDef, ContactColumnScheme } from '@/shared/contracts/contacts';
+import type {
+  ContactColumnDef,
+  ContactColumnScheme,
+  ContactColumnSource,
+} from '@/shared/contracts/contacts';
 import { attrsKeyOf, piiKeyOf } from '@/lib/operations/contacts-format';
 
 /**
@@ -22,6 +26,8 @@ export interface MailDisplayColumn {
   /** 컬럼 설정의 표시 라벨 */
   label: string;
   kind: 'attrs' | 'pii' | 'owner';
+  /** 조사 대상 열의 source — 미리보기 깔때기가 조사 대상 목록의 같은 열과 같은 필터로 해석되게 그대로 넘긴다 */
+  source: ContactColumnSource;
 }
 
 const CONTACT_OWNER_SOURCE = 'system.contact_owner';
@@ -82,12 +88,17 @@ export function resolveMailDisplayColumns(
     .sort((a, b) => a.order - b.order)
     .map((c) => {
       if (isContactOwnerColumn(c)) {
-        return { key: 'contact_owner', label: c.label, kind: 'owner' as const };
+        return { key: 'contact_owner', label: c.label, kind: 'owner' as const, source: c.source };
       }
       const piiKey = piiKeyOf(c.source);
       return piiKey !== null
-        ? { key: piiKey, label: c.label, kind: 'pii' as const }
-        : { key: attrsKeyOf(c.source) as string, label: c.label, kind: 'attrs' as const };
+        ? { key: piiKey, label: c.label, kind: 'pii' as const, source: c.source }
+        : {
+            key: attrsKeyOf(c.source) as string,
+            label: c.label,
+            kind: 'attrs' as const,
+            source: c.source,
+          };
     });
 }
 

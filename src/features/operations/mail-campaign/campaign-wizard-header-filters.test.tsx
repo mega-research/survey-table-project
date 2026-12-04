@@ -110,9 +110,9 @@ describe('CampaignWizard 미리보기 깔때기 — 열마다 선택지', () => 
     renderWizard(
       [candidate({ id: 'ct-1' })],
       [
-        { key: '전시회', label: '전시회명', kind: 'attrs' },
-        { key: '담당자', label: '담당자', kind: 'pii' },
-        { key: 'contact_owner', label: '컨택원', kind: 'owner' },
+        { key: '전시회', label: '전시회명', kind: 'attrs', source: 'attrs.전시회' },
+        { key: '담당자', label: '담당자', kind: 'pii', source: 'pii.담당자' },
+        { key: 'contact_owner', label: '컨택원', kind: 'owner', source: 'system.contact_owner' },
       ],
     );
     await user.click(screen.getByRole('button', { name: `${label} 필터` }));

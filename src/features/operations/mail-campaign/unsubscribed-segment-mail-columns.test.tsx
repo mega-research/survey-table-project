@@ -65,7 +65,7 @@ describe('UnsubscribedSegment 메일 표시 컬럼', () => {
         row({ id: 'ct-1', resid: 1, attrs: { 리스트ID: 'L-001' } }),
         row({ id: 'ct-2', resid: 2, attrs: {} }),
       ],
-      [{ key: '리스트ID', label: '리스트 ID', kind: 'attrs' }],
+      [{ key: '리스트ID', label: '리스트 ID', kind: 'attrs', source: 'attrs.리스트ID' }],
     );
 
     expect(headerLabels().indexOf('리스트 ID')).toBe(1);
@@ -86,7 +86,7 @@ describe('UnsubscribedSegment 메일 표시 컬럼', () => {
         row({ id: 'x-1', attrs: { 대표자명: '평문' }, piiMasks: { 대표자명: '김*수' } }),
         row({ id: 'x-2', piiMasks: {} }),
       ],
-      [{ key: '대표자명', label: '대표자', kind: 'pii' }],
+      [{ key: '대표자명', label: '대표자', kind: 'pii', source: 'pii.대표자명' }],
     );
 
     expect(columnCells('대표자')).toEqual(['김*수', '—']);

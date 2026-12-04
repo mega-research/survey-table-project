@@ -16,11 +16,9 @@ import {
   piiKeyOf,
 } from '@/lib/operations/contacts-format';
 import {
-  FILTER_SOURCE,
-  LINK_CLICK_FILTER_OPTIONS,
-  MAIL_FILTER_OPTIONS,
+  contactColumnSortKey,
+  hasContactColumnHeaderFilter,
   linkClickLabel,
-  withNoneOption,
 } from '@/lib/operations/filter-shared';
 import { type StatusPillResult, mapStatusPill } from '@/lib/operations/profiles-format';
 import { recipientStatusMeta } from '@/lib/operations/recipient-status';
@@ -51,40 +49,6 @@ interface ContactsTableProps {
   assignmentOptions?: ContactAssignmentOption[];
   /** 행 클릭 시 호출 — 단건 편집 라우트로 push */
   onRowClick?: (row: ContactsRow) => void;
-}
-
-/** 헤더 필터 드롭다운을 붙일 수 있는 source 인지 — HeaderFilterPopover 분기와 일치. */
-function isHeaderFilterable(source: string): boolean {
-  return (
-    source.startsWith(FILTER_SOURCE.ATTRS_PREFIX) ||
-    source.startsWith(FILTER_SOURCE.PII_PREFIX) ||
-    source === FILTER_SOURCE.CONTACT_RESULT ||
-    source === FILTER_SOURCE.WEB ||
-    source === FILTER_SOURCE.EMAIL ||
-    source === FILTER_SOURCE.LINK_CLICK ||
-    source === FILTER_SOURCE.CONTACT_OWNER
-  );
-}
-
-/** ContactColumnDef.source → sort key 매핑. system.* 중 정렬 가능한 것만 매핑. */
-function sortKeyOf(source: string): ContactsSortKey | null {
-  if (source.startsWith('attrs.')) return source as ContactsSortKey;
-  switch (source) {
-    case 'system.resid':
-      return 'resid';
-    case 'system.web':
-      // 매칭 응답의 활동 시각 기준 — respondedAt 은 미완료(진행중·이탈) 행이
-      // 전부 NULL 이라 순서가 생기지 않는다.
-      return 'webActivity';
-    case 'system.email_count':
-      // 최신 메일 수신 상태 순위 기준 (열람 → 전달 완료 → … → 실패, 없음 마지막).
-      return 'mailStatus';
-    case 'system.contact_owner':
-      // 컨택원 순서 → 이름, 배정 없음 마지막.
-      return 'owner';
-    default:
-      return null;
-  }
 }
 
 /**
@@ -282,7 +246,8 @@ export function ContactsTable({
           <thead className="bg-slate-50 text-xs text-slate-600 uppercase">
             <tr>
               {visibleColumns.map((col) => {
-                const sortKey = sortKeyOf(col.source);
+                // 정렬 키 · 깔때기 여부는 열 정의 표(`CONTACT_COLUMN_DEFINITIONS`)가 답한다.
+                const sortKey = contactColumnSortKey(col.source);
                 const isActive = sortKey != null && sortKey === sort;
                 return (
                   <th key={col.key} className="border-b px-3 py-2 text-left whitespace-nowrap">
@@ -299,36 +264,14 @@ export function ContactsTable({
                       ) : (
                         col.label
                       )}
-                      {isHeaderFilterable(col.source) && (
+                      {hasContactColumnHeaderFilter(col.source) && (
                         <HeaderFilterPopover
                           surveyId={surveyId}
                           source={col.source}
                           label={col.label}
                           {...(col.piiType !== undefined ? { piiType: col.piiType } : {})}
-                          {...(col.source === FILTER_SOURCE.EMAIL
-                            ? {
-                                fixedOptions: MAIL_FILTER_OPTIONS.map((o) => ({
-                                  value: o.value,
-                                  label: o.label,
-                                })),
-                              }
-                            : {})}
-                          {...(col.source === FILTER_SOURCE.LINK_CLICK
-                            ? {
-                                fixedOptions: LINK_CLICK_FILTER_OPTIONS.map((o) => ({
-                                  value: o.value,
-                                  label: o.label,
-                                })),
-                              }
-                            : {})}
-                          {...(col.source === FILTER_SOURCE.CONTACT_OWNER
-                            ? {
-                                fixedOptions: withNoneOption(
-                                  assignmentOptions.map((o) => ({ value: o.id, label: o.name })),
-                                ),
-                              }
-                            : {})}
                           resultCodeOptions={resultCodeOptions}
+                          assignmentOptions={assignmentOptions}
                         />
                       )}
                     </span>
