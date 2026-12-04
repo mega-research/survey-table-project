@@ -43,6 +43,7 @@ const {
   limiterPaces,
   sharedPaceMock,
   clearHeartbeatMock,
+  sentryMessageMock,
 } = vi.hoisted(() => ({
   state: {
     campaign: {
@@ -79,6 +80,7 @@ const {
   limiterPaces: [] as Array<{ intervalMs: () => number }>,
   sharedPaceMock: vi.fn(),
   clearHeartbeatMock: vi.fn(),
+  sentryMessageMock: vi.fn(),
 }));
 
 const dialect = new PgDialect();
@@ -336,6 +338,11 @@ vi.mock('@/server/mail/services/send-bulk', () => ({
       super(message);
     }
   },
+}));
+
+vi.mock('@sentry/nextjs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@sentry/nextjs')>()),
+  captureMessage: sentryMessageMock,
 }));
 
 vi.mock('@/server/mail/services/template-wrapper', () => ({
@@ -1148,6 +1155,34 @@ describe('dispatchCampaignChunk 안전 발송', () => {
 
     const failed = state.setPayloads.find((payload) => payload['status'] === 'failed');
     expect(failed?.['fallbackPendingAt']).toBeInstanceOf(Date);
+  });
+
+  it('인증 오류 뒤 수신자 확정 문장이 DB 오류로 던져도 회차 경보는 남는다 — 재인수가 성공해도 실패로 알리지 않는다', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-22T00:00:00Z'));
+    sentryMessageMock.mockClear();
+    state.failNextTerminalUpdate = true;
+    sendRecipientMock
+      .mockResolvedValueOnce({ kind: 'provider_auth_failure', statusCode: 403, errorName: 'validation_error' })
+      .mockResolvedValueOnce({ kind: 'accepted', resendMessageId: 'message-r1' });
+
+    try {
+      await expect(dispatchCampaignChunk('c1', ['r1'])).rejects.toThrow('db commit failed');
+      expect(sentryMessageMock).toHaveBeenCalledTimes(1);
+
+      const retry = dispatchCampaignChunk('c1', ['r1']);
+      await vi.advanceTimersByTimeAsync(30_001);
+      await expect(retry).resolves.toEqual({ sent: 1, failed: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(state.recipients[0]).toMatchObject({ status: 'sent', resendMessageId: 'message-r1' });
+    expect(sentryMessageMock).toHaveBeenCalledTimes(1);
+    const [message, context] = sentryMessageMock.mock.calls[0] as [string, Record<string, unknown>];
+    // 두 경우(실패로 확정 · 재인수 성공) 모두 참인 사실만 — 「실패」라고 알리면 이미 간 메일을 다시 보낼 수 있다.
+    expect(message).toBe('메일 서비스가 발송 요청에 인증 오류를 돌려줌 — 발송 키·발신 도메인 확인 필요');
+    expect(context).toMatchObject({ fingerprint: ['mail-provider-auth', 'c1'] });
   });
 
   it('메일 서비스 인증 오류(401·403)는 실패로 끝내되 대체 발송 표식을 남기지 않고 고정 문구만 적는다', async () => {

@@ -322,5 +322,7 @@ run('메일 서비스 인증 오류 (mail provider auth failure)', () => {
     expect(campaign?.failedCount).toBe(0);
     expect(sentryMessageMock).toHaveBeenCalledTimes(1);
     expect(sentryMessageMock.mock.calls[0]?.[1]).toMatchObject({ fingerprint: ['mail-provider-auth', campaignId] });
+    // 새 소유자가 성공했을 수 있으니 「실패」라고 알리지 않는다.
+    expect(sentryMessageMock.mock.calls[0]?.[0]).not.toContain('실패');
   });
 });

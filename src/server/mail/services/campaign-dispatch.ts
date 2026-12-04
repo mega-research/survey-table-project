@@ -436,9 +436,9 @@ async function releaseRecipientLease(
 }
 
 /**
- * 메일 서비스 인증 오류 경보 — 회차의 첫 인증 오류에서 한 번. fingerprint 가 회차별이라 Sentry 이슈도 회차마다 하나다.
+ * 메일 서비스 인증 오류 경보 — 회차의 첫 인증 오류에서 한 번(앞서 같은 고정 사유로 실패한 수신자가 없을 때). fingerprint 가 회차별이라 Sentry 이슈도 회차마다 하나다.
  * 오류 원문·주소는 싣지 않는다(상태 코드·오류 이름만).
- * **실패 확정을 커밋하기 전에 부른다**(`settleClaimedRecipient` 트랜잭션 안) — 커밋 뒤에 부르면 그 사이 워커가 죽었을 때
+ * **실패 확정을 커밋하기 전에 부른다**(`settleClaimedRecipient` 트랜잭션 안, 수신자 확정 문장 앞) — 커밋 뒤에 부르면 그 사이 워커가 죽었을 때
  * 다음 실행은 앞선 실패 행을 보고 「첫 오류가 아니다」로 넘어가 회차 경보가 영영 빠진다. 커밋 전이면 커밋이 실패해도
  * 다시 시도한 실행이 한 번 더 낼 뿐이다(같은 이슈로 묶인다). 경보가 말하는 사실은 「메일 서비스가 인증 오류를 돌려줬다」라
  * 커밋 여부와 무관하다.
@@ -447,7 +447,8 @@ function alertProviderAuthFailure(
   campaignId: string,
   result: Extract<CampaignRecipientSendResult, { kind: 'provider_auth_failure' }>,
 ): void {
-  Sentry.captureMessage('메일 서비스 인증 오류 — 회차 발송 실패(대체 발송 없음)', {
+  // 문구는 어느 경로에서도 참인 사실만 — lease 를 잃은 요청이면 새 소유자가 성공했을 수 있어 「실패」라고 쓰지 않는다.
+  Sentry.captureMessage('메일 서비스가 발송 요청에 인증 오류를 돌려줌 — 발송 키·발신 도메인 확인 필요', {
     level: 'error',
     fingerprint: ['mail-provider-auth', campaignId],
     tags: { operation: 'campaign_send_auth_error', statusCode: String(result.statusCode) },
@@ -455,7 +456,7 @@ function alertProviderAuthFailure(
   });
   logger.error(
     { campaignId, statusCode: result.statusCode, errorName: result.errorName },
-    '[mail-dispatch] 메일 서비스 인증 오류 — 회차 수신자를 실패로 끝냄(대체 발송 없음)',
+    '[mail-dispatch] 메일 서비스가 발송 요청에 인증 오류를 돌려줌 — 대체 발송은 걸지 않는다',
   );
 }
 
@@ -474,8 +475,7 @@ async function settleClaimedRecipient(
       .for('update');
     if (!campaign) return false;
 
-    // 회차의 첫 인증 오류인가 — 회차 행을 잠근 뒤 보므로 같은 회차의 묶음·실행이 겹쳐도 하나만 참이다.
-    let firstAuthFailure = false;
+    // 회차의 첫 인증 오류면 경보 — 회차 행을 잠근 뒤 보므로 같은 회차의 묶음·실행이 겹쳐도 하나만 낸다.
     if (result.kind === 'provider_auth_failure') {
       const [earlier] = await tx
         .select({ id: mailRecipients.id })
@@ -488,7 +488,9 @@ async function settleClaimedRecipient(
           ),
         )
         .limit(1);
-      firstAuthFailure = earlier === undefined;
+      // 수신자 확정 문장보다 먼저 낸다 — 그 문장이 0행(lease 를 잃음)이거나 DB 오류로 던져도, 메일 서비스가 인증 오류를
+      // 돌려줬다는 사실은 남아야 한다(새 소유자가 성공하면 그 회차의 유일한 신호다). 새 소유자도 같은 오류면 같은 이슈로 한 번 더 온다.
+      if (earlier === undefined) alertProviderAuthFailure(campaignId, result);
     }
 
     const updated = await tx
@@ -535,11 +537,6 @@ async function settleClaimedRecipient(
         ),
       )
       .returning({ id: mailRecipients.id, archivedAt: mailRecipients.archivedAt });
-    // 행 확정 결과와 무관하게 낸다 — lease 를 잃은 요청만 인증 오류를 받고 새 소유자는 성공해도, 메일 서비스가 인증 오류를
-    // 돌려줬다는 사실은 남아야 한다(그 회차의 유일한 신호일 수 있다). 새 소유자도 같은 오류면 같은 이슈로 한 번 더 온다.
-    if (firstAuthFailure && result.kind === 'provider_auth_failure') {
-      alertProviderAuthFailure(campaignId, result);
-    }
     const settled = updated[0];
     if (!settled) return false;
 
