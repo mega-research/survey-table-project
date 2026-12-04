@@ -352,6 +352,18 @@ export async function saveSurveyDiff(
     }
   }
 
+  // tmp/ 이미지·첨부를 영구 prefix 로 R2 copy 하고 URL 을 바꾼다 — **트랜잭션을 열기 전에**.
+  // 안에서 하면 R2 왕복 동안 풀러 연결과 설문 행 잠금을 쥔 채 기다린다. 순서를 바꿔도 잃는 보장은
+  // 없다: R2 는 트랜잭션과 함께 롤백되지 않아, 안에서 복사해도 저장이 실패하면 복사본은 남았다.
+  // 질문 하나 저장·보관함·설문 생성 경로도 같은 순서다. 관문은 procedure 가 이미 지났다.
+  const promotedResponseHeader = metadata
+    ? await promoteSurveyResponseHeader(metadata.settings.responseHeader)
+    : undefined;
+  const promotedUpserted =
+    questionChanges && questionChanges.upserted.length > 0
+      ? await promoteNoticeAttachments(await promoteSurveyImages(questionChanges.upserted))
+      : [];
+
   return await db.transaction(async (tx) => {
     // 저장 diff 수집 — 비교는 payload 에 실려 온 범위(메타·삭제/업서트 질문)에
     // 한정한다. 빠진 키는 tx 끝에서 유예 삭제 큐에 등록되고 재등장 키는 취소된다.
@@ -370,9 +382,6 @@ export async function saveSurveyDiff(
         .where(eq(surveys.id, surveyId));
       addKeys(oldContentKeys, oldSurveyContent);
 
-      const promotedResponseHeader = await promoteSurveyResponseHeader(
-        metadata.settings.responseHeader,
-      );
       addKeys(newContentKeys, {
         responseHeader: promotedResponseHeader ?? null,
         description: metadata.description,
@@ -528,12 +537,9 @@ export async function saveSurveyDiff(
 
       // 3b. Upsert (추가 + 수정)
       if (questionChanges.upserted.length > 0) {
-        // tmp/survey/ 이미지를 영구 prefix로 promote (R2 copy + URL 치환, 원본 tmp 는 lifecycle 위임)
-        // tmp/notice-attachment/ 첨부도 영구 prefix로 promote. 이전 영구 첨부 키의
-        // orphan cleanup은 제거됨 — 발행 스냅샷/복제/보관함이 계속 참조할 수 있다.
-        const promotedQuestions = await promoteNoticeAttachments(
-          await promoteSurveyImages(questionChanges.upserted),
-        );
+        // tmp 이미지·첨부는 트랜잭션 앞에서 이미 영구 prefix 로 옮겼다(promotedUpserted). 이전 영구
+        // 첨부 키의 orphan cleanup 은 제거됨 — 발행 스냅샷/복제/보관함이 계속 참조할 수 있다.
+        const promotedQuestions = promotedUpserted;
 
         // 전역 PK upsert 라 타 설문 질문 id 가 섞이면 그 질문의 내용이 덮어써진다.
         await assertQuestionsBelongToSurvey(
@@ -647,6 +653,18 @@ export async function saveSurveyWithDetails(
     }
   }
 
+  // R2 copy 는 트랜잭션을 열기 전에 한다(사유는 saveSurveyDiff 의 같은 자리). 여기서는 관문이
+  // 트랜잭션 안이라 복사가 관문보다 먼저 돈다 — 그래도 새로 열리는 것은 없다. 이 입구는 새 설문이면
+  // 관문 없이 쓰기까지 가는 문이고(authed — 내부 계정만), 거부되면 남는 것은 영구 prefix 의
+  // 참조 없는 복사본뿐이다(지금도 저장 실패 때 남는 것과 같다).
+  const promotedResponseHeader = await promoteSurveyResponseHeader(
+    surveyData.settings.responseHeader,
+  );
+  const promotedQuestions =
+    surveyData.questions && surveyData.questions.length > 0
+      ? await promoteNoticeAttachments(await promoteSurveyImages(surveyData.questions))
+      : [];
+
   return await db.transaction(async (tx) => {
     const existingSurvey = await tx.query.surveys.findFirst({
       where: eq(surveys.id, surveyData.id),
@@ -660,10 +678,6 @@ export async function saveSurveyWithDetails(
       if (existingSurvey.deletedAt !== null) throw new SurveyAccessError('not_found');
       await assertSurveyCapability(actor, surveyId, 'survey.edit');
     }
-
-    const promotedResponseHeader = await promoteSurveyResponseHeader(
-      surveyData.settings.responseHeader,
-    );
 
     // 저장 diff 수집 — 전체 저장은 콘텐츠 전량이 payload 이므로 old 전량과 비교한다
     const oldContentKeys = new Set<string>();
@@ -902,13 +916,9 @@ export async function saveSurveyWithDetails(
         EMPTY_GROUP_IDS,
       );
 
-      if (surveyData.questions.length > 0) {
-        // tmp/survey/ 이미지를 영구 prefix로 promote (R2 copy + URL 치환, 원본 tmp 는 lifecycle 위임)
-        // tmp/notice-attachment/ 첨부도 영구 prefix로 promote. 이전 영구 첨부 키의
-        // orphan cleanup은 제거됨 — 발행 스냅샷/복제/보관함이 계속 참조할 수 있다.
-        const promotedQuestions = await promoteNoticeAttachments(
-          await promoteSurveyImages(surveyData.questions),
-        );
+      if (promotedQuestions.length > 0) {
+        // tmp 이미지·첨부는 트랜잭션 앞에서 이미 영구 prefix 로 옮겼다(promotedQuestions). 이전 영구
+        // 첨부 키의 orphan cleanup 은 제거됨 — 발행 스냅샷/복제/보관함이 계속 참조할 수 있다.
         addKeys(newContentKeys, promotedQuestions);
 
         const questionValues = promotedQuestions.map((question) =>
