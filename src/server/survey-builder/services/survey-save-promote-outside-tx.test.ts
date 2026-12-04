@@ -10,6 +10,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const events: string[] = [];
 const TX_OPENED = new Error('tx opened');
+const findSurveyOutsideTx = vi.fn<() => Promise<Record<string, unknown> | undefined>>(
+  async () => undefined,
+);
 
 vi.mock('@/db', () => ({
   db: {
@@ -17,7 +20,7 @@ vi.mock('@/db', () => ({
       events.push('tx');
       throw TX_OPENED;
     }),
-    query: { surveys: { findFirst: vi.fn(async () => undefined) } },
+    query: { surveys: { findFirst: () => findSurveyOutsideTx() } },
   },
 }));
 
@@ -51,6 +54,7 @@ vi.mock('@/lib/survey/notice-attachment-promote', () => ({
 }));
 
 import { promoteSurveyImages } from '@/lib/survey/survey-image-promote';
+import { assertSurveyCapability, SurveyAccessError } from '@/server/survey-access';
 
 import { saveSurveyDiff, saveSurveyWithDetails } from './survey-save';
 
@@ -69,6 +73,7 @@ const SETTINGS = {
 beforeEach(() => {
   vi.clearAllMocks();
   events.length = 0;
+  findSurveyOutsideTx.mockResolvedValue(undefined);
 });
 
 describe('saveSurveyDiff — promote 는 트랜잭션 앞', () => {
@@ -124,5 +129,48 @@ describe('saveSurveyWithDetails — promote 는 트랜잭션 앞', () => {
     ).rejects.toBe(TX_OPENED);
 
     expect(events).toEqual(['header', 'tx']);
+  });
+});
+
+describe('saveSurveyWithDetails — 기존 설문의 거부는 복사보다 먼저', () => {
+  const actor = { id: 'u-1', isSuperadmin: false, userType: 'internal' } as const;
+  const payload = () =>
+    ({
+      id: SURVEY_ID,
+      title: '설문',
+      questions: [QUESTION],
+      groups: [],
+      settings: SETTINGS,
+    }) as never;
+
+  it('편집 권한이 없으면 forbidden 으로 끝나고 R2 를 부르지 않는다', async () => {
+    findSurveyOutsideTx.mockResolvedValue({ id: SURVEY_ID, deletedAt: null });
+    vi.mocked(assertSurveyCapability).mockRejectedValueOnce(new SurveyAccessError('forbidden'));
+
+    await expect(saveSurveyWithDetails(actor, payload())).rejects.toMatchObject({
+      reason: 'forbidden',
+    });
+    expect(events).toEqual([]);
+  });
+
+  it('삭제된 설문이면 not_found 로 끝나고 R2 를 부르지 않는다', async () => {
+    findSurveyOutsideTx.mockResolvedValue({ id: SURVEY_ID, deletedAt: new Date() });
+
+    await expect(saveSurveyWithDetails(actor, payload())).rejects.toMatchObject({
+      reason: 'not_found',
+    });
+    expect(events).toEqual([]);
+    expect(assertSurveyCapability).not.toHaveBeenCalled();
+  });
+
+  it('편집할 수 있으면 미리 묻고 나서 복사하고, 그다음 트랜잭션을 연다', async () => {
+    findSurveyOutsideTx.mockResolvedValue({ id: SURVEY_ID, deletedAt: null });
+    vi.mocked(assertSurveyCapability).mockImplementationOnce(async () => {
+      events.push('gate');
+    });
+
+    await expect(saveSurveyWithDetails(actor, payload())).rejects.toBe(TX_OPENED);
+    expect(events).toEqual(['gate', 'header', 'images', 'attachments', 'tx']);
+    expect(assertSurveyCapability).toHaveBeenCalledWith(actor, SURVEY_ID, 'survey.edit');
   });
 });

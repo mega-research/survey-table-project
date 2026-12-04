@@ -653,10 +653,20 @@ export async function saveSurveyWithDetails(
     }
   }
 
-  // R2 copy 는 트랜잭션을 열기 전에 한다(사유는 saveSurveyDiff 의 같은 자리). 여기서는 관문이
-  // 트랜잭션 안이라 복사가 관문보다 먼저 돈다 — 그래도 새로 열리는 것은 없다. 이 입구는 새 설문이면
-  // 관문 없이 쓰기까지 가는 문이고(authed — 내부 계정만), 거부되면 남는 것은 영구 prefix 의
-  // 참조 없는 복사본뿐이다(지금도 저장 실패 때 남는 것과 같다).
+  // R2 copy 는 트랜잭션을 열기 전에 한다(사유는 saveSurveyDiff 의 같은 자리). 관문은 트랜잭션 안에
+  // 있으므로, 기존 설문이면 복사 **전에** 같은 거부를 한 번 미리 낸다 — 편집할 수 없는 사람의 요청이
+  // 영구 사본을 만들지 않게, 그리고 거부 사유(not_found·forbidden)가 복사 실패에 가려지지 않게.
+  // 최종 판정은 여전히 트랜잭션 안의 관문이다(사이에 삭제·권한 회수가 끼어도 거기서 막힌다).
+  // 새 설문의 생성 가능 판정(작업 범위)은 트랜잭션 안에만 있다 — 거부되면 참조 없는 사본이 남는다.
+  const existingBeforeCopy = await db.query.surveys.findFirst({
+    where: eq(surveys.id, surveyData.id),
+    columns: { id: true, deletedAt: true },
+  });
+  if (existingBeforeCopy) {
+    if (existingBeforeCopy.deletedAt !== null) throw new SurveyAccessError('not_found');
+    await assertSurveyCapability(actor, surveyData.id, 'survey.edit');
+  }
+
   const promotedResponseHeader = await promoteSurveyResponseHeader(
     surveyData.settings.responseHeader,
   );

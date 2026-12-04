@@ -89,3 +89,26 @@ describe('copyR2Objects', () => {
     expect(maxInFlight).toBe(0);
   });
 });
+
+describe('copyR2Objects — 응답이 뒤섞여 와도', () => {
+  it('늦게 시작한 것이 먼저 끝나도 결과는 입력 순서이고, 각 쌍은 한 번만 보낸다', async () => {
+    const input = pairs(R2_COPY_CONCURRENCY + 4);
+    const sent: string[] = [];
+    const run = copyR2Objects(input);
+    for (;;) {
+      await flush();
+      if (pending.length === 0) break;
+      // 지금 나가 있는 것 중 가장 늦게 보낸 것부터 끝낸다 — 시작 순서의 역순.
+      const p = pending.pop()!;
+      sent.push(p.key);
+      if (p.key === 'survey/1' || p.key === 'survey/8') p.reject(new Error('copy failed'));
+      else p.resolve();
+    }
+    const { movedKeys, failed } = await run;
+
+    expect([...sent].sort()).toEqual(input.map((p) => p.dstKey).sort());
+    expect(failed).toEqual(['tmp/survey/1', 'tmp/survey/8']);
+    expect(movedKeys).toEqual(input.filter((_, i) => i !== 1 && i !== 8));
+    expect(maxInFlight).toBeLessThanOrEqual(R2_COPY_CONCURRENCY);
+  });
+});
