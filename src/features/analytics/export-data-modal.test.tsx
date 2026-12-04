@@ -94,3 +94,44 @@ describe('ExportDataModal — 분할 미리보기 옵션', () => {
     expect(checked(/미응답자 포함/)).toBe('false');
   });
 });
+
+// 11번 Codex 2차: 내려받기 재시도는 누른 순간의 옵션으로 보낸다 — 실패 뒤 재시도를 기다리는 사이 다이얼로그를 닫아(옵션이 풀려도)
+// 두 번째 요청이 이월 응답 · 미응답자를 뺀 파일을 정상처럼 받지 않게.
+describe('ExportDataModal — 내려받기 재시도', () => {
+  it('첫 요청 실패 뒤 닫아도 재시도 요청은 누른 순간의 옵션을 싣는다', async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} }));
+    let exportCalls = 0;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes('/split-preview')) {
+        return new Response(JSON.stringify(summary(100, false)), { status: 200 });
+      }
+      exportCalls += 1;
+      if (exportCalls === 1) return new Response(JSON.stringify({ error: '일시 오류' }), { status: 500 });
+      return new Response('x', { status: 200 });
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: 1, retryDelay: 40 } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <ExportDataModal surveyId="s1" surveyTitle="설문" />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /엑셀 다운로드/ }));
+    await screen.findByText('이월 응답 포함');
+    fireEvent.click(screen.getByRole('checkbox', { name: /이월 응답 포함/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /미응답자 포함/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: '다운로드' })[0]!);
+    await waitFor(() => expect(exportCalls).toBe(1));
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }));
+    await waitFor(() => expect(exportCalls).toBe(2));
+
+    const exportUrls = fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => !u.includes('/split-preview'));
+    expect(exportUrls).toHaveLength(2);
+    for (const u of exportUrls) {
+      const params = new URL(u, 'http://localhost').searchParams;
+      expect(params.get('includePriorAnswers')).toBe('1');
+      expect(params.get('includeNonRespondents')).toBe('1');
+    }
+  });
+});

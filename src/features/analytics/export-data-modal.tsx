@@ -199,11 +199,12 @@ async function fetchSplitExportFile(
 
 export function ExportDataModal({ surveyId, surveyTitle }: Props) {
   const [isOpen, setIsOpen] = useState(false);
+  // 옵션은 누른 순간의 값을 변수로 싣는다 — 재시도가 그 뒤 렌더의 옵션(닫으면 풀린다)으로 URL 을 다시 만들지 않게.
   const exportMutation = useMutation({
-    mutationFn: (type: string) => {
+    mutationFn: ({ type, options }: { type: string; options: ExportQueryOptions }) => {
       const ext = type === 'sav' ? 'sav' : type === 'sps' ? 'sps' : 'xlsx';
       return fetchExportFile(
-        `/api/surveys/${surveyId}/export?${buildExportQuery(type, { includeNonRespondents, includePriorAnswers })}`,
+        `/api/surveys/${surveyId}/export?${buildExportQuery(type, options)}`,
         buildSafeFilename(surveyTitle, 'Export', ext),
         '내보내기에 실패했습니다.',
       );
@@ -229,7 +230,7 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
   });
   // 진행 중인 형식 — variables 는 pending 동안의 호출 인자
   const exportingType: string | null = exportMutation.isPending
-    ? (exportMutation.variables ?? null)
+    ? (exportMutation.variables?.type ?? null)
     : null;
   const [step, setStep] = useState<SplitStep>('options');
   const [basis, setBasis] = useState<string | null>(null);
@@ -276,7 +277,8 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
     }
   };
 
-  const handleExport = (type: string) => exportMutation.mutate(type);
+  const handleExport = (type: string) =>
+    exportMutation.mutate({ type, options: { includeNonRespondents, includePriorAnswers } });
 
   const handleSplitDownload = async () => {
     if (!basis) return;
