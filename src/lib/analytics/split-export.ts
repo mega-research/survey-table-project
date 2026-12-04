@@ -275,15 +275,16 @@ export function detectSplitCandidates(
   // 3) 정렬: maxVars 작을수록 → buckets 적을수록
   candidates.sort((a, b) => a.maxVars - b.maxVars || a.buckets - b.buckets);
 
-  // 4) 권장 + note
+  // 4) 권장 + note — 문항 변수가 권장 한계 안이어도 메타 열까지 더한 시트 폭이 Excel 한계를 넘으면 받을 수 없으니 권장이 아니다
   for (const c of candidates) {
-    c.recommended = c.maxVars <= SPLIT_SOFT_LIMIT;
-    if (c.maxVars <= SPLIT_SOFT_LIMIT) {
+    const exceedsExcel = splitPlanExceedsExcelLimit(c.maxVars, metaColumnCount);
+    c.recommended = c.maxVars <= SPLIT_SOFT_LIMIT && !exceedsExcel;
+    if (c.recommended) {
       c.note =
         c.buckets >= 10
           ? `시트가 ${c.buckets}개로 많지만 시트당 변수는 가장 적음`
           : '분기 경계가 깔끔해 시트 변수가 고르게 작아짐';
-    } else if (!splitPlanExceedsExcelLimit(c.maxVars, metaColumnCount)) {
+    } else if (!exceedsExcel) {
       c.note = '일부 시트가 한계에 근접';
     } else {
       c.note = '일부 시트가 Excel 한계를 초과';

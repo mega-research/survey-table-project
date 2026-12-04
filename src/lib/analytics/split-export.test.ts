@@ -235,6 +235,26 @@ describe('detectSplitCandidates', () => {
     expect(detectSplitCandidates([basis, wide, b2])[0]!.recommended).toBe(true);
     expect(detectSplitCandidates([basis, wide, b2], undefined, META_COUNT).map((c) => c.recommended)).toEqual([false]);
   });
+
+  // 권장 한계(문항 변수 1만) 안이어도 메타 열까지 더한 시트 폭이 Excel 한계를 넘으면 권장이 아니다 — 정확히 한계면 권장.
+  it('문항 변수가 권장 한계 안이어도 메타 열을 더한 시트 폭이 Excel 한계를 넘으면 권장하지 않는다', () => {
+    const basis = q({
+      id: 'Q2', type: 'radio', questionCode: 'Q2',
+      options: [
+        { id: 'o1', value: 'opt1', label: 'A' },
+        { id: 'o2', value: 'opt2', label: 'B' },
+      ],
+    } as Partial<Question>);
+    const b1 = q({ id: 'B1', type: 'text', displayCondition: vm('Q2', ['opt1']) });
+    const b2 = q({ id: 'B2', type: 'text', displayCondition: vm('Q2', ['opt2']) });
+    const [base] = detectSplitCandidates([basis, b1, b2]);
+    const atLimit = SPLIT_EXCEL_LIMIT - base!.maxVars;
+    const fit = detectSplitCandidates([basis, b1, b2], undefined, atLimit)[0]!;
+    expect(fit.recommended).toBe(true);
+    const over = detectSplitCandidates([basis, b1, b2], undefined, atLimit + 1)[0]!;
+    expect(over.recommended).toBe(false);
+    expect(over.note).toBe('일부 시트가 Excel 한계를 초과');
+  });
 });
 
 describe('buildSplitWorkbook ↔ planSplit 일관성', () => {

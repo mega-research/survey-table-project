@@ -637,7 +637,7 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
 
         <DialogFooter>
           {step === 'options' && (
-            <Button variant="outline" onClick={() => setIsOpen(false)}>
+            <Button variant="outline" onClick={() => handleOpenChange(false)}>
               닫기
             </Button>
           )}
