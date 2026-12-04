@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from '@testing-library/react';
+import { ORPCError } from '@orpc/client';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -234,5 +235,57 @@ describe('제출도 지나온 쪽 전체에 「다음」과 같은 순서 · 같
     for (const previous of screen.queryAllByRole('button', { name: /이전/ })) {
       expect((previous as HTMLButtonElement).disabled).toBe(true);
     }
+  });
+});
+
+describe('제출이 서버에서 실패해 같은 쪽에 남으면 방문 기록은 그대로다 (Q5)', () => {
+  const firstPage = { id: 'q-a', type: 'text', title: '첫 쪽 질문', required: false, order: 0, placeholder: '첫 답' } as Question;
+  const secondPage = {
+    id: 'q-b',
+    type: 'text',
+    title: '둘째 쪽 질문',
+    required: false,
+    order: 1,
+    placeholder: '둘째 답',
+    pageBreakBefore: true,
+  } as Question;
+
+  async function useSurvey(qs: Question[]) {
+    questions = qs;
+    forResponse.mockResolvedValue({ ...(await forResponse()), survey: createSurvey({ questions }) });
+    priorAnswersLookup.mockResolvedValue({});
+    complete.mockRejectedValue(new ORPCError('BAD_REQUEST', { status: 400 }));
+  }
+
+  it('한 쪽짜리 설문 — 제출이 실패해도 「이전」이 켜지지 않는다', async () => {
+    await useSurvey([firstPage]);
+    const user = userEvent.setup();
+    renderFlow();
+    await user.type(await screen.findByPlaceholderText('첫 답'), '답');
+
+    await user.click(screen.getByRole('button', { name: /다음/ }));
+    await waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
+
+    for (const previous of screen.queryAllByRole('button', { name: /이전/ })) {
+      expect((previous as HTMLButtonElement).disabled).toBe(true);
+    }
+  });
+
+  it('여러 쪽 설문 — 제출이 실패한 뒤 「이전」 한 번이 바로 앞 쪽으로 간다', async () => {
+    await useSurvey([firstPage, secondPage]);
+    const user = userEvent.setup();
+    renderFlow();
+    await user.type(await screen.findByPlaceholderText('첫 답'), '답');
+    await user.click(screen.getByRole('button', { name: /다음/ }));
+    await user.type(await screen.findByPlaceholderText('둘째 답'), '답');
+
+    await user.click(screen.getByRole('button', { name: /다음/ }));
+    await waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
+    expect(screen.getByPlaceholderText('둘째 답')).toBeTruthy();
+
+    const previous = screen.getAllByRole('button', { name: /이전/ }).find((b) => !(b as HTMLButtonElement).disabled);
+    expect(previous).toBeTruthy();
+    await user.click(previous!);
+    expect(await screen.findByPlaceholderText('첫 답')).toBeTruthy();
   });
 });

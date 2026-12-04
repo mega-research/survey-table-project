@@ -1997,19 +1997,19 @@ function SurveyResponseFlowActive({
       if (stepChanged) return;
     }
 
-    // 제출도 지나온 쪽 전체에 「다음」과 같은 순서 · 같은 안내로 막는다(경로 범위 판정, Q7) — 방문 기록을
-    // 쌓기 전에 본다(막히면 옮겨 갈 쪽의 기록을 새로 만든다).
-    if (nextIndex === -1 && !passesSubmitVerdict()) return;
-
-    const rebaseHistory = languageAdvance?.rebaseHistory;
-    setStepHistory((prev) => [...(rebaseHistory ? rebaseHistory(prev) : prev), currentStepIndex]);
-
+    // 제출도 지나온 쪽 전체에 「다음」과 같은 순서 · 같은 안내로 막는다(경로 범위 판정, Q7). 막히면 옮겨 갈
+    // 쪽의 기록을 새로 만든다.
     if (nextIndex === -1) {
+      if (!passesSubmitVerdict()) return;
+      // 제출은 방문 기록에 지금 쪽을 넣지 않는다 — 실패해 같은 쪽에 남으면 「이전」이 지금 쪽을 가리키고,
+      // 한 쪽짜리 설문에서도 「이전」이 켜졌다. 성공하면 완료 화면이라 기록은 쓰이지 않는다.
       quotaRecheckStaleRef.current = true;
       handleSubmit();
       return;
     }
 
+    const rebaseHistory = languageAdvance?.rebaseHistory;
+    setStepHistory((prev) => [...(rebaseHistory ? rebaseHistory(prev) : prev), currentStepIndex]);
     setCurrentStepIndex(nextIndex);
   };
   useSyncLatestRef(runNextRef, runNext);
