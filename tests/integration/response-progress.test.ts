@@ -113,6 +113,41 @@ describe('updateQuestionResponse — progress_pct SET', () => {
     expect(setArg).toHaveProperty('questionResponses');
   });
 
+  // 행을 읽은 뒤 쓰기 전에 지웠다 — 응답 시작의 첫 답 병합이 여기로 온다. 일반 CONFLICT 면 실패 보관함에 들어가고 화면은
+  // 초기화 안내를 못 받는다(Codex 리뷰). 살아 있는 행의 상태 충돌만 CONFLICT.
+  it('UPDATE 0행 + 그 사이 휴지통으로 → 응답 초기화 신호', async () => {
+    updateReturningMock.mockResolvedValue([]);
+    findFirstMock
+      .mockResolvedValueOnce({ id: 'r1', surveyId: 's1', versionId: null })
+      .mockResolvedValueOnce({ deletedAt: new Date() });
+    const { updateQuestionResponse } = await import('@/server/survey-response/services/response-answer-write');
+    await expect(
+      updateQuestionResponse({ responseId: 'r1', questionId: 'q3', value: 'v' }),
+    ).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
+  });
+
+  it('UPDATE 0행 + 그 사이 초기화로 행이 사라짐 → 응답 초기화 신호', async () => {
+    updateReturningMock.mockResolvedValue([]);
+    findFirstMock
+      .mockResolvedValueOnce({ id: 'r1', surveyId: 's1', versionId: null })
+      .mockResolvedValueOnce(undefined);
+    const { updateQuestionResponse } = await import('@/server/survey-response/services/response-answer-write');
+    await expect(
+      updateQuestionResponse({ responseId: 'r1', questionId: 'q3', value: 'v' }),
+    ).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
+  });
+
+  it('UPDATE 0행 + 살아 있는 행(상태 충돌) → 종전대로 CONFLICT', async () => {
+    updateReturningMock.mockResolvedValue([]);
+    findFirstMock
+      .mockResolvedValueOnce({ id: 'r1', surveyId: 's1', versionId: null })
+      .mockResolvedValueOnce({ deletedAt: null });
+    const { updateQuestionResponse } = await import('@/server/survey-response/services/response-answer-write');
+    await expect(
+      updateQuestionResponse({ responseId: 'r1', questionId: 'q3', value: 'v' }),
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+  });
+
   it('응답 행 없음 → 응답 초기화 신호로 거부(지운 응답 — 12/04 사용자 결정)', async () => {
     // 변조 가드(#5): 응답 행 조회가 비면 곧장 거부. 응답자가 가진 id 는 서버가 준 것이라 없으면 지워진 것이다.
     findFirstMock.mockResolvedValue(undefined);

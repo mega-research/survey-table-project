@@ -182,8 +182,9 @@ type DraftSeqClaim = 'claimed' | 'stale';
  * draft 쓰기 순번을 선점한다.
  *
  * 저장된 draftSeq 보다 큰 요청만 통과시키고 그 자리에서 값을 올린다. 단일 UPDATE 라
- * 동시 요청에도 하나만 통과한다. 0행이면 seq 가 밀렸거나 행이 없는 것이다 — 행을 읽은 뒤 그 사이 지웠으면
- * (없거나 deleted_at) 순번과 무관하게 응답 초기화 신호를 던진다(judgeDraftZeroRow 와 같은 순서 — 삭제가 먼저).
+ * 동시 요청에도 하나만 통과한다. 지운 행(휴지통)은 선점하지 않는다 — 0행이면 seq 가 밀렸거나 행이 없거나 지운 것이고,
+ * 없거나 지웠으면 순번과 무관하게 응답 초기화 신호를 던진다(judgeDraftZeroRow 와 같은 순서 — 삭제가 먼저). 지운 응답은 순번이
+ * 밀렸어도 초기화를 알려야 한다 — 순번 밀림은 화면이 조용히 넘긴다(아키텍처 리뷰 D4 · 12/04 사용자 결정).
  */
 async function claimDraftSeq(responseId: string, seq: number): Promise<DraftSeqClaim> {
   const claimed = await db.execute<{ id: string }>(sql`
@@ -195,6 +196,7 @@ async function claimDraftSeq(responseId: string, seq: number): Promise<DraftSeqC
       true
     )
     WHERE id = ${responseId}
+      AND deleted_at IS NULL
       AND COALESCE((metadata->>'draftSeq')::bigint, 0) < ${seq}
     RETURNING id
   `);
@@ -227,10 +229,8 @@ async function claimDraftSeq(responseId: string, seq: number): Promise<DraftSeqC
 export async function saveDraftResponse(
   input: SaveDraftResponseInput,
 ): Promise<{ applied: boolean; concluded?: boolean }> {
-  // #5 변조 가드 2: 응답 행 조회. 배치 전체가 같은 행이라 1회면 충분하다. **순번 선점보다 먼저** 읽는다 —
-  // 지운 응답(없음 · 휴지통)은 순번이 밀렸어도 응답 초기화 신호를 받아야 한다(밀림은 화면이 조용히 넘긴다).
-  const responseRow = await loadResponseRowForMutation(input.responseId);
   if (input.seq !== undefined) {
+    // 지운 응답(없음 · 휴지통)은 선점하지 않고 순번과 무관하게 응답 초기화 신호를 던진다(claimDraftSeq).
     const claim = await claimDraftSeq(input.responseId, input.seq);
     // 더 새로운 쓰기가 이미 반영됐다. 지연 도착한 이 요청을 적용하면 최신 답변을 덮는다.
     if (claim === 'stale') return { applied: false };
@@ -257,6 +257,10 @@ export async function saveDraftResponse(
     );
   }
 
+  // #5 변조 가드 2: 응답 행 조회. 배치 전체가 같은 행이라 1회면 충분하다. **선점 뒤에** 읽는다 — 소속 검증에 쓸 버전은
+  // 선점한 행의 것이어야 한다(먼저 읽으면 다른 탭의 재개 이관과 겹쳐 옛 버전으로 검증한 답이 들어간다, Codex 리뷰).
+  // 지운 행이면 여기서도 응답 초기화 신호다 — 설문 중단 판정보다 먼저다.
+  const responseRow = await loadResponseRowForMutation(input.responseId);
   // 테스트 응답이면 테스트 버전을 지금 저장본에 맞춘다 — 바뀌었으면 아래 소속 검증이 안내로 접힌다.
   await syncTestVersionBeforeWrite(responseRow);
 

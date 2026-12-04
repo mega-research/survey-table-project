@@ -162,7 +162,21 @@ export function useDuplicateGuard({
         ? { kind: 'ok' }
         : duplicateStatus;
 
-  return { duplicateStatus: effectiveStatus, setDuplicateStatus };
+  // 응답 초기화 안내는 끝 상태다 — 한 번 서면 늦게 온 결과(쿼터 마감 · 중단 재조회 · 이미 완료 등)가 덮지 않는다. 덮이면 응답자는
+  // 「확인」을 못 보고 쿼터 종료 주소로 나가거나 지운 응답에 다른 안내를 본다(Codex 리뷰). 페이지를 다시 열 때까지 그대로다.
+  const [setStatusKeepingReset] = useState(
+    () =>
+      (next: SetStateAction<DuplicateStatus>): void =>
+        setDuplicateStatus((prev) =>
+          prev.kind === 'blocked' && prev.reason === 'response_reset'
+            ? prev
+            : typeof next === 'function'
+              ? next(prev)
+              : next,
+        ),
+  );
+
+  return { duplicateStatus: effectiveStatus, setDuplicateStatus: setStatusKeepingReset };
 }
 
 /** localStorage 는 이 훅이 바꾸지 않는다 — 변화는 다른 상태 갱신이 부르는 재렌더에서 다시 읽힌다. */

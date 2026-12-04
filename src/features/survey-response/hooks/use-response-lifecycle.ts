@@ -35,6 +35,7 @@ import {
   clearLocalDraft,
   localDraftKey,
   nextDraftSeq,
+  readLocalDraft,
   sweepLocalDrafts,
   usesLocalDraft,
   writeLocalDraft,
@@ -49,6 +50,7 @@ import {
 } from '../lib/save-retry-schedule';
 import type { SaveBandState } from '../save-guard-notices';
 import {
+  readSessionKey,
   removeSessionKey,
   sendDraftBeacon,
   sessionStorageKey,
@@ -481,6 +483,14 @@ export function useResponseLifecycle({
   const localDraftClosedRef = useRef(false);
   // 회복이 서버 상태를 끝내 못 알아냈다 — 이 화면은 지난 방문의 사본을 건드리지 않는다(다음 방문이 서버와 맞춰 쓴다).
   const localDraftFrozenRef = useRef(false);
+  // 이 화면이 아직 떠 있는가 — 떠난 화면의 늦은 저장 결과가 새 화면의 전역 응답 상태를 비우지 않게 한다(응답 초기화).
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const persistLocalDraft = () => {
     if (!localDraftEnabled || !loadedSurvey) return;
     if (!localDraftSettledRef.current || localDraftClosedRef.current || localDraftFrozenRef.current) {
@@ -560,12 +570,18 @@ export function useResponseLifecycle({
   // 쓰던 응답이 지워졌다(서버 RESPONSE_RESET — 휴지통 · 초기화, 12/04 사용자 결정). 이어 갈 응답이 없으므로 세션 키 · 기기 사본 ·
   // 미저장 대기열 · 화면 답을 지운다 — 안내 뒤 「확인」이 페이지를 다시 열면 새 세션으로 처음 화면이다. 확인 전에 탭을 닫거나
   // 새로고침해도 지운 응답의 사본으로 되살아나지 않게 여기서 지운다. 사본은 닫아 늦게 온 결과가 다시 쓰지 않게 한다.
-  // 따로 된 새 세션(frozen)이면 키 · 사본은 지난 세션의 것이라 남긴다(제출 성공과 같은 규칙). 테스트 세션은 사본을 쓰지 않는다 —
-  // 공개 링크와 키를 같이 쓰므로 실응답의 사본을 지우지 않는다.
+  // 키 · 사본은 **이 세션의 것일 때만** 지운다 — 설문(초대)마다 하나인 자리라, 다른 탭이 이미 새로 시작했거나(초기화 안내를 먼저 받은
+  // 탭) 따로 된 새 세션(frozen)이 지난 세션의 것을 남겨 둔 자리면 그 탭의 유일한 사본을 지우게 된다(Codex 리뷰). 테스트 세션은 사본을
+  // 쓰지 않는다 — 공개 링크와 키를 같이 쓰므로 실응답의 사본은 건드리지 않는다.
+  // 떠난 화면에 늦게 온 결과면 전역 응답 상태(스토어)는 새 화면의 것이라 비우지 않는다.
   const forgetResetResponse = () => {
-    if (typeof window !== 'undefined' && loadedSurvey && !localDraftFrozenRef.current) {
-      removeSessionKey(sessionStorageKey(loadedSurvey.id, inviteToken));
-      if (localDraftEnabled) clearLocalDraft(localDraftKey(loadedSurvey.id, inviteToken));
+    if (typeof window !== 'undefined' && loadedSurvey) {
+      const key = sessionStorageKey(loadedSurvey.id, inviteToken);
+      if (readSessionKey(key) === sessionId) removeSessionKey(key);
+      const draftKey = localDraftKey(loadedSurvey.id, inviteToken);
+      if (localDraftEnabled && readLocalDraft(draftKey, Date.now())?.sessionId === sessionId) {
+        clearLocalDraft(draftKey);
+      }
     }
     localDraftClosedRef.current = true;
     activeResponseIdRef.current = null;
@@ -573,6 +589,7 @@ export function useResponseLifecycle({
     respondentKeysRef.current.clear();
     failedCreationRef.current = null;
     lastBeaconSnapshotRef.current = null;
+    if (!mountedRef.current) return;
     resetResponseState();
     setResponses({});
   };

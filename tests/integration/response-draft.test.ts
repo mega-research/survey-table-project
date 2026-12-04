@@ -271,19 +271,19 @@ describe('saveDraftResponse — seq 가드(배치 claim)', () => {
 
   // 지운 응답(휴지통 · 초기화)은 순번이 밀렸어도 응답 초기화 신호다 — 순번 밀림은 화면이 조용히 넘기므로, 밀림으로 돌려주면
   // 응답자는 지운 응답에 계속 적는다(아키텍처 리뷰 D4 · 12/04 사용자 결정). 보관하지 않는다(코드 있는 410).
-  it('행이 없으면 순번 선점 전에 응답 초기화 신호를 던진다', async () => {
-    findFirstMock.mockResolvedValueOnce(undefined);
+  it('선점 UPDATE 는 휴지통 행을 잡지 않는다(지운 행의 순번을 바꾸지 않는다)', async () => {
+    executeMock.mockResolvedValueOnce([]).mockResolvedValueOnce([{ deleted: true }]);
     const { saveDraftResponse } = await import(
       '@/server/survey-response/services/response-draft'
     );
     await expect(
-      saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' }, seq: 1 }),
+      saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' }, seq: 50 }),
     ).rejects.toMatchObject({ code: 'RESPONSE_RESET', status: 410 });
-    expect(executeMock).not.toHaveBeenCalled();
+    expect(extractRawSql(executeMock.mock.calls[0]?.[0])).toContain('deleted_at IS NULL');
     expect(updateCalledMock).not.toHaveBeenCalled();
   });
 
-  it('휴지통에 있는 행이면 순번이 밀렸어도 선점 전에 응답 초기화 신호를 던진다', async () => {
+  it('순번 없는 요청은 행 읽기에서 지운 행을 응답 초기화로 거른다', async () => {
     findFirstMock.mockResolvedValueOnce({
       id: 'r1',
       surveyId: 's1',
@@ -296,9 +296,9 @@ describe('saveDraftResponse — seq 가드(배치 claim)', () => {
       '@/server/survey-response/services/response-draft'
     );
     await expect(
-      saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' }, seq: 1 }),
+      saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' } }),
     ).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
-    expect(executeMock).not.toHaveBeenCalled();
+    expect(updateCalledMock).not.toHaveBeenCalled();
   });
 
   it('행을 읽은 뒤 지웠으면 claim 0행 판정이 순번 밀림보다 응답 초기화를 먼저 낸다', async () => {
@@ -364,6 +364,8 @@ describe('saveDraftResponse — seq 가드(배치 claim)', () => {
   });
 
   it('지운 응답이면 설문 중단보다 응답 초기화가 먼저다(중단 플래그를 읽지 않는다)', async () => {
+    // 선점 뒤에 지웠다 — 행 읽기가 중단 판정보다 앞이다.
+    executeMock.mockResolvedValueOnce([{ id: 'r1' }]);
     findFirstMock.mockResolvedValueOnce({
       id: 'r1',
       surveyId: 's1',

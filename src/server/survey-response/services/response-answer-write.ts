@@ -181,9 +181,21 @@ export async function applyQuestionResponseUpdate(
     .returning();
 
   if (!updated) {
+    // 행을 읽은 뒤 쓰기 전에 지웠다(휴지통 · 초기화) — 응답 시작의 첫 답 병합이 여기로 온다. 일반 CONFLICT 로 두면 실패 보관함에
+    // 들어가고 화면은 초기화 안내를 못 받는다(Codex 리뷰). 살아 있는 행의 상태 충돌만 종전대로 CONFLICT.
+    if (await isResponseGone(responseId)) throw responseResetError();
     throw new ORPCError('CONFLICT', { message: '응답을 수정할 수 없습니다.' });
   }
   return updated;
+}
+
+/** 응답 행이 없거나 휴지통에 있는가 — 쓰기 0행의 사유를 가른다(커밋된 상태를 본다). */
+export async function isResponseGone(responseId: string): Promise<boolean> {
+  const row = await db.query.surveyResponses.findFirst({
+    where: eq(surveyResponses.id, responseId),
+    columns: { deletedAt: true },
+  });
+  return !row || row.deletedAt != null;
 }
 
 

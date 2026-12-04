@@ -2095,6 +2095,51 @@ describe('지운 응답 — 응답 초기화 안내', () => {
     expect(createWithFirstAnswer).toHaveBeenCalledTimes(1);
   });
 
+  // 키 · 사본은 설문(초대)마다 하나인 자리다 — 다른 탭이 이미 새 세션으로 시작했으면 그 탭의 유일한 사본이다(Codex 리뷰).
+  it('다른 세션의 키 · 사본은 지우지 않는다 — 이미 새로 시작한 다른 탭에 옛 탭의 늦은 초기화가 와도', async () => {
+    window.localStorage.setItem(SESSION_KEY, 'session-new-tab');
+    window.localStorage.setItem(DRAFT_KEY, VALID_DRAFT().replace('session-abc', 'session-new-tab'));
+    saveDraft.mockRejectedValue(reset());
+    const args = baseArgs({ currentResponseId: 'resp-1' });
+    const { result } = renderHook(() => useResponseLifecycle(args));
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await advance(5000);
+
+    expect(args.setDuplicateStatus).toHaveBeenCalledWith({ kind: 'blocked', reason: 'response_reset' });
+    expect(window.localStorage.getItem(SESSION_KEY)).toBe('session-new-tab');
+    expect(JSON.parse(window.localStorage.getItem(DRAFT_KEY) ?? 'null')).toMatchObject({
+      sessionId: 'session-new-tab',
+    });
+  });
+
+  it('떠난 화면에 늦게 온 초기화는 전역 응답 상태(새 화면의 것)를 비우지 않는다', async () => {
+    let rejectSave: (err: unknown) => void = () => {};
+    saveDraft.mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectSave = reject;
+        }),
+    );
+    const args = baseArgs({ currentResponseId: 'resp-1' });
+    const { result, unmount } = renderHook(() => useResponseLifecycle(args));
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await advance(5000);
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+
+    unmount();
+    await act(async () => {
+      rejectSave(reset());
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(args.resetResponseState).not.toHaveBeenCalled();
+    // 이 세션의 키 · 사본은 지운다 — 같은 지운 응답의 것이다.
+    expect(window.localStorage.getItem(SESSION_KEY)).toBeNull();
+  });
+
   it('테스트 링크 세션은 세션 키만 지우고 기기 사본은 건드리지 않는다 — 공개 링크의 실응답 사본과 키를 같이 쓴다', async () => {
     saveDraft.mockRejectedValue(reset());
     const args = baseArgs({ currentResponseId: 'resp-1', isTestSession: true, testToken: 'tt' });

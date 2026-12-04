@@ -1,4 +1,4 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import 'server-only';
 
 import { db } from '@/db';
@@ -181,6 +181,23 @@ export async function settleReuseCandidate(
  *
  * `onReuse` 콜백이 있으면 1·3·4 의 재사용/충돌 경로에서 호출되어 첫 답변 머지 등을 수행.
  */
+/**
+ * 이 세션의 응답이 휴지통에 있으면 응답 초기화 신호를 던진다(12/04 사용자 결정). 세션 값은 탭마다 무작위라 같은 세션의 지운 행은
+ * 그 탭이 쓰던 응답이다 — 그 탭의 늦은 응답 시작이 같은 대상의 새 응답(다른 세션)을 물려받아 옛 답을 쓰지 않게, 대상의 열린
+ * 행을 물려받기 전에 묻는다(Codex 리뷰). 초기화(행 삭제)된 세션은 행이 없어 가를 수 없다 — 감수(D4-spec 「정하지 않은 갈림」).
+ */
+async function assertSessionNotTrashed(surveyId: string, sessionId: string): Promise<void> {
+  const trashed = await db.query.surveyResponses.findFirst({
+    where: and(
+      eq(surveyResponses.surveyId, surveyId),
+      eq(surveyResponses.sessionId, sessionId),
+      isNotNull(surveyResponses.deletedAt),
+    ),
+    columns: { id: true },
+  });
+  if (trashed) throw responseResetError();
+}
+
 export type ReuseOutcome =
   { kind: 'ready'; row: ReuseCandidate } | { kind: 'blocked'; reason: BlockReason };
 
@@ -204,7 +221,10 @@ export async function insertResponseWithContactReuse(params: {
 
   if (contactTargetId) {
     const active = await findActiveResponseByContact(surveyId, contactTargetId);
-    if (active) return takeover(active);
+    if (active) {
+      await assertSessionNotTrashed(surveyId, sessionId);
+      return takeover(active);
+    }
   }
 
   let inserted: Array<{
@@ -239,7 +259,10 @@ export async function insertResponseWithContactReuse(params: {
     // 여기까지 온 UNIQUE 위반은 곧 그 partial 인덱스 경합이다.
     if (contactTargetId && isUniqueViolation(e)) {
       const active = await findActiveResponseByContact(surveyId, contactTargetId);
-      if (active) return takeover(active);
+      if (active) {
+        await assertSessionNotTrashed(surveyId, sessionId);
+        return takeover(active);
+      }
     }
     throw e;
   }
@@ -324,7 +347,11 @@ export async function insertAnonymousTestResponse(
         ),
       )
       .limit(1);
-    if (!existing) throw new InternalFailure('테스트 응답을 시작할 수 없습니다');
+    if (!existing) {
+      // 같은 세션의 테스트 응답이 휴지통에 있다 — 실응답과 같은 응답 초기화 신호(전에는 500, Codex 리뷰).
+      await assertSessionNotTrashed(input.surveyId, input.sessionId);
+      throw new InternalFailure('테스트 응답을 시작할 수 없습니다');
+    }
     return {
       id: existing.id,
       contactTargetId: null,
