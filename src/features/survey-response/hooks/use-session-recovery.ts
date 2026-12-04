@@ -182,14 +182,6 @@ export function useSessionRecovery({
     };
   }, []);
   const requestGenerationRef = useRef(0);
-  // 행을 쥐었으면 회복 중이 아니다 — 회복을 기다리는 사이 행을 쥐면(회복 전에 적은 첫 답의 응답 시작이 먼저 돌아옴) 진행 중이던
-  // 회복은 아래 effect 의 cleanup 이 버리고, 그 finally 는 관문을 닫지 않는다. 여기서 닫지 않으면 「불러오는 중」에 영구히 머물고,
-  // 뒤에 행이 비워지면(응답 초기화) 남은 표시가 첫 답의 응답 시작(I-1 가드)까지 막는다. 렌더 중 조정 — 회복 성공 경로는
-  // 행을 세우기 전에 이미 내리므로 이 분기는 버려진 회복에서만 돈다.
-  if (currentResponseId !== null && (isRecovering || recoveryRetrying)) {
-    setIsRecovering(false);
-    setRecoveryRetrying(false);
-  }
 
   // 운영 현황 콘솔(T6): localStorage 기반 응답 회복.
   // - 진입 시 1회 실행 (loadedSurvey 로드 완료 + currentResponseId 가 아직 null 일 때)

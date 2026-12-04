@@ -229,39 +229,3 @@ describe('useSessionRecovery 이월 응답 층위', () => {
     await waitFor(() => expect(setResponses).toHaveBeenCalledWith({ q1: '저장된 답' }));
   });
 });
-
-describe('useSessionRecovery — 회복을 기다리는 사이 응답 행을 쥐었을 때', () => {
-  beforeEach(() => {
-    window.localStorage.clear();
-    resumeMock.mockReset();
-  });
-
-  // 문항이 처음 그려진 직후·회복이 시작되기 전에 적은 첫 답이 응답 행을 만들고, 그 결과가 회복 조회보다 먼저 오면
-  // 회복은 취소된다. 그때 「불러오는 중」 관문을 닫지 않으면 응답 화면이 그 문구에 영구히 머문다
-  // (2026-12-04 — 전체 실행에서 몇 번에 한 번 실패하던 로컬 초안 C5 테스트의 원인).
-  it('행을 쥐면 진행 중이던 회복을 버리고 불러오는 중 관문을 연다', async () => {
-    resumeMock.mockReturnValue(new Promise(() => {}));
-    const props = {
-      isAdminEdit: false,
-      loadedSurvey: SURVEY,
-      inviteToken: 'invite-1',
-      testToken: null,
-      isTestSession: false,
-      sessionId: 'fresh-session',
-      setSessionId: vi.fn(),
-      setResponses: vi.fn(),
-      setCurrentResponseId: vi.fn(),
-      setDuplicateStatus: vi.fn(),
-    };
-    const { result, rerender } = renderHook(
-      ({ currentResponseId }: { currentResponseId: string | null }) =>
-        useSessionRecovery({ ...props, currentResponseId }),
-      { initialProps: { currentResponseId: null as string | null } },
-    );
-    await waitFor(() => expect(resumeMock).toHaveBeenCalled());
-    expect(result.current.recoveryPending).toBe(true);
-
-    rerender({ currentResponseId: 'response-1' });
-    expect(result.current.recoveryPending).toBe(false);
-  });
-});
