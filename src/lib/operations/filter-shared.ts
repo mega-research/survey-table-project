@@ -252,9 +252,10 @@ export const LINK_CLICK_FILTER_VALUES: ReadonlySet<string> = new Set(
 );
 
 /**
- * 검색 조건 줄에서 열을 고른 직후의 값 — 값을 선택 상자로 고르는 열은 화면에 처음 보이는 선택지를 준다.
- * 빈 값으로 두면 화면에는 선택지가 골라진 것처럼 보이는데 조건은 전송 전에 버려진다(조건이 조용히 넓어진다).
- * 조사 대상 검색바 · 컨택원 수정 화면 · 값 입력 위젯이 이 한 곳을 쓴다. 글자로 적는 열은 빈 문자열이다.
+ * 검색 조건 줄에서 열을 고른 직후의 값 — 조건 줄(`ClauseRow`)이 열을 고를 때 값으로 넣는다. 조사 대상 검색바 ·
+ * 컨택원 수정 화면 · 외주 담당 범위 편집기가 이 한 곳을 넘긴다. 글자로 적는 열은 빈 문자열이다.
+ * 값 위젯의 선택 상자는 실제 값만 보이고 비면 자리표시자를 보인다 — 빈 값에 이 값의 글자를 대신 보이면 화면에는
+ * 골라진 것처럼 보이는데 조건은 전송 전에 버려진다(조건이 조용히 넓어진다).
  * 값은 열 정의 표(`CONTACT_COLUMN_DEFINITIONS`)의 `defaultValue` 다.
  */
 export function defaultFilterValueForSource(source: string): string {
