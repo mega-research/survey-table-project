@@ -98,7 +98,7 @@ import {
 } from '@/features/survey-response/survey-response-screens';
 import { OfferedLocalesProvider, SystemText } from '@/features/survey-response/system-text';
 import { UnmodifiedChangedDialog } from '@/features/survey-response/unmodified-changed-dialog';
-import { useSyncLatestRef } from '@/hooks/use-latest-ref';
+import { useLatestRef, useSyncLatestRef } from '@/hooks/use-latest-ref';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { midSurveyClosedBody } from '@/lib/quota/closed-message';
 import { applyStructuralSurvival } from '@/lib/survey-response/structural-survival';
@@ -246,6 +246,17 @@ export interface BlockReport {
 }
 
 // step 내에서 표시 가능한 질문만 추린다.
+/**
+ * 두 답 묶음이 같은가 — 최상위 키마다 값 참조를 비교한다. 답 쓰기는 바뀐 문항의 값만 새로 만들므로
+ * 묶음 참조가 바뀌어도(다시 그리기 · 저장 표식) 답이 그대로면 같다고 본다.
+ */
+function isShallowSame(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  if (a === b) return true;
+  const aKeys = Object.keys(a);
+  if (aKeys.length !== Object.keys(b).length) return false;
+  return aKeys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && a[key] === b[key]);
+}
+
 function getDisplayableItemsOfStep(
   step: RenderStep,
   responses: ResponsesMap,
@@ -634,6 +645,11 @@ function SurveyResponseFlowActive({
   // 첫 판정(기다리는 확인)이 진행 중 — 그 사이 재클릭은 낙관 전환도 재확인도 하지 않는다.
   // 첫 판정이 blocked 인데 다음 쪽이 잠깐 보였다 마감 화면으로 바뀌는 것을 막는다.
   const quotaFirstCheckPendingRef = useRef(false);
+  // 쿼터 첫 판정을 기다린 뒤 「클릭 때와 같은 답 · 같은 쪽인가」를 보는 재료와, 바뀌었을 때 다시 부를 최신 「다음」.
+  const runNextRef = useRef<(languageAdvance: LanguageAdvance | null) => Promise<void>>(
+    async () => {},
+  );
+  const nextInputsRef = useLatestRef({ responses, optionTexts, currentStepIndex });
   // 진행 중 마감(recheckOnEachStep) — 제출 클릭 뒤에 도착한 백그라운드 재확인 결과는 버린다.
   // 제출 자체가 서버 판정을 받으므로(quota_closed 결과), 늦은 blocked 가 완료 화면을 덮어쓰면 안 된다.
   const quotaRecheckStaleRef = useRef(false);
@@ -1786,7 +1802,9 @@ function SurveyResponseFlowActive({
   /**
    * 「다음」. 언어 페이지의 자동 넘김(`useLanguagePage`)은 `languageAdvance` 를 함께 넘긴다 —
    * 방문 기록을 고쳐 쌓고, 쿼터 첫 판정을 기다리는 사이 응답자가 다시 골랐으면 낡은 답으로 넘기지
-   * 않고 지금 답으로 다시 넘긴다.
+   * 않고 지금 답으로 다시 넘긴다. 언어 페이지가 아닌 쪽도 같다 — 기다리는 사이 답 · 상세 기재가
+   * 바뀌었으면 그 넘김(분기 · 차단 판정 · 제출)은 클릭 때의 답으로 계산한 것이라 버리고, 지금 렌더의
+   * 「다음」(`runNextRef`)으로 쿼터 판정부터 다시 거친다.
    */
   const runNext = async (languageAdvance: LanguageAdvance | null) => {
     blurActiveInput();
@@ -1958,11 +1976,25 @@ function SurveyResponseFlowActive({
         languageAdvance.retry();
         return;
       }
+      const latest = nextInputsRef.current;
+      const stepChanged = latest.currentStepIndex !== currentStepIndex;
+      if (
+        !isShallowSame(latest.responses, responses) ||
+        !isShallowSame(latest.optionTexts, optionTexts)
+      ) {
+        // 기다리는 사이 답을 고쳤다 — 판정 · 분기 · 차단 판정 · 제출이 모두 낡은 답이다(마감 판정도).
+        // 같은 쪽이면 지금 답으로 「다음」을 다시 거치고, 쪽을 떠났으면 다음 클릭이 다시 판정한다.
+        quotaCheckedRef.current = false;
+        if (!stepChanged) void runNextRef.current(null);
+        return;
+      }
       if (res?.blocked) {
         setQuotaClosedMessage(res.closedMessage);
         setDuplicateStatus({ kind: 'blocked', reason: 'quota_closed' });
         return;
       }
+      // 답은 그대로인데 기다리는 사이 다른 쪽으로 옮겼다(「이전」) — 떠난 쪽의 넘김은 하지 않는다.
+      if (stepChanged) return;
     }
 
     // 제출도 지나온 쪽 전체에 「다음」과 같은 순서 · 같은 안내로 막는다(경로 범위 판정, Q7) — 방문 기록을
@@ -1980,6 +2012,7 @@ function SurveyResponseFlowActive({
 
     setCurrentStepIndex(nextIndex);
   };
+  useSyncLatestRef(runNextRef, runNext);
   const handleNext = () => runNext(null);
 
   const handlePrevious = useCallback(() => {
