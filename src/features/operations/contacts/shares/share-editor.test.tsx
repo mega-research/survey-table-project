@@ -7,6 +7,7 @@ import { ShareEditor } from './share-editor';
 
 const preview = vi.fn();
 const apply = vi.fn();
+const facets = vi.fn(async () => ({ kind: 'many' }) as unknown);
 const clear = vi.fn();
 vi.mock('@/shared/lib/rpc', () => ({
   client: {
@@ -15,7 +16,7 @@ vi.mock('@/shared/lib/rpc', () => ({
         preview: (...a: unknown[]) => preview(...a),
         apply: (...a: unknown[]) => apply(...a),
         clear: (...a: unknown[]) => clear(...a),
-        facets: vi.fn(async () => ({ kind: 'many' })),
+        facets: (...a: unknown[]) => (facets as (...b: unknown[]) => unknown)(...a),
         matches: vi.fn(async () => ({ rows: [], total: 0, page: 1, pageSize: 10 })),
       },
       idLists: { create: vi.fn() },
@@ -237,6 +238,48 @@ describe('ShareEditor — 외주 담당 범위 적용', () => {
             { source: 'attrs.지역', value: '서울', op: '' },
             { source, value, op: 'AND' },
           ],
+        }),
+      { timeout: 3000 },
+    );
+  }, 10_000);
+
+  // 값 목록에서 마지막 체크를 풀면 그 줄은 조건이 아니다 — 선택 상자도 기본값 글자가 아니라 자리표시자를 보여야
+  // 화면과 미리보기 · 적용 조건이 같다(Codex 2차).
+  it('메일 줄의 마지막 체크를 풀면 선택 상자가 비고 미리보기 조건에서도 빠진다', async () => {
+    const user = userEvent.setup();
+    facets.mockResolvedValue({
+      kind: 'values',
+      values: [
+        { value: 'delivered', label: '전달 완료', count: 3 },
+        { value: 'opened', label: '열람', count: 2 },
+      ],
+      total: 5,
+    });
+    renderEditor(
+      {
+        divided: false,
+        count: 0,
+        lastClauses: [
+          { source: 'attrs.지역', value: '서울', op: '' },
+          { source: 'system.email_count', value: 'delivered', op: 'AND' },
+        ],
+      },
+      [{ source: 'system.email_count', label: '메일' }],
+    );
+    const row = screen.getByRole('group', { name: '조건 2' });
+    const valueSelect = within(row).getAllByRole('combobox').at(-1)!;
+    expect(valueSelect).toHaveTextContent('전달 완료');
+    await user.click(valueSelect);
+    await user.keyboard('{Escape}');
+    const box = await screen.findByRole('checkbox', { name: /전달 완료/ }, { timeout: 3000 });
+    await user.click(box);
+    expect(valueSelect).toHaveTextContent('메일 상태 선택');
+    await waitFor(
+      () =>
+        expect(preview).toHaveBeenLastCalledWith({
+          surveyId: SURVEY,
+          linkId: LINK,
+          clauses: [{ source: 'attrs.지역', value: '서울', op: '' }],
         }),
       { timeout: 3000 },
     );

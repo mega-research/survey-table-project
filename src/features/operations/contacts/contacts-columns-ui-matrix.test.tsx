@@ -168,16 +168,31 @@ describe('조사 대상 열 대조 표 — 표 머리', () => {
   });
 });
 
-/** 조건 줄에서 열을 고른 직후(값 '') 위젯이 보이는 것 — 선택 상자 글자 · 자리표시자 · 입력 칸. */
-const VALUE_WIDGETS: Record<string, { select: string } | { input: true }> = {
+/**
+ * 조건 줄에서 열을 고른 직후 위젯이 보이는 것 — 조건 줄이 넣는 고른 직후 값(서버 대조 표가 손으로 적은 값)으로 그린다.
+ * 선택 상자 열은 그 값의 글자, 입력 열은 입력 칸.
+ */
+const VALUE_WIDGETS: Record<string, { value: string; select: string } | { input: true }> = {
   'system.resid': { input: true },
   'attrs.지역': { input: true },
   'pii.이메일': { input: true },
-  'system.contact_result': { select: '결과코드 선택' },
-  'system.email_count': { select: '전달 완료' },
-  'system.link_click': { select: '없음' },
-  'system.web': { select: '응답 완료' },
-  'system.contact_owner': { select: '컨택원 선택' },
+  'system.contact_result': { value: '', select: '결과코드 선택' },
+  'system.email_count': { value: 'delivered', select: '전달 완료' },
+  'system.link_click': { value: 'not_clicked', select: '없음' },
+  'system.web': { value: 'completed', select: '응답 완료' },
+  'system.contact_owner': { value: '', select: '컨택원 선택' },
+};
+
+/**
+ * 값이 빈 선택 상자 열 — 값 목록에서 마지막 체크를 풀면 조건이 빠진다. 그때 기본값 글자를 보이면 화면에는 골라진
+ * 것처럼 보이는데 조건은 없다(Codex 2차) — 자리표시자를 보인다.
+ */
+const EMPTY_SELECT_PLACEHOLDERS: Record<string, string> = {
+  'system.contact_result': '결과코드 선택',
+  'system.email_count': '메일 상태 선택',
+  'system.link_click': '링크 클릭 선택',
+  'system.web': '응답 상태 선택',
+  'system.contact_owner': '컨택원 선택',
 };
 
 /** 값 위젯의 선택 상자를 열면 나오는 선택지(순서까지). */
@@ -206,13 +221,18 @@ function renderWidget(source: string, value = '') {
 
 describe('조사 대상 열 대조 표 — 조건 줄 값 위젯', () => {
   it.each(Object.entries(VALUE_WIDGETS))('%s — 고른 직후', (source, expected) => {
-    renderWidget(source);
+    renderWidget(source, 'input' in expected ? '' : expected.value);
     if ('input' in expected) {
       expect(screen.queryByRole('combobox')).toBeNull();
       expect(screen.getByRole('textbox')).toBeInTheDocument();
       return;
     }
     expect(screen.getByRole('combobox')).toHaveTextContent(expected.select);
+  });
+
+  it.each(Object.entries(EMPTY_SELECT_PLACEHOLDERS))('%s — 값이 비면 자리표시자', (source, text) => {
+    renderWidget(source, '');
+    expect(screen.getByRole('combobox')).toHaveTextContent(text);
   });
 
   it.each(Object.entries(VALUE_WIDGET_OPTIONS))('%s — 선택지', async (source, options) => {
@@ -239,5 +259,24 @@ describe('조사 대상 열 대조 표 — 조건 줄 값 위젯', () => {
     expect(
       screen.getAllByRole('button').map((b) => b.getAttribute('aria-label')?.replace(/ 빼기$/, '')),
     ).toEqual(labels);
+  });
+
+  it('코드가 겹친 결과코드 어휘는 칩에 첫 글자를 쓴다', () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ValueWidget
+          source="system.contact_result"
+          value={`${SEP}01${SEP}`}
+          onChange={() => {}}
+          resultCodeOptions={
+            [
+              { code: '01', label: '01.먼저', status: 'positive' },
+              { code: '01', label: '01.나중', status: 'positive' },
+            ] as ContactResultCode[]
+          }
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole('button').getAttribute('aria-label')).toBe('01.먼저 빼기');
   });
 });

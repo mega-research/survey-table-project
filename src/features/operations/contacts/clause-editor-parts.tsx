@@ -11,6 +11,7 @@ import { attrsKeyOf, piiKeyOf } from '@/lib/operations/contacts-format';
 import {
   type ColumnCandidate,
   FILTER_SOURCE,
+  contactColumnDefinitionOf,
   decodeMultiClauseValue,
   encodeMultiClauseValue,
 } from '@/lib/operations/filter-shared';
@@ -68,17 +69,14 @@ export function ClauseMatchedCount({
   );
 }
 
-/** 값 목록을 고정 선택지로 그리는 열 — 조사 대상 열 머리 필터가 체크박스로 그리는 열과 같다. */
-export const FIXED_CHECKBOX_SOURCES: ReadonlySet<string> = new Set([
-  FILTER_SOURCE.CONTACT_RESULT,
-  FILTER_SOURCE.WEB,
-  FILTER_SOURCE.EMAIL,
-  FILTER_SOURCE.CONTACT_OWNER,
-]);
-
-/** 이 열은 값 목록으로 그리는가 — 고정 선택지 열이거나 attrs 열(값 종류는 서버가 본다). */
+/**
+ * 이 열은 값 목록으로 그리는가 — 컨택원 수정·담당 범위 편집기가 받는 열 가운데 고정 선택지 열이거나 명단 열(값 종류는
+ * 서버가 본다). 열 정의 표(`CONTACT_COLUMN_DEFINITIONS`)가 답한다 — 서버 값 목록(`listAssignmentFacets`)과 같은 판정이다.
+ */
 export function isFacetableSource(source: string): boolean {
-  return FIXED_CHECKBOX_SOURCES.has(source) || source.startsWith(FILTER_SOURCE.ATTRS_PREFIX);
+  const definition = contactColumnDefinitionOf(source);
+  if (!definition?.inAssignmentEditor) return false;
+  return definition.filterMode === 'choices' || definition.filterMode === 'values';
 }
 
 /** 값 목록 RPC 의 모양 — 두 화면의 facets 표면이 같은 모양을 돌려준다(값 종류가 많으면 `many`). */

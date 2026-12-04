@@ -102,15 +102,16 @@ export function ValueWidget(props: Props) {
 }
 
 /**
- * 고정 선택지 열의 선택 상자 모양 — 값이 데이터에서 오는 목록(결과코드 · 컨택원)은 길어질 수 있어 자리표시자와
- * 높이 상한을 둔다. 고정 어휘 셋은 고른 직후 값이 있어 자리표시자가 없다.
+ * 고정 선택지 열의 선택 상자 모양 — 값이 비면 자리표시자를 보인다. 값이 데이터에서 오는 목록(결과코드 · 컨택원)은
+ * 길어질 수 있어 높이 상한을 둔다. 고정 어휘 셋은 열을 고른 직후 값이 조건 줄에 들어가(열 정의 표의 `defaultValue`)
+ * 보통은 자리표시자가 보일 일이 없고, 값 목록에서 마지막 체크를 풀어 조건이 빠졌을 때만 보인다.
  */
-const CHOICE_SELECT_LOOK: Record<ContactColumnChoiceSource, { placeholder?: string; scroll?: boolean }> = {
+const CHOICE_SELECT_LOOK: Record<ContactColumnChoiceSource, { placeholder: string; scroll?: boolean }> = {
   resultCodes: { placeholder: '결과코드 선택', scroll: true },
   assignments: { placeholder: '컨택원 선택', scroll: true },
-  web: {},
-  mail: {},
-  linkClick: {},
+  web: { placeholder: '응답 상태 선택' },
+  mail: { placeholder: '메일 상태 선택' },
+  linkClick: { placeholder: '링크 클릭 선택' },
 };
 
 /**
@@ -137,12 +138,11 @@ function ValueInput({
   if (multi) {
     // 고정 선택지 열은 그 선택지의 글자(응답 상태의 레거시 값도 그 의미의 글자로) — 그 밖은 값 그대로.
     // 선택지는 한 번만 만든다: 「전체 선택」은 컨택원 수백 명을 칩으로 만든다.
-    const choiceLabels = new Map(
-      (contactColumnChoices(source, { ...choiceContext, current: multi }) ?? []).map((o) => [
-        o.value,
-        o.label,
-      ]),
-    );
+    const choiceLabels = new Map<string, string>();
+    for (const o of contactColumnChoices(source, { ...choiceContext, current: multi }) ?? []) {
+      // 같은 값이 둘이면(코드가 겹친 결과코드 어휘) 첫 글자를 쓴다 — 종전 find 와 같다.
+      if (!choiceLabels.has(o.value)) choiceLabels.set(o.value, o.label);
+    }
     const labelOf = (v: string): string => {
       if (v === FILTER_NONE_VALUE) return FILTER_NONE_LABEL;
       if (v === FILTER_NOT_NONE_VALUE) return FILTER_NOT_NONE_TOGGLE_LABEL;
@@ -186,14 +186,15 @@ function ValueInput({
     return (
       <Select
         items={choices}
-        // 고른 직후 값이 없는 열(빈 문자열)은 자리표시자를 보인다.
-        value={value || contactColumnDefinitionOf(source)?.defaultValue || null}
+        // 실제 값만 보인다 — 비어 있는데 기본값 글자를 보이면 화면에는 골라진 것처럼 보이는데 조건은 빠진다
+        // (값 목록에서 마지막 체크를 푼 경우). 고른 직후 값은 조건 줄이 열을 고를 때 넣는다.
+        value={value || null}
         onValueChange={(value) => {
           if (value !== null) onChange(value);
         }}
       >
         <SelectTrigger id={inputId} className="h-10 w-[260px]">
-          <SelectValue {...(look.placeholder ? { placeholder: look.placeholder } : {})} />
+          <SelectValue placeholder={look.placeholder} />
         </SelectTrigger>
         <SelectContent {...(look.scroll ? { className: 'max-h-72' } : {})}>
           {choices.map((o) => (
