@@ -35,6 +35,7 @@ import {
   clearLocalDraft,
   localDraftKey,
   nextDraftSeq,
+  readLocalDraft,
   sweepLocalDrafts,
   usesLocalDraft,
   writeLocalDraft,
@@ -49,6 +50,7 @@ import {
 } from '../lib/save-retry-schedule';
 import type { SaveBandState } from '../save-guard-notices';
 import {
+  readSessionKey,
   removeSessionKey,
   sendDraftBeacon,
   sessionStorageKey,
@@ -59,6 +61,7 @@ import {
   type DuplicateStatus,
   handleInvalidTestLinkMutationError,
   handlePausedMutationError,
+  handleResponseResetError,
   handleTestVersionRepublishedError,
 } from './use-duplicate-guard';
 
@@ -368,10 +371,10 @@ export function useResponseLifecycle({
   // 응답 유실 방지 1단계 — 중간 저장·응답 시작의 다시 보내기 채널. 실패 결과는 runFlushPendingAnswers 와
   // 응답 생성이 알려 주고, 채널은 일정표대로 retryDraftRef 를 부른다(`.scratch/response-loss-guard/PRD.md`).
   const saveGuardEnabled = !isAdminEdit && !isPreview && !isCompleted && !terminalBlocked;
-  const retryDraftRef = useRef<() => void>(() => {});
+  const retryDraftRef = useRef<(attempt: number) => void>(() => {});
   const draftRetry = useSaveRetry({
     enabled: saveGuardEnabled,
-    onRetry: () => retryDraftRef.current(),
+    onRetry: (attempt) => retryDraftRef.current(attempt),
     onGiveUp: (reason, failures) =>
       reportSaveFailure({
         kind: reason === 'stopped' ? 'draft_stopped' : 'draft_unsavable',
@@ -480,6 +483,14 @@ export function useResponseLifecycle({
   const localDraftClosedRef = useRef(false);
   // 회복이 서버 상태를 끝내 못 알아냈다 — 이 화면은 지난 방문의 사본을 건드리지 않는다(다음 방문이 서버와 맞춰 쓴다).
   const localDraftFrozenRef = useRef(false);
+  // 이 화면이 아직 떠 있는가 — 떠난 화면의 늦은 저장 결과가 새 화면의 전역 응답 상태를 비우지 않게 한다(응답 초기화).
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const persistLocalDraft = () => {
     if (!localDraftEnabled || !loadedSurvey) return;
     if (!localDraftSettledRef.current || localDraftClosedRef.current || localDraftFrozenRef.current) {
@@ -554,6 +565,33 @@ export function useResponseLifecycle({
     if (!localDraftEnabled || !loadedSurvey || localDraftFrozenRef.current) return;
     removeSessionKey(sessionStorageKey(loadedSurvey.id, inviteToken));
     clearLocalDraft(localDraftKey(loadedSurvey.id, inviteToken));
+  };
+
+  // 쓰던 응답이 지워졌다(서버 RESPONSE_RESET — 휴지통 · 초기화, 12/04 사용자 결정). 이어 갈 응답이 없으므로 세션 키 · 기기 사본 ·
+  // 미저장 대기열 · 화면 답을 지운다 — 안내 뒤 「확인」이 페이지를 다시 열면 새 세션으로 처음 화면이다. 확인 전에 탭을 닫거나
+  // 새로고침해도 지운 응답의 사본으로 되살아나지 않게 여기서 지운다. 사본은 닫아 늦게 온 결과가 다시 쓰지 않게 한다.
+  // 키 · 사본은 **이 세션의 것일 때만** 지운다 — 설문(초대)마다 하나인 자리라, 다른 탭이 이미 새로 시작했거나(초기화 안내를 먼저 받은
+  // 탭) 따로 된 새 세션(frozen)이 지난 세션의 것을 남겨 둔 자리면 그 탭의 유일한 사본을 지우게 된다(Codex 리뷰). 테스트 세션은 사본을
+  // 쓰지 않는다 — 공개 링크와 키를 같이 쓰므로 실응답의 사본은 건드리지 않는다.
+  // 떠난 화면에 늦게 온 결과면 전역 응답 상태(스토어)는 새 화면의 것이라 비우지 않는다.
+  const forgetResetResponse = () => {
+    if (typeof window !== 'undefined' && loadedSurvey) {
+      const key = sessionStorageKey(loadedSurvey.id, inviteToken);
+      if (readSessionKey(key) === sessionId) removeSessionKey(key);
+      const draftKey = localDraftKey(loadedSurvey.id, inviteToken);
+      if (localDraftEnabled && readLocalDraft(draftKey, Date.now())?.sessionId === sessionId) {
+        clearLocalDraft(draftKey);
+      }
+    }
+    localDraftClosedRef.current = true;
+    activeResponseIdRef.current = null;
+    pendingAnswerSavesRef.current.clear();
+    respondentKeysRef.current.clear();
+    failedCreationRef.current = null;
+    lastBeaconSnapshotRef.current = null;
+    if (!mountedRef.current) return;
+    resetResponseState();
+    setResponses({});
   };
 
   const clearInvalidTargetTestSession = () => {
@@ -634,7 +672,10 @@ export function useResponseLifecycle({
         persistLocalDraft();
         // 서버가 stale seq 로 판정해 답변을 쓰지 않았다. pending 을 비우면 서버에 반영되지
         // 않은 값을 "저장됨" 으로 착각해 유실하므로, 삭제 루프와 지문 초기화를 모두 건너뛴다.
-        // 다음 재시도는 더 큰 seq 로 나가 통과한다.
+        // 다른 기기·탭이 더 큰 순번으로 먼저 썼다 — 서버가 이기므로 다시 보내기 대상이 아니다. 채널에는 알리지 않는다:
+        // 이 저장이 채널의 재시도였으면 그 재시도만 닫히고(retryDraftRef 의 settleAttempt), 채널 밖의 저장이었으면 채널의
+        // 예약·응답 시작 재시도를 건드리지 않는다(아키텍처 리뷰 D4). 미저장 답은 다음 중간 저장·이탈 저장·완료 제출에 실린다.
+        // 서버 순번을 따라잡지 않는다 — 익명 테스트를 다시 시작한 행에서 옛 탭이 새 시도의 답을 덮는다.
         console.error('응답 임시 저장 오류: 서버가 stale seq 로 판정해 적용하지 않음');
         if (!background) {
           toast.error(systemText('toast.draftSaveFailed', toInlineLocale(localeRef?.current)));
@@ -654,6 +695,10 @@ export function useResponseLifecycle({
       draftRetry.reportSuccess();
       return true;
     } catch (err) {
+      // 쓰던 응답이 지워졌다 — 다른 갈래보다 먼저 처음 화면 안내로(대기열을 비워 이탈 저장도 멈춘다).
+      if (handleResponseResetError({ err, setDuplicateStatus, onReset: forgetResetResponse })) {
+        return false;
+      }
       // 재발행으로 버전 스냅샷이 비워진 테스트 응답 — 어떤 재시도로도 저장될 수 없으므로
       // pending 을 비워 이탈 beacon 재발사도 멈춘다(response_concluded 와 같은 처리).
       if (
@@ -899,6 +944,11 @@ export function useResponseLifecycle({
         return id;
       })
       .catch(async (err) => {
+        // 이 세션의 응답이 휴지통에 있다 — 세션을 버리고 처음 화면 안내로.
+        if (handleResponseResetError({ err, setDuplicateStatus, onReset: forgetResetResponse })) {
+          failedCreationRef.current = null;
+          return null;
+        }
         // 옛 테스트 행을 물려받았는데 그 테스트 버전 스냅샷이 비워졌다 — 초안·제출과 같은 안내.
         if (handleTestVersionRepublishedError({ err, setDuplicateStatus })) {
           return null;
@@ -958,8 +1008,11 @@ export function useResponseLifecycle({
   // 같은 첫 답으로 다시 만들고(진행 중인 생성이 있으면 그 결과가 채널에 알린다), 아니면 미저장 답을 다시 보낸다.
   // 완료 제출이 진행 중이거나 다시 보내기를 기다리면 보내지 않는다 — 제출이 답 전부를 싣고, 초안이 먼저 「종결」을 받아
   // 제출의 복구를 가로채면 안 된다.
+  // 다시 보낸 저장이 채널에 아무것도 알리지 않고 끝나면(순번 밀림 — 서버가 이긴다) 그 재시도를 닫는다. 닫지 않으면 「보내는 중」이
+  // 남아 연결 복구·화면 복귀의 당겨 보내기가 막히고 끊김 띠가 다음 입력까지 선다(아키텍처 리뷰 D4). 그 사이 다른 보고가 왔으면
+  // 채널이 무시한다 — 응답 시작 재시도·새 예약을 지우지 않는다.
   useEffect(() => {
-    retryDraftRef.current = () => {
+    retryDraftRef.current = (attempt) => {
       if (submitInFlightRef.current || submitRetry.failures > 0) return;
       const failedCreation = failedCreationRef.current;
       if (failedCreation) {
@@ -967,7 +1020,7 @@ export function useResponseLifecycle({
         startResponseCreation(failedCreation.questionId, failedCreation.value, true);
         return;
       }
-      void enqueueFlush(true);
+      void enqueueFlush(true).then(() => draftRetry.settleAttempt(attempt));
     };
   });
 
@@ -1438,6 +1491,15 @@ export function useResponseLifecycle({
       setCompletionOutcome?.(completionOutcome);
       setIsCompleted(true);
     } catch (error) {
+      // 쓰던 응답이 지워졌다 — 보관하지 않고(서버) 처음 화면 안내로. 기다리던 다시 보내기도 끝낸다.
+      if (
+        !isAdminEdit &&
+        handleResponseResetError({ err: error, setDuplicateStatus, onReset: forgetResetResponse })
+      ) {
+        submitRetry.cancel();
+        submitFailedRetryableRef.current = false;
+        return;
+      }
       if (handleTestVersionRepublishedError({ err: error, setDuplicateStatus })) {
         return;
       }

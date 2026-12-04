@@ -1,10 +1,43 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 
 import { AlreadyRespondedView } from '@/features/survey-response/already-responded-view';
 import { OfferedLocalesProvider } from '@/features/survey-response/system-text';
 
 describe('AlreadyRespondedView', () => {
+  it('응답 초기화 안내는 「확인」을 그리고 누르면 처음 화면으로 보낸다(onConfirm)', () => {
+    const onConfirm = vi.fn();
+    render(
+      <AlreadyRespondedView
+        reason="response_reset"
+        surveyTitle="테스트 설문"
+        contactEmail={null}
+        onConfirm={onConfirm}
+      />,
+    );
+
+    expect(screen.getByRole('heading', { name: '응답이 초기화되었습니다' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '확인' }));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it('응답 초기화 안내는 영어 화면에서 영어로, 중국어 화면도 영어 문구로 보인다(한국어 · 영어만)', () => {
+    const { unmount } = render(
+      <AlreadyRespondedView reason="response_reset" surveyTitle="" contactEmail={null} locale="en" onConfirm={() => {}} />,
+    );
+    expect(screen.getByRole('button', { name: 'OK' })).toBeInTheDocument();
+    unmount();
+    render(
+      <AlreadyRespondedView reason="response_reset" surveyTitle="" contactEmail={null} locale="zh" onConfirm={() => {}} />,
+    );
+    expect(screen.getByRole('heading', { name: 'Your response has been reset' })).toBeInTheDocument();
+  });
+
+  it('「확인」은 onConfirm 이 있을 때만 그린다', () => {
+    render(<AlreadyRespondedView reason="response_concluded" surveyTitle="" contactEmail={null} />);
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
   it('문의 이메일을 mailto 링크가 아닌 텍스트로 표시한다', () => {
     render(
       <AlreadyRespondedView

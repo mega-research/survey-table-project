@@ -11,6 +11,7 @@ import { decryptPii, encryptPii } from '@/lib/crypto/aes';
 import { logger } from '@/lib/logger';
 import { getRescueBucket, type RescueBucket } from '@/lib/r2-client';
 import { InternalFailure } from '@/server/internal-failure';
+import { RESPONSE_RESET_ERROR_CODE } from '@/shared/contracts/survey-response';
 
 import {
   RescueRecordSchema,
@@ -49,9 +50,11 @@ const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 /**
  * 이 실패를 보관하는가.
  *
- * - 보관: 서버 오류(코드 없는 예외·INTERNAL_SERVER_ERROR·5xx), 행 없음(NOT_FOUND), 삭제(CONFLICT).
+ * - 보관: 서버 오류(코드 없는 예외·INTERNAL_SERVER_ERROR·5xx), NOT_FOUND · CONFLICT(저장 불가 — 지운 응답 말고 남은 것).
  * - 보관 안 함: 서버가 일부러 막은 거부 — 코드 있는 ORPCError(BAD_REQUEST·TEST_VERSION_REPUBLISHED·
- *   TOO_MANY_REQUESTS 등), 설문 접수 거부(중단·마감 — 코드는 없지만 의도된 거부), 테스트 버전 정리.
+ *   TOO_MANY_REQUESTS 등), 설문 접수 거부(중단·마감 — 코드는 없지만 의도된 거부), 테스트 버전 정리,
+ *   **지운 응답(RESPONSE_RESET — 휴지통 · 초기화)**: 운영자가 지운 응답의 답을 보관했다가 복원 뒤 되살리면 그 사이의 최신 답을
+ *   덮는다(Codex 리뷰 · 12/04 사용자 결정). 응답자는 처음 화면으로 간다.
  * - 테스트 세션(테스트 링크·테스트 대상자 시도)은 무엇이든 보관하지 않는다 — 실응답만 살린다.
  */
 export function shouldRescue(err: unknown, opts: { testSession: boolean }): boolean {
@@ -61,6 +64,7 @@ export function shouldRescue(err: unknown, opts: { testSession: boolean }): bool
   // 보낸 문항이 그 응답 버전에 없다 — 입력 거부다(다시 보내도 같다).
   if (err instanceof QuestionNotInResponseVersionError) return false;
   if (err instanceof ORPCError) {
+    if (err.code === RESPONSE_RESET_ERROR_CODE) return false;
     if (err.code === 'NOT_FOUND' || err.code === 'CONFLICT') return true;
     return err.code === 'INTERNAL_SERVER_ERROR' || err.status >= 500;
   }

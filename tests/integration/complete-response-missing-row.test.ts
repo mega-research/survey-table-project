@@ -65,12 +65,14 @@ vi.mock('next/cache', () => ({
 // ========================
 
 describe('completeResponse — 대상 행 없음 / 가드 차단 (빈 returning)', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     updateReturningMock.mockReset();
     selectLimitMock.mockReset();
+    const { db } = await import('@/db');
+    vi.mocked(db.transaction).mockClear();
   });
 
-  it('UPDATE 가 0행이고 행 자체가 없으면 NOT_FOUND 로 거부한다 — 다시 보내도 안 되는 실패(500 아님)', async () => {
+  it('UPDATE 가 0행이고 행 자체가 없으면 응답 초기화 신호로 거부한다 — 다시 보내도 안 되는 실패(500 아님)', async () => {
     // 가드(deletedAt/status) 또는 존재하지 않는 responseId 로 UPDATE 가 0행 → returning() = []
     updateReturningMock.mockResolvedValue([]);
     // 0행 이후 폴백 SELECT 도 행 없음
@@ -79,10 +81,11 @@ describe('completeResponse — 대상 행 없음 / 가드 차단 (빈 returning)
     const { completeResponse } = await import('@/server/survey-response/services/response-completion');
 
     // data 없이 호출 → prefill SELECT 분기 skip, 곧장 트랜잭션 UPDATE 로 진입
-    // 500(InternalFailure)이면 응답 화면이 일시 장애로 보고 계속 다시 보낸다 — 중간 저장과 같은
-    // NOT_FOUND 를 돌려줘야 「저장할 수 없음」으로 바로 멈춘다(응답 유실 방지 1단계).
+    // 500(InternalFailure)이면 응답 화면이 일시 장애로 보고 계속 다시 보낸다 — 첫 읽기 뒤 초기화로 지운 경합이라
+    // 중간 저장과 같은 응답 초기화 신호(보관하지 않음, 처음 화면 안내)를 돌려준다(12/04 사용자 결정).
     await expect(completeResponse({ responseId: 'does-not-exist' })).rejects.toMatchObject({
-      code: 'NOT_FOUND',
+      code: 'RESPONSE_RESET',
+      status: 410,
     });
   });
 
@@ -134,7 +137,7 @@ describe('completeResponse — 대상 행 없음 / 가드 차단 (빈 returning)
     });
   });
 
-  it('가드에 막혀 0행이고 soft-delete 된 행이면 (완료여부 무관) CONFLICT 로 거부한다 (부활 방지)', async () => {
+  it('가드에 막혀 0행이고 soft-delete 된 행이면 (완료여부 무관) 응답 초기화 신호로 거부한다 (부활 방지)', async () => {
     updateReturningMock.mockResolvedValue([]);
     // 폴백 SELECT: 완료였으나 이후 soft-delete 됨 → 멱등 반환 대상 아님
     selectLimitMock.mockResolvedValue([
@@ -143,6 +146,35 @@ describe('completeResponse — 대상 행 없음 / 가드 차단 (빈 returning)
 
     const { completeResponse } = await import('@/server/survey-response/services/response-completion');
 
-    await expect(completeResponse({ responseId: 'r1' })).rejects.toMatchObject({ code: 'CONFLICT' });
+    await expect(completeResponse({ responseId: 'r1' })).rejects.toMatchObject({
+      code: 'RESPONSE_RESET',
+    });
+  });
+
+  it('첫 행 읽기에서 행이 없으면 트랜잭션에 들어가지 않고 응답 초기화 신호로 거부한다', async () => {
+    const { db } = await import('@/db');
+    vi.mocked(db.query.surveyResponses.findFirst).mockResolvedValueOnce(undefined);
+    const { completeResponse } = await import('@/server/survey-response/services/response-completion');
+
+    await expect(completeResponse({ responseId: 'r1' })).rejects.toMatchObject({
+      code: 'RESPONSE_RESET',
+    });
+    expect(db.transaction).not.toHaveBeenCalled();
+  });
+
+  it('첫 행 읽기에서 휴지통에 있는 행이면 트랜잭션에 들어가지 않고 응답 초기화 신호로 거부한다', async () => {
+    const { db } = await import('@/db');
+    vi.mocked(db.query.surveyResponses.findFirst).mockResolvedValueOnce({
+      surveyId: 's1',
+      versionId: null,
+      contactTargetId: null,
+      deletedAt: new Date(),
+    } as never);
+    const { completeResponse } = await import('@/server/survey-response/services/response-completion');
+
+    await expect(completeResponse({ responseId: 'r1' })).rejects.toMatchObject({
+      code: 'RESPONSE_RESET',
+    });
+    expect(db.transaction).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,4 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import 'server-only';
 
 import { db } from '@/db';
@@ -11,6 +11,7 @@ import { extractDraftSeq } from '../domain/draft-seq';
 import { decideResponseReuse } from '../domain/lifecycle';
 import type { SurveyResponse } from '../domain/response';
 import { reopenQuotaClosedResponse } from './quota-reopen';
+import { responseResetError } from './response-answer-write';
 import {
   type TestResponseResetFields,
   resetTestResponseRow,
@@ -180,6 +181,23 @@ export async function settleReuseCandidate(
  *
  * `onReuse` 콜백이 있으면 1·3·4 의 재사용/충돌 경로에서 호출되어 첫 답변 머지 등을 수행.
  */
+/**
+ * 이 세션의 응답이 휴지통에 있으면 응답 초기화 신호를 던진다(12/04 사용자 결정). 세션 값은 탭마다 무작위라 같은 세션의 지운 행은
+ * 그 탭이 쓰던 응답이다 — 그 탭의 늦은 응답 시작이 같은 대상의 새 응답(다른 세션)을 물려받아 옛 답을 쓰지 않게, 대상의 열린
+ * 행을 물려받기 전에 묻는다(Codex 리뷰). 초기화(행 삭제)된 세션은 행이 없어 가를 수 없다 — 감수(D4-spec 「정하지 않은 갈림」).
+ */
+async function assertSessionNotTrashed(surveyId: string, sessionId: string): Promise<void> {
+  const trashed = await db.query.surveyResponses.findFirst({
+    where: and(
+      eq(surveyResponses.surveyId, surveyId),
+      eq(surveyResponses.sessionId, sessionId),
+      isNotNull(surveyResponses.deletedAt),
+    ),
+    columns: { id: true },
+  });
+  if (trashed) throw responseResetError();
+}
+
 export type ReuseOutcome =
   { kind: 'ready'; row: ReuseCandidate } | { kind: 'blocked'; reason: BlockReason };
 
@@ -203,7 +221,10 @@ export async function insertResponseWithContactReuse(params: {
 
   if (contactTargetId) {
     const active = await findActiveResponseByContact(surveyId, contactTargetId);
-    if (active) return takeover(active);
+    if (active) {
+      await assertSessionNotTrashed(surveyId, sessionId);
+      return takeover(active);
+    }
   }
 
   let inserted: Array<{
@@ -238,7 +259,10 @@ export async function insertResponseWithContactReuse(params: {
     // 여기까지 온 UNIQUE 위반은 곧 그 partial 인덱스 경합이다.
     if (contactTargetId && isUniqueViolation(e)) {
       const active = await findActiveResponseByContact(surveyId, contactTargetId);
-      if (active) return takeover(active);
+      if (active) {
+        await assertSessionNotTrashed(surveyId, sessionId);
+        return takeover(active);
+      }
     }
     throw e;
   }
@@ -266,11 +290,10 @@ export async function insertResponseWithContactReuse(params: {
     )
     .limit(1);
 
-  if (!existing) {
-    throw new InternalFailure(
-      `insertResponseWithContactReuse: 충돌 후 기존 행 조회 실패 (surveyId=${surveyId}, sessionId=${sessionId})`,
-    );
-  }
+  // 충돌했는데 지워지지 않은 행이 없다 — 이 세션의 응답이 휴지통에 있다(또는 그 사이 초기화로 지워졌다). 되살리지 않고
+  // 응답 초기화 신호로 돌려 응답 화면이 세션을 버리고 처음 화면으로 가게 한다(12/04 사용자 결정). 전에는 500 이라 응답 화면이
+  // 같은 세션으로 계속 다시 보냈다.
+  if (!existing) throw responseResetError();
 
   return takeover(existing);
 }
@@ -324,7 +347,11 @@ export async function insertAnonymousTestResponse(
         ),
       )
       .limit(1);
-    if (!existing) throw new InternalFailure('테스트 응답을 시작할 수 없습니다');
+    if (!existing) {
+      // 같은 세션의 테스트 응답이 휴지통에 있다 — 실응답과 같은 응답 초기화 신호(전에는 500, Codex 리뷰).
+      await assertSessionNotTrashed(input.surveyId, input.sessionId);
+      throw new InternalFailure('테스트 응답을 시작할 수 없습니다');
+    }
     return {
       id: existing.id,
       contactTargetId: null,

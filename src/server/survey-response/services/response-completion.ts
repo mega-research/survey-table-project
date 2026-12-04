@@ -45,7 +45,6 @@
  *   더하지 않으려는 선택이다.
  */
 
-import { ORPCError } from '@orpc/server';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import 'server-only';
 
@@ -80,6 +79,7 @@ import {
   resolveQuotaTargetCell,
 } from '@/server/read-models/quota-cell';
 import { finalizeAnswers, loadFinalizationMaterial } from './answer-finalization';
+import { responseResetError } from './response-answer-write';
 import {
   isVersionSnapshotPruned,
   syncTestVersionBeforeWrite,
@@ -137,8 +137,12 @@ export async function completeResponse(
       metadata: true,
       // 응답자가 마지막으로 선 페이지 — 응답 확정의 경로 밖 strip 이 계산한 경로와 맞춰 본다.
       currentStepId: true,
+      deletedAt: true,
     },
   });
+  // 지운 응답(없음 · 휴지통)에 닿은 제출 — 저장할 곳이 없다. 응답 초기화 신호로 돌려 응답 화면이 처음 화면으로 가게 한다
+  // (보관하지 않는다 — 12/04 사용자 결정). 게이트 · 확정 재료를 읽기 전에 끊는다. 읽은 뒤 지운 경합은 아래 잠금 아래 0행 판정이 받는다.
+  if (!gateRow || gateRow.deletedAt != null) throw responseResetError();
   // 제출 입력에는 responseId 만 있다 — 요청 로그 한 줄이 어느 설문의 제출인지 여기서 싣는다.
   if (gateRow) bindRequestLog({ surveyId: gateRow.surveyId });
   if (gateRow) {
@@ -534,14 +538,11 @@ export async function completeResponse(
               ),
             );
         }
-      } else if (!existing) {
-        // 행이 없다 — 원래 없었거나 관리자 「응답 초기화」(hardReset 은 행을 지운다)로 사라졌다. 서버는
-        // 둘을 가르지 못한다. 중간 저장과 같은 NOT_FOUND 로 돌려줘야 응답 화면이 「다시 보내도 안 되는
-        // 실패」로 보고 재시도를 멈춘다 — 500 이면 일시 장애로 보고 계속 다시 보낸다(응답 유실 방지 1단계).
-        throw new ORPCError('NOT_FOUND', { message: '응답을 찾을 수 없습니다.' });
-      } else if (existing.deletedAt != null) {
-        // 삭제(휴지통)된 행 — 되살리지 않는다. 중간 저장의 0행 판정(judgeDraftZeroRow)과 같은 CONFLICT.
-        throw new ORPCError('CONFLICT', { message: '응답을 수정할 수 없습니다.' });
+      } else if (!existing || existing.deletedAt != null) {
+        // 행이 없거나(관리자 「응답 초기화」 — hardReset 은 행을 지운다) 휴지통에 있다 — 첫 읽기 뒤에 지운 경합. 되살리지 않고
+        // 중간 저장의 0행 판정(judgeDraftZeroRow)과 같은 응답 초기화 신호로 돌려준다. 500 이면 응답 화면이 일시 장애로 보고
+        // 계속 다시 보낸다(응답 유실 방지 1단계).
+        throw responseResetError();
       } else {
         // 열린 상태인데 UPDATE 가 0행 — 가드 조건상 일어나면 안 된다(불변식 위반).
         throw new InternalFailure(

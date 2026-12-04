@@ -2190,6 +2190,10 @@ function SurveyResponseFlowActive({
               : null
         }
         footer={endRedirectFooter}
+        // 응답 초기화 — 세션 키 · 기기 사본은 이미 지웠다. 페이지를 다시 열면 새 세션으로 첫 화면이다(12/04 사용자 결정).
+        {...(duplicateStatus.reason === 'response_reset'
+          ? { onConfirm: () => window.location.reload() }
+          : {})}
       />
     );
   }
