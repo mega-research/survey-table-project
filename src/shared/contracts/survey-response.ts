@@ -109,11 +109,3 @@ export type ReeditableResponseStatus = (typeof reeditableResponseStatusValues)[n
 export function isReeditableResponseStatus(status: string): status is ReeditableResponseStatus {
   return (reeditableResponseStatusValues as readonly string[]).includes(status);
 }
-
-/**
- * 응답 초기화 신호 — 응답자가 쓰고 있던 응답 행이 지워졌다(휴지통 삭제 · 초기화 물리 삭제, 아키텍처 리뷰 D4 · 12/04 사용자 결정).
- * 중간 저장 · 응답 시작 · 완료 제출이 이 코드(HTTP 410)를 돌려주면 응답 화면은 기기 사본 · 미저장 대기열 · 세션 키를 지우고
- * 「응답이 초기화되었습니다」 안내 뒤 처음 화면으로 간다. 코드 있는 거부라 실패 보관함에 들어가지 않는다 — 운영자가 지운 응답을
- * 보관했다가 복원 뒤 되살리면 최신 답을 덮는다(Codex 리뷰). 화면은 문구가 아니라 이 코드로 가른다.
- */
-export const RESPONSE_RESET_ERROR_CODE = 'RESPONSE_RESET';

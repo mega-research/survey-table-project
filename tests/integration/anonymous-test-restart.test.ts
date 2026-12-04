@@ -221,21 +221,6 @@ beforeEach(() => {
   });
 });
 
-// 같은 세션의 테스트 응답이 휴지통에 있다 — 실응답과 같은 응답 초기화 신호(전에는 500, Codex 리뷰 · 12/04 사용자 결정).
-describe('익명 테스트 세션 — 같은 세션의 행이 휴지통에 있으면', () => {
-  it('충돌 뒤 지우지 않은 행이 없고 휴지통에 있으면 응답 초기화 신호', async () => {
-    mockExistingStatus.mockResolvedValue([]);
-    mockFindFirst.mockResolvedValueOnce({ id: 'trashed-row' });
-    await expect(firstAnswer()).rejects.toMatchObject({ code: 'RESPONSE_RESET', status: 410 });
-  });
-
-  it('휴지통에도 없으면 종전대로 내부 실패', async () => {
-    mockExistingStatus.mockResolvedValue([]);
-    mockFindFirst.mockResolvedValueOnce(undefined);
-    await expect(firstAnswer()).rejects.toThrow('테스트 응답을 시작할 수 없습니다');
-  });
-});
-
 describe('익명 테스트 세션 재진입 — 종결 행 제자리 리셋', () => {
   it('완료된 테스트 행을 물려받으면 차단 대신 초기화하고 계속 응답한다', async () => {
     mockExistingStatus.mockResolvedValue(existingRow('completed'));

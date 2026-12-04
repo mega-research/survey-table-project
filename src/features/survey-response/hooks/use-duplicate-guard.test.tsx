@@ -380,38 +380,6 @@ describe('useDuplicateGuard - skip 이어도 blocked 는 노출한다 (I-2)', ()
   });
 });
 
-// 응답 초기화 안내는 끝 상태다 — 늦게 온 쿼터 마감 · 중단 재조회 · 이미 완료가 덮으면 응답자는 「확인」을 못 보고
-// 쿼터 종료 주소로 나가거나 다른 안내를 본다(Codex 리뷰). 페이지를 다시 열 때까지 그대로다.
-describe('useDuplicateGuard - 응답 초기화 안내는 덮이지 않는다', () => {
-  afterEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('응답 초기화 뒤 늦게 온 쿼터 마감 · 이미 완료 · 함수형 갱신을 무시한다', () => {
-    const { result } = renderHook(() => useDuplicateGuard(baseArgs({ skip: true, signals })));
-    act(() => {
-      result.current.setDuplicateStatus({ kind: 'blocked', reason: 'response_reset' });
-    });
-    act(() => {
-      result.current.setDuplicateStatus({ kind: 'blocked', reason: 'quota_closed' });
-      result.current.setDuplicateStatus({ kind: 'blocked', reason: 'response_concluded' });
-      result.current.setDuplicateStatus(() => ({ kind: 'ok' }));
-    });
-    expect(result.current.duplicateStatus).toEqual({ kind: 'blocked', reason: 'response_reset' });
-  });
-
-  it('다른 차단은 지금처럼 바뀐다 — 쿼터 마감 뒤 응답 초기화도 선다', () => {
-    const { result } = renderHook(() => useDuplicateGuard(baseArgs({ skip: true, signals })));
-    act(() => {
-      result.current.setDuplicateStatus({ kind: 'blocked', reason: 'quota_closed' });
-    });
-    act(() => {
-      result.current.setDuplicateStatus({ kind: 'blocked', reason: 'response_reset' });
-    });
-    expect(result.current.duplicateStatus).toEqual({ kind: 'blocked', reason: 'response_reset' });
-  });
-});
-
 // 중단 감지 공통 헬퍼 — mutation catch 3곳(첫 답변 create / blank+complete / resume)의 단일 진입점.
 describe('handlePausedMutationError', () => {
   // 헬퍼 인자 기본값. 각 테스트가 필요한 필드만 override 한다.

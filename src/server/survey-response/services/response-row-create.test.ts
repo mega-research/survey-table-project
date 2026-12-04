@@ -29,12 +29,8 @@ function selectChain() {
   return chain;
 }
 
-/** 같은 세션의 휴지통 행 조회(assertSessionNotTrashed) — 기본은 없음. */
-const trashedFindFirst = vi.fn<() => Promise<unknown>>(async () => undefined);
-
 vi.mock('@/db', () => ({
   db: {
-    query: { surveyResponses: { findFirst: () => trashedFindFirst() } },
     select: () => selectChain(),
     insert: () => ({
       values: () => ({
@@ -87,7 +83,6 @@ beforeEach(() => {
   selectQueue.length = 0;
   insertBehavior = { kind: 'rows', rows: [] };
   updateReturning.mockReset().mockResolvedValue([{ id: 'r-existing' }]);
-  trashedFindFirst.mockReset().mockResolvedValue(undefined);
 });
 
 describe('insertResponseWithContactReuse — 컨택 재사용', () => {
@@ -116,26 +111,6 @@ describe('insertResponseWithContactReuse — 컨택 재사용', () => {
 
     expect(updateReturning).toHaveBeenCalledTimes(1);
     expect(res).toMatchObject({ kind: 'ready', row: { status: 'in_progress' } });
-  });
-
-  // 옛 탭(세션 A)의 응답이 휴지통에 있고 같은 대상이 세션 B 로 새로 시작했다 — A 의 늦은 응답 시작이 B 를 물려받아
-  // 옛 답을 쓰지 않는다(Codex 리뷰, 12/04 사용자 결정).
-  it('이 세션의 응답이 휴지통에 있으면 대상의 열린 행을 물려받지 않고 응답 초기화 신호를 던진다', async () => {
-    selectQueue.push([row({ id: 'r-new-session' })]);
-    trashedFindFirst.mockResolvedValue({ id: 'r-trashed' });
-    const onReuse = vi.fn(async () => {});
-
-    await expect(call({ onReuse })).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
-    expect(onReuse).not.toHaveBeenCalled();
-  });
-
-  it('UNIQUE 경합 뒤 재조회로 찾은 행도 같은 판정을 지난다', async () => {
-    selectQueue.push([]);
-    selectQueue.push([row({ id: 'r-new-session' })]);
-    insertBehavior = { kind: 'throw', error: uniqueViolation };
-    trashedFindFirst.mockResolvedValue({ id: 'r-trashed' });
-
-    await expect(call()).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
   });
 
   it('되살리기가 경합에 지면 차단한다', async () => {
@@ -185,13 +160,12 @@ describe('insertResponseWithContactReuse — sessionId 충돌', () => {
     expect(res).toMatchObject({ kind: 'ready', row: { id: 'r-session' } });
   });
 
-  it('충돌했는데 지우지 않은 행이 없으면(이 세션의 응답이 휴지통에 있다) 응답 초기화 신호를 던진다', async () => {
-    // 전에는 500(InternalFailure)이라 응답 화면이 같은 세션으로 계속 다시 보냈다 — 세션을 버리고 처음 화면으로 가게 한다.
+  it('충돌했는데 기존 행도 없으면 원인을 담아 던진다', async () => {
     selectQueue.push([]); // 컨택 활성 행 없음
-    selectQueue.push([]); // sessionId 조회(지우지 않은 행)도 빈 결과
+    selectQueue.push([]); // sessionId 조회도 빈 결과
     insertBehavior = { kind: 'rows', rows: [] };
 
-    await expect(call()).rejects.toMatchObject({ code: 'RESPONSE_RESET', status: 410 });
+    await expect(call()).rejects.toThrow(/충돌 후 기존 행 조회 실패/);
   });
 
   it('INSERT 가 성공하면 그 행을 그대로 돌려준다', async () => {

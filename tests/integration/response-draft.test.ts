@@ -253,12 +253,10 @@ describe('saveDraftResponse — seq 가드(배치 claim)', () => {
   });
 
   it('오래된 seq 는 stale 로 skip 되고 답변 쓰기가 일어나지 않는다', async () => {
-    // 게이트 · 응답 행 조회 통과용 활성 행 — claim 이 stale 이면 답 쓰기에 도달하지 않는다.
-    findFirstMock
-      .mockResolvedValueOnce({ id: 'r1', status: 'in_progress', deletedAt: null })
-      .mockResolvedValueOnce({ id: 'r1', surveyId: 's1', versionId: null, isTest: false, contactTargetId: null, deletedAt: null });
-    // claim UPDATE 0행 → 존재 확인 SELECT 1행(지우지 않음) → stale.
-    executeMock.mockResolvedValueOnce([]).mockResolvedValueOnce([{ deleted: false }]);
+    // 게이트 통과용 활성 행만 준비 — claim 이 stale 이면 updateQuestionResponse 에 도달하지 않는다.
+    findFirstMock.mockResolvedValueOnce({ id: 'r1', status: 'in_progress', deletedAt: null });
+    // claim UPDATE 0행 → 존재 확인 SELECT 1행 → stale.
+    executeMock.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'r1' }]);
     const { saveDraftResponseIfActive } = await import(
       '@/server/survey-response/services/response-draft'
     );
@@ -269,119 +267,17 @@ describe('saveDraftResponse — seq 가드(배치 claim)', () => {
     expect(updateCalledMock).not.toHaveBeenCalled();
   });
 
-  // 지운 응답(휴지통 · 초기화)은 순번이 밀렸어도 응답 초기화 신호다 — 순번 밀림은 화면이 조용히 넘기므로, 밀림으로 돌려주면
-  // 응답자는 지운 응답에 계속 적는다(아키텍처 리뷰 D4 · 12/04 사용자 결정). 보관하지 않는다(코드 있는 410).
-  it('선점 UPDATE 는 휴지통 행을 잡지 않는다(지운 행의 순번을 바꾸지 않는다)', async () => {
-    executeMock.mockResolvedValueOnce([]).mockResolvedValueOnce([{ deleted: true }]);
-    const { saveDraftResponse } = await import(
-      '@/server/survey-response/services/response-draft'
-    );
-    await expect(
-      saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' }, seq: 50 }),
-    ).rejects.toMatchObject({ code: 'RESPONSE_RESET', status: 410 });
-    expect(extractRawSql(executeMock.mock.calls[0]?.[0])).toContain('deleted_at IS NULL');
-    expect(updateCalledMock).not.toHaveBeenCalled();
-  });
-
-  it('순번 없는 요청은 행 읽기에서 지운 행을 응답 초기화로 거른다', async () => {
-    findFirstMock.mockResolvedValueOnce({
-      id: 'r1',
-      surveyId: 's1',
-      versionId: null,
-      isTest: false,
-      contactTargetId: null,
-      deletedAt: new Date('2026-12-04T00:00:00Z'),
-    });
-    const { saveDraftResponse } = await import(
-      '@/server/survey-response/services/response-draft'
-    );
-    await expect(
-      saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' } }),
-    ).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
-    expect(updateCalledMock).not.toHaveBeenCalled();
-  });
-
-  it('행을 읽은 뒤 지웠으면 claim 0행 판정이 순번 밀림보다 응답 초기화를 먼저 낸다', async () => {
-    findFirstMock.mockResolvedValueOnce({
-      id: 'r1',
-      surveyId: 's1',
-      versionId: null,
-      isTest: false,
-      contactTargetId: null,
-      deletedAt: null,
-    });
-    // claim UPDATE 0행 → 존재 확인: 그 사이 휴지통으로.
-    executeMock.mockResolvedValueOnce([]).mockResolvedValueOnce([{ deleted: true }]);
-    const { saveDraftResponse } = await import(
-      '@/server/survey-response/services/response-draft'
-    );
-    await expect(
-      saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' }, seq: 1 }),
-    ).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
-    expect(updateCalledMock).not.toHaveBeenCalled();
-  });
-
-  it('행을 읽은 뒤 초기화로 행이 사라졌으면 claim 0행 판정이 응답 초기화를 낸다', async () => {
-    findFirstMock.mockResolvedValueOnce({
-      id: 'r1',
-      surveyId: 's1',
-      versionId: null,
-      isTest: false,
-      contactTargetId: null,
-      deletedAt: null,
-    });
+  it('claim 0행 + 존재 확인 0행이면 not_found 로 판단해 기존 에러 경로를 탄다', async () => {
+    // 게이트가 먼저 not_found 를 잡으므로 saveDraftResponse 를 직접 호출해 claim 내부 판단을 검증한다.
     executeMock.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    // updateQuestionResponse 내부 응답 행 조회 — 행 없음 → 기존 에러 경로.
+    findFirstMock.mockResolvedValueOnce(undefined);
     const { saveDraftResponse } = await import(
       '@/server/survey-response/services/response-draft'
     );
     await expect(
       saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' }, seq: 1 }),
-    ).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
-  });
-
-  it('선점 뒤 답 UPDATE 가 0행이고 행이 지워졌으면 순번보다 먼저 응답 초기화를 낸다', async () => {
-    findFirstMock.mockResolvedValueOnce({
-      id: 'r1',
-      surveyId: 's1',
-      versionId: null,
-      isTest: false,
-      contactTargetId: null,
-      deletedAt: null,
-    });
-    selectLimitMock.mockResolvedValue([{ id: 'q1', piiEncrypted: false }]);
-    controlFlagsMock.mockResolvedValue({ isPaused: false });
-    returningMock.mockResolvedValueOnce([]);
-    // claim 통과 → 답 UPDATE 0행 → 0행 판정: 지운 행인데 순번도 밀렸다 — 초기화가 이긴다.
-    executeMock
-      .mockResolvedValueOnce([{ id: 'r1' }])
-      .mockResolvedValueOnce([{ draft_seq: '9', status: 'in_progress', deleted: true }]);
-    const { saveDraftResponse } = await import(
-      '@/server/survey-response/services/response-draft'
-    );
-    await expect(
-      saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' }, seq: 3 }),
-    ).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
-  });
-
-  it('지운 응답이면 설문 중단보다 응답 초기화가 먼저다(중단 플래그를 읽지 않는다)', async () => {
-    // 선점 뒤에 지웠다 — 행 읽기가 중단 판정보다 앞이다.
-    executeMock.mockResolvedValueOnce([{ id: 'r1' }]);
-    findFirstMock.mockResolvedValueOnce({
-      id: 'r1',
-      surveyId: 's1',
-      versionId: null,
-      isTest: false,
-      contactTargetId: null,
-      deletedAt: new Date('2026-12-04T00:00:00Z'),
-    });
-    controlFlagsMock.mockResolvedValue({ isPaused: true });
-    const { saveDraftResponse } = await import(
-      '@/server/survey-response/services/response-draft'
-    );
-    await expect(
-      saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' }, seq: 5 }),
-    ).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
-    expect(controlFlagsMock).not.toHaveBeenCalled();
+    ).rejects.toThrow('응답을 찾을 수 없습니다.');
   });
 });
 

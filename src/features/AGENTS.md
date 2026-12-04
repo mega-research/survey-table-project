@@ -188,7 +188,7 @@ src/
 
 CONTEXT.md 에서 옮겨 온 호출부 규칙이다 — 용어의 뜻은 CONTEXT.md 에, 지키는 방법은 여기에 둔다.
 
-- **응답 저장 실패는 갈래부터 가른다** (CONTEXT.md 「저장 실패 안내」). 저장 RPC 의 catch 는 서버가 일부러 막은 경우의 헬퍼(응답 초기화·재발행·테스트 링크·중단 순)를 먼저 지나고 남은 오류만 `classifySaveFailure` 로 가른다 — 거꾸로면 테스트 링크 무효(CONFLICT)가 저장 불가로 잡힌다. 새 저장 경로도 `useSaveRetry` 채널에 결과를 알리고 `rescueContext`(실패 보관함 복구 재료)를 싣는다. 미저장 답 대기열을 바꾸는 자리는 `persistLocalDraft`(「로컬 초안」)도 부른다 — 회복은 대기열을 버리기 전에 사본을 읽는다.
+- **응답 저장 실패는 갈래부터 가른다** (CONTEXT.md 「저장 실패 안내」). 저장 RPC 의 catch 는 서버가 일부러 막은 경우의 헬퍼(중단·테스트 링크·재발행)를 먼저 지나고 남은 오류만 `classifySaveFailure` 로 가른다 — 거꾸로면 테스트 링크 무효(CONFLICT)가 저장 불가로 잡힌다. 새 저장 경로도 `useSaveRetry` 채널에 결과를 알리고 `rescueContext`(실패 보관함 복구 재료)를 싣는다. 미저장 답 대기열을 바꾸는 자리는 `persistLocalDraft`(「로컬 초안」)도 부른다 — 회복은 대기열을 버리기 전에 사본을 읽는다.
 - **응답 쓰기는 질문 응답 쓰기 채널을 거친다** (CONTEXT.md 「질문 응답 쓰기 채널」). 새 응답 쓰기 지점은 모드 분기(isTestMode 스위치 등)를 만들지 말고 `features/question-renderer/hooks/use-question-response-writer.ts` 를 경유한다. 응답 원본이 주입돼 있는지·props 인지는 채널이 고르고, 호출자는 `mergePatch(patch)` 하나만 안다.
 - **셀 편집 폼에서 필드 여럿을 함께 바꾸는 입력은 폼 동작으로** (CONTEXT.md 「셀 편집 폼 동작」). 그 규칙은 `cell-editor/utils/cell-form-transitions.ts`(순수 함수)가 소유하고 폼 훅 `use-cell-form` 이 `actions` 로 내놓는다 — 하위 탭은 setter 여럿을 이어 부르지 말고 이것을 부른다. 굵게 3지선다(굵게 없음 · 셀 전체 · 첫 줄만)는 공용 `CellStyleFields`(`table-editor/cell-style-fields.tsx`)의 조작이라 이 모듈로 옮기지 않는다.
 - **잠금 면제는 `cellLockTemplate(cell)` 로 묻는다** (CONTEXT.md 「이월 값과 본문 프리필 토큰의 우선순위」). 표 input 셀의 「응답자가 고칠 수 있게」(`TableCell.prefillEditable`)를 켠 칸은 명단 값이 있어도 잠그지 않는다. 그래서 잠금 면제(형식 검사 · 응답 품질 검사 · 저장 경계의 형식 정돈)를 묻는 자리는 셀의 `defaultValueTemplate` 을 직접 읽지 말고 `features/question-renderer/utils/token-prefill.ts` 의 `cellLockTemplate(cell)` 을 거친다 — 직접 읽으면 고칠 수 있는 칸이 잠긴 칸처럼 검사를 면제받는다. 지금 이 판정을 지는 자리는 `numeric-validation`·`format-normalize`·`cell-text-quality` 다.

@@ -114,63 +114,6 @@ describe.skipIf(!isLocalDb)('draft seq 동시성 가드 (real local DB)', () => 
     expect((row?.questionResponses as Record<string, unknown>)[questionId]).toBe('최신값');
   });
 
-  // 지운 응답(휴지통 · 초기화)은 순번이 밀렸어도 응답 초기화 신호다 — 순번 밀림은 화면이 조용히 넘기므로(다시 보내기 채널이 닫힌다)
-  // 밀림으로 돌려주면 응답자는 지운 응답에 계속 적는다(아키텍처 리뷰 D4 · 12/04 사용자 결정). 답은 쓰지 않는다.
-  it('휴지통에 있는 응답 + 작은 순번 → 응답 초기화 신호, 순번 · 답을 건드리지 않는다', async () => {
-    const { responseId, questionId } = await seedResponse();
-    await db.execute(sql`
-      UPDATE survey_responses
-      SET deleted_at = now(),
-          metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), ARRAY['draftSeq'], '9', true)
-      WHERE id = ${responseId}
-    `);
-    await expect(
-      saveDraftResponse({ responseId, answers: { [questionId]: '늦은값' }, seq: 3 }),
-    ).rejects.toMatchObject({ code: 'RESPONSE_RESET', status: 410 });
-
-    const [row] = await db
-      .select({ questionResponses: surveyResponses.questionResponses, metadata: surveyResponses.metadata })
-      .from(surveyResponses)
-      .where(eq(surveyResponses.id, responseId));
-    expect((row?.questionResponses as Record<string, unknown>)[questionId]).toBe('최신값');
-    expect((row?.metadata as Record<string, unknown>)['draftSeq']).toBe(9);
-  });
-
-  it('휴지통에 있는 응답 + 큰 순번 → 응답 초기화 신호, 순번을 선점하지 않는다', async () => {
-    const { responseId, questionId } = await seedResponse();
-    await db.execute(sql`UPDATE survey_responses SET deleted_at = now() WHERE id = ${responseId}`);
-    await expect(
-      saveDraftResponse({ responseId, answers: { [questionId]: '늦은값' }, seq: 50 }),
-    ).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
-    const [row] = await db
-      .select({ metadata: surveyResponses.metadata })
-      .from(surveyResponses)
-      .where(eq(surveyResponses.id, responseId));
-    expect((row?.metadata as Record<string, unknown> | null)?.['draftSeq']).toBeUndefined();
-  });
-
-  it('선점 뒤 휴지통으로 가고 순번도 밀렸으면 답 UPDATE 0행 판정이 응답 초기화를 먼저 낸다', async () => {
-    const { responseId, questionId } = await seedResponse();
-    // 이 요청(seq=1)이 선점을 마친 사이 다른 요청(seq=2)이 앞섰고 운영자가 응답을 지웠다.
-    await db.execute(sql`
-      UPDATE survey_responses
-      SET deleted_at = now(),
-          metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), ARRAY['draftSeq'], '2', true)
-      WHERE id = ${responseId}
-    `);
-    await expect(
-      applyDraftAnswersUpdate(db, responseId, [questionId], { [questionId]: '낡은값' }, 1),
-    ).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
-  });
-
-  it('초기화로 행이 사라진 응답의 중간 저장 → 응답 초기화 신호', async () => {
-    const { responseId, questionId } = await seedResponse();
-    await db.delete(surveyResponses).where(eq(surveyResponses.id, responseId));
-    await expect(
-      saveDraftResponse({ responseId, answers: { [questionId]: '늦은값' }, seq: 4 }),
-    ).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
-  });
-
   it('saveDraftResponse 왕복 — 사다리 정상 적용과 stale 거부가 그대로 동작한다', async () => {
     const { responseId, questionId } = await seedResponse();
 
