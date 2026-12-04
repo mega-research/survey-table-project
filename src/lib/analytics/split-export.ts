@@ -289,8 +289,15 @@ export function detectSplitCandidates(
       c.note = '일부 시트가 Excel 한계를 초과';
     }
   }
-  // 모두 임계 초과면 1순위에만 권장
-  if (!candidates.some((c) => c.recommended) && candidates[0]) candidates[0].recommended = true;
+  // 모두 임계 초과면 1순위에만 권장 — 1순위마저 Excel 한계를 넘으면(정렬상 모든 후보가 넘는다) 권장할 후보가 없다
+  const first = candidates[0];
+  if (
+    !candidates.some((c) => c.recommended) &&
+    first &&
+    !splitPlanExceedsExcelLimit(first.maxVars, metaColumnCount)
+  ) {
+    first.recommended = true;
+  }
 
   return candidates;
 }

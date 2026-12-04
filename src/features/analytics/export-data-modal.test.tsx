@@ -73,4 +73,21 @@ describe('ExportDataModal — 분할 미리보기 옵션', () => {
     expect(prior.getAttribute('aria-checked') ?? (prior as HTMLInputElement).checked.toString()).toBe('true');
     expect(screen.getByRole('button', { name: '다시 세기' })).toBeTruthy();
   });
+
+  // 8번 Q-B(사용자 12/04): 두 옵션은 같은 수명 — 다이얼로그를 닫으면 「미응답자 포함」과 함께 「이월 응답 포함」도 풀린다.
+  it('다이얼로그를 닫았다 다시 열면 「이월 응답 포함」과 「미응답자 포함」이 모두 풀려 있다', async () => {
+    respond(false);
+    await openAndTogglePrior();
+    fireEvent.click(screen.getByRole('checkbox', { name: /미응답자 포함/ }));
+    const checked = (name: RegExp) => screen.getByRole('checkbox', { name }).getAttribute('aria-checked');
+    expect(checked(/이월 응답 포함/)).toBe('true');
+    expect(checked(/미응답자 포함/)).toBe('true');
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByText('이월 응답 포함')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: /엑셀 다운로드/ }));
+    await screen.findByText('이월 응답 포함');
+    expect(checked(/이월 응답 포함/)).toBe('false');
+    expect(checked(/미응답자 포함/)).toBe('false');
+  });
 });

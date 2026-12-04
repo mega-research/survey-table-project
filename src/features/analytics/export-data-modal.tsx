@@ -235,7 +235,7 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
   const [basis, setBasis] = useState<string | null>(null);
   // 「조사 대상 중 미응답자 포함」 — 다이얼로그를 닫으면 초기화. 설문 설정으로 저장되지 않는다.
   const [includeNonRespondents, setIncludeNonRespondents] = useState(false);
-  // 「이월 응답 포함」 — 같은 수명. 행 수는 그대로지만 이월 값이 안 쓴 열을 살려 변수 수가 달라질 수 있다.
+  // 「이월 응답 포함」 — 같은 수명(닫으면 함께 풀린다). 행 수는 그대로지만 이월 값이 안 쓴 열을 살려 변수 수가 달라질 수 있다.
   const [includePriorAnswers, setIncludePriorAnswers] = useState(false);
 
   // 기본 요약 — 옵션 없이 한 번. 옵션 영역(hasContacts)과 「옵션이 변수 수를 바꾸는가」는 이것으로 정한다.
@@ -272,6 +272,7 @@ export function ExportDataModal({ surveyId, surveyTitle }: Props) {
       setStep('options');
       setBasis(null);
       setIncludeNonRespondents(false);
+      setIncludePriorAnswers(false);
     }
   };
 

@@ -213,6 +213,28 @@ describe('detectSplitCandidates', () => {
     expect(detectSplitCandidates([basis, wide, b2])[0]!.note).toBe('일부 시트가 한계에 근접');
     expect(detectSplitCandidates([basis, wide, b2], undefined, META_COUNT)[0]!.note).toBe('일부 시트가 Excel 한계를 초과');
   });
+
+  // 8번 Q-C(사용자 12/04): 모두 권장 한계를 넘으면 1순위에 「권장」을 붙이되, 1순위마저 Excel 한계를 넘으면(= 모든 후보가 넘으면) 붙이지 않는다.
+  it('모든 후보가 Excel 한계를 넘으면 어느 후보에도 권장을 붙이지 않고, 한계 근접뿐이면 1순위에 붙인다', () => {
+    const basis = q({
+      id: 'Q2', type: 'radio', questionCode: 'Q2',
+      options: [
+        { id: 'o1', value: 'opt1', label: 'A' },
+        { id: 'o2', value: 'opt2', label: 'B' },
+      ],
+    } as Partial<Question>);
+    const wide = q({
+      id: 'W', type: 'table', questionCode: 'W', displayCondition: vm('Q2', ['opt1']),
+      tableColumns: Array.from({ length: SPLIT_EXCEL_LIMIT - 4 }, (_, i) => ({ id: `c${i}`, label: `${i}`, columnCode: `c${i + 1}` })),
+      tableRowsData: [{
+        id: 'row', label: '행', rowCode: 'r1',
+        cells: Array.from({ length: SPLIT_EXCEL_LIMIT - 4 }, (_, i) => ({ id: `x${i}`, type: 'input', content: '' })),
+      }],
+    } as unknown as Partial<Question>);
+    const b2 = q({ id: 'B2', type: 'text', displayCondition: vm('Q2', ['opt2']) });
+    expect(detectSplitCandidates([basis, wide, b2])[0]!.recommended).toBe(true);
+    expect(detectSplitCandidates([basis, wide, b2], undefined, META_COUNT).map((c) => c.recommended)).toEqual([false]);
+  });
 });
 
 describe('buildSplitWorkbook ↔ planSplit 일관성', () => {
