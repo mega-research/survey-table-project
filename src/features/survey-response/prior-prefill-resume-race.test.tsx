@@ -191,8 +191,11 @@ describe('이월 값 깔기와 이어하기 회복', () => {
 
     renderFlow();
     // 회복이 아직 도는 동안은 문항 대신 불러오는 중이다(응답 유실 방지 3단계 — 그 사이 입력이 불러온 답에 덮이지 않게).
+    // 회복 호출과 중복 검사(「확인 중...」)는 따로 도는 비동기라, 회복이 불린 순간에 중복 검사가 아직 안 끝났을 수 있다
+    // (2026-12-04 전체 실행에서 몇 번에 한 번 실패). 회복은 아래에서 풀기 전까지 걸려 있으니 그 화면을 기다려 본다.
     await waitFor(() => expect(resume).toHaveBeenCalled());
-    expect(screen.getByText('설문을 불러오는 중...')).toBeInTheDocument();
+    expect(await screen.findByText('설문을 불러오는 중...')).toBeInTheDocument();
+    expect(screen.queryAllByRole('textbox')).toHaveLength(0);
     await new Promise((r) => setTimeout(r, 50));
     expect(createWithFirstAnswer).not.toHaveBeenCalled();
 
