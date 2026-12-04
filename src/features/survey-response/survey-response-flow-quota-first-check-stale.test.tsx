@@ -192,7 +192,7 @@ describe('쿼터 첫 판정을 기다리는 사이 답을 고치면 지금 답�
     });
   });
 
-  it('낡은 답으로 받은 마감 판정은 버리고 지금 답으로 다시 판정한다', async () => {
+  it('마감 판정은 기다리는 사이 답을 고쳤어도 따른다 — 서버가 이미 그 응답을 쿼터마감으로 기록했다', async () => {
     const first = deferred<QuotaResult>();
     quotaCheck.mockImplementationOnce(() => first.promise);
     quotaCheck.mockResolvedValue({ blocked: false, closedMessage: null });
@@ -206,8 +206,29 @@ describe('쿼터 첫 판정을 기다리는 사이 답을 고치면 지금 답�
       first.resolve({ blocked: true, closedMessage: '서울 마감' });
     });
 
-    await waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
-    expect(screen.queryByText('서울 마감')).toBeNull();
+    expect(await screen.findByText('서울 마감')).toBeTruthy();
+    expect(quotaCheck).toHaveBeenCalledTimes(1);
+    expect(complete).not.toHaveBeenCalled();
+  });
+
+  it('기다리는 사이 화면이 내려가면 돌아온 판정으로 다시 판정하거나 제출하지 않는다', async () => {
+    const first = deferred<QuotaResult>();
+    quotaCheck.mockImplementationOnce(() => first.promise);
+    quotaCheck.mockResolvedValue({ blocked: false, closedMessage: null });
+    const { unmount } = renderFlow();
+    await answerBoth();
+
+    fireEvent.click(screen.getByRole('button', { name: '다음' }));
+    await waitFor(() => expect(quotaCheck).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByPlaceholderText('쿼터 답변'), { target: { value: '부산' } });
+    unmount();
+    await act(async () => {
+      first.resolve({ blocked: false, closedMessage: null });
+    });
+    await act(async () => {});
+
+    expect(quotaCheck).toHaveBeenCalledTimes(1);
+    expect(complete).not.toHaveBeenCalled();
   });
 
   it('답을 고치지 않았으면 쿼터 판정은 한 번이고 그대로 제출된다', async () => {

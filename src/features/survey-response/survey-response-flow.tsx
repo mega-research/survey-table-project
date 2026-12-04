@@ -654,6 +654,16 @@ function SurveyResponseFlowActive({
     async () => {},
   );
   const nextInputsRef = useLatestRef({ responses, optionTexts, currentStepIndex });
+  // 쿼터 첫 판정을 기다리는 사이 들어온 언어 페이지 자동 넘김(마지막 것) — 판정이 끝나면 그것으로 넘긴다.
+  const deferredLanguageAdvanceRef = useRef<LanguageAdvance | null>(null);
+  // 응답 화면이 떠 있는가 — 기다리던 판정이 화면이 내려간 뒤 돌아오면 넘기지 않는다.
+  const flowMountedRef = useRef(true);
+  useEffect(() => {
+    flowMountedRef.current = true;
+    return () => {
+      flowMountedRef.current = false;
+    };
+  }, []);
   // 진행 중 마감(recheckOnEachStep) — 제출 클릭 뒤에 도착한 백그라운드 재확인 결과는 버린다.
   // 제출 자체가 서버 판정을 받으므로(quota_closed 결과), 늦은 blocked 가 완료 화면을 덮어쓰면 안 된다.
   const quotaRecheckStaleRef = useRef(false);
@@ -925,8 +935,13 @@ function SurveyResponseFlowActive({
    * 그리지 않아 확인할 길이 없다 — `lib/split-judgement-confirm`). 위 `filteredPriorAnswers` 설명의 스위치 규칙 그대로.
    */
   const splitJudgementQuestionIds = useMemo(
-    () => collectSplitJudgementQuestionIds(steps, splitSteps),
-    [steps, splitSteps],
+    () =>
+      collectSplitJudgementQuestionIds(
+        steps
+          .filter((_, index) => splitSteps[index])
+          .map((step) => getDisplayableItemsOfStep(step, responses, questions, groups, evalCtx)),
+      ),
+    [steps, splitSteps, responses, questions, groups, evalCtx],
   );
   const confirmPriorAnswers = useMemo(
     () =>
@@ -1900,7 +1915,11 @@ function SurveyResponseFlowActive({
     // check 는 페이로드의 answers 로 판정하므로 flush 선행에 의존하지 않는다.
     let quotaPromise: Promise<{ blocked: boolean; closedMessage: string | null } | null> | null =
       null;
-    if (quotaFirstCheckPendingRef.current) return;
+    if (quotaFirstCheckPendingRef.current) {
+      // 언어 페이지의 자동 넘김은 버튼이 없어 다시 누를 길이 없다 — 판정이 끝나면 넘기도록 마지막 요청을 남긴다.
+      if (languageAdvance) deferredLanguageAdvanceRef.current = languageAdvance;
+      return;
+    }
     if (!quotaCheckedRef.current && shouldCheckQuota(loadedSurvey?.quotaGate, responses)) {
       // 재진입/중복 발동 방지 — await 완료 전에 먼저 플래그를 세워 재클릭 시에도
       // 서버 확인은 최대 1회만 시도된다.
@@ -1985,11 +2004,28 @@ function SurveyResponseFlowActive({
       // 쿼터 판정(응답당 최대 1회)만은 기다린다 — 낙관 전환하면 마감 응답자에게
       // 다음 문항을 보여줬다가 차단 화면으로 갈아치우는 어색한 상태가 생긴다.
       const res = await quotaPromise;
+      const deferredAdvance = deferredLanguageAdvanceRef.current;
+      deferredLanguageAdvanceRef.current = null;
+      // 화면이 내려갔다(다른 응답 · 다른 초대로 갈아 끼움) — 떠난 화면의 넘김 · 제출은 하지 않는다.
+      if (!flowMountedRef.current) return;
       if (languageAdvance?.isSuperseded()) {
         // 판정은 낡은 답(이전에 고른 언어)으로 받았다 — 버리고 지금 답으로 다시 판정·넘김한다.
         // 서버가 이미 마감으로 기록했다면 다시 받은 판정도 마감이다(재호출 멱등).
         quotaCheckedRef.current = false;
         languageAdvance.retry();
+        return;
+      }
+      // 마감은 답이 바뀌었어도 따른다 — 서버가 판정하면서 이 응답을 쿼터마감으로 기록했고, 이후 판정은 답과
+      // 무관하게 마감이다(`checkQuota` 재호출 멱등). 버리면 종결된 응답에 입력을 계속 받는다.
+      if (res?.blocked) {
+        setQuotaClosedMessage(res.closedMessage);
+        setDuplicateStatus({ kind: 'blocked', reason: 'quota_closed' });
+        return;
+      }
+      if (deferredAdvance) {
+        // 기다리는 사이 「언어 변경」으로 가서 언어를 골랐다 — 그 넘김을 지금 답으로 한다(방문 기록 정리 포함).
+        quotaCheckedRef.current = false;
+        void runNextRef.current(deferredAdvance);
         return;
       }
       const latest = nextInputsRef.current;
@@ -1998,15 +2034,11 @@ function SurveyResponseFlowActive({
         !isShallowSame(latest.responses, responses) ||
         !isShallowSame(latest.optionTexts, optionTexts)
       ) {
-        // 기다리는 사이 답을 고쳤다 — 판정 · 분기 · 차단 판정 · 제출이 모두 낡은 답이다(마감 판정도).
-        // 같은 쪽이면 지금 답으로 「다음」을 다시 거치고, 쪽을 떠났으면 다음 클릭이 다시 판정한다.
+        // 기다리는 사이 답을 고쳤다 — 분기 · 차단 판정 · 제출이 모두 낡은 답이다. 같은 쪽이면 지금 답으로
+        // 「다음」을 다시 거치고(언어 넘김이면 그 넘김 그대로 — 방문 기록 정리를 잃지 않게), 쪽을 떠났으면
+        // 다음 클릭이 다시 판정한다.
         quotaCheckedRef.current = false;
-        if (!stepChanged) void runNextRef.current(null);
-        return;
-      }
-      if (res?.blocked) {
-        setQuotaClosedMessage(res.closedMessage);
-        setDuplicateStatus({ kind: 'blocked', reason: 'quota_closed' });
+        if (!stepChanged) void runNextRef.current(languageAdvance);
         return;
       }
       // 답은 그대로인데 기다리는 사이 다른 쪽으로 옮겼다(「이전」) — 떠난 쪽의 넘김은 하지 않는다.
@@ -2015,16 +2047,18 @@ function SurveyResponseFlowActive({
 
     // 제출도 지나온 쪽 전체에 「다음」과 같은 순서 · 같은 안내로 막는다(경로 범위 판정, Q7). 막히면 옮겨 갈
     // 쪽의 기록을 새로 만든다.
+    const rebaseHistory = languageAdvance?.rebaseHistory;
     if (nextIndex === -1) {
       if (!passesSubmitVerdict()) return;
       // 제출은 방문 기록에 지금 쪽을 넣지 않는다 — 실패해 같은 쪽에 남으면 「이전」이 지금 쪽을 가리키고,
-      // 한 쪽짜리 설문에서도 「이전」이 켜졌다. 성공하면 완료 화면이라 기록은 쓰이지 않는다.
+      // 한 쪽짜리 설문에서도 「이전」이 켜졌다. 성공하면 완료 화면이라 기록은 쓰이지 않는다. 언어 변경이 곧바로
+      // 제출로 이어졌으면 기록 정리만 한다(숨은 이전 언어판 쪽이 「이전」에 남지 않게).
+      if (rebaseHistory) setStepHistory((prev) => rebaseHistory(prev));
       quotaRecheckStaleRef.current = true;
       handleSubmit();
       return;
     }
 
-    const rebaseHistory = languageAdvance?.rebaseHistory;
     setStepHistory((prev) => [...(rebaseHistory ? rebaseHistory(prev) : prev), currentStepIndex]);
     setCurrentStepIndex(nextIndex);
   };

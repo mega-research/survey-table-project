@@ -8,40 +8,28 @@
  * 한꺼번에 무동작이 된다(그 술어들이 모두 이월 값 보유를 전제로 선다).
  *
  * 변동 확인이 켜진 설문은 이월 값을 확인으로만 깐다 — 걷은 문항에는 이월 값이 깔리지 않고 빈 줄에서 고른다.
- * 분할 판정은 쪽 구조 기준(`resolveSplitSteps`)이라 응답자가 답을 고쳐도 대상이 바뀌지 않는다.
+ * 분할 판정은 쪽 구조 기준(`resolveSplitSteps`)이고, 의견 짝은 화면처럼 보이는 문항의 이웃으로 잡는다.
  * 일반 화면(분할이 아닌 쪽)에 같은 모양의 문항이 있으면 그 문항은 일반 문항이라 변동 확인을 그대로 받는다.
  */
 import type { PriorAnswers } from '@/lib/survey/prior-answers';
-import { OPINION_CODE_SUFFIX, resolveJudgementShape } from '@/lib/survey/judgement-item';
-import type { RenderStep } from '@/utils/group-ordering';
+import { resolveJudgementShape, resolveOpinionPairs } from '@/lib/survey/judgement-item';
+import type { Question } from '@/types/survey';
 
 /**
- * 분할 화면 쪽의 판단 항목과 그 의견 짝(`부모코드_T` 장문형)의 문항 id.
- * 짝은 코드로만 잡는다 — 목록은 보이는 문항끼리 이웃을 보고 짝을 짓는데(`resolveOpinionPairs`), 사이 문항이
- * 조건으로 숨으면 이웃이 바뀐다. 어느 쪽으로 지어져도 빠지게 넓게 잡는다(짝이 안 지어져 일반 줄로 그려지면
- * 그 문항이 변동 확인을 덜 받을 뿐 막히지는 않는다).
+ * 분할 화면 쪽의 판단 항목과 그 의견 짝의 문항 id. 인자는 분할 화면 쪽마다 **보이는 문항**(표시 순서)이다 —
+ * 목록(`DemandChecklist`)이 보이는 문항끼리 이웃을 보고 짝을 짓으므로(`resolveOpinionPairs`) 같은 입력으로 같은
+ * 규칙을 돌린다. 짝이 안 지어져 따로 그려지는 `_T` 장문형은 일반 문항이라 변동 확인을 그대로 받는다.
  */
 export function collectSplitJudgementQuestionIds(
-  steps: readonly RenderStep[],
-  splitSteps: readonly boolean[],
+  visibleQuestionsOfSplitSteps: readonly (readonly Question[])[],
 ): ReadonlySet<string> {
   const ids = new Set<string>();
-  steps.forEach((step, index) => {
-    if (!splitSteps[index]) return;
-    const questions = step.items.map((item) => item.question);
-    const opinionCodes = new Set<string>();
+  for (const questions of visibleQuestionsOfSplitSteps) {
     for (const question of questions) {
-      if (!resolveJudgementShape(question)) continue;
-      ids.add(question.id);
-      const code = question.questionCode?.trim();
-      if (code) opinionCodes.add(`${code}${OPINION_CODE_SUFFIX}`);
+      if (resolveJudgementShape(question)) ids.add(question.id);
     }
-    for (const question of questions) {
-      if (question.type === 'textarea' && opinionCodes.has(question.questionCode ?? '')) {
-        ids.add(question.id);
-      }
-    }
-  });
+    for (const opinionId of resolveOpinionPairs(questions).opinionIds) ids.add(opinionId);
+  }
   return ids;
 }
 

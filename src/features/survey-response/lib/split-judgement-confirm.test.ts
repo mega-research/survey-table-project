@@ -5,7 +5,6 @@ import {
   omitPriorAnswers,
 } from '@/features/survey-response/lib/split-judgement-confirm';
 import type { Question } from '@/types/survey';
-import type { RenderStep } from '@/utils/group-ordering';
 
 function judgement(id: string, code: string): Question {
   return {
@@ -27,27 +26,25 @@ function opinion(id: string, code: string): Question {
 function text(id: string): Question {
   return { id, type: 'text', title: id, required: false, order: 0 } as Question;
 }
-function step(...questions: Question[]): RenderStep {
-  return { kind: 'page', items: questions.map((question) => ({ question }) as RenderStep['items'][number]) };
-}
 
 describe('collectSplitJudgementQuestionIds', () => {
-  it('분할 화면 쪽의 판단 항목과 의견 짝만 잡는다 — 일반 문항과 분할이 아닌 쪽은 그대로', () => {
-    const steps = [
-      step(judgement('j-plain', 'A1'), opinion('o-plain', 'A1_T')),
-      step(judgement('j1', 'B1'), opinion('o1', 'B1_T'), text('t1'), judgement('j2', 'B2')),
-    ];
-    expect([...collectSplitJudgementQuestionIds(steps, [false, true])].sort()).toEqual(['j1', 'j2', 'o1']);
+  it('판단 항목과 그 바로 뒤 의견 짝을 잡는다 — 일반 문항은 그대로', () => {
+    const visible = [[judgement('j1', 'B1'), opinion('o1', 'B1_T'), text('t1'), judgement('j2', 'B2')]];
+    expect([...collectSplitJudgementQuestionIds(visible)].sort()).toEqual(['j1', 'j2', 'o1']);
   });
 
-  it('의견 짝은 이웃이 아니어도 코드로 잡는다 — 사이 문항이 숨으면 화면은 이웃을 다시 짓는다', () => {
-    const steps = [step(judgement('j1', 'B1'), text('between'), opinion('o1', 'B1_T'))];
-    expect([...collectSplitJudgementQuestionIds(steps, [true])].sort()).toEqual(['j1', 'o1']);
+  it('보이는 문항이 사이에 끼면 `_T` 는 짝이 아니라 일반 문항이다 — 사이 문항이 숨으면 짝이다(화면과 같은 규칙)', () => {
+    expect([
+      ...collectSplitJudgementQuestionIds([[judgement('j1', 'B1'), text('between'), opinion('o1', 'B1_T')]]),
+    ]).toEqual(['j1']);
+    expect([...collectSplitJudgementQuestionIds([[judgement('j1', 'B1'), opinion('o1', 'B1_T')]])].sort()).toEqual([
+      'j1',
+      'o1',
+    ]);
   });
 
   it('코드 없는 판단 항목은 짝을 만들지 않는다 — 코드 없는 `_T` 를 짝으로 잡지 않는다', () => {
-    const steps = [step(judgement('j1', ''), opinion('o1', '_T'))];
-    expect([...collectSplitJudgementQuestionIds(steps, [true])]).toEqual(['j1']);
+    expect([...collectSplitJudgementQuestionIds([[judgement('j1', ''), opinion('o1', '_T')]])]).toEqual(['j1']);
   });
 });
 
