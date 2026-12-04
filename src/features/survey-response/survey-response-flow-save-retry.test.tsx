@@ -628,6 +628,9 @@ describe('완료 제출 다시 보내기 — 제출 자리 상자', () => {
     act(() => {
       useSurveyResponseStore.getState().setOptionText('q1', 'o1', '고친 값');
     });
+    // 생성이 길어져 고친 값의 자동 저장이 응답 행 없이 먼저 지나간다
+    await advance(6_000);
+    expect(saveDraft).not.toHaveBeenCalled();
     await act(async () => {
       finishCreate({ kind: 'created', id: 'response-1', versionId: 'version-1', contactTargetId: null });
     });
@@ -635,10 +638,36 @@ describe('완료 제출 다시 보내기 — 제출 자리 상자', () => {
     await advance(60_000);
     expect(complete).not.toHaveBeenCalled();
     expect(screen.queryByText('감사합니다.')).toBeNull();
+    // 버린 제출 대신 고친 값은 중간 저장으로 서버에 간다(다른 기기에서 이어 가도 보이게 — Codex Q4 2차)
+    expect(JSON.stringify(saveDraft.mock.calls)).toContain('고친 값');
     // 다시 누르면 고친 값으로 나간다
     fireEvent.click(screen.getByRole('button', { name: /다음/ }));
     expect(await screen.findByText('감사합니다.')).toBeInTheDocument();
     expect(JSON.stringify(complete.mock.calls[0])).toContain('고친 값');
+  });
+
+  it('제출을 기다리는 사이 고친 답의 중간 저장이 실패했으면, 늦은 429 로 제출을 버린 뒤 그 답을 다시 저장한다(Codex Q4 2차)', async () => {
+    let failFirst!: (err: unknown) => void;
+    complete.mockImplementationOnce(() => new Promise((_, reject) => (failFirst = reject)));
+    saveDraft.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
+    await answerAndSubmit();
+    await waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
+
+    fireEvent.change(screen.getByPlaceholderText('첫 답변'), { target: { value: '고친 답' } });
+    await advance(5_100); // 고친 답의 자동 저장 — 실패해 중간 저장 재시도가 예약된다
+    await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(1));
+    await advance(2_100); // 재시도가 제출 진행 중이라 보내지 않고 돌아간다
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      failFirst(new ORPCError('TOO_MANY_REQUESTS', { status: 429 }));
+    });
+    await advance(6_000);
+    expect(complete).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(2));
+    expect(JSON.stringify(saveDraft.mock.calls[1])).toContain('고친 답');
   });
 
   it('다시 보낸 제출이 나가 있는 사이 답을 고쳤으면 그 재시도가 실패해도 다시 예약하지 않는다', async () => {

@@ -1220,6 +1220,11 @@ export function useResponseLifecycle({
     // 이 제출이 싣는 답 · 쪽의 변경 번호 — 결과를 기다리는 사이 답을 고치거나 쪽을 옮기면(채널 cancel) 번호가 올라,
     // 늦게 온 재시도 대상 실패(429 등)가 고친 답을 확인 없이 다시 보내도록 예약하지 않는다(대기열 14번 · 9번 Q4).
     const submitChangeMark = submitRetry.changeMark();
+    // 답 · 쪽이 바뀌어 이 제출을 버릴 때 — 고친 답은 제출 대신 중간 저장으로 서버에 보낸다. 제출이 나가 있는 동안의 자동 저장은
+    // 응답 행이 없어 그냥 지나갔거나(빈 응답 생성 중), 그 재시도가 제출 진행 중이라 보내지 않고 돌아가 다시 잡히지 않는다(Codex 2차).
+    const resumeDraftAfterDroppedSubmit = () => {
+      if (pendingAnswerSavesRef.current.size > 0) scheduleDraftAutosave();
+    };
 
     try {
       // 분기 규칙(end/전진 goto)으로 건너뛴 스텝의 질문은 displayCondition 상 표시
@@ -1464,7 +1469,10 @@ export function useResponseLifecycle({
 
         // 빈 응답 생성을 기다리는 사이 답 · 쪽이 바뀌었다 — 보기 텍스트는 여기서 저장소를 새로 읽으므로 그대로 보내면
         // 고친 값이 응답자 확인 없이 제출된다. 이 시도는 여기서 끝내고(만든 응답 행은 남는다) 다시 「제출」을 기다린다.
-        if (submitRetry.changeMark() !== submitChangeMark) return;
+        if (submitRetry.changeMark() !== submitChangeMark) {
+          resumeDraftAfterDroppedSubmit();
+          return;
+        }
         completeSent = true;
         const completed = await client.surveyResponse.response.complete({
           responseId: effectiveResponseId,
@@ -1578,6 +1586,10 @@ export function useResponseLifecycle({
         if (failure === 'retry') {
           // 서버가 처리했을 수도 있는 실패만 「내 제출이 들어갔을 수 있다」로 기억한다(429·complete 전 실패는 아니다).
           if (completeSent && !isRejectedBeforeHandling(error)) submitFailedRetryableRef.current = true;
+          if (submitRetry.changeMark() !== submitChangeMark) {
+            resumeDraftAfterDroppedSubmit();
+            return;
+          }
           submitRetry.reportRetryable({ since: submitChangeMark });
           return;
         }
