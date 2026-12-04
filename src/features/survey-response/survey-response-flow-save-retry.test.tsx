@@ -376,6 +376,53 @@ const onePageSurvey = {
 
 const RETRY_TITLE = '제출이 아직 안 됐습니다';
 
+// 상세 기재(휴대전화 형식) 보기 하나 — 제출의 blur 가 입력칸을 정돈해 보기 텍스트 저장소에 쓴다.
+const otherTextSurvey = {
+  ...onePageSurvey,
+  questions: [
+    {
+      id: 'q1',
+      type: 'radio',
+      title: '연락처를 남겨 주세요',
+      description: '',
+      required: false,
+      order: 0,
+      options: [
+        { id: 'o1', label: '연락처', value: '1', allowTextInput: true, textInputType: 'mobile' },
+        { id: 'o2', label: '없음', value: '2' },
+      ],
+    },
+  ],
+} as Survey;
+
+// 표시할 문항이 안내문뿐이라 응답 행이 없다 — 제출이 빈 응답 생성(createBlank)을 거친다.
+const noticeOnlySurvey = {
+  ...onePageSurvey,
+  questions: [
+    {
+      id: 'n1',
+      type: 'notice',
+      title: '안내',
+      description: '',
+      required: false,
+      order: 0,
+      noticeContent: '<p>안내문</p>',
+    },
+    {
+      id: 'q1',
+      type: 'radio',
+      title: '연락처를 남겨 주세요',
+      description: '',
+      required: false,
+      order: 1,
+      options: [
+        { id: 'o1', label: '연락처', value: '1', allowTextInput: true },
+        { id: 'o2', label: '없음', value: '2' },
+      ],
+    },
+  ],
+} as Survey;
+
 async function answerAndSubmit() {
   await answerFirst('가');
   await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
@@ -532,6 +579,66 @@ describe('완료 제출 다시 보내기 — 제출 자리 상자', () => {
     expect(await screen.findByText('감사합니다.')).toBeInTheDocument();
     expect(complete).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(complete.mock.calls[1])).toContain('고친 답');
+  });
+
+  it('제출의 blur 가 상세 기재를 정돈해도 그것은 답을 고친 것이 아니다 — 429 뒤 지금처럼 다시 보낸다(Codex Q4 1차)', async () => {
+    forResponse.mockResolvedValue({
+      survey: otherTextSurvey,
+      versionId: 'version-1',
+      control: { isPaused: false, pausedMessage: null, testSession: null, testSessionKind: null },
+    });
+    complete
+      .mockRejectedValueOnce(new ORPCError('TOO_MANY_REQUESTS', { status: 429 }))
+      .mockResolvedValue({ id: 'response-1', status: 'completed' });
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
+    fireEvent.click(await screen.findByRole('radio', { name: /연락처/ }));
+    await waitFor(() => expect(createWithFirstAnswer).toHaveBeenCalledTimes(1));
+    const box = screen.getByRole('textbox');
+    act(() => box.focus());
+    fireEvent.change(box, { target: { value: '01012345678' } });
+    // 입력칸에 포커스가 남은 채 제출 — 제출이 먼저 blur 해 정돈된 값이 저장소에 들어간다
+    fireEvent.click(screen.getByRole('button', { name: /다음/ }));
+
+    expect(await screen.findByText(RETRY_TITLE)).toBeInTheDocument();
+    await advance(2_100);
+    expect(await screen.findByText('감사합니다.')).toBeInTheDocument();
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(complete.mock.calls[1])).toContain('010-1234-5678');
+  });
+
+  it('빈 응답 생성을 기다리는 사이 상세 기재를 고쳤으면 complete 를 보내지 않는다 — 고친 값이 확인 없이 제출되지 않게(Codex Q4 1차)', async () => {
+    forResponse.mockResolvedValue({
+      survey: noticeOnlySurvey,
+      versionId: 'version-1',
+      control: { isPaused: false, pausedMessage: null, testSession: null, testSessionKind: null },
+    });
+    let finishCreate!: (value: unknown) => void;
+    createBlank.mockImplementationOnce(() => new Promise((resolve) => (finishCreate = resolve)));
+    complete.mockResolvedValue({ id: 'response-1', status: 'completed' });
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
+    // 응답 행 없이 상세 기재만 적는다(보기 텍스트 사이드카는 첫 답 생성을 일으키지 않는다)
+    act(() => {
+      useSurveyResponseStore.getState().setOptionText('q1', 'o1', '처음 값');
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /다음/ }));
+    await waitFor(() => expect(createBlank).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      useSurveyResponseStore.getState().setOptionText('q1', 'o1', '고친 값');
+    });
+    await act(async () => {
+      finishCreate({ kind: 'created', id: 'response-1', versionId: 'version-1', contactTargetId: null });
+    });
+
+    await advance(60_000);
+    expect(complete).not.toHaveBeenCalled();
+    expect(screen.queryByText('감사합니다.')).toBeNull();
+    // 다시 누르면 고친 값으로 나간다
+    fireEvent.click(screen.getByRole('button', { name: /다음/ }));
+    expect(await screen.findByText('감사합니다.')).toBeInTheDocument();
+    expect(JSON.stringify(complete.mock.calls[0])).toContain('고친 값');
   });
 
   it('다시 보낸 제출이 나가 있는 사이 답을 고쳤으면 그 재시도가 실패해도 다시 예약하지 않는다', async () => {

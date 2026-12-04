@@ -8,6 +8,8 @@ import type { SaveAdminEditPayload } from '@/features/survey-response/lib/admin-
 import { collectNumericIssues } from '@/features/survey-response/lib/numeric-validation';
 import { resolveRebasedVersionId } from '@/features/survey-response/lib/version-rebase';
 import { consumeSeedWrite } from '@/features/survey-response/stores/live-response-sources';
+import { useSurveyResponseStore } from '@/features/survey-response/stores/survey-response-store';
+import { OPT_TEXTS_KEY } from '@/lib/option-text-read';
 import type { ClientSignals } from '@/lib/duplicate-detection/types';
 import { type CompletionOutcome, outcomeFromStatus } from '@/features/survey-response/lib/completion-screen';
 import { midSurveyClosedBody } from '@/lib/quota/closed-message';
@@ -403,6 +405,16 @@ export function useResponseLifecycle({
   useEffect(() => {
     cancelSubmitRetry();
   }, [currentStepIndex, cancelSubmitRetry]);
+  // 기타 · 상세 기재는 보기 텍스트 저장소에 먼저 쓰이고, 응답 쓰기 창구(`__optTexts__`)로는 렌더 뒤 effect 가 옮긴다.
+  // 편집 표시(제출 변경 번호)는 저장소가 바뀌는 그 순간에 한다 — 늦은 옮겨 쓰기로 하면 「제출」이 blur 로 정돈한 값이
+  // 제출이 번호를 받은 뒤에 편집으로 잡혀, 아무것도 안 고친 응답자의 429 다시 보내기가 사라진다(대기열 14번 Codex 1차).
+  useEffect(
+    () =>
+      useSurveyResponseStore.subscribe((state, prev) => {
+        if (state.optionTexts !== prev.optionTexts) cancelSubmitRetry();
+      }),
+    [cancelSubmitRetry],
+  );
   // 이 화면에서 보낸 완료 제출이 재시도 대상 실패로 끝난 적이 있는가. 있으면 그 뒤 받은 「이미 완료」는 서버에서는
   // 성공했는데 응답만 못 받은 **내** 제출이라 감사 화면이 맞다(PRD 「내 재시도가 받은 이미 완료」).
   const submitFailedRetryableRef = useRef(false);
@@ -1059,7 +1071,8 @@ export function useResponseLifecycle({
       scheduleDraftAutosave();
       // 제출 다시 보내기를 기다리는 중에 답을 고치면 예약한 제출은 더는 응답자가 확인한 내용이 아니다 — 예약을 버리고
       // 다시 「제출」을 누르게 한다(제출 확인·변동 확인을 다시 거친다). 화면이 스스로 쓰는 미리 채운 값은 편집이 아니다.
-      if (!isSeedWrite) submitRetry.cancel();
+      // 보기 텍스트 사이드카는 저장소를 옮겨 쓰는 것이라 여기서 세지 않는다 — 저장소 구독이 이미 셌다(위).
+      if (!isSeedWrite && questionId !== OPT_TEXTS_KEY) submitRetry.cancel();
 
       // 운영 현황 콘솔(T5): 첫 답변 시점에 응답 행을 INSERT.
       // - currentResponseId가 null & 진행 중 INSERT가 없을 때만 트리거
@@ -1449,6 +1462,9 @@ export function useResponseLifecycle({
           buildOptTextsPayload(visibleQuestions, responses),
         );
 
+        // 빈 응답 생성을 기다리는 사이 답 · 쪽이 바뀌었다 — 보기 텍스트는 여기서 저장소를 새로 읽으므로 그대로 보내면
+        // 고친 값이 응답자 확인 없이 제출된다. 이 시도는 여기서 끝내고(만든 응답 행은 남는다) 다시 「제출」을 기다린다.
+        if (submitRetry.changeMark() !== submitChangeMark) return;
         completeSent = true;
         const completed = await client.surveyResponse.response.complete({
           responseId: effectiveResponseId,
