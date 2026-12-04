@@ -467,13 +467,41 @@ async function settleClaimedRecipient(
   result: CampaignRecipientSendResult,
 ): Promise<boolean> {
   const now = new Date();
+  // 인증 오류의 경보 판정을 마쳤는가 — 마치기 전에(회차 잠금 · 앞선 실패 조회) DB 오류로 던지면 아래 catch 가 경보를 내고 다시 던진다.
+  let authAlertDecided = false;
+  try {
+    return await settleClaimedRecipientTx(campaignId, recipientId, leaseToken, result, now, () => {
+      authAlertDecided = true;
+    });
+  } catch (error) {
+    // 경보의 사실(메일 서비스가 인증 오류를 돌려줬다)은 DB 오류와 무관하다 — 판정 전에 끊겨도 그 회차의 신호를 남긴다.
+    // 재시도가 다시 403 을 받으면 같은 이슈로 한 번 더 올 수 있다.
+    if (result.kind === 'provider_auth_failure' && !authAlertDecided) {
+      alertProviderAuthFailure(campaignId, result);
+    }
+    throw error;
+  }
+}
+
+async function settleClaimedRecipientTx(
+  campaignId: string,
+  recipientId: string,
+  leaseToken: string,
+  result: CampaignRecipientSendResult,
+  now: Date,
+  markAuthAlertDecided: () => void,
+): Promise<boolean> {
   return db.transaction(async (tx) => {
     const [campaign] = await tx
       .select({ id: mailCampaigns.id })
       .from(mailCampaigns)
       .where(eq(mailCampaigns.id, campaignId))
       .for('update');
-    if (!campaign) return false;
+    // 회차가 없으면(지워짐) 경보도 내지 않는다 — 알릴 회차가 없다.
+    if (!campaign) {
+      markAuthAlertDecided();
+      return false;
+    }
 
     // 회차의 첫 인증 오류면 경보 — 회차 행을 잠근 뒤 보므로 같은 회차의 묶음·실행이 겹쳐도 하나만 낸다.
     if (result.kind === 'provider_auth_failure') {
@@ -490,6 +518,7 @@ async function settleClaimedRecipient(
         .limit(1);
       // 수신자 확정 문장보다 먼저 낸다 — 그 문장이 0행(lease 를 잃음)이거나 DB 오류로 던져도, 메일 서비스가 인증 오류를
       // 돌려줬다는 사실은 남아야 한다(새 소유자가 성공하면 그 회차의 유일한 신호다). 새 소유자도 같은 오류면 같은 이슈로 한 번 더 온다.
+      markAuthAlertDecided();
       if (earlier === undefined) alertProviderAuthFailure(campaignId, result);
     }
 

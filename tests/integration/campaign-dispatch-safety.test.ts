@@ -71,6 +71,8 @@ const {
     cancelDuringRender: false,
     contactMutationDuringRender: null as 'delete' | 'unsubscribe' | null,
     failNextTerminalUpdate: false,
+    /** 인증 오류 뒤 「회차에 앞선 인증 실패가 있는가」 조회(status = 'failed' 를 묻는 수신자 select)를 한 번 실패시킨다. */
+    failNextFailedRecipientLookup: false,
   },
   sendRecipientMock: vi.fn(),
   renderMock: vi.fn(),
@@ -159,6 +161,14 @@ function makeSelect() {
       return row?.contactTargetId
         ? [{ id: row.contactTargetId, unsubscribedAt: row.unsubscribedAt }]
         : [];
+    }
+    if (
+      state.failNextFailedRecipientLookup
+      && whereQuery
+      && expectedRecipientStatus(whereQuery) === 'failed'
+    ) {
+      state.failNextFailedRecipientLookup = false;
+      throw new Error('auth lookup failed');
     }
     return recipientRows(whereQuery).map((row) => ({ ...row }));
   };
@@ -394,6 +404,7 @@ beforeEach(() => {
   state.cancelDuringRender = false;
   state.contactMutationDuringRender = null;
   state.failNextTerminalUpdate = false;
+  state.failNextFailedRecipientLookup = false;
   renderMock.mockReset();
   renderMock.mockImplementation(async (element: { props: Record<string, unknown> }) => {
     if (state.cancelDuringRender) state.campaign.status = 'cancelled';
@@ -1183,6 +1194,34 @@ describe('dispatchCampaignChunk 안전 발송', () => {
     // 두 경우(실패로 확정 · 재인수 성공) 모두 참인 사실만 — 「실패」라고 알리면 이미 간 메일을 다시 보낼 수 있다.
     expect(message).toBe('메일 서비스가 발송 요청에 인증 오류를 돌려줌 — 발송 키·발신 도메인 확인 필요');
     expect(context).toMatchObject({ fingerprint: ['mail-provider-auth', 'c1'] });
+  });
+
+  it('인증 오류 뒤 앞선 실패 조회가 DB 오류로 던져도 회차 경보를 내고 원래 오류를 다시 던진다', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-22T00:00:00Z'));
+    sentryMessageMock.mockClear();
+    state.failNextFailedRecipientLookup = true;
+    sendRecipientMock
+      .mockResolvedValueOnce({ kind: 'provider_auth_failure', statusCode: 401, errorName: 'restricted_api_key' })
+      .mockResolvedValueOnce({ kind: 'accepted', resendMessageId: 'message-r1' });
+
+    try {
+      await expect(dispatchCampaignChunk('c1', ['r1'])).rejects.toThrow('auth lookup failed');
+      expect(sentryMessageMock).toHaveBeenCalledTimes(1);
+
+      const retry = dispatchCampaignChunk('c1', ['r1']);
+      await vi.advanceTimersByTimeAsync(30_001);
+      await expect(retry).resolves.toEqual({ sent: 1, failed: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(state.recipients[0]).toMatchObject({ status: 'sent' });
+    expect(sentryMessageMock).toHaveBeenCalledTimes(1);
+    expect(sentryMessageMock.mock.calls[0]?.[1]).toMatchObject({
+      fingerprint: ['mail-provider-auth', 'c1'],
+      tags: { statusCode: '401' },
+    });
   });
 
   it('메일 서비스 인증 오류(401·403)는 실패로 끝내되 대체 발송 표식을 남기지 않고 고정 문구만 적는다', async () => {
