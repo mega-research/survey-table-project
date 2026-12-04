@@ -83,6 +83,25 @@ describe('sendCampaignRecipient', () => {
   });
 
   it.each([
+    { name: 'missing_api_key', statusCode: 401 },
+    { name: 'restricted_api_key', statusCode: 401 },
+    { name: 'invalid_api_key', statusCode: 403 },
+    { name: 'validation_error', statusCode: 403 },
+  ])('$name($statusCode) 는 주소 거부가 아니라 메일 서비스 인증 오류로 돌려준다 — 원문은 싣지 않는다', async ({
+    name,
+    statusCode,
+  }) => {
+    sendMock.mockResolvedValue({
+      data: null,
+      error: { name, message: 'domain not verified for target@example.com', statusCode },
+    });
+
+    const result = await sendCampaignRecipient(input);
+    expect(result).toEqual({ kind: 'provider_auth_failure', statusCode, errorName: name });
+    expect(JSON.stringify(result)).not.toContain('example.com');
+  });
+
+  it.each([
     { name: 'rate_limit_exceeded', statusCode: 429 },
     { name: 'monthly_quota_exceeded', statusCode: 429 },
     { name: 'concurrent_idempotent_requests', statusCode: 409 },

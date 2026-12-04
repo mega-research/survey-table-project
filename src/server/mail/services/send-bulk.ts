@@ -83,7 +83,12 @@ export interface CampaignRecipientSendInput {
 
 export type CampaignRecipientSendResult =
   | { kind: 'accepted'; resendMessageId: string }
-  | { kind: 'permanent_failure'; errorReason: string };
+  | { kind: 'permanent_failure'; errorReason: string }
+  /**
+   * 메일 서비스 인증 오류(401·403 — 발송 키·발신 도메인 문제). 받는 주소와 무관하므로 주소 거부와 갈라 둔다 —
+   * 대체 발송을 걸지 않고 회차 경보를 낸다(`campaign-dispatch`). 오류 원문은 주소를 담을 수 있어 싣지 않는다.
+   */
+  | { kind: 'provider_auth_failure'; statusCode: 401 | 403; errorName: string };
 
 export class RetryableCampaignSendError extends Error {
   override readonly name = 'RetryableCampaignSendError';
@@ -106,6 +111,11 @@ const RETRYABLE_RESEND_ERROR_NAMES = new Set([
   'internal_server_error',
   'rate_limit_exceeded',
 ]);
+
+/** 키·발신 도메인 인증 오류인가 — 받는 주소와 무관한 거절이다. 403 의 이름이 `validation_error` 인 경우도 있어 상태 코드로 본다. */
+function providerAuthStatus(error: { statusCode: number | null }): 401 | 403 | null {
+  return error.statusCode === 401 || error.statusCode === 403 ? error.statusCode : null;
+}
 
 function isPermanentResendError(error: {
   name: string;
@@ -150,6 +160,10 @@ export async function sendCampaignRecipient(
   );
 
   if (error) {
+    const authStatus = providerAuthStatus(error);
+    if (authStatus !== null) {
+      return { kind: 'provider_auth_failure', statusCode: authStatus, errorName: error.name };
+    }
     if (isPermanentResendError(error)) {
       return { kind: 'permanent_failure', errorReason: error.message };
     }

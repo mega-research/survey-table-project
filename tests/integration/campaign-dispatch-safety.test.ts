@@ -1149,6 +1149,25 @@ describe('dispatchCampaignChunk 안전 발송', () => {
     const failed = state.setPayloads.find((payload) => payload['status'] === 'failed');
     expect(failed?.['fallbackPendingAt']).toBeInstanceOf(Date);
   });
+
+  it('메일 서비스 인증 오류(401·403)는 실패로 끝내되 대체 발송 표식을 남기지 않고 고정 문구만 적는다', async () => {
+    sendRecipientMock.mockResolvedValueOnce({
+      kind: 'provider_auth_failure',
+      statusCode: 403,
+      errorName: 'validation_error',
+    });
+
+    await expect(dispatchCampaignChunk('c1', ['r1'])).resolves.toEqual({ sent: 0, failed: 1 });
+
+    const failed = state.setPayloads.find((payload) => payload['status'] === 'failed');
+    expect(failed).toBeDefined();
+    expect(failed).not.toHaveProperty('fallbackPendingAt');
+    expect(state.recipients[0]).toMatchObject({
+      status: 'failed',
+      errorReason: expect.stringContaining('메일 서비스 인증 오류(403)'),
+      sendPayloadSnapshot: null,
+    });
+  });
 });
 
 describe('dispatchCampaignChunk 청크 안 동시 발송', () => {

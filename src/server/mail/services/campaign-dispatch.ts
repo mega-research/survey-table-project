@@ -3,6 +3,8 @@ import 'server-only';
 import { createHash, randomUUID } from 'node:crypto';
 import { createElement } from 'react';
 
+import * as Sentry from '@sentry/nextjs';
+
 import { render } from '@react-email/render';
 import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 
@@ -29,6 +31,7 @@ import {
   RetryableCampaignSendError,
   resolveCampaignAttachments,
   sendCampaignRecipient,
+  type CampaignRecipientSendResult,
   type ResolvedBulkAttachment,
 } from './send-bulk';
 import { MailWrapper } from './template-wrapper';
@@ -45,6 +48,16 @@ type CampaignDispatchState = Pick<
 const DELIVERY_LEASE_MS = 30_000;
 const DELIVERY_LEASE_POLL_MS = 50;
 export const IDEMPOTENCY_RECOVERY_WINDOW_MS = 23 * 60 * 60 * 1_000;
+
+/**
+ * 메일 서비스 인증 오류(401·403)로 끝난 수신자의 실패 사유 — 상태 코드별 고정 문구. 회차의 첫 인증 오류인지(경보를 낼지)를
+ * 이 문구로 가리므로 바꾸면 이미 실패한 행과 갈려 그 회차에서 경보가 한 번 더 날 뿐이다(다른 영향 없음).
+ */
+export function providerAuthFailureReason(statusCode: 401 | 403): string {
+  return `메일 서비스 인증 오류(${statusCode}) — 발송 키·발신 도메인 설정을 확인한 뒤 다시 보내야 합니다.`;
+}
+
+const PROVIDER_AUTH_FAILURE_REASONS = [providerAuthFailureReason(401), providerAuthFailureReason(403)];
 
 function activeRecipientErrorReason(errorReason: string | null) {
   return sql<string | null>`CASE
@@ -422,22 +435,65 @@ async function releaseRecipientLease(
     );
 }
 
+/**
+ * 메일 서비스 인증 오류 경보 — 회차의 첫 인증 오류에서 한 번(`settleClaimedRecipient` 의 `firstAuthFailure`).
+ * fingerprint 가 회차별이라 Sentry 이슈도 회차마다 하나다. 오류 원문·주소는 싣지 않는다(상태 코드·오류 이름만).
+ */
+function alertProviderAuthFailure(
+  campaignId: string,
+  result: Extract<CampaignRecipientSendResult, { kind: 'provider_auth_failure' }>,
+): void {
+  Sentry.captureMessage('메일 서비스 인증 오류 — 회차 발송 실패(대체 발송 없음)', {
+    level: 'error',
+    fingerprint: ['mail-provider-auth', campaignId],
+    tags: { operation: 'campaign_send_auth_error', statusCode: String(result.statusCode) },
+    extra: { campaignId, errorName: result.errorName },
+  });
+  logger.error(
+    { campaignId, statusCode: result.statusCode, errorName: result.errorName },
+    '[mail-dispatch] 메일 서비스 인증 오류 — 회차 수신자를 실패로 끝냄(대체 발송 없음)',
+  );
+}
+
+/**
+ * `applied` = 이 호출이 수신자를 확정했다. `firstAuthFailure` = 메일 서비스 인증 오류이고, 이 회차에 앞서 같은 오류로
+ * 끝난 수신자가 없었다 — 회차 경보를 한 번만 내는 재료다(회차 행을 잠근 뒤 보므로 묶음·실행이 겹쳐도 하나만 참).
+ */
+interface SettleOutcome {
+  applied: boolean;
+  firstAuthFailure: boolean;
+}
+
 async function settleClaimedRecipient(
   campaignId: string,
   recipientId: string,
   leaseToken: string,
-  result:
-    | { kind: 'accepted'; resendMessageId: string }
-    | { kind: 'permanent_failure'; errorReason: string },
-): Promise<boolean> {
+  result: CampaignRecipientSendResult,
+): Promise<SettleOutcome> {
   const now = new Date();
-  return db.transaction(async (tx) => {
+  return db.transaction(async (tx): Promise<SettleOutcome> => {
     const [campaign] = await tx
       .select({ id: mailCampaigns.id })
       .from(mailCampaigns)
       .where(eq(mailCampaigns.id, campaignId))
       .for('update');
-    if (!campaign) return false;
+    if (!campaign) return { applied: false, firstAuthFailure: false };
+
+    let firstAuthFailure = false;
+    if (result.kind === 'provider_auth_failure') {
+      const [earlier] = await tx
+        .select({ id: mailRecipients.id })
+        .from(mailRecipients)
+        .where(
+          and(
+            eq(mailRecipients.campaignId, campaignId),
+            eq(mailRecipients.status, 'failed'),
+            inArray(mailRecipients.errorReason, PROVIDER_AUTH_FAILURE_REASONS),
+          ),
+        )
+        .limit(1);
+      firstAuthFailure = earlier === undefined;
+    }
 
     const updated = await tx
       .update(mailRecipients)
@@ -453,17 +509,28 @@ async function settleClaimedRecipient(
             sendPayloadSnapshot: null,
             updatedAt: now,
           }
-        : {
-            status: 'failed',
-            errorReason: activeRecipientErrorReason(result.errorReason),
-            // 대체 발송 처리 대기 — 커밋 뒤 대체 발송 등록이 빠져도 정기 점검이 다시 처리한다.
-            fallbackPendingAt: now,
-            sendAttemptedAt: null,
-            sendLeaseToken: null,
-            sendLeaseExpiresAt: null,
-            sendPayloadSnapshot: null,
-            updatedAt: now,
-          })
+        : result.kind === 'permanent_failure'
+          ? {
+              status: 'failed',
+              errorReason: activeRecipientErrorReason(result.errorReason),
+              // 대체 발송 처리 대기 — 커밋 뒤 대체 발송 등록이 빠져도 정기 점검이 다시 처리한다.
+              fallbackPendingAt: now,
+              sendAttemptedAt: null,
+              sendLeaseToken: null,
+              sendLeaseExpiresAt: null,
+              sendPayloadSnapshot: null,
+              updatedAt: now,
+            }
+          : {
+              // 인증 오류는 받는 주소와 무관하다 — 대체 발송 표식을 찍지 않아 다음 순위 주소로 번지지 않는다.
+              status: 'failed',
+              errorReason: activeRecipientErrorReason(providerAuthFailureReason(result.statusCode)),
+              sendAttemptedAt: null,
+              sendLeaseToken: null,
+              sendLeaseExpiresAt: null,
+              sendPayloadSnapshot: null,
+              updatedAt: now,
+            })
       .where(
         and(
           eq(mailRecipients.id, recipientId),
@@ -473,7 +540,7 @@ async function settleClaimedRecipient(
       )
       .returning({ id: mailRecipients.id, archivedAt: mailRecipients.archivedAt });
     const settled = updated[0];
-    if (!settled) return false;
+    if (!settled) return { applied: false, firstAuthFailure: false };
 
     if (settled.archivedAt === null) {
       await tx
@@ -491,7 +558,7 @@ async function settleClaimedRecipient(
             })
         .where(eq(mailCampaigns.id, campaignId));
     }
-    return true;
+    return { applied: true, firstAuthFailure };
   });
 }
 
@@ -1071,14 +1138,19 @@ export async function dispatchCampaignChunk(
       throw error;
     }
 
-    const applied = await settleClaimedRecipient(
+    const settled = await settleClaimedRecipient(
       campaignId,
       proposed.recipientId,
       claim.leaseToken,
       result,
     );
-    if (!applied) return 'none';
+    if (!settled.applied) return 'none';
     if (result.kind === 'accepted') return 'sent';
+    if (result.kind === 'provider_auth_failure') {
+      // 키·발신 도메인 문제 — 대체 발송을 걸지 않는다(다음 순위 주소도 같은 이유로 거절된다). 다시 보내기는 운영자 몫.
+      if (settled.firstAuthFailure) alertProviderAuthFailure(campaignId, result);
+      return 'failed';
+    }
     // 메일 서비스가 주소를 거부한 실패 — 다음 순위 주소로 대체 발송을 건다. 청크 뒤로 모으지 않고
     // 바로 거는 것은 이후 수신자에서 재시도 오류가 나 청크가 끊겨도 이미 확정된 실패를 놓치지 않기 위해서다.
     await requestRecipientFallbacks([proposed.recipientId]);
