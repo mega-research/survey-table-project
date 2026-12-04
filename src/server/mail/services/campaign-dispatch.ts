@@ -535,11 +535,13 @@ async function settleClaimedRecipient(
         ),
       )
       .returning({ id: mailRecipients.id, archivedAt: mailRecipients.archivedAt });
-    const settled = updated[0];
-    if (!settled) return false;
+    // 행 확정 결과와 무관하게 낸다 — lease 를 잃은 요청만 인증 오류를 받고 새 소유자는 성공해도, 메일 서비스가 인증 오류를
+    // 돌려줬다는 사실은 남아야 한다(그 회차의 유일한 신호일 수 있다). 새 소유자도 같은 오류면 같은 이슈로 한 번 더 온다.
     if (firstAuthFailure && result.kind === 'provider_auth_failure') {
       alertProviderAuthFailure(campaignId, result);
     }
+    const settled = updated[0];
+    if (!settled) return false;
 
     if (settled.archivedAt === null) {
       await tx

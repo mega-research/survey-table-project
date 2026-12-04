@@ -284,17 +284,43 @@ run('메일 서비스 인증 오류 (mail provider auth failure)', () => {
   it('경보는 실패 확정을 커밋하기 전에 낸다 — 커밋 뒤 워커가 죽어도 회차 경보가 빠지지 않는다', async () => {
     const { campaignId, recipientIds } = await seedBulkCampaign(1);
     sendMock.mockResolvedValue(AUTH_ERROR);
-    // 경보 시점에 트랜잭션 밖(다른 연결)에서 본 수신자 상태 — 커밋 전이면 아직 발송 중이다.
-    const seenAtAlert: string[] = [];
-    sentryMessageMock.mockImplementation(async () => {
-      const row = await recipientOf(recipientIds[0]!);
-      seenAtAlert.push(row?.status ?? 'missing');
+    // 경보 호출에서 실행이 끊긴 것처럼 던진다 — 경보가 커밋 전이면 실패 확정이 함께 되돌아가고, 커밋 뒤라면 이미 실패로 남는다.
+    sentryMessageMock.mockImplementationOnce(() => {
+      throw new Error('worker terminated');
+    });
+
+    await expect(dispatchCampaignChunk(campaignId, recipientIds)).rejects.toThrow('worker terminated');
+
+    expect((await recipientOf(recipientIds[0]!))?.status).toBe('sending');
+    const [campaign] = await db
+      .select({ failedCount: mailCampaigns.failedCount, queuedCount: mailCampaigns.queuedCount })
+      .from(mailCampaigns)
+      .where(eq(mailCampaigns.id, campaignId));
+    expect(campaign).toMatchObject({ failedCount: 0, queuedCount: 1 });
+  });
+
+  it('lease 를 잃은 요청만 인증 오류를 받아도 회차 경보를 낸다 — 수신자는 새 소유자의 결과를 지킨다', async () => {
+    const { campaignId, recipientIds } = await seedBulkCampaign(1);
+    const recipientId = recipientIds[0]!;
+    const otherLease = randomUUID();
+    // 첫 요청이 늦는 사이 다른 실행이 lease 를 인수했다 — 그 뒤 첫 요청이 403 을 받는다.
+    sendMock.mockImplementation(async () => {
+      await db
+        .update(mailRecipients)
+        .set({ sendLeaseToken: otherLease, sendLeaseExpiresAt: new Date(Date.now() + 30_000) })
+        .where(eq(mailRecipients.id, recipientId));
+      return AUTH_ERROR;
     });
 
     await dispatchCampaignChunk(campaignId, recipientIds);
-    await vi.waitFor(() => expect(seenAtAlert).toHaveLength(1));
 
-    expect(seenAtAlert).toEqual(['sending']);
-    expect((await recipientOf(recipientIds[0]!))?.status).toBe('failed');
+    expect(await recipientOf(recipientId)).toMatchObject({ status: 'sending', sendLeaseToken: otherLease });
+    const [campaign] = await db
+      .select({ failedCount: mailCampaigns.failedCount })
+      .from(mailCampaigns)
+      .where(eq(mailCampaigns.id, campaignId));
+    expect(campaign?.failedCount).toBe(0);
+    expect(sentryMessageMock).toHaveBeenCalledTimes(1);
+    expect(sentryMessageMock.mock.calls[0]?.[1]).toMatchObject({ fingerprint: ['mail-provider-auth', campaignId] });
   });
 });
