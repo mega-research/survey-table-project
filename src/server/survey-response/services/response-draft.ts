@@ -195,7 +195,7 @@ type DraftSeqClaim = 'claimed' | 'stale' | 'deleted' | 'not_found';
  * 저장 불가 안내로 잇는다(아키텍처 리뷰 D4). 큰 순번이라고 선점시키면 뒤의 설문 중단 판정이 삭제 판정보다 먼저 와
  * 실패 보관에서 빠진다(Codex 리뷰). 테스트 행은 아직 시도 소유권을 보지 않았으므로 종전대로다(선점 · stale).
  */
-async function claimDraftSeq(responseId: string, seq: number): Promise<DraftSeqClaim> {
+async function claimDraftSeq(responseId: string, seq: number, retried = false): Promise<DraftSeqClaim> {
   const claimed = await db.execute<{ id: string }>(sql`
     UPDATE survey_responses
     SET metadata = jsonb_set(
@@ -211,14 +211,37 @@ async function claimDraftSeq(responseId: string, seq: number): Promise<DraftSeqC
   `);
   if (claimed.length > 0) return 'claimed';
 
-  const existing = await db.execute<{ deleted: boolean; is_test: boolean }>(sql`
-    SELECT (deleted_at IS NOT NULL) AS deleted, is_test
+  const existing = await db.execute<{ deleted: boolean; is_test: boolean; draft_seq: string | null }>(sql`
+    SELECT (deleted_at IS NOT NULL) AS deleted, is_test, metadata->>'draftSeq' AS draft_seq
     FROM survey_responses WHERE id = ${responseId} LIMIT 1
   `);
   const row = existing[0];
   if (!row) return 'not_found';
   if (row.deleted && !row.is_test) return 'deleted';
+  // 선점과 이 조회 사이에 지운 응답이 복원됐으면 순번은 밀리지 않았다 — 한 번만 다시 선점한다(Codex 리뷰).
+  // stale 로 닫으면 화면의 다시 보내기 채널이 그 재시도를 조용히 닫는다.
+  if (!retried && Number(row.draft_seq ?? 0) < seq) return claimDraftSeq(responseId, seq, true);
   return 'stale';
+}
+
+/**
+ * 실응답의 중단 거절 직전에 행 삭제를 다시 본다 — 선점 뒤(또는 순번 없는 요청이면 앞단 뒤)에 운영자가 응답을 지웠으면
+ * 중단이 아니라 저장 불가(CONFLICT)다. 중단 거절은 실패 보관 대상이 아니라서 그대로 두면 지운 응답의 답이 보관에서 빠진다
+ * (Codex 리뷰). 조회는 중단으로 거절할 때만 한 번 — 정상 저장의 왕복은 늘지 않는다.
+ */
+async function assertSurveyNotPausedUnlessDeleted(
+  row: Pick<Awaited<ReturnType<typeof loadResponseRowForMutation>>, 'id' | 'surveyId' | 'isTest'>,
+): Promise<void> {
+  try {
+    await assertSurveyNotPaused(row);
+  } catch (err) {
+    if (!(err instanceof SurveyNotAcceptingResponsesError)) throw err;
+    const rows = await db.execute<{ deleted: boolean }>(sql`
+      SELECT (deleted_at IS NOT NULL) AS deleted FROM survey_responses WHERE id = ${row.id} LIMIT 1
+    `);
+    if (rows[0]?.deleted) throw new ORPCError('CONFLICT', { message: DRAFT_UNSAVABLE_MESSAGE });
+    throw err;
+  }
 }
 
 /**
@@ -240,16 +263,15 @@ async function claimDraftSeq(responseId: string, seq: number): Promise<DraftSeqC
 export async function saveDraftResponse(
   input: SaveDraftResponseInput,
 ): Promise<{ applied: boolean; concluded?: boolean }> {
+  // 지운 실응답 — 순번과 무관하게 저장 불가다(실패 보관 · 저장 불가 안내). 바로 던지지 않고 아래의 소속 검증 ·
+  // 저장값 크기 검사(암호화 뒤)까지 거친 뒤 쓰기 직전에 던진다 — 살아 있는 행이면 거절됐을 답은 보관하지 않는다.
+  // 설문 중단은 보지 않는다 — 중단 거절은 보관 대상이 아니라서, 먼저 보면 지운 응답의 답이 보관에서 빠진다(Codex 리뷰).
+  let deletedRealRow = false;
   if (input.seq !== undefined) {
     const claim = await claimDraftSeq(input.responseId, input.seq);
     // 더 새로운 쓰기가 이미 반영됐다. 지연 도착한 이 요청을 적용하면 최신 답변을 덮는다.
     if (claim === 'stale') return { applied: false };
-    // 지운 실응답 — 순번과 무관하게 저장 불가다(실패 보관 · 저장 불가 안내). 크기 상한은 그보다 먼저 본다 —
-    // 선점한 요청이 아래에서 받는 순서와 같게, 상한을 넘긴 본문을 보관하지 않는다.
-    if (claim === 'deleted') {
-      for (const value of Object.values(input.answers)) assertAnswerValueSize(value);
-      throw new ORPCError('CONFLICT', { message: DRAFT_UNSAVABLE_MESSAGE });
-    }
+    deletedRealRow = claim === 'deleted';
     // 'not_found' 는 그대로 진행시켜 아래 응답 행 조회의 기존 에러 경로를 타게 한다.
   }
 
@@ -293,7 +315,7 @@ export async function saveDraftResponse(
       : new Map<string, QuestionPiiFlag>();
 
   // 중단 모드: 열려 있던 탭의 답변 저장 차단 (테스트 행 예외) — 스펙 5절 게이트 3.
-  await assertSurveyNotPaused(responseRow);
+  if (!deletedRealRow) await assertSurveyNotPausedUnlessDeleted(responseRow);
 
   // PII 문항(값 전체)·PII input 셀(해당 셀만)이면 저장 직전 암호화. 이미 암호문이면 통과.
   const storedAnswers: Record<string, unknown> = {};
@@ -323,6 +345,7 @@ export async function saveDraftResponse(
     assertAnswerValueSize(storedSidecar);
     storedAnswers[key] = storedSidecar;
   }
+  if (deletedRealRow) throw new ORPCError('CONFLICT', { message: DRAFT_UNSAVABLE_MESSAGE });
   const questionIds = answerEntries.map(([questionId]) => questionId);
 
   if (!responseRow.isTest) {
