@@ -224,14 +224,14 @@ export function buildClauseSql(
   const extraSql = refs.extra?.(cond) ?? null;
   if (extraSql) return extraSql;
 
-  if (cond.mode === 'any') {
+  const kind = contactColumnKindOf(cond.source);
+  // 시스템ID 는 ID 목록(idlist)만 받는다 — 전체 검색 전개보다 먼저 자기 술어로 닫는다(그 밖의 모드는 FALSE).
+  if (cond.mode === 'any' && kind !== 'system.resid') {
     // 전체 컬럼 검색 — 하위 조건 OR 전개. 자체 괄호로 외부 AND 결합에 안전.
     const subs = (cond.subConditions ?? []).map((c) => buildClauseSql(c, refs));
     if (subs.length === 0) return sql`FALSE`;
     return sql`(${sql.join(subs, sql` OR `)})`;
   }
-
-  const kind = contactColumnKindOf(cond.source);
   if (!kind) return sql`FALSE`;
   // in 모드(헤더 체크박스·여러 값): includeNull("— 인 것만")·excludeNull("— 제외")은 값 없이도 성립한다.
   if (

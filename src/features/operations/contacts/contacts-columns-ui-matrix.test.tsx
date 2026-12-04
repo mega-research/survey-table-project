@@ -31,6 +31,8 @@ import { ValueWidget } from '@/features/operations/contacts/value-widget';
 import type { ContactColumnScheme, ContactResultCode } from '@/shared/contracts/contacts';
 import type { ContactAssignmentOption } from '@/shared/contracts/contacts-io';
 
+const SEP = '\u001f';
+
 /**
  * 조사 대상 열 대조 표 — 화면 쪽. 열 종류마다 표가 깔때기 · 정렬 버튼을 붙이는가, 깔때기를 열면 무엇이
  * 보이는가(체크박스 선택지와 그 순서 / 글자 칸), 조건 줄 값 위젯이 처음 무엇을 보이는가.
@@ -224,5 +226,18 @@ describe('조사 대상 열 대조 표 — 조건 줄 값 위젯', () => {
   it('레거시 web 값은 그 의미의 글자로 보인다', () => {
     renderWidget('system.web', 'false');
     expect(screen.getByRole('combobox')).toHaveTextContent('미완료 · 구필터');
+  });
+
+  it.each<[string, string[], string[]]>([
+    ['system.contact_owner', ['11111111-1111-4111-8111-111111111111', '__none__'], ['10차', '— (없음)']],
+    ['system.contact_result', ['02', '01'], ['02.부재', '01.응답 완료']],
+    ['system.web', ['false', 'drop'], ['미완료 · 구필터 — 진행중·이탈 포함', '이탈']],
+    ['system.link_click', ['clicked'], ['있음']],
+    ['attrs.지역', ['서울', '__not_none__'], ['서울', '— 제외하고 보기']],
+  ])('%s — 여러 값 칩 글자', (source, values, labels) => {
+    renderWidget(source, `${SEP}${values.join(SEP)}${SEP}`);
+    expect(
+      screen.getAllByRole('button').map((b) => b.getAttribute('aria-label')?.replace(/ 빼기$/, '')),
+    ).toEqual(labels);
   });
 });

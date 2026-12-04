@@ -27,7 +27,7 @@ import { useClauseDraft } from '@/features/operations/contacts/use-clause-draft'
 import { ValueWidget } from '@/features/operations/contacts/value-widget';
 import { FilterBarCore } from '@/features/operations/filters/filter-bar-core';
 import { getErrorMessage } from '@/lib/get-error-message';
-import { type ColumnCandidate, FILTER_SOURCE } from '@/lib/operations/filter-shared';
+import { type ColumnCandidate, defaultFilterValueForSource } from '@/lib/operations/filter-shared';
 import type { ContactAssignmentClause, ContactResultCode } from '@/shared/contracts/contacts';
 import type {
   FieldworkShareChangeSummary,
@@ -206,7 +206,8 @@ export function ShareEditor({
               onRowFocus={setFocusedRowId}
               columnCandidates={columnCandidates}
               ariaLabel="맡길 대상 조건"
-              defaultValueForSource={(source) => (source === FILTER_SOURCE.WEB ? 'completed' : '')}
+              // 고른 직후 값은 열 정의 표 한 곳 — 화면에 보이는 선택지가 조건에서 빠지면 범위가 넓어진다.
+              defaultValueForSource={defaultFilterValueForSource}
               renderValueWidget={({ source, value, onChange, inputId }) => (
                 <div className="min-w-0 flex-1">
                   <ValueWidget

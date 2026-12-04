@@ -31,11 +31,14 @@ const SURVEY = '00000000-0000-4000-8000-000000000001';
 const LINK = '00000000-0000-4000-8000-0000000000b1';
 const OTHER = '00000000-0000-4000-8000-0000000000b2';
 
-function renderEditor(link: {
-  divided: boolean;
-  count: number;
-  lastClauses: Array<{ source: string; value: string; op: '' | 'AND' | 'OR' }> | null;
-}) {
+function renderEditor(
+  link: {
+    divided: boolean;
+    count: number;
+    lastClauses: Array<{ source: string; value: string; op: '' | 'AND' | 'OR' }> | null;
+  },
+  extraCandidates: Array<{ source: string; label: string }> = [],
+) {
   return render(
     <QueryClientProvider client={new QueryClient()}>
       <ShareEditor
@@ -44,6 +47,7 @@ function renderEditor(link: {
         columnCandidates={[
           { source: 'system.resid', label: '시스템ID' },
           { source: 'attrs.지역', label: '지역' },
+          ...extraCandidates,
         ]}
         resultCodeOptions={[]}
         displayColumn={{ source: 'attrs.지역', label: '지역' }}
@@ -203,4 +207,38 @@ describe('ShareEditor — 외주 담당 범위 적용', () => {
     await user.click(screen.getByRole('button', { name: '범위 없애기' }));
     await waitFor(() => expect(clear).toHaveBeenCalledWith({ surveyId: SURVEY, linkId: LINK }));
   });
+
+  // 값 선택 상자 열은 고른 직후 선택지가 보인다 — 그 값이 조건에 실려야 한다(열 정의 표의 고른 직후 값).
+  // 화면에 「전달 완료」가 보이는데 조건이 빠지면 범위가 넓어져 외주 링크가 더 많은 대상을 보게 된다.
+  it.each([
+    ['메일', 'system.email_count', 'delivered'],
+    ['링크 클릭', 'system.link_click', 'not_clicked'],
+    ['web', 'system.web', 'completed'],
+  ])('%s 열을 고른 직후 보이는 값이 미리보기 조건에 실린다', async (label, source, value) => {
+    const user = userEvent.setup();
+    renderEditor(
+      { divided: false, count: 0, lastClauses: [{ source: 'attrs.지역', value: '서울', op: '' }] },
+      [
+        { source: 'system.email_count', label: '메일' },
+        { source: 'system.link_click', label: '링크 클릭' },
+        { source: 'system.web', label: 'web' },
+      ],
+    );
+    await user.click(screen.getByRole('button', { name: '+ 조건 추가' }));
+    const row = screen.getByRole('group', { name: '조건 2' });
+    await user.click(within(row).getAllByRole('combobox')[1]!);
+    await user.click(await screen.findByRole('option', { name: label }));
+    await waitFor(
+      () =>
+        expect(preview).toHaveBeenLastCalledWith({
+          surveyId: SURVEY,
+          linkId: LINK,
+          clauses: [
+            { source: 'attrs.지역', value: '서울', op: '' },
+            { source, value, op: 'AND' },
+          ],
+        }),
+      { timeout: 3000 },
+    );
+  }, 10_000);
 });

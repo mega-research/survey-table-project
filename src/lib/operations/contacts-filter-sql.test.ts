@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { sql as sqlTag } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 
-import { buildContactsFilterSql, latestResultUnsubscribedSql } from '@/lib/operations/contacts-filter-sql.server';
+import {
+  buildClauseSql,
+  buildContactsFilterSql,
+  latestResultUnsubscribedSql,
+} from '@/lib/operations/contacts-filter-sql.server';
 import type { FilterClause } from '@/lib/operations/filter-shared';
 
 const dialect = new PgDialect();
@@ -612,5 +616,38 @@ describe('「현재 컨택원」 절 SQL', () => {
     );
     expect(q.sql).toContain('"contact_targets".assignment_id IN (');
     expect(q.sql).toContain('OR "contact_targets".assignment_id IS NULL');
+  });
+});
+
+describe('buildClauseSql — 열 종류 디스패치 순서', () => {
+  const sub = { source: 'attrs.지역', mode: 'text' as const, value: '서울' };
+
+  it('전체 검색(system.all + any)은 하위 조건으로 전개된다', () => {
+    const q = dialect.sqlToQuery(
+      buildClauseSql({ source: 'system.all', mode: 'any', value: '서울', subConditions: [sub] }),
+    );
+    expect(q.sql).toContain('ILIKE');
+  });
+
+  it('시스템ID 는 ID 목록만 받는다 — any 로 와도 하위 조건을 통과시키지 않고 FALSE 다', () => {
+    const q = dialect.sqlToQuery(
+      buildClauseSql({ source: 'system.resid', mode: 'any', value: '서울', subConditions: [sub] }),
+    );
+    expect(q.sql.trim()).toBe('FALSE');
+  });
+
+  it('페이지 훅(refs.extra)이 공용 분기보다 먼저다', () => {
+    const q = dialect.sqlToQuery(
+      buildClauseSql(
+        { source: 'system.resid', mode: 'idlist', value: '1', ranges: [{ from: 1, to: 1 }] },
+        {
+          resid: sqlTag`r`,
+          attrs: sqlTag`a`,
+          contactId: sqlTag`c`,
+          extra: () => sqlTag`EXTRA`,
+        },
+      ),
+    );
+    expect(q.sql.trim()).toBe('EXTRA');
   });
 });

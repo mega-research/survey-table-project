@@ -135,12 +135,18 @@ function ValueInput({
   // 여러 값(오른쪽 값 목록에서 체크한 값들) — 칩으로 보이고 × 로 하나씩 뺀다.
   const multi = decodeMultiClauseValue(value);
   if (multi) {
+    // 고정 선택지 열은 그 선택지의 글자(응답 상태의 레거시 값도 그 의미의 글자로) — 그 밖은 값 그대로.
+    // 선택지는 한 번만 만든다: 「전체 선택」은 컨택원 수백 명을 칩으로 만든다.
+    const choiceLabels = new Map(
+      (contactColumnChoices(source, { ...choiceContext, current: multi }) ?? []).map((o) => [
+        o.value,
+        o.label,
+      ]),
+    );
     const labelOf = (v: string): string => {
       if (v === FILTER_NONE_VALUE) return FILTER_NONE_LABEL;
       if (v === FILTER_NOT_NONE_VALUE) return FILTER_NOT_NONE_TOGGLE_LABEL;
-      // 고정 선택지 열은 그 선택지의 글자(응답 상태의 레거시 값도 그 의미의 글자로) — 그 밖은 값 그대로.
-      const choices = contactColumnChoices(source, { ...choiceContext, current: [v] });
-      return choices?.find((o) => o.value === v)?.label ?? v;
+      return choiceLabels.get(v) ?? v;
     };
     return (
       <div
