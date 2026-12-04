@@ -87,6 +87,12 @@ vi.mock('@/db', () => {
       },
       surveyResponses: {
         findFirst: vi.fn((...a: unknown[]) => {
+          // 같은 세션의 휴지통 행 판정(assertSessionNotTrashed — id · deletedAt 만 읽는다)은 응답 행 조회와 갈라 센다.
+          const columns = (a[0] as { columns?: Record<string, unknown> } | undefined)?.columns ?? {};
+          if (!('surveyId' in columns) && 'deletedAt' in columns) {
+            H.order.push('sessionTrash');
+            return Promise.resolve(undefined);
+          }
           H.order.push('responseRow');
           return H.responseFindFirst(...a);
         }),
@@ -302,6 +308,7 @@ describe('T2 부작용 순서', () => {
       'surveyGate',
       'trackB',
       'versionGate',
+      'sessionTrash', // 같은 세션의 응답이 휴지통이면 응답 초기화 — 가용성(중단) 판정보다 먼저
       'execute', // assertQuestionBelongsToResponse — INSERT 전 멤버십+PII
       'insert',
       'responseRow', // updateQuestionResponse → loadResponseRowForMutation
@@ -314,7 +321,7 @@ describe('T2 부작용 순서', () => {
   it('createBlankResponse 는 멤버십·머지 없이 같은 앞단 순서를 낸다', async () => {
     const result = await callCreate('blank', { versionId: VERSION_ID });
     expect(result).toMatchObject({ kind: 'created', id: 'r1' });
-    expect(H.order).toEqual(['headers', 'surveyGate', 'trackB', 'versionGate', 'insert']);
+    expect(H.order).toEqual(['headers', 'surveyGate', 'trackB', 'versionGate', 'sessionTrash', 'insert']);
   });
 });
 

@@ -618,6 +618,8 @@ export function useResponseLifecycle({
    * 유지되므로 다음 클릭 flush·이탈 beacon·최종 complete 가 안전망으로 남는다.
    */
   const runFlushPendingAnswers = async (background: boolean): Promise<boolean> => {
+    // 쓰던 응답이 지워졌다(응답 초기화 안내) — 더 보내지 않는다.
+    if (responseResetRef.current) return false;
     if (isAdminEdit || isPreview || pendingAnswerSavesRef.current.size === 0) return true;
     // 완료·차단 전환 직후 늦게 발사된 백그라운드 저장은 스킵한다 (서버는 in_progress 행만 갱신).
     if (background && (isCompleted || terminalBlocked)) return true;
@@ -886,7 +888,7 @@ export function useResponseLifecycle({
    * 본문은 handleResponse 에 있던 것 그대로다(응답 유실 방지 1단계에서 재시도가 다시 부르도록 함수로만 뗐다).
    */
   const startResponseCreation = (questionId: string, value: unknown, isRetry: boolean) => {
-    if (!loadedSurvey || !currentStep) return;
+    if (!loadedSurvey || !currentStep || responseResetRef.current) return;
     isCreatingResponseRef.current = true;
     // 로컬 초안(3단계) — 보내기 전에 세션 값을 기억한다. 응답 시작이 실패한 채 창을 닫아도 같은 기기에서 같은 세션으로 이어 간다.
     rememberSessionBeforeCreate();
@@ -911,6 +913,8 @@ export function useResponseLifecycle({
     }, { signal }));
     const trackedCreation: Promise<string | null> = creationRequest
       .then((result) => {
+        // 그 사이 응답 초기화 안내로 갔다 — 세션 키 · 화면 상태를 다시 쓰지 않는다.
+        if (responseResetRef.current) return null;
         if (result.kind === 'blocked') {
           // 서버가 일부러 막았다 — 다시 만들 일이 아니다(차단 화면이 이어받는다).
           failedCreationRef.current = null;
@@ -1190,6 +1194,8 @@ export function useResponseLifecycle({
 
   const handleSubmit = useCallback(async () => {
     if (submitInFlightRef.current) return;
+    // 쓰던 응답이 지워졌다(응답 초기화 안내) — 쿼터 판정을 기다리던 「제출」 클릭이 늦게 와도 새 행을 만들거나 옛 답을 보내지 않는다(Codex 리뷰).
+    if (responseResetRef.current) return;
     submitInFlightRef.current = true;
     setIsSubmitting(true);
     // 제출이 답 전부를 싣는다 — 기다리던 중간 저장 재시도는 버린다(제출과 엇갈려 「종결」을 받지 않게).
@@ -1447,6 +1453,9 @@ export function useResponseLifecycle({
           ...(rescueContextRef.current ? { rescueContext: rescueContextRef.current } : {}),
         });
 
+        // 제출이 나가 있는 사이 다른 저장이 응답 초기화를 받았다(제출이 먼저 커밋된 뒤 운영자가 지웠다) — 지운 응답이다. 세션 키 · 사본
+        // 정리(다른 탭이 이미 새로 시작했을 수 있다) · 완료 화면 · 종료 이동 없이 초기화 안내에 둔다(Codex 리뷰).
+        if (responseResetRef.current) return;
         // 완료 게이트 차단 — 제출이 성립하지 않았다. 아래 어떤 처리보다 먼저 갈라야 한다:
         // localStorage 세션 키를 지우면 재진입 시 같은 행을 못 찾아 이어가기가 끊기고,
         // 그대로 흘리면 차단당한 응답자가 감사 화면을 본다.

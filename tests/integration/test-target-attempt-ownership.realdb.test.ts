@@ -1016,6 +1016,33 @@ run('대상자 테스트 — 자기 회차의 응답이 휴지통에 있으면',
     expect(rows[0]?.n).toBe(1);
   });
 
+  it('같은 대상에 새 응답 B 가 생겼어도 지운 A 를 가리키는 회차의 재전송은 응답 초기화 신호 — B 는 그대로', async () => {
+    const bId = randomUUID();
+    await db.execute(sql`
+      INSERT INTO survey_responses (id,survey_id,question_responses,is_test,contact_target_id,session_id,is_completed,status)
+      VALUES (${bId},${surveyId},${JSON.stringify({ q1: 'B 답' })}::jsonb,true,${targetId},'b-session',false,'in_progress')
+    `);
+    try {
+      await expect(
+        db.transaction((tx) =>
+          acquireTestTargetResponse(tx, {
+            surveyId,
+            contactTargetId: targetId,
+            sessionId: 'tab-session',
+            attemptId,
+            currentStepId: 'step-1',
+          }),
+        ),
+      ).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
+      const rows = await db.execute<{ question_responses: Record<string, unknown>; session_id: string }>(
+        sql`SELECT question_responses, session_id FROM survey_responses WHERE id=${bId}`,
+      );
+      expect(rows[0]).toEqual({ question_responses: { q1: 'B 답' }, session_id: 'b-session' });
+    } finally {
+      await db.execute(sql`DELETE FROM survey_responses WHERE id=${bId}`);
+    }
+  });
+
   it('다른 세션이 같은 회차 id 로 오면 종전대로 다른 화면 거부', async () => {
     await expect(
       db.transaction((tx) =>

@@ -117,9 +117,9 @@ describe('updateQuestionResponse — progress_pct SET', () => {
   // 초기화 안내를 못 받는다(Codex 리뷰). 살아 있는 행의 상태 충돌만 CONFLICT.
   it('UPDATE 0행 + 그 사이 휴지통으로 → 응답 초기화 신호', async () => {
     updateReturningMock.mockResolvedValue([]);
-    findFirstMock
-      .mockResolvedValueOnce({ id: 'r1', surveyId: 's1', versionId: null })
-      .mockResolvedValueOnce({ deletedAt: new Date() });
+    findFirstMock.mockResolvedValueOnce({ id: 'r1', surveyId: 's1', versionId: null });
+    // 0행 사유 재조회(isResponseGone — select().limit()): 그 사이 휴지통으로.
+    selectLimitMock.mockResolvedValueOnce([{ id: 'q3' }]).mockResolvedValueOnce([{ deletedAt: new Date() }]);
     const { updateQuestionResponse } = await import('@/server/survey-response/services/response-answer-write');
     await expect(
       updateQuestionResponse({ responseId: 'r1', questionId: 'q3', value: 'v' }),
@@ -128,9 +128,8 @@ describe('updateQuestionResponse — progress_pct SET', () => {
 
   it('UPDATE 0행 + 그 사이 초기화로 행이 사라짐 → 응답 초기화 신호', async () => {
     updateReturningMock.mockResolvedValue([]);
-    findFirstMock
-      .mockResolvedValueOnce({ id: 'r1', surveyId: 's1', versionId: null })
-      .mockResolvedValueOnce(undefined);
+    findFirstMock.mockResolvedValueOnce({ id: 'r1', surveyId: 's1', versionId: null });
+    selectLimitMock.mockResolvedValueOnce([{ id: 'q3' }]).mockResolvedValueOnce([]);
     const { updateQuestionResponse } = await import('@/server/survey-response/services/response-answer-write');
     await expect(
       updateQuestionResponse({ responseId: 'r1', questionId: 'q3', value: 'v' }),
@@ -139,9 +138,8 @@ describe('updateQuestionResponse — progress_pct SET', () => {
 
   it('UPDATE 0행 + 살아 있는 행(상태 충돌) → 종전대로 CONFLICT', async () => {
     updateReturningMock.mockResolvedValue([]);
-    findFirstMock
-      .mockResolvedValueOnce({ id: 'r1', surveyId: 's1', versionId: null })
-      .mockResolvedValueOnce({ deletedAt: null });
+    findFirstMock.mockResolvedValueOnce({ id: 'r1', surveyId: 's1', versionId: null });
+    selectLimitMock.mockResolvedValueOnce([{ id: 'q3' }]).mockResolvedValueOnce([{ deletedAt: null }]);
     const { updateQuestionResponse } = await import('@/server/survey-response/services/response-answer-write');
     await expect(
       updateQuestionResponse({ responseId: 'r1', questionId: 'q3', value: 'v' }),

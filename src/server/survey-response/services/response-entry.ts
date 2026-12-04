@@ -36,6 +36,7 @@ import {
   toGateBlockedResult,
 } from './response-gate';
 import {
+  assertSessionNotTrashed,
   insertAnonymousTestResponse,
   insertResponseWithContactReuse,
 } from './response-row-create';
@@ -365,6 +366,9 @@ async function admitAndCreateResponseInner(
     survey,
     { isTest },
   );
+  // 이 세션의 응답이 휴지통에 있다(첫 답이 커밋된 뒤 결과를 못 받고 다시 보낸 사이 지웠다) — 설문 중단 · 마감 안내보다 응답 초기화가
+  // 먼저다(중간 저장 · 제출과 같은 순서, Codex 리뷰). 새 세션은 아래 게이트를 그대로 지난다.
+  await assertSessionNotTrashed(surveyId, sessionId);
   assertSurveyAcceptingResponses(survey, version, { contactTargetId, isTest });
 
   // PII 문항이면 INSERT 전에 암호화 — 평문이 순간이라도 DB(WAL 포함)에 닿지 않게 한다.

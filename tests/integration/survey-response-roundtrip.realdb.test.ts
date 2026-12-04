@@ -224,5 +224,14 @@ describe.skipIf(!isLocalDb)('surveyResponse.response procedure round-trip (real 
       .from(surveyResponsesTable)
       .where(eq(surveyResponsesTable.id, created.id));
     expect(row).toEqual({ status: 'in_progress', questionResponses: { [question.id]: '홍길동' } });
+
+    // 설문을 중단해도 지운 세션의 응답 시작 재전송은 중단 안내가 아니라 응답 초기화 신호다(Codex 리뷰). 새 세션은 중단 안내 그대로.
+    await db.update(surveysTable).set({ isPaused: true }).where(eq(surveysTable.id, survey.id));
+    await expect(client.response.createWithFirstAnswer(start)).rejects.toMatchObject({
+      code: 'RESPONSE_RESET',
+    });
+    await expect(
+      client.response.createWithFirstAnswer({ ...start, sessionId: 'reset-signal-session-2' }),
+    ).resolves.toMatchObject({ kind: 'blocked', reason: 'survey_paused' });
   });
 });

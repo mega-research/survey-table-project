@@ -2135,6 +2135,62 @@ describe('지운 응답 — 응답 초기화 안내', () => {
     expect(saveDraft).toHaveBeenCalledTimes(1);
   });
 
+  // 쿼터 판정을 기다리던 「제출」이 초기화 뒤에 와도 새 행을 만들거나 옛 답을 보내지 않는다(Codex 리뷰).
+  it('초기화 뒤의 제출은 아무것도 보내지 않는다', async () => {
+    saveDraft.mockRejectedValue(reset());
+    const args = baseArgs({ currentResponseId: 'resp-1' });
+    const { result } = renderHook(() => useResponseLifecycle(args));
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await advance(5000);
+    expect(args.setDuplicateStatus).toHaveBeenCalledWith({ kind: 'blocked', reason: 'response_reset' });
+
+    await act(async () => {
+      await result.current.handleSubmit();
+    });
+    expect(createBlank).not.toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(SESSION_KEY)).toBeNull();
+  });
+
+  // 제출이 서버에 먼저 커밋된 뒤 운영자가 지웠고, 병렬 중간 저장의 초기화가 제출 성공보다 먼저 왔다 — 늦은 성공이 완료 화면 · 종료 이동
+  // · 세션 키 정리(다른 탭이 이미 새로 시작했을 수 있다)를 하지 않는다(Codex 리뷰).
+  it('초기화 뒤에 도착한 제출 성공은 완료 화면 · 키 정리를 하지 않는다', async () => {
+    let finishComplete: (v: unknown) => void = () => {};
+    complete.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishComplete = resolve;
+        }),
+    );
+    saveDraft.mockRejectedValue(reset());
+    const args = baseArgs({ currentResponseId: 'resp-1' });
+    const { result } = renderHook(() => useResponseLifecycle(args));
+
+    let submitting: Promise<void> = Promise.resolve();
+    act(() => {
+      submitting = result.current.handleSubmit();
+    });
+    await advance(0);
+    expect(complete).toHaveBeenCalledTimes(1);
+
+    // 제출이 나가 있는 사이 입력 → 중간 저장이 응답 초기화를 받는다. 그 뒤 다른 탭이 새 세션으로 시작했다.
+    act(() => {
+      result.current.handleResponse('q2', '답');
+    });
+    await advance(5000);
+    expect(args.setDuplicateStatus).toHaveBeenCalledWith({ kind: 'blocked', reason: 'response_reset' });
+    window.localStorage.setItem(SESSION_KEY, 'session-new-tab');
+
+    await act(async () => {
+      finishComplete({ id: 'resp-1', status: 'completed' });
+      await submitting;
+    });
+    expect(args.setIsCompleted).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(SESSION_KEY)).toBe('session-new-tab');
+  });
+
   it('떠난 화면에 늦게 온 초기화는 전역 응답 상태(새 화면의 것)를 비우지 않는다', async () => {
     let rejectSave: (err: unknown) => void = () => {};
     saveDraft.mockImplementation(

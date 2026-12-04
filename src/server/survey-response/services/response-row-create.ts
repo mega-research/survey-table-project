@@ -11,6 +11,7 @@ import { extractDraftSeq } from '../domain/draft-seq';
 import { decideResponseReuse } from '../domain/lifecycle';
 import type { SurveyResponse } from '../domain/response';
 import { reopenQuotaClosedResponse } from './quota-reopen';
+import { isResponseGone } from './response-answer-write';
 import { responseResetError } from './response-reset';
 import {
   type TestResponseResetFields,
@@ -161,7 +162,8 @@ export async function settleReuseCandidate(
     if (await reviveDroppedResponse(candidate.id)) {
       return { ok: true, row: { ...candidate, status: 'in_progress' } };
     }
-    // 되살리기 경합 — 종결 상태로 넘어갔다고 보고 차단한다.
+    // 되살리기 경합 — 그 사이 지웠으면(휴지통 · 초기화) 응답 초기화 신호(Codex 리뷰), 아니면 종결 상태로 넘어갔다고 보고 차단한다.
+    if (await isResponseGone(candidate.id)) throw responseResetError();
     return {
       ok: false,
       reason: candidate.contactTargetId != null ? 'token_already_used' : 'device_already_responded',
@@ -186,7 +188,7 @@ export async function settleReuseCandidate(
  * 그 탭이 쓰던 응답이다 — 그 탭의 늦은 응답 시작이 같은 대상의 새 응답(다른 세션)을 물려받아 옛 답을 쓰지 않게, 대상의 열린
  * 행을 물려받기 전에 묻는다(Codex 리뷰). 초기화(행 삭제)된 세션은 행이 없어 가를 수 없다 — 감수(D4-spec 「정하지 않은 갈림」).
  */
-async function assertSessionNotTrashed(
+export async function assertSessionNotTrashed(
   surveyId: string,
   sessionId: string,
 ): Promise<void> {

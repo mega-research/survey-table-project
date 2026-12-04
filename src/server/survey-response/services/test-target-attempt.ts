@@ -153,12 +153,13 @@ export async function acquireTestTargetResponse(
     .limit(1);
   // 이 화면의 회차가 가리키던 응답이 휴지통으로 갔다(첫 답이 커밋된 뒤 응답을 못 받고 다시 보낸 사이) — 다른 화면의 회차가
   // 아니라 지운 자기 응답이다. 응답 초기화 신호로 돌려 처음 화면 안내로 잇는다(Codex 리뷰). 살아 있는 다른 회차와의 충돌은 아래 종전대로.
+  // 같은 대상에 새 응답 B 가 이미 생겼어도(지운 A 뒤) 이 회차가 가리키는 것은 A 다 — 조회된 행과 다르면 A 의 상태를 본다(Codex 리뷰).
   if (
     priorAttempt &&
-    !response &&
     priorAttempt.status === 'active' &&
     priorAttempt.sessionId === input.sessionId &&
-    priorAttempt.responseId != null
+    priorAttempt.responseId != null &&
+    priorAttempt.responseId !== response?.id
   ) {
     const [own] = await tx
       .select({ deletedAt: surveyResponses.deletedAt })

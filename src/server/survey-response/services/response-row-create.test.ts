@@ -140,10 +140,19 @@ describe('insertResponseWithContactReuse — 컨택 재사용', () => {
 
   it('되살리기가 경합에 지면 차단한다', async () => {
     selectQueue.push([row({ status: 'drop' })]);
+    selectQueue.push([{ deletedAt: null }]); // 0행 사유 재조회 — 살아 있다(종결로 넘어감)
     updateReturning.mockResolvedValue([]);
     const res = await call();
 
     expect(res).toEqual({ kind: 'blocked', reason: 'token_already_used' });
+  });
+
+  // 유휴 행을 읽은 뒤 운영자가 지웠다 — 「이미 응답함」이 아니라 응답 초기화 신호(Codex 리뷰).
+  it('되살리는 사이 휴지통으로 갔으면 응답 초기화 신호', async () => {
+    selectQueue.push([row({ status: 'drop' })]);
+    selectQueue.push([{ deletedAt: new Date() }]);
+    updateReturning.mockResolvedValue([]);
+    await expect(call()).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
   });
 });
 
