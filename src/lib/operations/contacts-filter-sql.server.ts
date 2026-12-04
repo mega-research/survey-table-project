@@ -7,8 +7,10 @@ import type { NumRange, Parity } from './range-list';
 import {
   FILTER_SOURCE,
   UNSUBSCRIBE_RESULT_CODE_KEYWORD,
+  contactColumnKindOf,
   escapeLikePattern,
   isUnsubscribeResultCode,
+  type ContactColumnKind,
   type FilterClause,
   type FilterCondition,
 } from './filter-shared';
@@ -205,7 +207,8 @@ function paritySql(expr: SQL, parity: Parity): SQL {
 }
 
 /**
- * 단일 절 SQL. cond.source 와 mode 별로 분기.
+ * 단일 절 SQL — 페이지 전용 훅(`refs.extra`) → 전체 컬럼 검색(`any`) 전개 → 열 종류별 술어(`CONTACT_COLUMN_SQL`).
+ * 열이 받지 않는 모드·조사 대상 열이 아닌 source 는 FALSE 다.
  *
  * SECURITY: cond.source 는 호출자에서 contactColumns 화이트리스트 검증 끝난 값만
  * 전달된다고 가정. value/from/to/blindIndex/key 모두 parameter binding 으로 안전.
@@ -221,19 +224,6 @@ export function buildClauseSql(
   const extraSql = refs.extra?.(cond) ?? null;
   if (extraSql) return extraSql;
 
-  if (cond.source === FILTER_SOURCE.RESID) {
-    if (cond.mode === 'idlist') {
-      if (cond.parity) return paritySql(refs.resid, cond.parity);
-      if (!cond.ranges || cond.ranges.length === 0) return sql`FALSE`;
-      return rangesToSql(refs.resid, cond.ranges);
-    }
-    return sql`FALSE`;
-  }
-
-  if (cond.mode === 'in') {
-    return buildInClauseSql(cond, refs);
-  }
-
   if (cond.mode === 'any') {
     // 전체 컬럼 검색 — 하위 조건 OR 전개. 자체 괄호로 외부 AND 결합에 안전.
     const subs = (cond.subConditions ?? []).map((c) => buildClauseSql(c, refs));
@@ -241,7 +231,42 @@ export function buildClauseSql(
     return sql`(${sql.join(subs, sql` OR `)})`;
   }
 
-  if (cond.source === FILTER_SOURCE.CONTACT_RESULT && cond.mode === 'enum') {
+  const kind = contactColumnKindOf(cond.source);
+  if (!kind) return sql`FALSE`;
+  // in 모드(헤더 체크박스·여러 값): includeNull("— 인 것만")·excludeNull("— 제외")은 값 없이도 성립한다.
+  if (
+    cond.mode === 'in' &&
+    (cond.values ?? []).length === 0 &&
+    cond.includeNull !== true &&
+    cond.excludeNull !== true
+  ) {
+    return sql`FALSE`;
+  }
+  return CONTACT_COLUMN_SQL[kind].predicate(cond, refs) ?? sql`FALSE`;
+}
+
+/** in 모드 값 목록 → `expr IN (...)`. `ANY(${arr})` 는 length=1 silent unwrap 함정이 있어 sql.join 으로 조립한다. */
+function inListSql(expr: SQL, values: readonly string[]): SQL {
+  return sql`${expr} IN (${sql.join(
+    values.map((v) => sql`${v}`),
+    sql`, `,
+  )})`;
+}
+
+/** 값 하나씩의 조건을 OR 로 — 'none'(IS NULL) 이 섞일 수 있는 어휘 열. 자체 괄호로 외부 AND 결합에 안전. */
+function orEachSql(values: readonly string[], condOf: (value: string) => SQL): SQL {
+  return sql`(${sql.join(values.map(condOf), sql` OR `)})`;
+}
+
+function residPredicate(cond: FilterCondition, refs: ClauseColumnRefs): SQL | null {
+  if (cond.mode !== 'idlist') return null;
+  if (cond.parity) return paritySql(refs.resid, cond.parity);
+  if (!cond.ranges || cond.ranges.length === 0) return sql`FALSE`;
+  return rangesToSql(refs.resid, cond.ranges);
+}
+
+function contactResultPredicate(cond: FilterCondition): SQL | null {
+  if (cond.mode === 'enum') {
     // includeNull = "결과 없음" — 회차 이력이 없거나 최신 회차 result_code 가 NULL.
     // 표(latestResultCode ?? '—')와 같은 판정이라 화면과 필터가 어긋나지 않는다.
     if (cond.includeNull === true) return sql`${latestResultCodeExpr} IS NULL`;
@@ -250,28 +275,45 @@ export function buildClauseSql(
       ? sql`(${latestResultCodeExpr} = ${cond.value} OR ${isUnsubscribedSql})`
       : sql`${latestResultCodeExpr} = ${cond.value}`;
   }
+  if (cond.mode !== 'in') return null;
+  // 코드 IN 절과 "결과 없음"(IS NULL) 을 OR 로 묶는다 — NULL 은 IN 목록으로 표현 불가.
+  const values = cond.values ?? [];
+  const parts: SQL[] = [];
+  if (values.length > 0) parts.push(inListSql(latestResultCodeExpr, values));
+  if (cond.includeNull === true) parts.push(sql`${latestResultCodeExpr} IS NULL`);
+  // 수신거부 코드가 선택에 포함되면 메일 경로 수신거부(해지 링크·발송 스킵)도 함께 잡는다.
+  if (values.some((v) => isUnsubscribeResultCode(v))) parts.push(isUnsubscribedSql);
+  return sql`(${sql.join(parts, sql` OR `)})`;
+}
 
-  if (cond.source === FILTER_SOURCE.WEB && cond.mode === 'boolean') {
-    return webStatusCondSql(cond.value);
-  }
-
-  if (cond.source === FILTER_SOURCE.CONTACT_OWNER && cond.mode === 'enum') {
+function contactOwnerPredicate(cond: FilterCondition): SQL | null {
+  if (cond.mode === 'enum') {
     // 배정 없음 = assignment_id IS NULL. 값 검증(이 설문·파티션의 컨택원)은 파서 책임.
     if (cond.includeNull === true) return sql`${CONTACT_OWNER_COL} IS NULL`;
     return sql`${CONTACT_OWNER_COL} = ${cond.value}`;
   }
+  if (cond.mode !== 'in') return null;
+  // 컨택원 IN 목록과 배정 없음(IS NULL)을 OR 로 묶는다 — NULL 은 IN 으로 표현 불가.
+  const values = cond.values ?? [];
+  const parts: SQL[] = [];
+  if (values.length > 0) parts.push(inListSql(CONTACT_OWNER_COL, values));
+  if (cond.includeNull === true) parts.push(sql`${CONTACT_OWNER_COL} IS NULL`);
+  return sql`(${sql.join(parts, sql` OR `)})`;
+}
 
-  if (cond.source === FILTER_SOURCE.EMAIL && cond.mode === 'boolean') {
-    return mailStatusCondSql(cond.value);
-  }
+/** 어휘 열(응답 상태·메일·링크 클릭) — 조건 줄은 boolean 값 하나, 열 머리는 값마다 OR. */
+function vocabularyPredicate(condOf: (value: string) => SQL) {
+  return (cond: FilterCondition): SQL | null => {
+    if (cond.mode === 'boolean') return condOf(cond.value);
+    if (cond.mode === 'in') return orEachSql(cond.values ?? [], condOf);
+    return null;
+  };
+}
 
-  if (cond.source === FILTER_SOURCE.LINK_CLICK && cond.mode === 'boolean') {
-    return linkClickCondSql(cond.value);
-  }
-
-  if (cond.source.startsWith(FILTER_SOURCE.ATTRS_PREFIX) && cond.mode === 'idlist') {
+function attrsPredicate(cond: FilterCondition, refs: ClauseColumnRefs): SQL | null {
+  const key = cond.source.slice(FILTER_SOURCE.ATTRS_PREFIX.length);
+  if (cond.mode === 'idlist') {
     // NO 같은 숫자 attrs 컬럼의 숫자 검색 (예: "3", "10-13, 15").
-    const key = cond.source.slice(FILTER_SOURCE.ATTRS_PREFIX.length);
     // 숫자 가드는 반드시 CASE — `regex AND cast` 는 planner 가 AND 평가 순서를
     // 보장하지 않아 비숫자 값에서 cast 에러가 날 수 있다. 앞자리 0 은 그대로 숫자로 읽힌다.
     const numExpr = sql`(CASE WHEN ${refs.attrs}->>${key} ~ '^[0-9]+$' THEN (${refs.attrs}->>${key})::numeric END)`;
@@ -288,16 +330,29 @@ export function buildClauseSql(
     }
     return sql`(${sql.join(conds, sql` OR `)})`;
   }
-
-  if (cond.source.startsWith(FILTER_SOURCE.ATTRS_PREFIX) && cond.mode === 'text') {
-    const key = cond.source.slice(FILTER_SOURCE.ATTRS_PREFIX.length);
+  if (cond.mode === 'text') {
     const escaped = escapeLikePattern(cond.value);
     return sql`${refs.attrs}->>${key} ILIKE '%' || ${escaped} || '%'`;
   }
+  if (cond.mode !== 'in') return null;
+  if (cond.excludeNull === true) {
+    // 키 부재(NULL)와 빈 문자열을 함께 제외 — 표가 둘 다 '—' 로 그린다.
+    return sql`(${refs.attrs}->>${key} IS NOT NULL AND ${refs.attrs}->>${key} <> '')`;
+  }
+  const values = cond.values ?? [];
+  const parts: SQL[] = [];
+  if (values.length > 0) parts.push(inListSql(sql`${refs.attrs}->>${key}`, values));
+  if (cond.includeNull === true) {
+    // 키 부재(NULL)와 빈 문자열을 함께 접는다 — 표가 둘 다 '—' 로 그린다.
+    parts.push(sql`(${refs.attrs}->>${key} IS NULL OR ${refs.attrs}->>${key} = '')`);
+  }
+  return sql`(${sql.join(parts, sql` OR `)})`;
+}
 
-  if (cond.source.startsWith(FILTER_SOURCE.PII_PREFIX) && cond.mode === 'exact') {
+function piiPredicate(cond: FilterCondition, refs: ClauseColumnRefs): SQL | null {
+  const columnKey = cond.source.slice(FILTER_SOURCE.PII_PREFIX.length);
+  if (cond.mode === 'exact') {
     if (!cond.blindIndex) return sql`FALSE`;
-    const columnKey = cond.source.slice(FILTER_SOURCE.PII_PREFIX.length);
     return sql`EXISTS (
       SELECT 1 FROM contact_pii pp
       WHERE pp.contact_target_id = ${refs.contactId}
@@ -305,8 +360,18 @@ export function buildClauseSql(
         AND pp.blind_index = ${cond.blindIndex}
     )`;
   }
-
-  return sql`FALSE`;
+  if (cond.mode !== 'in') return null;
+  // pii 의 in 모드는 "값 없음"/"값 있음" 전용 (파서가 그 외를 통과시키지 않는다).
+  // contact_pii 행은 빈 값/정규화 후 빈 값이면 애초에 생성되지 않으므로 행 부재가 곧
+  // 미기재다 — 표의 '—' 표시와 같은 판정.
+  const piiExists = sql`EXISTS (
+    SELECT 1 FROM contact_pii pp
+    WHERE pp.contact_target_id = ${refs.contactId}
+      AND pp.column_key = ${columnKey}
+  )`;
+  if (cond.excludeNull === true) return piiExists;
+  if (cond.includeNull !== true) return sql`FALSE`;
+  return sql`NOT ${piiExists}`;
 }
 
 /**
@@ -400,109 +465,6 @@ export function defaultSortOrderExprs(
 }
 
 /**
- * mode === 'in' (헤더 체크박스 필터) 절 SQL. 컬럼 내 OR = IN 목록.
- *
- * 값은 전부 parameter binding — `ANY(${arr})` 는 length=1 silent unwrap 함정이
- * 있어 sql.join 으로 IN (...) 을 직접 조립한다.
- */
-function buildInClauseSql(cond: FilterCondition, refs: ClauseColumnRefs): SQL {
-  const values = cond.values ?? [];
-  // includeNull("— 인 것만")·excludeNull("— 제외")은 값 없이도 조건이 성립한다.
-  if (values.length === 0 && cond.includeNull !== true && cond.excludeNull !== true) {
-    return sql`FALSE`;
-  }
-
-  if (cond.source === FILTER_SOURCE.CONTACT_RESULT) {
-    // 코드 IN 절과 "결과 없음"(IS NULL) 을 OR 로 묶는다 — NULL 은 IN 목록으로 표현 불가.
-    const parts: SQL[] = [];
-    if (values.length > 0) {
-      parts.push(
-        sql`${latestResultCodeExpr} IN (${sql.join(
-          values.map((v) => sql`${v}`),
-          sql`, `,
-        )})`,
-      );
-    }
-    if (cond.includeNull === true) parts.push(sql`${latestResultCodeExpr} IS NULL`);
-    // 수신거부 코드가 선택에 포함되면 메일 경로 수신거부(해지 링크·발송 스킵)도 함께 잡는다.
-    if (values.some((v) => isUnsubscribeResultCode(v))) parts.push(isUnsubscribedSql);
-    return sql`(${sql.join(parts, sql` OR `)})`;
-  }
-
-  if (cond.source === FILTER_SOURCE.CONTACT_OWNER) {
-    // 컨택원 IN 목록과 배정 없음(IS NULL)을 OR 로 묶는다 — NULL 은 IN 으로 표현 불가.
-    const parts: SQL[] = [];
-    if (values.length > 0) {
-      parts.push(
-        sql`${CONTACT_OWNER_COL} IN (${sql.join(
-          values.map((v) => sql`${v}`),
-          sql`, `,
-        )})`,
-      );
-    }
-    if (cond.includeNull === true) parts.push(sql`${CONTACT_OWNER_COL} IS NULL`);
-    return sql`(${sql.join(parts, sql` OR `)})`;
-  }
-
-  if (cond.source === FILTER_SOURCE.WEB) {
-    // 다중 선택은 상태 조건 OR 전개 — 자체 괄호로 외부 AND 결합에 안전.
-    const conds = values.map(webStatusCondSql);
-    return sql`(${sql.join(conds, sql` OR `)})`;
-  }
-
-  if (cond.source === FILTER_SOURCE.EMAIL) {
-    // 'none'(IS NULL) 이 섞일 수 있어 IN 목록 대신 조건 OR 전개.
-    const conds = values.map(mailStatusCondSql);
-    return sql`(${sql.join(conds, sql` OR `)})`;
-  }
-
-  if (cond.source === FILTER_SOURCE.LINK_CLICK) {
-    const conds = values.map(linkClickCondSql);
-    return sql`(${sql.join(conds, sql` OR `)})`;
-  }
-
-  if (cond.source.startsWith(FILTER_SOURCE.PII_PREFIX)) {
-    // pii 의 in 모드는 "값 없음"/"값 있음" 전용 (파서가 그 외를 통과시키지 않는다).
-    // contact_pii 행은 빈 값/정규화 후 빈 값이면 애초에 생성되지 않으므로 행 부재가 곧
-    // 미기재다 — 표의 '—' 표시와 같은 판정.
-    const columnKey = cond.source.slice(FILTER_SOURCE.PII_PREFIX.length);
-    const piiExists = sql`EXISTS (
-      SELECT 1 FROM contact_pii pp
-      WHERE pp.contact_target_id = ${refs.contactId}
-        AND pp.column_key = ${columnKey}
-    )`;
-    if (cond.excludeNull === true) return piiExists;
-    if (cond.includeNull !== true) return sql`FALSE`;
-    return sql`NOT ${piiExists}`;
-  }
-
-  if (cond.source.startsWith(FILTER_SOURCE.ATTRS_PREFIX)) {
-    const key = cond.source.slice(FILTER_SOURCE.ATTRS_PREFIX.length);
-    if (cond.excludeNull === true) {
-      // 키 부재(NULL)와 빈 문자열을 함께 제외 — 표가 둘 다 '—' 로 그린다.
-      return sql`(${refs.attrs}->>${key} IS NOT NULL AND ${refs.attrs}->>${key} <> '')`;
-    }
-    const parts: SQL[] = [];
-    if (values.length > 0) {
-      parts.push(
-        sql`${refs.attrs}->>${key} IN (${sql.join(
-          values.map((v) => sql`${v}`),
-          sql`, `,
-        )})`,
-      );
-    }
-    if (cond.includeNull === true) {
-      // 키 부재(NULL)와 빈 문자열을 함께 접는다 — 표가 둘 다 '—' 로 그린다.
-      parts.push(sql`(${refs.attrs}->>${key} IS NULL OR ${refs.attrs}->>${key} = '')`);
-    }
-    return sql`(${sql.join(parts, sql` OR `)})`;
-  }
-
-  // 그 외 in 미지원 source — distinct 열거 자체가 불가하므로 절 성립 불가.
-  return sql`FALSE`;
-}
-
-/**
  * 절 배열 → WHERE 절. 좌→우 평가, 각 절 (...) 괄호로 우선순위 모호함 제거.
  *
  * 혼합 AND/OR 는 누적마다 명시적 괄호로 그룹화해 좌→우 평가를 강제한다.
@@ -532,3 +494,50 @@ export function buildContactsFilterSql(
   }
   return expr;
 }
+
+/** 열 종류 하나의 서버 쪽 — 술어와 값 목록 식. */
+export interface ContactColumnSqlAdapter {
+  /** 조건 하나 → 술어. 이 열이 받지 않는 모드면 null(→ FALSE). in 모드의 빈 값 가드는 `buildClauseSql` 이 먼저 본다. */
+  predicate: (cond: FilterCondition, refs: ClauseColumnRefs) => SQL | null;
+  /**
+   * 값 목록 식 — 값별 인원을 셀 때의 값(컨택원 수정 오른쪽 값 목록). NULL 은 열 정의 표의 `emptyChoiceValue`
+   * 인원이다. 값을 늘어놓을 수 없는 열(시스템ID·개인정보)은 null.
+   */
+  facetValueExpr: ((source: string) => SQL) | null;
+}
+
+/**
+ * 조사 대상 열의 서버 adapter — 열 정의 표(`filter-shared` 의 `CONTACT_COLUMN_DEFINITIONS`)와 같은 키의 `Record` 라
+ * 열 종류를 더하면 술어·값 목록 식의 빈 칸을 tsc 가 호명한다. 표시·필터·정렬이 같은 SQL 식을 쓰는 규칙은 그대로다
+ * (`effectiveMailStatusExpr` · `linkClickStateExpr` · `matchedResponseSubquery`).
+ */
+export const CONTACT_COLUMN_SQL: Record<ContactColumnKind, ContactColumnSqlAdapter> = {
+  'system.resid': { predicate: residPredicate, facetValueExpr: null },
+  'system.contact_result': {
+    predicate: contactResultPredicate,
+    facetValueExpr: () => latestResultCodeExpr,
+  },
+  'system.web': {
+    predicate: vocabularyPredicate(webStatusCondSql),
+    facetValueExpr: () => matchedResponseSubquery(sql`status`),
+  },
+  'system.email_count': {
+    predicate: vocabularyPredicate(mailStatusCondSql),
+    facetValueExpr: () => effectiveMailStatusExpr,
+  },
+  'system.link_click': {
+    predicate: vocabularyPredicate(linkClickCondSql),
+    facetValueExpr: () => linkClickStateExpr,
+  },
+  'system.contact_owner': {
+    predicate: contactOwnerPredicate,
+    facetValueExpr: () => sql`${CONTACT_OWNER_COL}::text`,
+  },
+  attrs: {
+    predicate: attrsPredicate,
+    // 빈 문자열과 키 부재를 한 값(빈 값)으로 접는다 — 표가 둘 다 '—' 로 그린다.
+    facetValueExpr: (source) =>
+      sql`NULLIF("contact_targets".attrs->>${source.slice(FILTER_SOURCE.ATTRS_PREFIX.length)}, '')`,
+  },
+  pii: { predicate: piiPredicate, facetValueExpr: null },
+};

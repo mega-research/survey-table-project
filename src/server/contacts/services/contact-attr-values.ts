@@ -10,7 +10,7 @@ import {
   targetScopeCondition,
   type OperationsDataScope,
 } from '@/server/data-scope';
-import { FILTER_NONE_VALUE, FILTER_SOURCE } from '@/lib/operations/filter-shared';
+import { FILTER_SOURCE, shapeColumnValues } from '@/lib/operations/filter-shared';
 import {
   type FieldworkShare,
   shareHiddenAttrsKey,
@@ -143,17 +143,18 @@ export async function listContactAttrValues(
       .limit(1),
   ]);
 
-  const truncated = rows.length > ATTR_VALUES_CHECKBOX_LIMIT;
-  // SQL ORDER BY 1 은 텍스트 사전순 — 체크박스 목록은 자연 정렬(숫자 인식)로 재정렬.
-  // 체크박스 케이스(≤상한)는 전체가 조회되므로 후정렬로 충분하다.
-  const values = rows
-    .slice(0, ATTR_VALUES_CHECKBOX_LIMIT)
-    .map((r) => r.v)
-    // 센티널과 같은 실제 값은 선택지에서 제외 — 파서가 빈 값으로 승격시키므로
-    // 노출하면 사용자가 고른 값과 다른 행이 걸린다.
-    .filter((v) => v !== FILTER_NONE_VALUE)
-    .sort((a, b) => a.localeCompare(b, 'ko', { numeric: true }));
-  return { values, truncated, hasEmpty: emptyRows.length > 0 };
+  // SQL ORDER BY 1 은 텍스트 사전순 — 체크박스 목록은 자연 정렬(숫자 인식)로 재정렬하고, 센티널과 같은 실제 값은
+  // 선택지에서 뺀다(파서가 빈 값으로 승격시키므로 노출하면 고른 값과 다른 행이 걸린다). 상한을 넘으면 글자 칸 폴백.
+  // 체크박스 케이스(≤상한)는 전체가 조회되므로 후정렬로 충분하다 — 값 목록 후처리 한 벌(shapeColumnValues).
+  const shaped = shapeColumnValues(
+    rows.map((r) => ({ value: r.v })),
+    { limit: ATTR_VALUES_CHECKBOX_LIMIT, overflow: 'flag' },
+  );
+  return {
+    values: shaped.values.map((r) => r.value),
+    truncated: shaped.overflowed,
+    hasEmpty: emptyRows.length > 0,
+  };
 }
 
 /**

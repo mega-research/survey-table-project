@@ -3,18 +3,15 @@ import { sql, type SQL } from 'drizzle-orm';
 import 'server-only';
 
 import { db } from '@/db';
+import { CONTACT_COLUMN_SQL } from '@/lib/operations/contacts-filter-sql.server';
 import {
-  effectiveMailStatusExpr,
-  latestResultCodeExpr,
-  matchedResponseSubquery,
-} from '@/lib/operations/contacts-filter-sql.server';
-import {
+  CONTACT_COLUMN_DEFINITIONS,
   FILTER_NONE_LABEL,
   FILTER_NONE_VALUE,
   FILTER_SOURCE,
-  MAIL_FILTER_OPTIONS,
-  WEB_FILTER_OPTIONS,
-  contactResultFilterOptions,
+  contactColumnChoices,
+  contactColumnKindOf,
+  shapeColumnValues,
 } from '@/lib/operations/filter-shared';
 import { testFlagForScope, type OperationsDataScope } from '@/server/data-scope';
 import { listAssignmentOptions } from '@/server/read-models/contact-assignment-options';
@@ -26,9 +23,11 @@ import { ATTR_VALUES_CHECKBOX_LIMIT, assertAttrColumnAllowed } from './contact-a
 /**
  * 컨택원 수정 화면 오른쪽 값 목록 — 조건 줄이 고른 열의 값과 값별 인원(명단 전체 기준).
  *
- * 체크박스로 그리는 열은 조사 대상 열 머리 필터와 같은 기준이다: 결과코드·응답 상태·메일·
- * 현재 컨택원은 고정 선택지, attrs 는 값 종류가 체크박스 상한(20) 이하일 때만. 그 밖(시스템ID·
- * 개인정보·값이 많은 attrs)은 'many' 로 답해 화면이 조건에 맞는 대상 목록을 그린다.
+ * 체크박스로 그리는 열은 조사 대상 열 머리 필터와 같은 기준이다: 고정 선택지 열(결과코드·응답 상태·메일·
+ * 현재 컨택원)은 열 정의 표의 선택지(`contactColumnChoices`), 명단 열은 값 종류가 체크박스 상한(20) 이하일 때만.
+ * 그 밖(시스템ID·개인정보·값이 많은 명단 열)은 'many' 로 답해 화면이 조건에 맞는 대상 목록을 그린다.
+ * 값 식은 서버 adapter(`CONTACT_COLUMN_SQL` 의 `facetValueExpr`)가, 이 화면이 받지 않는 열(링크 클릭)은
+ * 열 정의 표의 `inAssignmentEditor` 가 정한다.
  */
 export async function listAssignmentFacets(
   surveyId: string,
@@ -36,64 +35,41 @@ export async function listAssignmentFacets(
   source: string,
 ): Promise<AssignmentFacetsOutput> {
   const isTest = testFlagForScope(scope);
+  const kind = contactColumnKindOf(source);
+  const definition = kind ? CONTACT_COLUMN_DEFINITIONS[kind] : null;
+  if (!kind || !definition?.inAssignmentEditor) {
+    throw new ORPCError('BAD_REQUEST', { message: '값 목록을 낼 수 없는 열입니다.' });
+  }
+  const valueExprOf = CONTACT_COLUMN_SQL[kind].facetValueExpr;
+  if (!valueExprOf) return { kind: 'many' };
 
-  if (source.startsWith(FILTER_SOURCE.ATTRS_PREFIX)) {
-    const key = source.slice(FILTER_SOURCE.ATTRS_PREFIX.length);
-    await assertAttrColumnAllowed(surveyId, key, scope);
-    // 빈 문자열과 키 부재를 한 값(빈 값)으로 접는다 — 표가 둘 다 '—' 로 그린다.
-    const valueExpr = sql`NULLIF("contact_targets".attrs->>${key}, '')`;
-    const counts = await countBy(surveyId, isTest, valueExpr, ATTR_VALUES_CHECKBOX_LIMIT + 2);
-    const nonEmpty = counts.filter((c) => c.value !== null);
-    if (nonEmpty.length > ATTR_VALUES_CHECKBOX_LIMIT) return { kind: 'many' };
-    const values = nonEmpty
-      // 센티널과 같은 실제 값은 선택지에서 뺀다 — 파서가 빈 값으로 승격시킨다.
-      .filter((c) => c.value !== FILTER_NONE_VALUE)
-      .map((c) => ({ value: c.value!, label: c.value!, count: c.count }))
-      .sort((a, b) => a.value.localeCompare(b.value, 'ko', { numeric: true }));
+  if (definition.filterMode === 'values') {
+    await assertAttrColumnAllowed(surveyId, source.slice(FILTER_SOURCE.ATTRS_PREFIX.length), scope);
+    const counts = await countBy(
+      surveyId,
+      isTest,
+      valueExprOf(source),
+      ATTR_VALUES_CHECKBOX_LIMIT + 2,
+    );
+    // 센티널과 같은 실제 값은 선택지에서 뺀다 — 파서가 빈 값으로 승격시킨다(shapeColumnValues).
+    const shaped = shapeColumnValues(counts, { limit: ATTR_VALUES_CHECKBOX_LIMIT, overflow: 'flag' });
+    if (shaped.overflowed) return { kind: 'many' };
+    const values = shaped.values.map((c) => ({ value: c.value, label: c.value, count: c.count }));
     return withNone(values, counts);
   }
 
-  if (source === FILTER_SOURCE.CONTACT_RESULT) {
-    const resultCodes = await getContactResultCodes(surveyId);
-    const counts = await countBy(surveyId, isTest, latestResultCodeExpr);
-    return fixed(contactResultFilterOptions(resultCodes), counts);
-  }
-
-  if (source === FILTER_SOURCE.WEB) {
-    const counts = await countBy(surveyId, isTest, matchedResponseSubquery(sql`status`));
-    // 응답 없음은 'none' 값이 고정 선택지 안에 있다 (표의 '—').
-    return fixed(
-      WEB_FILTER_OPTIONS.map((o) => ({ value: o.value, label: o.label })),
-      counts.map((c) => (c.value === null ? { ...c, value: 'none' } : c)),
-    );
-  }
-
-  if (source === FILTER_SOURCE.EMAIL) {
-    const counts = await countBy(surveyId, isTest, effectiveMailStatusExpr);
-    return fixed(
-      MAIL_FILTER_OPTIONS.map((o) => ({ value: o.value, label: o.label })),
-      counts.map((c) => (c.value === null ? { ...c, value: 'none' } : c)),
-    );
-  }
-
-  if (source === FILTER_SOURCE.CONTACT_OWNER) {
-    const [assignments, counts] = await Promise.all([
-      listAssignmentOptions(surveyId, scope),
-      countBy(surveyId, isTest, sql`"contact_targets".assignment_id::text`),
-    ]);
-    return fixed(
-      [
-        ...assignments.map((a) => ({ value: a.id, label: a.name })),
-        { value: FILTER_NONE_VALUE, label: FILTER_NONE_LABEL },
-      ],
-      counts,
-    );
-  }
-
-  if (source === FILTER_SOURCE.RESID || source.startsWith(FILTER_SOURCE.PII_PREFIX)) {
-    return { kind: 'many' };
-  }
-  throw new ORPCError('BAD_REQUEST', { message: '값 목록을 낼 수 없는 열입니다.' });
+  const [resultCodes, assignmentOptions] = await Promise.all([
+    definition.choices === 'resultCodes' ? getContactResultCodes(surveyId) : Promise.resolve([]),
+    definition.choices === 'assignments'
+      ? listAssignmentOptions(surveyId, scope)
+      : Promise.resolve([]),
+  ]);
+  const counts = await countBy(surveyId, isTest, valueExprOf(source));
+  return fixed(
+    contactColumnChoices(source, { resultCodes, assignmentOptions }) ?? [],
+    counts,
+    definition.emptyChoiceValue ?? FILTER_NONE_VALUE,
+  );
 }
 
 interface ValueCount {
@@ -124,12 +100,16 @@ async function countBy(
   }));
 }
 
-/** 고정 선택지 순서대로 인원을 붙인다. 빈 값(null)은 FILTER_NONE_VALUE 선택지의 인원이다. */
+/**
+ * 고정 선택지 순서대로 인원을 붙인다. 빈 값(null)은 그 열의 빈 값 선택지(`emptyChoiceValue` — 응답 상태·메일은
+ * 'none', 결과코드·컨택원은 FILTER_NONE_VALUE)의 인원이다.
+ */
 function fixed(
   options: Array<{ value: string; label: string }>,
   counts: ValueCount[],
+  emptyValue: string,
 ): AssignmentFacetsOutput {
-  const byValue = new Map(counts.map((c) => [c.value ?? FILTER_NONE_VALUE, c.count]));
+  const byValue = new Map(counts.map((c) => [c.value ?? emptyValue, c.count]));
   return {
     kind: 'values',
     values: options.map((o) => ({ ...o, count: byValue.get(o.value) ?? 0 })),

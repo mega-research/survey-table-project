@@ -41,6 +41,7 @@ import {
   UNSUBSCRIBE_RESULT_CODE_KEYWORD,
   escapeLikePattern,
   isUnsubscribeResultCode,
+  shapeColumnValues,
 } from '@/lib/operations/filter-shared';
 import {
   type OperationsDataScope,
@@ -408,16 +409,14 @@ export async function listCampaignRecipientFacets(args: {
       .orderBy(sql`1 ASC NULLS FIRST`)
       .limit(FACET_LIMIT + 2);
 
-    const hasEmpty = rows.some((r) => r.v == null);
-    const values = rows
-      .map((r) => r.v)
-      // 센티널과 같은 실제 값은 선택지에서 제외한다 — 노출하면 파서가 빈 값으로 승격시켜
-      // 화면에 보이는 값과 다른 행이 걸린다 (FILTER_NONE_VALUE 주석 참조).
-      .filter((v): v is string => v != null && v !== FILTER_NONE_VALUE)
-      // 숫자 인식 정렬 — 조사 대상 목록의 깔때기 값 목록(contact-attr-values)과 같은 순서
-      .sort((a, b) => a.localeCompare(b, 'ko', { numeric: true }))
-      .slice(0, FACET_LIMIT);
-    return { values, hasEmpty };
+    // 값 목록 후처리 한 벌(shapeColumnValues) — 센티널과 같은 실제 값은 선택지에서 제외하고(노출하면 파서가 빈 값으로
+    // 승격시켜 화면에 보이는 값과 다른 행이 걸린다), 조사 대상 목록의 깔때기 값 목록과 같은 숫자 인식 순서로 정렬한 뒤
+    // 상한에서 조용히 자른다.
+    const shaped = shapeColumnValues(
+      rows.map((r) => ({ value: r.v })),
+      { limit: FACET_LIMIT, overflow: 'cut' },
+    );
+    return { values: shaped.values.map((r) => r.value), hasEmpty: shaped.hasEmpty };
   };
 
   const [error, result] = await Promise.all([

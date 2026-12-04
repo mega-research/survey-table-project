@@ -11,8 +11,10 @@ import {
   LINK_CLICK_FILTER_VALUES,
   MAIL_FILTER_VALUES,
   WEB_FILTER_VALUES,
+  contactColumnKindOf,
   parseIdListToken,
   placeholderFor as sharedPlaceholderFor,
+  type ContactColumnKind,
   type ColumnCandidateWithPii,
   type CombineOp,
   type FilterClause,
@@ -181,114 +183,180 @@ function buildHeaderCondition(
 ): FilterCondition | null {
   const candidate = candidates.find((c) => c.source === col);
   if (!candidate) return null;
+  const kind = contactColumnKindOf(col);
+  if (!kind) return null;
+  return COLUMN_PARSERS[kind].header(col, mode, hv, { candidate, resultCodes, extra });
+}
 
-  if (col === FILTER_SOURCE.CONTACT_OWNER) {
-    if (mode !== 'in' || !extra?.assignmentIds) return null;
-    const raw = splitHeaderValues(hv);
-    // 센티널이 항상 이긴다. 다른 설문·다른 파티션 id 는 버린다 — 남은 게 없으면 조건 미적용.
-    const includeNull = raw.includes(FILTER_NONE_VALUE);
-    const values = raw.filter((v) => v !== FILTER_NONE_VALUE && extra.assignmentIds!.has(v));
-    if (values.length === 0 && !includeNull) return null;
-    return {
-      source: col,
-      mode: 'in',
-      value: '',
-      values,
-      ...(includeNull ? { includeNull: true } : {}),
-    };
-  }
+/** 열 종류 하나의 파서가 받는 재료 — 후보 화이트리스트를 통과한 열의 후보 · 결과코드 · 훅. */
+interface ColumnParseContext {
+  candidate: ColumnCandidate;
+  resultCodes: ContactResultCode[];
+  extra: ParseExtraHooks | undefined;
+}
 
-  if (col.startsWith(FILTER_SOURCE.ATTRS_PREFIX)) {
-    if (mode === 'in') {
-      const raw = splitHeaderValues(hv);
-      // 빈 값 제외 센티널은 토글이 단독으로만 만든다 — 다른 값과 섞여 오면 값으로 본다.
-      if (raw.length === 1 && raw[0] === FILTER_NOT_NONE_VALUE) {
-        return { source: col, mode: 'in', value: '', values: [], excludeNull: true };
+/** 열 종류 하나의 파서 — 조건 줄 값 하나(다듬은 값)와 열 머리 필터 하나. 받지 않으면 null(절을 버린다). */
+interface ColumnParser {
+  clause: (col: string, trimmed: string, ctx: ColumnParseContext) => FilterCondition | null;
+  header: (
+    col: string,
+    mode: HeaderFilterMode,
+    hv: string,
+    ctx: ColumnParseContext,
+  ) => FilterCondition | null;
+}
+
+/** 어휘 열(응답 상태·메일·링크 클릭) — 조건 줄은 어휘 값 하나, 열 머리는 어휘 안 값들(in). */
+function vocabularyParser(vocabulary: ReadonlySet<string>): ColumnParser {
+  return {
+    clause: (col, trimmed) =>
+      vocabulary.has(trimmed) ? { source: col, mode: 'boolean', value: trimmed } : null,
+    header: (col, mode, hv) => {
+      if (mode !== 'in') return null;
+      const values = splitHeaderValues(hv).filter((v) => vocabulary.has(v));
+      if (values.length === 0) return null;
+      return { source: col, mode: 'in', value: '', values };
+    },
+  };
+}
+
+/**
+ * 열 종류별 파서 — 열 정의 표(`CONTACT_COLUMN_DEFINITIONS`)·서버 adapter(`CONTACT_COLUMN_SQL`)와 같은 키의
+ * `Record` 라 열 종류를 더하면 빈 칸을 tsc 가 호명한다. 갈래마다의 규칙은 아래 주석 그대로다.
+ */
+const COLUMN_PARSERS: Record<ContactColumnKind, ColumnParser> = {
+  'system.resid': {
+    clause: (col, trimmed, { extra }) => {
+      const fromToken = idListTokenCondition(col, trimmed, extra);
+      if (fromToken) return fromToken;
+      const fromParity = parityCondition(col, trimmed);
+      if (fromParity) return fromParity;
+      const ranges = parseIdListInput(trimmed, { maxTokens: SINGLE_COLUMN_ID_LIST_MAX });
+      if (ranges !== null) return { source: col, mode: 'idlist', value: trimmed, ranges };
+      // 비숫자 입력 → text 폴백. resid 가 정수 컬럼이라 buildClauseSql 에서 FALSE 로 평가.
+      return { source: col, mode: 'text', value: trimmed };
+    },
+    // 시스템ID 는 열 머리 깔때기가 없다.
+    header: () => null,
+  },
+  'system.contact_result': {
+    clause: (col, trimmed, { resultCodes }) => {
+      // 센티널이 항상 이긴다. value 는 URL·스냅샷 왕복용으로 보존한다.
+      if (trimmed === FILTER_NONE_VALUE) {
+        return { source: col, mode: 'enum', value: FILTER_NONE_VALUE, includeNull: true };
       }
-      // 센티널은 값이 아니라 플래그로 승격. 같은 문자열의 실제 값은 distinct 조회가
-      // 선택지에서 빼두므로 여기서 예외를 둘 필요가 없다 (FILTER_NONE_VALUE 주석 참조).
-      const distinct = raw.filter((v) => v !== FILTER_NONE_VALUE);
-      const includeNull = distinct.length !== raw.length;
-      if (distinct.length === 0 && !includeNull) return null;
+      if (!resultCodes.some((rc) => rc.code === trimmed)) return null;
+      return { source: col, mode: 'enum', value: trimmed };
+    },
+    header: (col, mode, hv, { resultCodes }) => {
+      if (mode !== 'in') return null;
+      const valid = new Set(resultCodes.map((rc) => rc.code));
+      const raw = splitHeaderValues(hv);
+      // 센티널이 항상 이긴다 — 같은 이름의 코드는 UI 가 선택지에서 빼둔다.
+      const includeNull = raw.includes(FILTER_NONE_VALUE);
+      const values = raw.filter((v) => v !== FILTER_NONE_VALUE && valid.has(v));
+      if (values.length === 0 && !includeNull) return null;
       return {
         source: col,
         mode: 'in',
         value: '',
-        values: distinct,
+        values,
         ...(includeNull ? { includeNull: true } : {}),
       };
-    }
-    if (mode === 'text') {
-      const trimmed = hv.trim();
-      if (trimmed.length === 0) return null;
-      // 헤더 필터 텍스트 폴백에서도 범위 문법은 숫자 범위 검색으로 승격.
-      return attrsTextOrIdlistCondition(col, trimmed);
-    }
-    return null;
-  }
-
-  if (col.startsWith(FILTER_SOURCE.PII_PREFIX)) {
-    // pii 는 blind index 라 distinct 열거가 불가능해 체크박스가 없다. 유일한 예외가
-    // "값 없음"/"값 있음" 으로, 값 비교 없이 행 부재만 보면 되므로 in 모드 + 센티널로 들어온다.
-    if (mode === 'in') {
-      const raw = splitHeaderValues(hv);
-      if (raw.length !== 1) return null;
-      if (raw[0] === FILTER_NONE_VALUE) {
-        return { source: col, mode: 'in', value: '', values: [], includeNull: true };
+    },
+  },
+  'system.web': vocabularyParser(WEB_FILTER_VALUES),
+  'system.email_count': vocabularyParser(MAIL_FILTER_VALUES),
+  'system.link_click': vocabularyParser(LINK_CLICK_FILTER_VALUES),
+  'system.contact_owner': {
+    clause: (col, trimmed, { extra }) => {
+      if (!extra?.assignmentIds) return null;
+      if (trimmed === FILTER_NONE_VALUE) {
+        return { source: col, mode: 'enum', value: FILTER_NONE_VALUE, includeNull: true };
       }
-      if (raw[0] === FILTER_NOT_NONE_VALUE) {
-        return { source: col, mode: 'in', value: '', values: [], excludeNull: true };
+      // 다른 설문·다른 파티션의 id 는 조건 미적용 — 조용히 0건이 되지 않게 절을 버린다.
+      if (!extra.assignmentIds.has(trimmed)) return null;
+      return { source: col, mode: 'enum', value: trimmed };
+    },
+    header: (col, mode, hv, { extra }) => {
+      if (mode !== 'in' || !extra?.assignmentIds) return null;
+      const assignmentIds = extra.assignmentIds;
+      const raw = splitHeaderValues(hv);
+      // 센티널이 항상 이긴다. 다른 설문·다른 파티션 id 는 버린다 — 남은 게 없으면 조건 미적용.
+      const includeNull = raw.includes(FILTER_NONE_VALUE);
+      const values = raw.filter((v) => v !== FILTER_NONE_VALUE && assignmentIds.has(v));
+      if (values.length === 0 && !includeNull) return null;
+      return {
+        source: col,
+        mode: 'in',
+        value: '',
+        values,
+        ...(includeNull ? { includeNull: true } : {}),
+      };
+    },
+  },
+  attrs: {
+    clause: (col, trimmed, { extra }) => attrsTextOrIdlistCondition(col, trimmed, extra),
+    header: (col, mode, hv) => {
+      if (mode === 'in') {
+        const raw = splitHeaderValues(hv);
+        // 빈 값 제외 센티널은 토글이 단독으로만 만든다 — 다른 값과 섞여 오면 값으로 본다.
+        if (raw.length === 1 && raw[0] === FILTER_NOT_NONE_VALUE) {
+          return { source: col, mode: 'in', value: '', values: [], excludeNull: true };
+        }
+        // 센티널은 값이 아니라 플래그로 승격. 같은 문자열의 실제 값은 distinct 조회가
+        // 선택지에서 빼두므로 여기서 예외를 둘 필요가 없다 (FILTER_NONE_VALUE 주석 참조).
+        const distinct = raw.filter((v) => v !== FILTER_NONE_VALUE);
+        const includeNull = distinct.length !== raw.length;
+        if (distinct.length === 0 && !includeNull) return null;
+        return {
+          source: col,
+          mode: 'in',
+          value: '',
+          values: distinct,
+          ...(includeNull ? { includeNull: true } : {}),
+        };
+      }
+      if (mode === 'text') {
+        const trimmed = hv.trim();
+        if (trimmed.length === 0) return null;
+        // 헤더 필터 텍스트 폴백에서도 범위 문법은 숫자 범위 검색으로 승격.
+        return attrsTextOrIdlistCondition(col, trimmed);
       }
       return null;
-    }
-    if (mode !== 'exact' || !candidate.piiType) return null;
-    const trimmed = hv.trim();
-    if (trimmed.length === 0) return null;
-    const bi = blindIndex(candidate.piiType, trimmed);
-    if (!bi) return null;
-    return { source: col, mode: 'exact', value: trimmed, blindIndex: bi };
-  }
-
-  if (col === FILTER_SOURCE.CONTACT_RESULT) {
-    if (mode !== 'in') return null;
-    const valid = new Set(resultCodes.map((rc) => rc.code));
-    const raw = splitHeaderValues(hv);
-    // 센티널이 항상 이긴다 — 같은 이름의 코드는 UI 가 선택지에서 빼둔다.
-    const includeNull = raw.includes(FILTER_NONE_VALUE);
-    const values = raw.filter((v) => v !== FILTER_NONE_VALUE && valid.has(v));
-    if (values.length === 0 && !includeNull) return null;
-    return {
-      source: col,
-      mode: 'in',
-      value: '',
-      values,
-      ...(includeNull ? { includeNull: true } : {}),
-    };
-  }
-
-  if (col === FILTER_SOURCE.WEB) {
-    if (mode !== 'in') return null;
-    const values = splitHeaderValues(hv).filter((v) => WEB_FILTER_VALUES.has(v));
-    if (values.length === 0) return null;
-    return { source: col, mode: 'in', value: '', values };
-  }
-
-  if (col === FILTER_SOURCE.EMAIL) {
-    if (mode !== 'in') return null;
-    const values = splitHeaderValues(hv).filter((v) => MAIL_FILTER_VALUES.has(v));
-    if (values.length === 0) return null;
-    return { source: col, mode: 'in', value: '', values };
-  }
-
-  if (col === FILTER_SOURCE.LINK_CLICK) {
-    if (mode !== 'in') return null;
-    const values = splitHeaderValues(hv).filter((v) => LINK_CLICK_FILTER_VALUES.has(v));
-    if (values.length === 0) return null;
-    return { source: col, mode: 'in', value: '', values };
-  }
-
-  return null;
-}
+    },
+  },
+  pii: {
+    clause: (col, trimmed, { candidate }) => {
+      if (!candidate.piiType) return null;
+      // blindIndex 내부에서 normalizePii 호출 — 정규화 실패는 빈 문자열 반환으로 감지.
+      const bi = blindIndex(candidate.piiType, trimmed);
+      if (!bi) return null;
+      return { source: col, mode: 'exact', value: trimmed, blindIndex: bi };
+    },
+    header: (col, mode, hv, { candidate }) => {
+      // pii 는 blind index 라 distinct 열거가 불가능해 체크박스가 없다. 유일한 예외가
+      // "값 없음"/"값 있음" 으로, 값 비교 없이 행 부재만 보면 되므로 in 모드 + 센티널로 들어온다.
+      if (mode === 'in') {
+        const raw = splitHeaderValues(hv);
+        if (raw.length !== 1) return null;
+        if (raw[0] === FILTER_NONE_VALUE) {
+          return { source: col, mode: 'in', value: '', values: [], includeNull: true };
+        }
+        if (raw[0] === FILTER_NOT_NONE_VALUE) {
+          return { source: col, mode: 'in', value: '', values: [], excludeNull: true };
+        }
+        return null;
+      }
+      if (mode !== 'exact' || !candidate.piiType) return null;
+      const trimmed = hv.trim();
+      if (trimmed.length === 0) return null;
+      const bi = blindIndex(candidate.piiType, trimmed);
+      if (!bi) return null;
+      return { source: col, mode: 'exact', value: trimmed, blindIndex: bi };
+    },
+  },
+};
 
 /**
  * 선행 0 이 붙은 숫자 토큰("010", "007-010")이 하나라도 있는 입력.
@@ -407,77 +475,8 @@ function buildClause(
 
   const candidate = candidates.find((c) => c.source === col);
   if (!candidate) return null;
-
-  if (col === FILTER_SOURCE.RESID) {
-    const fromToken = idListTokenCondition(col, trimmed, extra);
-    if (fromToken) return { op, condition: fromToken };
-    const fromParity = parityCondition(col, trimmed);
-    if (fromParity) return { op, condition: fromParity };
-    const ranges = parseIdListInput(trimmed, { maxTokens: SINGLE_COLUMN_ID_LIST_MAX });
-    if (ranges !== null) {
-      return { op, condition: { source: 'system.resid', mode: 'idlist', value: trimmed, ranges } };
-    }
-    // 비숫자 입력 → text 폴백. resid 가 정수 컬럼이라 buildClauseSql 에서 FALSE 로 평가.
-    return { op, condition: { source: 'system.resid', mode: 'text', value: trimmed } };
-  }
-
-  if (col === FILTER_SOURCE.CONTACT_RESULT) {
-    // 센티널이 항상 이긴다. value 는 URL·스냅샷 왕복용으로 보존한다.
-    if (trimmed === FILTER_NONE_VALUE) {
-      return {
-        op,
-        condition: {
-          source: 'system.contact_result',
-          mode: 'enum',
-          value: FILTER_NONE_VALUE,
-          includeNull: true,
-        },
-      };
-    }
-    const code = resultCodes.find((rc) => rc.code === trimmed);
-    if (!code) return null;
-    return { op, condition: { source: 'system.contact_result', mode: 'enum', value: trimmed } };
-  }
-
-  if (col === FILTER_SOURCE.WEB) {
-    if (!WEB_FILTER_VALUES.has(trimmed)) return null;
-    return { op, condition: { source: 'system.web', mode: 'boolean', value: trimmed } };
-  }
-
-  if (col === FILTER_SOURCE.CONTACT_OWNER) {
-    if (!extra?.assignmentIds) return null;
-    if (trimmed === FILTER_NONE_VALUE) {
-      return {
-        op,
-        condition: { source: col, mode: 'enum', value: FILTER_NONE_VALUE, includeNull: true },
-      };
-    }
-    // 다른 설문·다른 파티션의 id 는 조건 미적용 — 조용히 0건이 되지 않게 절을 버린다.
-    if (!extra.assignmentIds.has(trimmed)) return null;
-    return { op, condition: { source: col, mode: 'enum', value: trimmed } };
-  }
-
-  if (col === FILTER_SOURCE.EMAIL) {
-    if (!MAIL_FILTER_VALUES.has(trimmed)) return null;
-    return { op, condition: { source: FILTER_SOURCE.EMAIL, mode: 'boolean', value: trimmed } };
-  }
-
-  if (col === FILTER_SOURCE.LINK_CLICK) {
-    if (!LINK_CLICK_FILTER_VALUES.has(trimmed)) return null;
-    return { op, condition: { source: FILTER_SOURCE.LINK_CLICK, mode: 'boolean', value: trimmed } };
-  }
-
-  if (col.startsWith(FILTER_SOURCE.ATTRS_PREFIX)) {
-    return { op, condition: attrsTextOrIdlistCondition(col, trimmed, extra) };
-  }
-
-  if (col.startsWith(FILTER_SOURCE.PII_PREFIX)) {
-    if (!candidate.piiType) return null;
-    // blindIndex 내부에서 normalizePii 호출 — 정규화 실패는 빈 문자열 반환으로 감지.
-    const bi = blindIndex(candidate.piiType, trimmed);
-    if (!bi) return null;
-    return { op, condition: { source: col, mode: 'exact', value: trimmed, blindIndex: bi } };
-  }
-
-  return null;
+  const kind = contactColumnKindOf(col);
+  if (!kind) return null;
+  const condition = COLUMN_PARSERS[kind].clause(col, trimmed, { candidate, resultCodes, extra });
+  return condition ? { op, condition } : null;
 }
