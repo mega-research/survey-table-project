@@ -486,7 +486,8 @@ describe('로컬 초안 — Codex 리뷰로 고친 것', () => {
 
     renderPublic();
     await waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
-    expect(screen.getByText('설문을 불러오는 중...')).toBeInTheDocument();
+    // 회복 호출과 중복 검사(「확인 중...」)는 따로 도는 비동기다 — 회복이 걸려 있는 동안의 화면을 기다려 본다.
+    expect(await screen.findByText('설문을 불러오는 중...')).toBeInTheDocument();
     expect(screen.queryByPlaceholderText('첫 답변')).toBeNull();
     expect(storedDraft()?.['answers']).toEqual({ q1: '기기' });
 
