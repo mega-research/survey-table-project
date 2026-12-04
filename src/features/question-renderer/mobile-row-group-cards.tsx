@@ -318,7 +318,8 @@ export const MobileRowGroupCards = React.memo(function MobileRowGroupCards({
                     hideColumnLabels ? undefined : columnLabel,
                   );
                   return (
-                    <div key={cell.id} className="space-y-1">
+                    // data-cell-id 는 「위치로 이동」(scroll-to-issue)이 칸을 찾는 표식이다
+                    <div key={cell.id} data-cell-id={cell.id} className="space-y-1">
                       {cellLabel && (
                         <p className="text-[13px] font-semibold text-gray-600">
                           {substituteTokens(cellLabel, attrs, quotes)}

@@ -1110,7 +1110,7 @@ function InteractiveTableResponseBody({
   // 없으면 본문 격자의 행 그대로다 — 행 차례로 열기 버튼 줄에서 잘린 세로 병합(아래 조각은 빈 글자 칸)을 지켜야
   // 행별 시트가 덮인 칸을 입력칸으로 되살려 같은 칸을 두 번 그리지 않는다(staged-merge-row-wise 테스트).
   const selectionVisibleRows = hasDynamicRows ? visibleCells.rows : displayRows;
-  // 행별 원본·행별 척도 시트는 고른 동적 행까지 한 목록으로 그린다. 나머지 표시 방식은 본문 격자의 행만.
+  // 행별 원본·행별 척도 시트와 행 단위 그룹 카드는 고른 동적 행까지 한 목록으로 그린다. 나머지 표시 방식은 본문 격자의 행만.
   const rowWiseDisplayRows = usesRowWiseSheet ? selectionVisibleRows : displayRows;
 
   // 가로 스크롤 인디케이터 (좌/우 섀도우·버튼 표시 여부)
@@ -1913,9 +1913,11 @@ function InteractiveTableResponseBody({
                   />
                 </div>
               ) : activeMode === 'row-group-cards' && hasChoiceGroupDefs ? (
+                // 고른 동적 행 · 소계 행도 카드로 — 본문 격자의 행(displayRows)은 데스크톱이 펼친 자리에 따로 그리려고
+                // 그 행들을 뺀 목록이라, 고르기만 하고 그 행의 필수 입력을 채울 자리가 없었다(Codex 6차 high)
                 <MobileRowGroupCards
                   questionId={questionId}
-                  displayRows={displayRows}
+                  displayRows={selectionVisibleRows}
                   visibleColumns={visibleColumns}
                   visibleHeaderGrid={visibleHeaderGrid}
                   choiceGroups={choiceGroups ?? []}
