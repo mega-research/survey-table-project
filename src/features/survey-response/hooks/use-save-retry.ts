@@ -19,6 +19,9 @@ import type { SubmitRetryState } from '../save-guard-notices';
  * - 저장 불가(행 없음·삭제)는 다시 보내지 않는다.
  * - `cancel` 은 실패 기록과 예약을 버린다(저장 불가는 남긴다) — 재시도 대상 밖의 결과가 왔거나, 응답자가 답·쪽을 바꿔 예약한 제출이 더는
  *   응답자가 확인한 내용이 아닐 때.
+ * - `changeMark()` 는 지금의 변경 번호다 — `cancel`(응답자가 답·쪽을 바꿈)·채널이 꺼질 때마다 오른다. 보내는 쪽이 보낼 때 받아 두었다가
+ *   `reportRetryable({ since })` 에 실으면, 그 사이 번호가 올랐을 때 그 실패는 예약하지 않는다 — 고치기 전에 보낸 요청이 늦게(429 등)
+ *   돌아와 응답자가 확인하지 않은 답으로 다시 나가지 않게(대기열 14번 · 9번 Q4). 번호를 싣지 않은 보고는 지금처럼 예약한다.
  * - `settleAttempt(n)` 은 채널이 보낸 n 번째 재시도가 아무 결과도 알리지 않고 끝났을 때(순번 밀림 — 서버가 이긴다) 그 재시도를 닫는다.
  *   그 사이 다른 결과가 알려졌으면(다른 저장의 실패·성공, 응답 시작 재시도 예약) 아무것도 하지 않는다 — 채널의 다른 일을 지우지 않는다.
  * - `enabled` 가 꺼지면(완료·차단·미리보기·관리자 수정) 예약과 상태를 비우고, 그 뒤(또는 언마운트 뒤)에 늦게 온
@@ -36,10 +39,13 @@ export interface SaveRetryChannel {
   /** 예약된 다음 시도 시각(ms). 예약이 없으면 null. */
   nextAttemptAt: number | null;
   reportSuccess: () => void;
-  reportRetryable: (opts?: { network?: boolean }) => void;
+  /** `since` 는 보낼 때 받은 `changeMark()` — 그 뒤 번호가 올랐으면(답·쪽을 바꿈) 이 실패는 예약하지 않는다. */
+  reportRetryable: (opts?: { network?: boolean; since?: number }) => void;
   reportUnsavable: () => void;
   /** 실패 기록과 예약을 버린다. 저장 불가는 남긴다(다시 보내도 안 되는 것은 답을 바꿔도 그대로다). */
   cancel: () => void;
+  /** 지금의 변경 번호 — `cancel` 과 채널 꺼짐마다 오른다. 렌더 밖(보내기 직전)에서 읽는다. */
+  changeMark: () => number;
   /** 자동 재시도가 예약돼 있는가 — 렌더 밖(콜백)에서 읽는다. */
   isScheduled: () => boolean;
   /**
@@ -94,6 +100,8 @@ export function useSaveRetry({
   const inFlightRef = useRef(false);
   // 마지막으로 보낸 재시도의 번호 — settleAttempt 가 「그 재시도가 아직 채널의 마지막 일인가」를 가른다.
   const attemptRef = useRef(0);
+  // 변경 번호 — 「보낸 뒤 응답자가 답·쪽을 바꿨는가」를 가른다(cancel · 채널 꺼짐마다 오른다).
+  const changeRef = useRef(0);
   useEffect(() => {
     onRetryRef.current = onRetry;
     randomRef.current = random;
@@ -134,8 +142,10 @@ export function useSaveRetry({
     reset();
   }, [reset]);
 
-  const reportRetryable = useCallback((opts?: { network?: boolean }) => {
+  const reportRetryable = useCallback((opts?: { network?: boolean; since?: number }) => {
     if (!activeRef.current || stateRef.current.unsavable) return;
+    // 보낸 뒤 답·쪽이 바뀌었다 — 그 요청은 더는 응답자가 확인한 내용이 아니다. cancel 이 이미 채널을 비웠으니 그대로 둔다.
+    if (opts?.since !== undefined && opts.since !== changeRef.current) return;
     const networkDown = opts?.network === true;
     clearTimer();
     inFlightRef.current = false;
@@ -188,7 +198,10 @@ export function useSaveRetry({
   // 꺼지면 비운다 — 완료·차단 화면 뒤의 유령 재시도를 막는다.
   useEffect(() => {
     activeRef.current = enabled;
-    if (!enabled) reset();
+    if (!enabled) {
+      changeRef.current += 1;
+      reset();
+    }
   }, [enabled, reset]);
 
   useEffect(
@@ -200,9 +213,11 @@ export function useSaveRetry({
   );
 
   const cancel = useCallback(() => {
+    changeRef.current += 1;
     if (stateRef.current.unsavable) return;
     reset();
   }, [reset]);
+  const changeMark = useCallback(() => changeRef.current, []);
   const isScheduled = useCallback(() => timerRef.current !== null, []);
   const settleAttempt = useCallback(
     (attempt: number) => {
@@ -220,6 +235,7 @@ export function useSaveRetry({
     reportRetryable,
     reportUnsavable,
     cancel,
+    changeMark,
     isScheduled,
     settleAttempt,
   };

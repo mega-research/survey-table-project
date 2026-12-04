@@ -184,6 +184,55 @@ describe('useSaveRetry — 다시 보내기 채널 하나', () => {
     expect(onRetry).not.toHaveBeenCalled();
   });
 
+  it('changeMark — 보낼 때 받은 변경 번호 뒤에 cancel(답·쪽 변경)이 있었으면 늦은 실패 보고는 예약하지 않는다', () => {
+    const { result, onRetry } = setup();
+    // 보내기 시작 — 변경 번호를 받는다
+    const mark = result.current.changeMark();
+    // 결과를 기다리는 사이 응답자가 답을 고쳤다
+    act(() => result.current.cancel());
+    // 그 뒤 첫 요청이 429 로 돌아왔다
+    act(() => result.current.reportRetryable({ since: mark }));
+    expect(result.current).toMatchObject({ failures: 0, nextAttemptAt: null });
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(onRetry).not.toHaveBeenCalled();
+  });
+
+  it('changeMark — 변경이 없었으면 지금처럼 예약하고, 다시 보낸 재시도의 결과도 같은 번호로 이어진다', () => {
+    const { result, onRetry } = setup();
+    act(() => result.current.reportRetryable({ since: result.current.changeMark() }));
+    expect(result.current.failures).toBe(1);
+    act(() => vi.advanceTimersByTime(2_000));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    // 재시도가 보내며 받은 번호 — 성공·실패 보고는 cancel 이 아니라 번호를 바꾸지 않는다
+    const mark = result.current.changeMark();
+    act(() => result.current.reportRetryable({ since: mark }));
+    expect(result.current.failures).toBe(2);
+    // 재시도가 나가 있는 사이 고쳤으면 그 재시도의 늦은 실패도 예약하지 않는다
+    act(() => vi.advanceTimersByTime(5_000));
+    const mark3 = result.current.changeMark();
+    act(() => result.current.cancel());
+    act(() => result.current.reportRetryable({ since: mark3 }));
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(onRetry).toHaveBeenCalledTimes(2);
+  });
+
+  it('changeMark — 저장 불가는 번호와 상관없이 남긴다(답을 바꿔도 다시 보내면 안 되는 것은 그대로다)', () => {
+    const { result } = setup();
+    act(() => result.current.cancel());
+    act(() => result.current.reportUnsavable());
+    expect(result.current.unsavable).toBe(true);
+  });
+
+  it('changeMark — 번호를 싣지 않은 보고(중간 저장 채널)는 cancel 뒤에도 지금처럼 예약한다', () => {
+    const { result } = setup();
+    act(() => result.current.cancel());
+    act(() => result.current.reportRetryable());
+    expect(result.current.failures).toBe(1);
+  });
+
   it('settleAttempt — 보낸 재시도가 보고 없이 끝나면 그 재시도를 닫는다(순번 밀림): 띠 재료를 비우고 연결 복구에도 보내지 않는다', () => {
     const { result, onRetry } = setup();
     act(() => result.current.reportRetryable({ network: true }));

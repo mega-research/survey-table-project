@@ -505,6 +505,59 @@ describe('완료 제출 다시 보내기 — 제출 자리 상자', () => {
     expect(complete).toHaveBeenCalledTimes(1);
   });
 
+  it('제출이 나가 있는 사이 답을 고쳤으면 그 제출이 늦게 429 로 돌아와도 다시 예약하지 않는다 — 고친 답이 확인 없이 제출되지 않게', async () => {
+    let failFirst!: (err: unknown) => void;
+    complete
+      .mockImplementationOnce(() => new Promise((_, reject) => (failFirst = reject)))
+      .mockResolvedValue({ id: 'response-1', status: 'completed' });
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
+    await answerAndSubmit();
+    await waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
+
+    fireEvent.change(screen.getByPlaceholderText('첫 답변'), { target: { value: '고친 답' } });
+    await act(async () => {
+      failFirst(new ORPCError('TOO_MANY_REQUESTS', { status: 429 }));
+    });
+
+    expect(screen.queryByText(RETRY_TITLE)).toBeNull();
+    await advance(60_000);
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('감사합니다.')).toBeNull();
+    // 다시 「제출」을 누르면 고친 답으로 나간다
+    fireEvent.click(screen.getByRole('button', { name: /다음/ }));
+    expect(await screen.findByText('감사합니다.')).toBeInTheDocument();
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(complete.mock.calls[1])).toContain('고친 답');
+  });
+
+  it('다시 보낸 제출이 나가 있는 사이 답을 고쳤으면 그 재시도가 실패해도 다시 예약하지 않는다', async () => {
+    let failRetry!: (err: unknown) => void;
+    complete
+      .mockRejectedValueOnce(new ORPCError('INTERNAL_SERVER_ERROR', { status: 500 }))
+      .mockImplementationOnce(() => new Promise((_, reject) => (failRetry = reject)))
+      .mockResolvedValue({ id: 'response-1', status: 'completed' });
+
+    render(<SurveyResponseFlow surveyIdentifier="survey-slug" inviteToken={null} testToken={null} />);
+    await answerAndSubmit();
+    await screen.findByText(RETRY_TITLE);
+    await advance(2_100);
+    await waitFor(() => expect(complete).toHaveBeenCalledTimes(2));
+
+    fireEvent.change(screen.getByPlaceholderText('첫 답변'), { target: { value: '고친 답' } });
+    await act(async () => {
+      failRetry(new ORPCError('SERVICE_UNAVAILABLE', { status: 503 }));
+    });
+
+    await waitFor(() => expect(screen.queryByText(RETRY_TITLE)).toBeNull());
+    await advance(60_000);
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('감사합니다.')).toBeNull();
+  });
+
   it('제출이 다시 보내기를 기다리는 동안 중간 저장 재시도는 보내지 않는다', async () => {
     saveDraft.mockRejectedValue(new TypeError('Failed to fetch'));
     complete.mockRejectedValue(new TypeError('Failed to fetch'));

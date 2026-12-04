@@ -1204,6 +1204,9 @@ export function useResponseLifecycle({
     draftRetry.cancel();
     // complete 를 실제로 보냈는가 — 보내기 전(빈 응답 생성 등)의 실패 뒤 「이미 완료」는 내 제출이 아니다.
     let completeSent = false;
+    // 이 제출이 싣는 답 · 쪽의 변경 번호 — 결과를 기다리는 사이 답을 고치거나 쪽을 옮기면(채널 cancel) 번호가 올라,
+    // 늦게 온 재시도 대상 실패(429 등)가 고친 답을 확인 없이 다시 보내도록 예약하지 않는다(대기열 14번 · 9번 Q4).
+    const submitChangeMark = submitRetry.changeMark();
 
     try {
       // 분기 규칙(end/전진 goto)으로 건너뛴 스텝의 질문은 displayCondition 상 표시
@@ -1559,7 +1562,7 @@ export function useResponseLifecycle({
         if (failure === 'retry') {
           // 서버가 처리했을 수도 있는 실패만 「내 제출이 들어갔을 수 있다」로 기억한다(429·complete 전 실패는 아니다).
           if (completeSent && !isRejectedBeforeHandling(error)) submitFailedRetryableRef.current = true;
-          submitRetry.reportRetryable();
+          submitRetry.reportRetryable({ since: submitChangeMark });
           return;
         }
         if (failure === 'unsavable') {
