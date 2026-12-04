@@ -4,6 +4,8 @@ import { CircleX, TriangleAlert, WifiOff } from 'lucide-react';
 
 import { Spinner } from '@/components/ui/spinner';
 
+import { useRetryCountdownSeconds } from './hooks/use-save-retry';
+
 import type { SurveyLocale } from '@/types/survey-locale';
 import { systemText } from '@/utils/system-strings';
 
@@ -40,8 +42,8 @@ export function SaveStatusBand({ state, locale }: { state: SaveBandState; locale
 
 export type SubmitRetryState =
   | { kind: 'hidden' }
-  /** 자동으로 다시 보내는 중. `secondsLeft` 는 다음 시도까지 남은 초(보내는 중이면 null). */
-  | { kind: 'retrying'; secondsLeft: number | null; sending: boolean }
+  /** 자동으로 다시 보내는 중. `nextAttemptAt` 은 다음 시도 시각(ms, 보내는 중이면 null) — 남은 초는 카운트다운 줄이 센다. */
+  | { kind: 'retrying'; nextAttemptAt: number | null; sending: boolean }
   /** 처음 실패부터 10분이 지나 자동 재시도를 멈췄다 — 버튼·연결 복구·화면 복귀 때만 보낸다. */
   | { kind: 'stopped'; sending: boolean }
   /** 다시 보내도 안 되는 실패(응답 행 없음·삭제) — 버튼 없이 문의처. */
@@ -129,11 +131,10 @@ export function SubmitRetryBox({
       </div>
 
       {state.kind === 'retrying' ? (
-        <p className="text-[13px] leading-relaxed tabular-nums">
-          {state.sending || state.secondsLeft === null
-            ? systemText('saveGuard.retrySending', locale)
-            : systemText('saveGuard.retryCountdown', locale, { seconds: state.secondsLeft })}
-        </p>
+        <RetryCountdownLine
+          nextAttemptAt={state.sending ? null : state.nextAttemptAt}
+          locale={locale}
+        />
       ) : null}
 
       {state.kind === 'unsavable' ? (
@@ -158,5 +159,26 @@ export function SubmitRetryBox({
         </button>
       )}
     </div>
+  );
+}
+
+/**
+ * 카운트다운 줄 — 1초 시계를 이 줄만 구독해 매초 이 줄만 다시 그린다(응답 화면 전체가 아니라).
+ * 알림 칸 밖이라 매초 낭독되지 않는다.
+ */
+function RetryCountdownLine({
+  nextAttemptAt,
+  locale,
+}: {
+  nextAttemptAt: number | null;
+  locale: SurveyLocale;
+}) {
+  const secondsLeft = useRetryCountdownSeconds(nextAttemptAt);
+  return (
+    <p className="text-[13px] leading-relaxed tabular-nums">
+      {secondsLeft === null
+        ? systemText('saveGuard.retrySending', locale)
+        : systemText('saveGuard.retryCountdown', locale, { seconds: secondsLeft })}
+    </p>
   );
 }

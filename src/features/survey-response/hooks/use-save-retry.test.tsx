@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { useSaveRetry, useSubmitRetryBoxState } from './use-save-retry';
+import { useRetryCountdownSeconds, useSaveRetry, useSubmitRetryBoxState } from './use-save-retry';
 
 const middle = () => 0.5; // 흔들기 0 — 간격이 표 그대로
 
@@ -320,21 +320,27 @@ describe('useSubmitRetryBoxState — 제출 자리 상자 상태', () => {
     expect(result.current).toEqual({ kind: 'hidden' });
   });
 
-  it('예약이 있으면 남은 초를 세고 1초마다 줄인다', () => {
+  it('예약이 있으면 다음 시도 시각을 싣는다 — 1초마다 다시 그리지 않는다', () => {
+    // 카운트다운 시계는 상자 안(useRetryCountdownSeconds)이 구독한다. 이 훅은 응답 화면 뿌리가 부르므로
+    // 여기서 시계를 구독하면 재시도를 기다리는 동안 응답 화면 전체가 매초 다시 그려진다(2026-12-04 —
+    // 10분 대기 테스트가 전체 렌더 약 600번으로 5초를 넘던 원인).
     const at = Date.now() + 5_000;
-    const { result } = renderHook(() =>
-      useSubmitRetryBoxState({ ...base, failures: 1, nextAttemptAt: at }, false, null),
-    );
-    expect(result.current).toEqual({ kind: 'retrying', secondsLeft: 5, sending: false });
-    act(() => vi.advanceTimersByTime(1_000));
-    expect(result.current).toEqual({ kind: 'retrying', secondsLeft: 4, sending: false });
+    let renders = 0;
+    const { result } = renderHook(() => {
+      renders += 1;
+      return useSubmitRetryBoxState({ ...base, failures: 1, nextAttemptAt: at }, false, null);
+    });
+    expect(result.current).toEqual({ kind: 'retrying', nextAttemptAt: at, sending: false });
+    const before = renders;
+    act(() => vi.advanceTimersByTime(3_000));
+    expect(renders).toBe(before);
   });
 
-  it('보내는 중이면 남은 초 대신 null', () => {
+  it('보내는 중이면 다음 시도 시각 대신 null', () => {
     const { result } = renderHook(() =>
-      useSubmitRetryBoxState({ ...base, failures: 2, nextAttemptAt: null }, true, null),
+      useSubmitRetryBoxState({ ...base, failures: 2, nextAttemptAt: Date.now() + 5_000 }, true, null),
     );
-    expect(result.current).toEqual({ kind: 'retrying', secondsLeft: null, sending: true });
+    expect(result.current).toEqual({ kind: 'retrying', nextAttemptAt: null, sending: true });
   });
 
   it('멈춤·저장 불가', () => {
@@ -347,5 +353,28 @@ describe('useSubmitRetryBoxState — 제출 자리 상자 상태', () => {
         useSubmitRetryBoxState({ ...base, unsavable: true }, false, 'help@example.com'),
       ).result.current,
     ).toEqual({ kind: 'unsavable', contactEmail: 'help@example.com' });
+  });
+});
+
+describe('useRetryCountdownSeconds — 제출 자리 상자의 카운트다운', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T10:00:00Z'));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('남은 초를 세고 1초마다 줄인다', () => {
+    const at = Date.now() + 5_000;
+    const { result } = renderHook(() => useRetryCountdownSeconds(at));
+    expect(result.current).toBe(5);
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(result.current).toBe(4);
+  });
+
+  it('예약이 없거나 시각이 지났으면 null', () => {
+    expect(renderHook(() => useRetryCountdownSeconds(null)).result.current).toBeNull();
+    expect(renderHook(() => useRetryCountdownSeconds(Date.now() - 1_000)).result.current).toBeNull();
   });
 });

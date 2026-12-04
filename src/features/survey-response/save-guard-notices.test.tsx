@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SaveStatusBand, SubmitRetryBox } from './save-guard-notices';
 
@@ -33,6 +33,29 @@ describe('SaveStatusBand — 위쪽 띠', () => {
 describe('SubmitRetryBox — 제출 자리 상자', () => {
   const noop = () => {};
 
+  // 남은 초는 초 단위 시계로 센다 — 시각을 초 경계에 두어야 「10초」가 흔들리지 않는다.
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T10:00:00Z'));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('카운트다운은 상자 안에서 1초마다 줄어든다', () => {
+    render(
+      <SubmitRetryBox
+        state={{ kind: 'retrying', nextAttemptAt: Date.now() + 3_000, sending: false }}
+        locale="ko"
+        variant="desktop"
+        onRetryNow={noop}
+      />,
+    );
+    expect(screen.getByText('3초 뒤 다시 보냅니다.')).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(screen.getByText('2초 뒤 다시 보냅니다.')).toBeInTheDocument();
+  });
+
   it('평소에는 비어 있는 알림 칸만 둔다', () => {
     const { container } = render(
       <SubmitRetryBox state={{ kind: 'hidden' }} locale="ko" variant="mobile" onRetryNow={noop} />,
@@ -44,7 +67,7 @@ describe('SubmitRetryBox — 제출 자리 상자', () => {
   it('다시 보내는 중: 제목·설명·카운트다운, 카운트다운은 알림 칸 밖이라 매초 읽히지 않는다', () => {
     const { container } = render(
       <SubmitRetryBox
-        state={{ kind: 'retrying', secondsLeft: 10, sending: false }}
+        state={{ kind: 'retrying', nextAttemptAt: Date.now() + 10_000, sending: false }}
         locale="ko"
         variant="mobile"
         onRetryNow={noop}
@@ -60,7 +83,7 @@ describe('SubmitRetryBox — 제출 자리 상자', () => {
   it('보내는 중에는 카운트다운 대신 「다시 보내는 중」, 버튼은 눌리지 않는다', () => {
     render(
       <SubmitRetryBox
-        state={{ kind: 'retrying', secondsLeft: null, sending: true }}
+        state={{ kind: 'retrying', nextAttemptAt: null, sending: true }}
         locale="ko"
         variant="desktop"
         onRetryNow={noop}
@@ -77,7 +100,7 @@ describe('SubmitRetryBox — 제출 자리 상자', () => {
     const before = container.querySelector('[aria-live="assertive"]');
     rerender(
       <SubmitRetryBox
-        state={{ kind: 'retrying', secondsLeft: 2, sending: false }}
+        state={{ kind: 'retrying', nextAttemptAt: Date.now() + 2_000, sending: false }}
         locale="ko"
         variant="mobile"
         onRetryNow={noop}
