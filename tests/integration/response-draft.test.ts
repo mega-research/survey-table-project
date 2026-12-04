@@ -257,8 +257,10 @@ describe('saveDraftResponse — seq 가드(배치 claim)', () => {
     findFirstMock
       .mockResolvedValueOnce({ id: 'r1', status: 'in_progress', deletedAt: null })
       .mockResolvedValueOnce({ id: 'r1', surveyId: 's1', versionId: null, isTest: false, contactTargetId: null, deletedAt: null });
-    // claim UPDATE 0행 → 존재 확인 SELECT 1행(지우지 않음) → stale.
-    executeMock.mockResolvedValueOnce([]).mockResolvedValueOnce([{ deleted: false }]);
+    // claim UPDATE 0행 → 존재 확인 SELECT 1행(지우지 않음, 서버 순번이 이미 더 크다) → stale.
+    executeMock
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ deleted: false, draft_seq: '5', is_test: false }]);
     const { saveDraftResponseIfActive } = await import(
       '@/server/survey-response/services/response-draft'
     );
@@ -281,6 +283,38 @@ describe('saveDraftResponse — seq 가드(배치 claim)', () => {
     ).rejects.toMatchObject({ code: 'RESPONSE_RESET', status: 410 });
     expect(extractRawSql(executeMock.mock.calls[0]?.[0])).toContain('deleted_at IS NULL');
     expect(updateCalledMock).not.toHaveBeenCalled();
+  });
+
+  // 선점(휴지통이라 0행)과 사유 조회 사이에 운영자가 복원했다 — 순번이 정말 밀린 게 아니면 한 번 더 선점해 저장한다(Codex 리뷰).
+  it('선점 0행 뒤 복원된 실응답은 한 번 더 선점해 저장한다', async () => {
+    executeMock
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ deleted: false, draft_seq: '1', is_test: false }])
+      .mockResolvedValueOnce([{ id: 'r1' }]);
+    findFirstMock.mockResolvedValueOnce({ id: 'r1', surveyId: 's1', versionId: null, isTest: false, contactTargetId: null, deletedAt: null });
+    selectLimitMock.mockResolvedValue([{ id: 'q1', piiEncrypted: false }]);
+    controlFlagsMock.mockResolvedValue({ isPaused: false });
+    returningMock.mockResolvedValue([{ id: 'r1' }]);
+    const { saveDraftResponse } = await import(
+      '@/server/survey-response/services/response-draft'
+    );
+    await expect(
+      saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' }, seq: 2 }),
+    ).resolves.toEqual({ applied: true });
+    expect(updateCalledMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('테스트 행은 복원 뒤에도 다시 선점하지 않는다(시도 소유권 전) — 종전대로 밀림', async () => {
+    executeMock
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ deleted: false, draft_seq: '1', is_test: true }]);
+    const { saveDraftResponse } = await import(
+      '@/server/survey-response/services/response-draft'
+    );
+    await expect(
+      saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' }, seq: 2 }),
+    ).resolves.toEqual({ applied: false });
+    expect(executeMock).toHaveBeenCalledTimes(2);
   });
 
   it('순번 없는 요청은 행 읽기에서 지운 행을 응답 초기화로 거른다', async () => {

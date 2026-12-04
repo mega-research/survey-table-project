@@ -1290,11 +1290,14 @@ export function systemTextLines(
   const locales = locale === null ? SURVEY_LOCALES.filter((l) => stackLocales.includes(l)) : [locale];
   const seen = new Set<string>();
   const lines: { locale: SurveyLocale; text: string }[] = [];
+  const englishText = fill(SYSTEM_STRINGS.en[key], values);
   for (const l of locales) {
     const text = fill(SYSTEM_STRINGS[l][key], values);
     if (seen.has(text)) continue;
     seen.add(text);
-    lines.push({ locale: l, text });
+    // 영어 문구를 그대로 둔 칸(응답 초기화 안내의 중국어 · 베트남어 — 12/04 사용자 결정)은 그 글자의 실제 언어로 적는다 —
+    // 화면 읽기 프로그램이 영어 음성을 고르게(Codex 리뷰).
+    lines.push({ locale: l !== 'en' && text === englishText ? 'en' : l, text });
   }
   return lines;
 }

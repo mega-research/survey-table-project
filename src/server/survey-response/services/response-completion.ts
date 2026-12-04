@@ -79,6 +79,7 @@ import {
   resolveQuotaTargetCell,
 } from '@/server/read-models/quota-cell';
 import { finalizeAnswers, loadFinalizationMaterial } from './answer-finalization';
+import { isResponseGone } from './response-answer-write';
 import { responseResetError } from './response-reset';
 import {
   isVersionSnapshotPruned,
@@ -527,7 +528,7 @@ export async function completeResponse(
         // (ADR 0025). 상태·완료 시각은 건드리지 않는다.
         lateQuotaClosed = existing.status === 'quotaful_out';
         if (lateQuotaClosed && validatedResponses) {
-          await tx
+          const saved = await tx
             .update(surveyResponses)
             .set({ questionResponses: validatedResponses, lastActivityAt: completedAt })
             .where(
@@ -536,7 +537,10 @@ export async function completeResponse(
                 eq(surveyResponses.status, 'quotaful_out'),
                 isNull(surveyResponses.deletedAt),
               ),
-            );
+            )
+            .returning({ id: surveyResponses.id });
+          // 읽은 뒤 이 쓰기 사이에 지웠다 — 마지막 답을 하나도 못 썼는데 마감으로 확정하지 않는다(Codex 리뷰).
+          if (saved.length === 0 && (await isResponseGone(responseId, tx))) throw responseResetError();
         }
       } else if (!existing || existing.deletedAt != null) {
         // 행이 없거나(관리자 「응답 초기화」 — hardReset 은 행을 지운다) 휴지통에 있다 — 첫 읽기 뒤에 지운 경합. 되살리지 않고

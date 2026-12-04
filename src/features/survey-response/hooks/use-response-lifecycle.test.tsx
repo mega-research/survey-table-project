@@ -2191,6 +2191,45 @@ describe('지운 응답 — 응답 초기화 안내', () => {
     expect(window.localStorage.getItem(SESSION_KEY)).toBe('session-new-tab');
   });
 
+  // 첫 답 저장 전에 「제출」해 빈 응답 생성이 나가 있는 사이, 첫 답 쪽이 응답 초기화를 받았다 — 늦게 온 빈 응답 생성 결과로 응답 id ·
+  // 세션 키를 다시 쓰거나 옛 답을 제출하지 않는다(Codex 리뷰).
+  it('기다리던 빈 응답 생성이 초기화 뒤에 끝나면 제출하지 않고 다른 탭의 키도 둔다', async () => {
+    let finishBlank: (v: unknown) => void = () => {};
+    createBlank.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishBlank = resolve;
+        }),
+    );
+    saveDraft.mockRejectedValue(reset());
+    const args = baseArgs({ currentResponseId: null });
+    const { result } = renderHook(() => useResponseLifecycle(args));
+
+    let submitting: Promise<void> = Promise.resolve();
+    act(() => {
+      submitting = result.current.handleSubmit();
+    });
+    await advance(0);
+    expect(createBlank).toHaveBeenCalledTimes(1);
+
+    // 그 사이 첫 답의 응답 시작이 응답 초기화를 받는다(이 세션의 응답이 휴지통에 있다).
+    createWithFirstAnswer.mockRejectedValue(reset());
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await advance(0);
+    expect(args.setDuplicateStatus).toHaveBeenCalledWith({ kind: 'blocked', reason: 'response_reset' });
+    window.localStorage.setItem(SESSION_KEY, 'session-new-tab');
+
+    await act(async () => {
+      finishBlank({ kind: 'created', id: 'blank-1', contactTargetId: null });
+      await submitting;
+    });
+    expect(complete).not.toHaveBeenCalled();
+    expect(args.setCurrentResponseId).not.toHaveBeenCalledWith('blank-1');
+    expect(window.localStorage.getItem(SESSION_KEY)).toBe('session-new-tab');
+  });
+
   it('떠난 화면에 늦게 온 초기화는 전역 응답 상태(새 화면의 것)를 비우지 않는다', async () => {
     let rejectSave: (err: unknown) => void = () => {};
     saveDraft.mockImplementation(

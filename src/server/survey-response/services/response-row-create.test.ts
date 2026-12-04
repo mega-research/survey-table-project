@@ -147,6 +147,22 @@ describe('insertResponseWithContactReuse — 컨택 재사용', () => {
     expect(res).toEqual({ kind: 'blocked', reason: 'token_already_used' });
   });
 
+  // 쿼터마감 행을 다시 열려는 사이 지웠다 — 마감 화면 · 종료 이동이 아니라 응답 초기화 신호(Codex 리뷰).
+  it('쿼터마감 행을 다시 열지 못한 이유가 삭제면 응답 초기화 신호', async () => {
+    selectQueue.push([row({ status: 'quotaful_out' })]);
+    selectQueue.push([]); // 다시 열기의 행 조회 — 지우지 않은 행이 없다
+    selectQueue.push([]); // 사유 확인 — 그 사이 초기화로 사라졌다
+    await expect(call()).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
+  });
+
+  it('쿼터마감 행이 살아 있으면 종전대로 정원 마감 차단', async () => {
+    selectQueue.push([row({ status: 'quotaful_out' })]);
+    // 다시 열기의 행 조회 — 다시 열 대상이 아니다(여기서는 테스트 행 표식으로 일찍 끝낸다)
+    selectQueue.push([{ surveyId: SURVEY_ID, status: 'quotaful_out', isTest: true }]);
+    selectQueue.push([{ deletedAt: null }]); // 사유 확인 — 살아 있다
+    await expect(call()).resolves.toEqual({ kind: 'blocked', reason: 'quota_closed' });
+  });
+
   // 유휴 행을 읽은 뒤 운영자가 지웠다 — 「이미 응답함」이 아니라 응답 초기화 신호(Codex 리뷰).
   it('되살리는 사이 휴지통으로 갔으면 응답 초기화 신호', async () => {
     selectQueue.push([row({ status: 'drop' })]);

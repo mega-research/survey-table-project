@@ -116,12 +116,12 @@ export async function settleReuseCandidate(
   candidate: ReuseCandidate,
   testRestart?: TestResponseResetFields,
 ): Promise<{ ok: true; row: ReuseCandidate } | { ok: false; reason: BlockReason }> {
-  const status =
-    candidate.status === 'quotaful_out' &&
-    testRestart == null &&
-    (await reopenQuotaClosedResponse(candidate.id))
-      ? 'drop'
-      : candidate.status;
+  let status = candidate.status;
+  if (candidate.status === 'quotaful_out' && testRestart == null) {
+    if (await reopenQuotaClosedResponse(candidate.id)) status = 'drop';
+    // 다시 열지 못한 이유가 그 사이 삭제(휴지통 · 초기화)면 쿼터 마감 화면 · 종료 이동이 아니라 응답 초기화다(Codex 리뷰).
+    else if (await isResponseGone(candidate.id)) throw responseResetError();
+  }
   const decision = decideResponseReuse(status, {
     hasContact: candidate.contactTargetId != null,
     isTestSession: testRestart != null,

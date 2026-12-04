@@ -389,7 +389,8 @@ describe('completeResponse — 쿼터 진행 중 마감 하드 차단', () => {
 
   it('늦게 도착한 제출의 마지막 페이지 답변도 저장한다', async () => {
     queueSelects([{ [GATE_QID]: '남' }]);
-    updateReturningMock.mockResolvedValue([]);
+    // 완료 UPDATE 는 0행(이미 마감), 뒤이은 마지막 답 저장 UPDATE 는 한 행.
+    updateReturningMock.mockResolvedValueOnce([]).mockResolvedValue([{ id: RESPONSE_ID }]);
     selectTerminalQueue.push([
       { id: RESPONSE_ID, surveyId: SURVEY_ID, status: 'quotaful_out', deletedAt: null },
     ]);
@@ -407,7 +408,8 @@ describe('completeResponse — 쿼터 진행 중 마감 하드 차단', () => {
     // 페이지 재확인이 먼저 quotaful_out 으로 마킹한 뒤 제출이 도착한 경우 — 가짜 감사 화면도
     // "이미 완료" 안내도 아니라 마감 화면이어야 한다.
     queueSelects([{ [GATE_QID]: '남' }]);
-    updateReturningMock.mockResolvedValue([]);
+    // 완료 UPDATE 는 0행(이미 마감), 뒤이은 마지막 답 저장 UPDATE 는 한 행.
+    updateReturningMock.mockResolvedValueOnce([]).mockResolvedValue([{ id: RESPONSE_ID }]);
     // UPDATE 0행 뒤 기존 행 재조회(tx.select ... limit 1)
     selectTerminalQueue.push([
       { id: RESPONSE_ID, surveyId: SURVEY_ID, status: 'quotaful_out', deletedAt: null },
@@ -419,6 +421,17 @@ describe('completeResponse — 쿼터 진행 중 마감 하드 차단', () => {
       kind: 'quota_closed',
       closedMessage: '죄송합니다. 응답 중 마감되었습니다.',
     });
+  });
+
+  // 마감 행을 읽은 뒤 마지막 답 저장 전에 지웠다 — 답을 하나도 못 썼는데 마감으로 확정하지 않는다(Codex 리뷰).
+  it('마감 행의 마지막 답 저장이 0행이고 그 사이 지웠으면 응답 초기화 신호', async () => {
+    queueSelects([{ [GATE_QID]: '남' }]);
+    updateReturningMock.mockResolvedValue([]);
+    selectTerminalQueue.push([
+      { id: RESPONSE_ID, surveyId: SURVEY_ID, status: 'quotaful_out', deletedAt: null },
+    ]);
+    selectTerminalQueue.push([{ deletedAt: new Date() }]);
+    await expect(submit({ [GATE_QID]: '남' })).rejects.toMatchObject({ code: 'RESPONSE_RESET' });
   });
 
   describe('빈 complete — 잠금 전과 잠금 아래의 셀이 다르면 바뀐 셀로 다시 센다', () => {

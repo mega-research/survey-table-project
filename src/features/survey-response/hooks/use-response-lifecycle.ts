@@ -600,6 +600,8 @@ export function useResponseLifecycle({
 
   const clearInvalidTargetTestSession = () => {
     if (!testIdentity) return;
+    // 응답 초기화가 먼저 섰다 — 늦은 링크 무효 판정이 다른 탭의 키나 새 화면의 상태를 지우지 않게 한다(Codex 리뷰).
+    if (responseResetRef.current) return;
     if (typeof window !== 'undefined' && loadedSurvey) {
       removeSessionKey(sessionStorageKey(loadedSurvey.id, inviteToken));
     }
@@ -1344,6 +1346,9 @@ export function useResponseLifecycle({
             clientSignals: signalsRef.current,
             ...(honeypotRef.current?.value ? { honeypot: honeypotRef.current.value } : {}),
           }, { signal }));
+          // 빈 응답 생성을 기다리는 사이 다른 저장(첫 답)이 응답 초기화를 받았다 — 세션 키 · 응답 id 를 다시 쓰거나 옛 답을 제출하지
+          // 않는다(Codex 리뷰). 성공 · 차단 어느 결과든 초기화 안내에 둔다.
+          if (responseResetRef.current) return;
           if (created.kind === 'blocked') {
             if (created.reason === 'invalid_test_token') clearInvalidTargetTestSession();
             forgetSessionAfterBlocked();

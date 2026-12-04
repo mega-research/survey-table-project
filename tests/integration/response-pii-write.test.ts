@@ -515,9 +515,12 @@ describe('createResponseWithFirstAnswer — 컨택 재사용 draftSeq 전달', (
       contactTargetId: CONTACT_ID,
       isTestTarget: false,
     });
-    selectLimitMock.mockResolvedValueOnce([
-      { id: RESPONSE_ID, contactTargetId: CONTACT_ID, metadata: null, status: 'quotaful_out' },
-    ]);
+    selectLimitMock
+      .mockResolvedValueOnce([
+        { id: RESPONSE_ID, contactTargetId: CONTACT_ID, metadata: null, status: 'quotaful_out' },
+      ])
+      // 다시 열지 못한 사유 확인(isResponseGone) — 지우지 않은 행이라 진짜 정원 마감이다.
+      .mockResolvedValueOnce([{ deletedAt: null }]);
 
     const { createResponseWithFirstAnswer } = await import(
       '@/server/survey-response/services/response-entry'

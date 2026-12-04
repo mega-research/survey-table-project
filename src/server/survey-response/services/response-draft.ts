@@ -72,7 +72,8 @@ function activeRowTouch() {
  * 않기 위한 의도된 선택이다.
  */
 export async function applyDraftAnswersUpdate(
-  executor: { update: typeof db.update },
+  // 0행 사유 판정(judgeDraftZeroRow)도 이 실행자로 읽는다 — 테스트 행의 트랜잭션이 잠금을 쥔 채 풀에서 연결을 하나 더 기다리지 않게.
+  executor: Pick<typeof db, 'update' | 'execute'>,
   responseId: string,
   questionIds: string[],
   storedAnswers: Record<string, unknown>,
@@ -101,7 +102,7 @@ export async function applyDraftAnswersUpdate(
         ),
       )
       .returning();
-    if (!updated) return judgeDraftZeroRow(responseId, seq);
+    if (!updated) return judgeDraftZeroRow(executor, responseId, seq);
     return 'applied';
   }
   const idList = sql.join(
@@ -149,7 +150,7 @@ export async function applyDraftAnswersUpdate(
     )
     .returning();
 
-  if (!updated) return judgeDraftZeroRow(responseId, seq);
+  if (!updated) return judgeDraftZeroRow(executor, responseId, seq);
   return 'applied';
 }
 
@@ -160,10 +161,11 @@ export async function applyDraftAnswersUpdate(
  * 아키텍처 리뷰 D4 · 12/04 사용자 결정). 읽은 뒤 저장 사이에 지운 경합이 여기로 온다.
  */
 async function judgeDraftZeroRow(
+  executor: Pick<typeof db, 'execute'>,
   responseId: string,
   seq: number | undefined,
 ): Promise<'stale' | 'concluded'> {
-  const rows = await db.execute<{ draft_seq: string | null; status: string; deleted: boolean }>(sql`
+  const rows = await executor.execute<{ draft_seq: string | null; status: string; deleted: boolean }>(sql`
     SELECT metadata->>'draftSeq' AS draft_seq, status, (deleted_at IS NOT NULL) AS deleted
     FROM survey_responses WHERE id = ${responseId}
   `);
@@ -186,7 +188,11 @@ type DraftSeqClaim = 'claimed' | 'stale';
  * 없거나 지웠으면 순번과 무관하게 응답 초기화 신호를 던진다(judgeDraftZeroRow 와 같은 순서 — 삭제가 먼저). 지운 응답은 순번이
  * 밀렸어도 초기화를 알려야 한다 — 순번 밀림은 화면이 조용히 넘긴다(아키텍처 리뷰 D4 · 12/04 사용자 결정).
  */
-async function claimDraftSeq(responseId: string, seq: number): Promise<DraftSeqClaim> {
+async function claimDraftSeq(
+  responseId: string,
+  seq: number,
+  retriedAfterRestore = false,
+): Promise<DraftSeqClaim> {
   const claimed = await db.execute<{ id: string }>(sql`
     UPDATE survey_responses
     SET metadata = jsonb_set(
@@ -202,11 +208,17 @@ async function claimDraftSeq(responseId: string, seq: number): Promise<DraftSeqC
   `);
   if (claimed.length > 0) return 'claimed';
 
-  const existing = await db.execute<{ deleted: boolean }>(sql`
-    SELECT (deleted_at IS NOT NULL) AS deleted FROM survey_responses WHERE id = ${responseId} LIMIT 1
+  const existing = await db.execute<{ deleted: boolean; draft_seq: string | null; is_test: boolean }>(sql`
+    SELECT (deleted_at IS NOT NULL) AS deleted, metadata->>'draftSeq' AS draft_seq, is_test
+    FROM survey_responses WHERE id = ${responseId} LIMIT 1
   `);
   const row = existing[0];
   if (!row || row.deleted) throw responseResetError();
+  // 선점(휴지통이라 0행)과 이 조회 사이에 운영자가 복원했다 — 순번이 정말 밀린 게 아니면 한 번 더 선점한다(Codex 리뷰). 실응답만 —
+  // 테스트 행은 시도 소유권을 보기 전이라, 옛 요청이 대상자 테스트 새 시도의 순번 하한을 올리면 안 된다.
+  if (!retriedAfterRestore && !row.is_test && Number(row.draft_seq ?? 0) < seq) {
+    return claimDraftSeq(responseId, seq, true);
+  }
   return 'stale';
 }
 

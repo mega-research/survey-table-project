@@ -58,3 +58,17 @@ describe('시스템 글자 사전', () => {
     }
   });
 });
+
+// 응답 초기화 안내는 한국어 · 영어만(12/04 사용자 결정) — 중국어 · 베트남어 칸의 영어 문구는 그 실제 언어(en)로 적는다(Codex 리뷰).
+describe('systemTextLines — 영어 문구를 그대로 둔 칸', () => {
+  it('미정 화면에서 영어 문구는 한 번만, lang 은 en', () => {
+    expect(systemTextLines('notice.responseReset.confirm', null)).toEqual([
+      { locale: 'ko', text: '확인' },
+      { locale: 'en', text: 'OK' },
+    ]);
+  });
+
+  it('제 글자가 있는 칸은 그 언어 그대로', () => {
+    expect(systemTextLines('nav.next', null).find((line) => line.text === '下一步')?.locale).toBe('zh');
+  });
+});
