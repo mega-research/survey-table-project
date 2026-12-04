@@ -9,7 +9,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { afterAll, it, vi } from 'vitest';
 
-import { SurveyResponseFlow } from '@/features/survey-response/survey-response-flow';
+import { type BlockReport, SurveyResponseFlow } from '@/features/survey-response/survey-response-flow';
 import type { Survey } from '@/types/survey';
 
 import { stubMatchMedia } from '../../tests/helpers/image-size';
@@ -124,6 +124,34 @@ function cellStates(root: HTMLElement, knownCellIds: ReadonlySet<string>): Map<s
 }
 
 /** 칸 id → 「행 이름 · 열 이름」. 행 이름은 그 행의 첫 글자 칸, 없으면 행 라벨이다. */
+const BLOCK_KIND_LABELS: Record<BlockReport['kind'], string> = {
+  'change-confirm': '변동 확인을 밝히지 않음',
+  required: '필수 미응답',
+  numeric: '차단형 검증',
+};
+
+/** 차단 판정이 낸 사유를 사람이 읽는 줄로 — 문항은 코드 · 제목, 칸은 이름 · id. */
+function describeBlocks(reports: readonly BlockReport[], survey: Survey): string {
+  if (reports.length === 0) return '(막은 사유: 판정 보고 없음 — 쿼터 마감 등 판정 밖의 이유)';
+  const names = cellNames(survey);
+  return reports
+    .map((report) => {
+      const questions = report.questionIds.map((id) => {
+        const q = survey.questions.find((question) => question.id === id);
+        if (!q) return id;
+        // 제목이 이미 문항 코드로 시작하면(조립 관례 「AQ1. …」) 코드를 다시 붙이지 않는다
+        return q.questionCode && !q.title.startsWith(q.questionCode) ? `${q.questionCode} ${q.title}` : q.title;
+      });
+      const cells = report.cellIds.map((id) => `${names.get(id) ?? '(이름 없음)'} ${id}`);
+      return [
+        `# 막은 사유: ${BLOCK_KIND_LABELS[report.kind]} — ${report.pageNumber}쪽`,
+        ...questions.map((label) => `#   문항 ${label}`),
+        ...cells.map((label) => `#   칸 ${label}`),
+      ].join('\n');
+    })
+    .join('\n');
+}
+
 function cellNames(survey: Survey): Map<string, string> {
   const names = new Map<string, string>();
   const plain = (text: string | undefined) => (text ?? '').replace(/\s+/g, ' ').trim();
@@ -162,6 +190,8 @@ it('render', async () => {
     : undefined;
 
   stubMatchMedia({ mobile, hover: !mobile });
+  // 「다음」이 막힐 때마다 흐름의 차단 판정이 낸 사유 — 화면 글자 차이 옆에 함께 싣는다(문항 · 칸 id 와 종류만).
+  const blockReports: BlockReport[] = [];
   const { container } = render(
     <SurveyResponseFlow
       mode="preview"
@@ -173,6 +203,7 @@ it('render', async () => {
         ...(dump.contactAttrs ? { contactAttrs: dump.contactAttrs } : {}),
         ...(dump.priorAnswers != null ? { priorAnswers: dump.priorAnswers } : {}),
         ...(initialResponses ? { initialResponses } : {}),
+        onBlocked: (report) => blockReports.push(report),
       }}
     />,
   );
@@ -195,18 +226,34 @@ it('render', async () => {
       break;
     }
     const beforeLines = outlinePage(container, { mobile }).split('\n');
+    blockReports.length = 0;
     fireEvent.click(next);
     await settle(container);
     const text = outlinePage(container, { mobile });
     const afterLines = text.split('\n');
-    // 앞 쪽의 줄이 전부 남아 있으면 넘어가지 못한 것이다 — 새로 생긴 줄(오류 문구)만 찍는다.
+    const prev = new Set(beforeLines);
+    const added = afterLines.filter((line) => !prev.has(line));
+    const addedText = added.length > 0 ? added.join('\n') : '(새로 생긴 글자 없음)';
+    // 머묾 · 옮겨짐은 판정 보고의 쪽 번호로 가른다 — 화면 글자로 가르면 막힌 문항이 펼쳐지며(접어 두기) 글자가
+    // 바뀐 것을 쪽 이동으로 잘못 읽는다. 새로 생긴 줄(오류 문구)만 찍고, 옮겨졌으면 그 쪽 전체를 찍는다.
+    const report = blockReports[0];
+    if (report && report.stepIndex === report.fromStepIndex) {
+      sections.push(
+        `## 「다음」 ${i}번째 — 막힘, 같은 쪽에 머묾\n${describeBlocks(blockReports, dump.survey)}\n${addedText}`,
+      );
+      break;
+    }
+    if (report) {
+      // 제출(마지막 쪽)이 앞쪽에서 막혀 그 쪽으로 옮겨졌다.
+      sections.push(
+        `## 「다음」 ${i}번째 — 막힘, ${report.pageNumber}쪽으로 옮겨짐\n${describeBlocks(blockReports, dump.survey)}\n${text}`,
+      );
+      break;
+    }
+    // 판정 밖의 이유(쿼터 마감 등)로 넘어가지 못했으면 앞 쪽의 줄이 전부 남는다.
     const kept = new Set(afterLines);
     if (beforeLines.every((line) => kept.has(line))) {
-      const prev = new Set(beforeLines);
-      const added = afterLines.filter((line) => !prev.has(line));
-      sections.push(
-        `## 「다음」 ${i}번째 — 막힘, 같은 쪽에 머묾\n${added.length > 0 ? added.join('\n') : '(새로 생긴 글자 없음)'}`,
-      );
+      sections.push(`## 「다음」 ${i}번째 — 막힘, 같은 쪽에 머묾\n${describeBlocks(blockReports, dump.survey)}\n${addedText}`);
       break;
     }
     sections.push(`## 「다음」 ${i}번 뒤\n${text}`);

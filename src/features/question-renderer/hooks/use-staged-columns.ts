@@ -22,7 +22,7 @@ import {
   maxColumnStep,
   stageableColumns,
   stagedColumnAddLabel,
-} from '@/features/question-renderer/utils/staged-columns';
+} from '@/lib/survey/staged-columns';
 import type { TableColumn, TableRow } from '@/types/survey';
 import { systemText } from '@/utils/system-strings';
 

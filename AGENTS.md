@@ -130,7 +130,7 @@ src/
 │   ├── mobile-drilldown-repeat-header / mobile-table-display-mode.ts  # 서버도 import — 나머지 mobile-* 는 question-renderer/utils
 │   ├── number-format / numeric-input.ts  # (expression-migration 은 survey-builder/condition/utils, header-style 은 table-editor/utils)
 │   ├── table-cell-refs.ts      # 표 셀 참조 재배선 (lib/question/row-repeat 가 import 해 공용 잔류). 입력 형식·응답 품질·순위 클릭·보기 그룹 외곽선/섹션 라벨은 소비자가 features 뿐이라 question-renderer/utils 로 (2026-09-15)
-│   ├── conditional-table-layout.ts  # 응답 표 가시 투영(행·열 표시조건 + 동적 행 선택) — 렌더러·차단 검증·저장 경계 strip 공용이라 공용 구역 (구 question-renderer/utils, 2026-10-22)
+│   ├── conditional-table-layout.ts  # 응답 표 가시 투영(행·열 표시조건 + 동적 행 선택 + 닫힌 범위) — 「보이는 칸」 판정(lib/survey/visible-cells)이 그 위에 선다, 서버도 부르므로 공용 구역
 │   ├── cell-gate-tree.ts       # 셀 게이팅 조건 트리 순회(잎 수집·컨트롤러 id·잎 매핑·잎 재해석) — 타입만 import 하는 잎 모듈, lib·utils·features 공용
 │   ├── survey-language / system-strings.ts  # 다국어 판정(언어 문항·현재 언어·언어 묶음)·응답 화면 시스템 글자 사전 ko·zh·en — 공용 구역 (src/features/AGENTS.md "다국어 설문")
 │   ├── survey-group-tree.ts    # 설문 그룹 3단계 트리 — 조립·위쪽 경로·옮길 수 있는 자리 판정. 사이드바(workspace)·설문 목록(survey-builder)·서버(옮기기 재판정) 공용

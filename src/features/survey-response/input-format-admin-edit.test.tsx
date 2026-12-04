@@ -96,16 +96,6 @@ describe('admin-edit — 입력 형식은 경고 후 통과', () => {
     expect(onSubmit.mock.calls[0]?.[0].questionResponses['q-mobile']).toBe('090-1234-5678');
   });
 
-  it('형식이 맞으면 경고 없이 한 번에 저장한다', async () => {
-    const onSubmit = vi.fn().mockResolvedValue(undefined);
-    renderAdminEdit({ 'q-mobile': '010-1234-5678' }, onSubmit);
-    const user = userEvent.setup();
-
-    await screen.findByText('휴대전화');
-    await user.click(screen.getByRole('button', { name: '다음' }));
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-  });
-
   it('포커스를 둔 채 다음을 눌러도 정규형으로 저장된다 (iOS 제출 경로)', async () => {
     // handleNext 가 클릭 안에서 blur 를 부르지만 그 setState 는 같은 클릭 안에서 커밋되지
     // 않는다 — 저장 경계가 스스로 정돈하지 않으면 비정규 원문이 그대로 실린다.

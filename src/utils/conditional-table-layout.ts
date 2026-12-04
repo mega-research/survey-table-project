@@ -19,9 +19,10 @@ import {
 /**
  * 응답 화면 표의 가시 투영 — 행·열 표시조건과 동적 행 선택으로 지금 응답자에게 보이는 격자.
  *
- * 렌더러·차단 검증·저장 경계 strip 이 **같은 투영**을 쓴다. 판정이 갈리면 "화면엔 없는데 답으로
- * 친다"(숨은 칸의 선택이 필수를 채움) 또는 "화면엔 있는데 지운다"(보이는 칸의 답이 strip 에 지워짐)
- * 가 생긴다. 서버 저장 경계도 부르므로 순수 함수로 공용 구역에 둔다.
+ * 「보이는 칸」 판정(`lib/survey/visible-cells`)이 이 투영 위에 선다 — 차단 검증 · 저장 경계 strip · 두 표 화면
+ * (표 문항 `interactive-table-response` · 보기 소스 표)이 그 판정을 읽는다.
+ * 판정이 갈리면 "화면엔 없는데 답으로 친다"(숨은 칸의 선택이 필수를 채움) 또는 "화면엔 있는데 지운다"(보이는
+ * 칸의 답이 strip 에 지워짐)가 생긴다. 서버 저장 경계도 부르므로 순수 함수로 공용 구역에 둔다.
  */
 
 interface ProjectConditionalTableLayoutInput {
@@ -32,43 +33,66 @@ interface ProjectConditionalTableLayoutInput {
   allQuestions?: Question[] | undefined;
   /** 조건 평가 컨텍스트. 빠뜨리면 attr/lookup 피연산자가 undefined 로 평가된다. */
   evalCtx?: BranchEvalCtx | undefined;
+  /**
+   * 값에서 파생해 닫힌 행(행 차례로 열기 · 열지 않은 반복 벌) — 조건과 같은 자리에서 빼고 세로 병합을 다시 투영한다.
+   * 조건 재료가 없어도 뺀다. 정하는 곳은 「보이는 칸」 판정(`lib/survey/visible-cells`)이다. 닫힌 열 단계는 여기서
+   * 빼지 않는다 — 판정이 병합을 다시 투영하지 않고 칸만 뺀다(그 주석).
+   */
+  closedRowIds?: ReadonlySet<string> | undefined;
+  /**
+   * 닫힌 열 단계 — 조건으로 숨은 열과 같이 빼고 가로 병합을 다시 투영한다. 화면이 연 단계(세션 포함)를 아는 호출자만
+   * 넘긴다(판정의 `screenClosed` — 응답 화면). 화면 상태를 모르는 차단 검증은 넘기지 않는다(그 판정 주석).
+   */
+  closedColumnIds?: ReadonlySet<string> | undefined;
 }
 
 export interface ConditionalTableLayout {
   columns: TableColumn[];
   rows: TableRow[];
   headerGrid?: HeaderCell[][] | undefined;
+  /** 열만 투영한 행(행 조건 · 닫힌 행을 거르기 전, 가로 병합 다시 계산) — 화면이 동적 행 배치에 쓴다 */
+  columnRows: TableRow[];
 }
+
+const EMPTY_IDS: ReadonlySet<string> = new Set();
 
 export function projectConditionalTableLayout(
   input: ProjectConditionalTableLayoutInput,
 ): ConditionalTableLayout {
   const { allResponses, allQuestions, evalCtx } = input;
-  if (!allResponses || !allQuestions) {
+  const closedRowIds = input.closedRowIds ?? EMPTY_IDS;
+  const closedColumnIds = input.closedColumnIds ?? EMPTY_IDS;
+  const evaluates = !!allResponses && !!allQuestions;
+  if (!evaluates && closedRowIds.size === 0 && closedColumnIds.size === 0) {
     return {
       columns: input.columns,
       rows: input.rows,
       ...(input.headerGrid ? { headerGrid: input.headerGrid } : {}),
+      columnRows: input.rows,
     };
   }
+  const rowShown = (row: TableRow) =>
+    !closedRowIds.has(row.id) &&
+    (!evaluates || shouldDisplayRow(row, allResponses!, allQuestions!, evalCtx));
   // 열 정의가 없는 표(레거시 데이터)는 열을 투영하지 않는다 — 보이는 열이 0개로 잡혀 셀이 통째로
   // 사라지면 화면은 비고, 같은 투영을 쓰는 strip 은 그 표의 답을 전부 지운다.
   if (input.columns.length === 0) {
-    const visibleRowIds = new Set(
-      input.rows
-        .filter((row) => shouldDisplayRow(row, allResponses, allQuestions, evalCtx))
-        .map((row) => row.id),
-    );
+    const visibleRowIds = new Set(input.rows.filter(rowShown).map((row) => row.id));
     return {
       columns: input.columns,
       rows: recalculateRowspansForVisibleRows(input.rows, visibleRowIds),
       ...(input.headerGrid ? { headerGrid: input.headerGrid } : {}),
+      columnRows: input.rows,
     };
   }
 
   const visibleColumnIds = new Set(
     input.columns
-      .filter((column) => shouldDisplayColumn(column, allResponses, allQuestions, evalCtx))
+      .filter(
+        (column) =>
+          !closedColumnIds.has(column.id) &&
+          (!evaluates || shouldDisplayColumn(column, allResponses!, allQuestions!, evalCtx)),
+      )
       .map((column) => column.id),
   );
   const columnProjection = recalculateColspansForVisibleColumns(
@@ -77,16 +101,13 @@ export function projectConditionalTableLayout(
     visibleColumnIds,
     input.headerGrid,
   );
-  const visibleRowIds = new Set(
-    columnProjection.rows
-      .filter((row) => shouldDisplayRow(row, allResponses, allQuestions, evalCtx))
-      .map((row) => row.id),
-  );
+  const visibleRowIds = new Set(columnProjection.rows.filter(rowShown).map((row) => row.id));
 
   return {
     columns: columnProjection.columns,
     rows: recalculateRowspansForVisibleRows(columnProjection.rows, visibleRowIds),
     ...(columnProjection.headerGrid ? { headerGrid: columnProjection.headerGrid } : {}),
+    columnRows: columnProjection.rows,
   };
 }
 
@@ -113,7 +134,8 @@ export interface ResponseTableLayout extends ConditionalTableLayout {
  *
  * 동적 그룹 규칙은 표 문항의 차단 검증(`collectVisibleTableCells`)과 같다.
  * - 켜진 그룹의 행은 그룹이 보이고 그 행을 골랐을 때만 보인다. 그룹 표시조건이 거짓이면 통째로 숨는다.
- * - `showWhenDynamicGroupId`(소계 행)는 그 그룹이 보이고 하나라도 골랐을 때만 보인다.
+ * - `showWhenDynamicGroupId`(소계 행)는 그 그룹이 보이고 **행 조건을 지난** 고른 행이 하나라도 있을 때만 보인다
+ *   (고른 행이 전부 행 조건으로 숨으면 소계 행도 숨는다 — 화면 · 검증 · strip 이 같다, 2026-12-04 사용자 결정).
  * - 꺼진 그룹의 행은 평범한 행이다.
  *
  * 조건 재료(allResponses·allQuestions)가 없으면 그룹 표시조건은 참으로 본다 — 빌더 편집

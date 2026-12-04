@@ -1141,6 +1141,20 @@ function* traverseDisplayableSteps(
 }
 
 /**
+ * 지나온 경로의 step 을 순서대로 — 각 step 에 보이는 질문과 함께(`collectTraversedQuestionIds` 와 같은 순회).
+ * 제출의 차단 판정이 「처음 막히는 쪽」을 앞에서부터 찾는 데 쓴다.
+ */
+export function collectTraversedSteps(
+  steps: RenderStep[],
+  allResponses: Record<string, unknown>,
+  allQuestions: Question[],
+  allGroups?: QuestionGroup[],
+  ctx?: BranchEvalCtx,
+): Array<{ index: number; displayable: Question[] }> {
+  return [...traverseDisplayableSteps(steps, allResponses, allQuestions, allGroups, ctx)];
+}
+
+/**
  * 임시저장 복원용 stepHistory 재구성 — 첫 step 부터 `targetStepIndex` 까지의
  * 경로를 시뮬레이션해, 목표 step "이전"에 실제로 방문하는 step 인덱스 목록을
  * 방문 순서대로 반환한다 (handleNext 가 쌓는 stepHistory 와 동일한 의미).

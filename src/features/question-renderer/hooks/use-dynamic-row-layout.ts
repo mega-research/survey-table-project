@@ -17,7 +17,7 @@ interface UseDynamicRowLayoutParams {
   hasDynamicRows: boolean;
   headerRowCount: number;
   expandedGroupIds: Set<string>;
-  hiddenGroupIds?: Set<string> | undefined;
+  hiddenGroupIds?: ReadonlySet<string> | undefined;
   /** 행 차례로 열기 묶음의 행 id — 있으면 마지막으로 보이는 묶음 행 아래에 버튼 줄 자리를 낸다 */
   stagedRowIds?: ReadonlySet<string> | undefined;
 }
@@ -279,7 +279,8 @@ export function useDynamicRowLayout({
   // 펼친 그룹의 표시 행 (선택된 행 + 소계 행, 열 필터링 적용)
   // 행 표시 조건이 거짓인 행은 고른 행 · 소계 행이어도 그리지 않는다 — 차단 검증(collectVisibleTableCells)과
   // 저장 경계(resolveTableCellVisibility)가 그 행을 숨은 것으로 보므로, 그리면 거기에 적은 답이 완료 때 지워진다.
-  // 「그 그룹에 고른 행이 있는가」(소계 행의 조건)는 차단 검증과 같이 표시 조건을 보지 않고 센다.
+  // 「그 그룹에 고른 행이 있는가」(소계 행의 조건)도 표시 조건을 지난 고른 행만 센다 — 고른 행이 전부 숨으면 소계 행도
+  // 숨는다(판정 `resolveVisibleCells` · strip 과 같다, 2026-12-04 사용자 결정).
   const expandedGroupRows = useMemo(() => {
     const map = new Map<string, TableRow[]>();
     if (expandedGroupIds.size === 0) return map;
@@ -287,6 +288,7 @@ export function useDynamicRowLayout({
     const selectedSet = new Set(selectedRowIds);
     const groupsWithSelections = new Set<string>();
     for (const id of selectedRowIds) {
+      if (conditionVisibleRowIds && !conditionVisibleRowIds.has(id)) continue;
       const row = columnFilteredRows.find((r) => r.id === id);
       if (row?.dynamicGroupId) groupsWithSelections.add(row.dynamicGroupId);
     }

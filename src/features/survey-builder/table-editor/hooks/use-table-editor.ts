@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { produce } from 'immer';
 import { toast } from 'sonner';
 
-import { isColumnStageable } from '@/features/question-renderer/utils/staged-columns';
+import { isColumnStageable } from '@/lib/survey/staged-columns';
 import { useSyncLatestRef } from '@/hooks/use-latest-ref';
 import { collectTableCells } from '@/lib/survey/cell-gating';
 import { generateId } from '@/lib/utils';

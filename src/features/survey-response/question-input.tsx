@@ -60,6 +60,7 @@ import {
   ValidationIssueBanner,
 } from '@/features/question-renderer/validation-issue-banner';
 import { collectUnfilledChoiceGroupCellIds } from '@/features/survey-response/lib/answer-validation';
+import { buildValidationCtx } from '@/features/survey-response/lib/blocking-verdict';
 import type { NumericIssue } from '@/features/survey-response/lib/numeric-validation';
 import {
   collectTableSoftWarnings,
@@ -458,13 +459,17 @@ function QuestionInputControl({
           softWarnings={collectTableSoftWarnings(
             question,
             value,
-            // 차단 검증과 같은 평가 재료 — 명단 값·참조표를 빠뜨리면 attr·lookup 수식 경고가 조용히 건너뛴다
-            {
-              allResponses: allResponses ?? { [question.id]: value },
-              allQuestions: allQuestions ?? [question],
-              contactAttrs: attrs,
-              lookups,
-            },
+            // 차단 판정과 같은 조립 — 조건(when · whenQuestion · 보이는 칸)은 인용값을 얹어, 수식은 명단 값으로 푼다
+            buildValidationCtx(
+              {
+                responses: allResponses ?? { [question.id]: value },
+                questions: allQuestions ?? [question],
+                contactAttrs: attrs,
+                answerQuotes: quotes,
+                lookups,
+              },
+              question.id,
+            ),
             inlineLocale,
           ).map((warning) => warning.message)}
         />

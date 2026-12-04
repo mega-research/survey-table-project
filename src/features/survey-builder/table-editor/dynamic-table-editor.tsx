@@ -12,7 +12,7 @@ import { cn, generateId } from '@/lib/utils';
 import { headerPath } from '@/features/question-renderer/utils/column-axis-cards';
 import { resolveUngroupedSelectionType } from '@/features/question-renderer/utils/row-scale-bars';
 import { resolveChoiceTableQuestionSliderDirection } from '@/features/question-renderer/utils/scale-slider-table-layout';
-import { isStagedColumnsActive } from '@/features/question-renderer/utils/staged-columns';
+import { isStagedColumnsActive } from '@/lib/survey/staged-columns';
 import { diagnoseMobilePieceArrangement } from '@/features/survey-builder/lib/mobile-piece-diagnostics';
 import { diagnoseRowScaleBars } from '@/features/survey-builder/lib/scale-bar-diagnostics';
 import { summarizeTableScaleSlider } from '@/features/survey-builder/lib/scale-slider-diagnostics';

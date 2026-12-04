@@ -73,18 +73,6 @@ const MARKERS: Record<string, readonly string[]> = {
 
 /** 빌더·관리자 화면만 보는 문장 — 관리자 화면은 한국어로 둔다. */
 const ADMIN_ONLY: Record<string, readonly string[]> = {
-  // 빌더 설정 카드의 기본값 placeholder · 묶음 검증 문구
-  'question-renderer/utils/staged-rows.ts': [
-    '행 추가',
-    '묶을 행을 하나 이상 지정해야 합니다.',
-    '표에 없는 행이 지정되었습니다.',
-    '묶음은 붙어 있는 행이어야 합니다.',
-    '처음 보이는 행 수는 1 이상 ${} 이하여야 합니다 — 묶음 행 수보다 작아야 열 행이 남습니다.',
-    '행 반복 블록의 행은 묶음에 넣을 수 없습니다.',
-    '동적 행 그룹에 속한 행은 묶음에 넣을 수 없습니다.',
-    '표시 조건이 걸린 행은 묶음에 넣을 수 없습니다.',
-    '보기 옵션·순위 옵션 셀이 든 행은 묶음에 넣을 수 없습니다.',
-  ],
   // 표 분류의 진단 사유(디버그)
   'question-renderer/utils/classify-table.ts': [
     '값 열 ${}개를 행마다 채움',
