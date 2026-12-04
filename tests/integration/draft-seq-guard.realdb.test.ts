@@ -114,6 +114,71 @@ describe.skipIf(!isLocalDb)('draft seq 동시성 가드 (real local DB)', () => 
     expect((row?.questionResponses as Record<string, unknown>)[questionId]).toBe('최신값');
   });
 
+  // 아키텍처 리뷰 D4 — 지운 실응답은 순번이 밀렸어도 선점 전후 모두 저장 불가(CONFLICT)다. stale 로 오면 RPC 가 정상 반환해
+  // 저장 불가 안내·실패 보관을 건너뛰고, 화면의 다시 보내기 채널이 그 재시도를 조용히 닫는다.
+  it('삭제된 실응답 + 작은 순번 — 선점 단계에서 stale 이 아니라 CONFLICT, 답은 그대로', async () => {
+    const { responseId, questionId } = await seedResponse();
+    await db.execute(sql`
+      UPDATE survey_responses
+      SET deleted_at = now(),
+          metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), ARRAY['draftSeq'], '900', true)
+      WHERE id = ${responseId}
+    `);
+
+    await expect(
+      saveDraftResponse({ responseId, answers: { [questionId]: '늦은값' }, seq: 5 }),
+    ).rejects.toThrow('응답을 수정할 수 없습니다.');
+
+    const [row] = await db
+      .select({ questionResponses: surveyResponses.questionResponses, metadata: surveyResponses.metadata })
+      .from(surveyResponses)
+      .where(eq(surveyResponses.id, responseId));
+    expect((row?.questionResponses as Record<string, unknown>)[questionId]).toBe('최신값');
+    expect((row?.metadata as Record<string, unknown>)['draftSeq']).toBe(900);
+  });
+
+  it('선점 뒤 추월 + 삭제 — 0행 판정은 삭제를 순번보다 먼저 봐 CONFLICT', async () => {
+    const { responseId, questionId } = await seedResponse();
+    await db.execute(sql`
+      UPDATE survey_responses
+      SET deleted_at = now(),
+          metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), ARRAY['draftSeq'], '2', true)
+      WHERE id = ${responseId}
+    `);
+
+    await expect(
+      applyDraftAnswersUpdate(db, responseId, [questionId], { [questionId]: '낡은값' }, 1),
+    ).rejects.toThrow('응답을 수정할 수 없습니다.');
+  });
+
+  it('삭제된 테스트 행 + 작은 순번 — 선점 단계에서 종전대로 stale(시도 소유권을 보기 전)', async () => {
+    const { responseId, questionId } = await seedResponse();
+    await db.execute(sql`
+      UPDATE survey_responses
+      SET is_test = true, deleted_at = now(),
+          metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), ARRAY['draftSeq'], '900', true)
+      WHERE id = ${responseId}
+    `);
+
+    await expect(
+      saveDraftResponse({ responseId, answers: { [questionId]: '늦은값' }, seq: 5 }),
+    ).resolves.toEqual({ applied: false });
+  });
+
+  it('완료 행 + 큰 순번이 앞섰으면 종전대로 stale — 종결 우선 판정은 하지 않는다(12/04 사용자 결정)', async () => {
+    const { responseId, questionId } = await seedResponse();
+    await db.execute(sql`
+      UPDATE survey_responses
+      SET status = 'completed', is_completed = true, completed_at = now(),
+          metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), ARRAY['draftSeq'], '900', true)
+      WHERE id = ${responseId}
+    `);
+
+    await expect(
+      saveDraftResponse({ responseId, answers: { [questionId]: '늦은값' }, seq: 5 }),
+    ).resolves.toEqual({ applied: false });
+  });
+
   it('saveDraftResponse 왕복 — 사다리 정상 적용과 stale 거부가 그대로 동작한다', async () => {
     const { responseId, questionId } = await seedResponse();
 

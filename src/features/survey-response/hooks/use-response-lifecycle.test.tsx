@@ -1824,3 +1824,158 @@ describe('복구 재료 — 응답 유실 방지 2단계', () => {
     expect(complete.mock.calls[0]?.[0].rescueContext).not.toHaveProperty('inviteToken');
   });
 });
+
+// 아키텍처 리뷰 D4 — 순번 밀림(stale, 다른 탭·기기가 더 큰 순번으로 먼저 씀)은 다시 보내기 대상이 아니다(서버가 이긴다).
+// 채널이 보낸 재시도가 그 결과로 끝나면 그 재시도를 닫아 「보내는 중」과 끊김 띠가 멈춘 채 남지 않게 하되,
+// 채널의 다른 일(응답 시작 재시도 · 그 뒤 예약된 재시도)은 건드리지 않는다 — 두 번 되돌린 시도의 지적을 못박는다.
+describe('순번 밀림 뒤 다시 보내기 채널', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    // 흔들기 없음 — 재시도 간격이 정확히 2·5·10초
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    createWithFirstAnswer.mockReset();
+    createBlank.mockReset();
+    complete.mockReset();
+    saveDraft.mockReset();
+    toastError.mockReset();
+    saveDraft.mockResolvedValue({ ok: true, applied: true });
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+  });
+
+  async function advance(ms: number) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  }
+
+  it('예약 재시도가 순번 밀림으로 거절되면 그 재시도를 닫아 끊김 띠를 걷는다 — 미저장 답은 다음 입력에 실린다', async () => {
+    // 연결이 끊겨 첫 중간 저장이 실패한다 → 다시 보내기가 예약되고 끊김 띠가 선다.
+    saveDraft.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    // 예약 재시도는 다른 기기·탭이 더 큰 순번으로 먼저 써서 거절된다.
+    saveDraft.mockResolvedValueOnce({ ok: true, applied: false });
+    const { result } = renderHook(() =>
+      useResponseLifecycle(baseArgs({ currentResponseId: 'resp-1' })),
+    );
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await advance(5000);
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+    expect(result.current.saveBand).toBe('offline');
+
+    await advance(2000);
+    expect(saveDraft).toHaveBeenCalledTimes(2);
+    expect(result.current.saveBand).toBe('hidden');
+
+    // 닫은 뒤에는 저절로 다시 보내지 않는다 — 연결 복구 신호가 와도
+    await advance(60_000);
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    await advance(0);
+    expect(saveDraft).toHaveBeenCalledTimes(2);
+
+    // 미저장 답은 남아 다음 입력의 중간 저장에 실린다
+    act(() => {
+      result.current.handleResponse('q2', '다음 답');
+    });
+    await advance(5000);
+    expect(saveDraft).toHaveBeenCalledTimes(3);
+    expect((saveDraft.mock.calls[2]?.[0] as { answers: Record<string, unknown> }).answers).toEqual({
+      q1: '답',
+      q2: '다음 답',
+    });
+  });
+
+  it('닫은 뒤 다시 끊기면 채널이 처음부터 다시 예약한다 — 「보내는 중」이 남아 당겨 보내기를 막지 않는다', async () => {
+    saveDraft
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce({ ok: true, applied: false })
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const { result } = renderHook(() =>
+      useResponseLifecycle(baseArgs({ currentResponseId: 'resp-1' })),
+    );
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await advance(5000);
+    await advance(2000);
+    expect(saveDraft).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      result.current.handleResponse('q2', '다음 답');
+    });
+    await advance(5000);
+    expect(saveDraft).toHaveBeenCalledTimes(3);
+    expect(result.current.saveBand).toBe('offline');
+    // 연결이 돌아오면 예약을 기다리지 않고 바로 보낸다
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    await advance(0);
+    expect(saveDraft).toHaveBeenCalledTimes(4);
+    expect(result.current.saveBand).toBe('hidden');
+  });
+
+  it('채널 밖의 중간 저장이 순번 밀림을 받아도 예약된 다시 보내기는 그대로 나간다', async () => {
+    saveDraft
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce({ ok: true, applied: false });
+    const { result } = renderHook(() =>
+      useResponseLifecycle(baseArgs({ currentResponseId: 'resp-1' })),
+    );
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await advance(5000);
+    expect(result.current.saveBand).toBe('offline');
+
+    // 예약(2초 뒤) 전에 「다음」이 보낸 저장이 순번 밀림 — 채널의 예약과 무관한 결과다
+    await act(async () => {
+      await result.current.flushPendingAnswers();
+    });
+    expect(saveDraft).toHaveBeenCalledTimes(2);
+
+    await advance(2000);
+    expect(saveDraft).toHaveBeenCalledTimes(3);
+    expect(result.current.saveBand).toBe('hidden');
+  });
+
+  it('대상자 테스트 — 응답 시작 재시도를 기다리는 동안 중간 저장이 순번 밀림을 받아도 응답 시작 재시도는 그대로 나간다', async () => {
+    createWithFirstAnswer
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue({ id: 'resp-existing', contactTargetId: null });
+    saveDraft.mockResolvedValue({ ok: true, applied: false });
+    const { result } = renderHook(() =>
+      useResponseLifecycle(
+        baseArgs({
+          currentResponseId: 'resp-existing',
+          testIdentity: { attemptId: 'a1', sessionId: 's1' },
+          hasTestAttemptOwnership: false,
+        }),
+      ),
+    );
+    // 이어 연 대상자 테스트 — 첫 입력이 쓰기 권한을 얻으러 응답 시작을 부르고, 연결이 끊겨 실패한다
+    act(() => {
+      result.current.handleResponse('q1', '답');
+    });
+    await advance(0);
+    expect(createWithFirstAnswer).toHaveBeenCalledTimes(1);
+    // 2초 뒤 첫 재시도도 실패 → 5초 뒤(7초)로 다시 예약
+    await advance(2000);
+    expect(createWithFirstAnswer).toHaveBeenCalledTimes(2);
+    // 5초 — 디바운스 중간 저장이 순번 밀림을 받는다
+    await advance(3000);
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+    // 7초 — 응답 시작 재시도는 지워지지 않고 나간다
+    await advance(2000);
+    expect(createWithFirstAnswer).toHaveBeenCalledTimes(3);
+  });
+});

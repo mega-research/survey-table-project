@@ -152,10 +152,18 @@ export async function applyDraftAnswersUpdate(
   return 'applied';
 }
 
+/** 저장할 곳이 없는 중간 저장(삭제·부재)의 거절 문구 — 0행 판정과 선점이 같은 말로 던진다. */
+const DRAFT_UNSAVABLE_MESSAGE = '응답을 수정할 수 없습니다.';
+
 /**
- * 답변 UPDATE 0행의 사유 판별 — seq 가드 때문인지(그 사이 더 새로운 쓰기가 선점 = stale),
- * 행이 종결(완료 등)돼서인지(concluded — 잔여 화면 안내로 접는다), 그 외(삭제/부재 =
- * 기존 throw 의미론 유지)인지 구분한다.
+ * 답변 UPDATE 0행의 사유 판별 — 삭제/부재인지(기존 throw 의미론 — 저장 불가, 실패 보관 경로),
+ * seq 가드 때문인지(그 사이 더 새로운 쓰기가 선점 = stale), 행이 종결(완료 등)돼서인지
+ * (concluded — 잔여 화면 안내로 접는다) 구분한다.
+ *
+ * 삭제를 순번보다 먼저 본다 — 순번이 앞선 뒤 지운 행이 stale 로 오면 RPC 가 정상 반환해 저장 불가 안내도
+ * 실패 보관도 건너뛰고, 화면의 다시 보내기 채널은 그 재시도를 조용히 닫는다(아키텍처 리뷰 D4). 이 판정은
+ * 테스트 행이면 시도 소유권 확인 뒤에만 불린다. 종결과 순번의 순서는 그대로다 — 다른 탭이 더 큰 순번으로
+ * 쓰고 끝낸 응답의 중간 저장은 stale 이다(종결 우선은 12/04 사용자 결정으로 하지 않았다).
  */
 async function judgeDraftZeroRow(
   responseId: string,
@@ -166,13 +174,14 @@ async function judgeDraftZeroRow(
     FROM survey_responses WHERE id = ${responseId}
   `);
   const row = rows[0];
-  if (seq !== undefined && row?.draft_seq != null && Number(row.draft_seq) > seq) return 'stale';
+  if (!row || row.deleted) throw new ORPCError('CONFLICT', { message: DRAFT_UNSAVABLE_MESSAGE });
+  if (seq !== undefined && row.draft_seq != null && Number(row.draft_seq) > seq) return 'stale';
   // 종결(완료·스크린아웃 등) 행에 대한 잔여 화면의 쓰기 — 에러가 아니라 "이미 완료됨" 신호.
-  if (row && !row.deleted && !isOpenResponseStatus(row.status)) return 'concluded';
-  throw new ORPCError('CONFLICT', { message: '응답을 수정할 수 없습니다.' });
+  if (!isOpenResponseStatus(row.status)) return 'concluded';
+  throw new ORPCError('CONFLICT', { message: DRAFT_UNSAVABLE_MESSAGE });
 }
 
-type DraftSeqClaim = 'claimed' | 'stale' | 'not_found';
+type DraftSeqClaim = 'claimed' | 'stale' | 'deleted' | 'not_found';
 
 
 /**
@@ -181,6 +190,9 @@ type DraftSeqClaim = 'claimed' | 'stale' | 'not_found';
  * 저장된 draftSeq 보다 큰 요청만 통과시키고 그 자리에서 값을 올린다. 단일 UPDATE 라
  * 동시 요청에도 하나만 통과한다. 0행이면 seq 가 밀렸거나 행이 없는 것이므로 구분해서
  * 돌려준다 — 행 부재는 기존 에러 경로를 그대로 타야 하기 때문이다.
+ *
+ * 밀린 행이 삭제된 실응답이면 stale 이 아니라 `deleted` 다 — 호출자가 저장 불가(CONFLICT)로 던져 실패 보관과
+ * 저장 불가 안내로 잇는다(아키텍처 리뷰 D4). 테스트 행은 아직 시도 소유권을 보지 않았으므로 종전대로 stale.
  */
 async function claimDraftSeq(responseId: string, seq: number): Promise<DraftSeqClaim> {
   const claimed = await db.execute<{ id: string }>(sql`
@@ -197,10 +209,14 @@ async function claimDraftSeq(responseId: string, seq: number): Promise<DraftSeqC
   `);
   if (claimed.length > 0) return 'claimed';
 
-  const existing = await db.execute<{ id: string }>(sql`
-    SELECT id FROM survey_responses WHERE id = ${responseId} LIMIT 1
+  const existing = await db.execute<{ deleted: boolean; is_test: boolean }>(sql`
+    SELECT (deleted_at IS NOT NULL) AS deleted, is_test
+    FROM survey_responses WHERE id = ${responseId} LIMIT 1
   `);
-  return existing.length > 0 ? 'stale' : 'not_found';
+  const row = existing[0];
+  if (!row) return 'not_found';
+  if (row.deleted && !row.is_test) return 'deleted';
+  return 'stale';
 }
 
 /**
@@ -226,6 +242,8 @@ export async function saveDraftResponse(
     const claim = await claimDraftSeq(input.responseId, input.seq);
     // 더 새로운 쓰기가 이미 반영됐다. 지연 도착한 이 요청을 적용하면 최신 답변을 덮는다.
     if (claim === 'stale') return { applied: false };
+    // 지운 실응답 — 순번이 밀렸어도 저장 불가다(실패 보관 · 저장 불가 안내).
+    if (claim === 'deleted') throw new ORPCError('CONFLICT', { message: DRAFT_UNSAVABLE_MESSAGE });
     // 'not_found' 는 그대로 진행시켜 아래 응답 행 조회의 기존 에러 경로를 타게 한다.
   }
 

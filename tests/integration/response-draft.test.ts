@@ -255,14 +255,38 @@ describe('saveDraftResponse — seq 가드(배치 claim)', () => {
   it('오래된 seq 는 stale 로 skip 되고 답변 쓰기가 일어나지 않는다', async () => {
     // 게이트 통과용 활성 행만 준비 — claim 이 stale 이면 updateQuestionResponse 에 도달하지 않는다.
     findFirstMock.mockResolvedValueOnce({ id: 'r1', status: 'in_progress', deletedAt: null });
-    // claim UPDATE 0행 → 존재 확인 SELECT 1행 → stale.
-    executeMock.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'r1' }]);
+    // claim UPDATE 0행 → 존재 확인 SELECT 1행(지우지 않은 행) → stale.
+    executeMock.mockResolvedValueOnce([]).mockResolvedValueOnce([{ deleted: false, is_test: false }]);
     const { saveDraftResponseIfActive } = await import(
       '@/server/survey-response/services/response-draft'
     );
     expect(await saveDraftResponseIfActive({ ...INPUT, seq: 1 })).toEqual({
       saved: false,
       skipped: 'stale',
+    });
+    expect(updateCalledMock).not.toHaveBeenCalled();
+  });
+
+  // 아키텍처 리뷰 D4 — 순번이 앞선 뒤 지운 실응답이 stale 로 오면 RPC 가 정상 반환해 저장 불가 안내·실패 보관을 건너뛰고,
+  // 화면의 다시 보내기 채널은 그 재시도를 조용히 닫는다. 선점 0행에서도 삭제된 실응답은 저장 불가다.
+  it('claim 0행 + 삭제된 실응답은 stale 이 아니라 CONFLICT(저장 불가) — 답변 쓰기는 없다', async () => {
+    executeMock.mockResolvedValueOnce([]).mockResolvedValueOnce([{ deleted: true, is_test: false }]);
+    const { saveDraftResponse } = await import(
+      '@/server/survey-response/services/response-draft'
+    );
+    await expect(
+      saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' }, seq: 1 }),
+    ).rejects.toMatchObject({ code: 'CONFLICT', message: '응답을 수정할 수 없습니다.' });
+    expect(updateCalledMock).not.toHaveBeenCalled();
+  });
+
+  it('claim 0행 + 삭제된 테스트 행은 종전대로 stale — 시도 소유권을 보기 전이다', async () => {
+    executeMock.mockResolvedValueOnce([]).mockResolvedValueOnce([{ deleted: true, is_test: true }]);
+    const { saveDraftResponse } = await import(
+      '@/server/survey-response/services/response-draft'
+    );
+    expect(await saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' }, seq: 1 })).toEqual({
+      applied: false,
     });
     expect(updateCalledMock).not.toHaveBeenCalled();
   });
