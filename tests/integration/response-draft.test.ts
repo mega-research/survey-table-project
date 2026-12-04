@@ -280,6 +280,30 @@ describe('saveDraftResponse — seq 가드(배치 claim)', () => {
     expect(updateCalledMock).not.toHaveBeenCalled();
   });
 
+  it('claim 0행 + 삭제된 실응답이어도 상한을 넘긴 답은 크기 거절이 먼저다 — 저장 불가로 보관하지 않는다', async () => {
+    executeMock.mockResolvedValueOnce([]).mockResolvedValueOnce([{ deleted: true, is_test: false }]);
+    const { saveDraftResponse } = await import(
+      '@/server/survey-response/services/response-draft'
+    );
+    const err = await saveDraftResponse({
+      responseId: 'r1',
+      answers: { q1: 'x'.repeat(300 * 1024) },
+      seq: 1,
+    }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ reason: 'answer_value_too_large' });
+    expect(updateCalledMock).not.toHaveBeenCalled();
+  });
+
+  it('선점 UPDATE 는 지운 실응답을 잡지 않는다 — 큰 순번이어도 선점이 0행이 되어 저장 불가로 간다', async () => {
+    executeMock.mockResolvedValueOnce([]).mockResolvedValueOnce([{ deleted: true, is_test: false }]);
+    const { saveDraftResponse } = await import(
+      '@/server/survey-response/services/response-draft'
+    );
+    await saveDraftResponse({ responseId: 'r1', answers: { q1: 'a' }, seq: 99 }).catch(() => {});
+    const raw = extractRawSql(executeMock.mock.calls[0]?.[0]);
+    expect(raw).toContain('deleted_at IS NULL OR is_test');
+  });
+
   it('claim 0행 + 삭제된 테스트 행은 종전대로 stale — 시도 소유권을 보기 전이다', async () => {
     executeMock.mockResolvedValueOnce([]).mockResolvedValueOnce([{ deleted: true, is_test: true }]);
     const { saveDraftResponse } = await import(

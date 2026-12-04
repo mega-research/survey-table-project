@@ -137,6 +137,32 @@ describe.skipIf(!isLocalDb)('draft seq 동시성 가드 (real local DB)', () => 
     expect((row?.metadata as Record<string, unknown>)['draftSeq']).toBe(900);
   });
 
+  // Codex 리뷰(네 번째 시도) — 지운 실응답이 큰 순번으로 선점에 성공하면 설문 중단 판정이 삭제 판정보다 먼저 와
+  // 실패 보관에서 빠졌다. 선점이 지운 실응답을 잡지 않아 순번과 무관하게 저장 불가다.
+  it('삭제된 실응답 + 큰 순번 + 설문 중단 — 중단이 아니라 CONFLICT(실패 보관 경로), 순번도 올리지 않는다', async () => {
+    const { responseId, questionId } = await seedResponse();
+    await db.execute(sql`
+      UPDATE survey_responses
+      SET deleted_at = now(),
+          metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), ARRAY['draftSeq'], '3', true)
+      WHERE id = ${responseId}
+    `);
+    await db.execute(sql`
+      UPDATE surveys SET is_paused = true
+      WHERE id = (SELECT survey_id FROM survey_responses WHERE id = ${responseId})
+    `);
+
+    await expect(
+      saveDraftResponse({ responseId, answers: { [questionId]: '늦은값' }, seq: 50 }),
+    ).rejects.toThrow('응답을 수정할 수 없습니다.');
+
+    const [row] = await db
+      .select({ metadata: surveyResponses.metadata })
+      .from(surveyResponses)
+      .where(eq(surveyResponses.id, responseId));
+    expect((row?.metadata as Record<string, unknown>)['draftSeq']).toBe(3);
+  });
+
   it('선점 뒤 추월 + 삭제 — 0행 판정은 삭제를 순번보다 먼저 봐 CONFLICT', async () => {
     const { responseId, questionId } = await seedResponse();
     await db.execute(sql`

@@ -191,8 +191,9 @@ type DraftSeqClaim = 'claimed' | 'stale' | 'deleted' | 'not_found';
  * 동시 요청에도 하나만 통과한다. 0행이면 seq 가 밀렸거나 행이 없는 것이므로 구분해서
  * 돌려준다 — 행 부재는 기존 에러 경로를 그대로 타야 하기 때문이다.
  *
- * 밀린 행이 삭제된 실응답이면 stale 이 아니라 `deleted` 다 — 호출자가 저장 불가(CONFLICT)로 던져 실패 보관과
- * 저장 불가 안내로 잇는다(아키텍처 리뷰 D4). 테스트 행은 아직 시도 소유권을 보지 않았으므로 종전대로 stale.
+ * 지운 실응답은 순번과 무관하게 선점하지 않고 `deleted` 다 — 호출자가 저장 불가(CONFLICT)로 던져 실패 보관과
+ * 저장 불가 안내로 잇는다(아키텍처 리뷰 D4). 큰 순번이라고 선점시키면 뒤의 설문 중단 판정이 삭제 판정보다 먼저 와
+ * 실패 보관에서 빠진다(Codex 리뷰). 테스트 행은 아직 시도 소유권을 보지 않았으므로 종전대로다(선점 · stale).
  */
 async function claimDraftSeq(responseId: string, seq: number): Promise<DraftSeqClaim> {
   const claimed = await db.execute<{ id: string }>(sql`
@@ -205,6 +206,7 @@ async function claimDraftSeq(responseId: string, seq: number): Promise<DraftSeqC
     )
     WHERE id = ${responseId}
       AND COALESCE((metadata->>'draftSeq')::bigint, 0) < ${seq}
+      AND (deleted_at IS NULL OR is_test)
     RETURNING id
   `);
   if (claimed.length > 0) return 'claimed';
@@ -242,8 +244,12 @@ export async function saveDraftResponse(
     const claim = await claimDraftSeq(input.responseId, input.seq);
     // 더 새로운 쓰기가 이미 반영됐다. 지연 도착한 이 요청을 적용하면 최신 답변을 덮는다.
     if (claim === 'stale') return { applied: false };
-    // 지운 실응답 — 순번이 밀렸어도 저장 불가다(실패 보관 · 저장 불가 안내).
-    if (claim === 'deleted') throw new ORPCError('CONFLICT', { message: DRAFT_UNSAVABLE_MESSAGE });
+    // 지운 실응답 — 순번과 무관하게 저장 불가다(실패 보관 · 저장 불가 안내). 크기 상한은 그보다 먼저 본다 —
+    // 선점한 요청이 아래에서 받는 순서와 같게, 상한을 넘긴 본문을 보관하지 않는다.
+    if (claim === 'deleted') {
+      for (const value of Object.values(input.answers)) assertAnswerValueSize(value);
+      throw new ORPCError('CONFLICT', { message: DRAFT_UNSAVABLE_MESSAGE });
+    }
     // 'not_found' 는 그대로 진행시켜 아래 응답 행 조회의 기존 에러 경로를 타게 한다.
   }
 
