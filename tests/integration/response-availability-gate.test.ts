@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createBlankResponse, createResponseWithFirstAnswer, startResponse } from '@/server/survey-response/services/response-entry';
+import { completeResponse } from '@/server/survey-response/services/response-completion';
+import { resumeOrCreateResponse } from '@/server/survey-response/services/lifecycle';
+import { updateQuestionResponse } from '@/server/survey-response/services/response-answer-write';
+
 // ========================
 // 모듈 모킹
 // ========================
@@ -175,8 +180,6 @@ describe('assertSurveyAcceptingResponses — startResponse 게이트', () => {
 
   it('published 정상 설문이면 통과해 응답 행을 반환한다', async () => {
     surveyFindFirstMock.mockResolvedValue(publishedSurvey());
-    const { startResponse } =
-      await import('@/server/survey-response/services/response-entry');
     const res = await startResponse({ surveyId: SURVEY_ID });
     expect(res).toMatchObject({ id: 'r1' });
   });
@@ -186,8 +189,6 @@ describe('assertSurveyAcceptingResponses — startResponse 게이트', () => {
     // session-<밀리초> 면 resume→updateQuestionResponse 변조 윈도가 열린다(클라 fix 우회 차단).
     surveyFindFirstMock.mockResolvedValue(publishedSurvey());
     insertChain.values.mockClear();
-    const { startResponse } =
-      await import('@/server/survey-response/services/response-entry');
     await startResponse({ surveyId: SURVEY_ID });
 
     const valuesCalls = insertChain.values.mock.calls as unknown as Array<[{ sessionId: string }]>;
@@ -200,15 +201,11 @@ describe('assertSurveyAcceptingResponses — startResponse 게이트', () => {
 
   it('status=draft 면 거부한다', async () => {
     surveyFindFirstMock.mockResolvedValue(publishedSurvey({ status: 'draft' }));
-    const { startResponse } =
-      await import('@/server/survey-response/services/response-entry');
     await expect(startResponse({ surveyId: SURVEY_ID })).rejects.toThrow();
   });
 
   it('status=closed 면 거부한다', async () => {
     surveyFindFirstMock.mockResolvedValue(publishedSurvey({ status: 'closed' }));
-    const { startResponse } =
-      await import('@/server/survey-response/services/response-entry');
     await expect(startResponse({ surveyId: SURVEY_ID })).rejects.toThrow();
   });
 
@@ -216,8 +213,6 @@ describe('assertSurveyAcceptingResponses — startResponse 게이트', () => {
     surveyFindFirstMock.mockResolvedValue(
       publishedSurvey({ endDate: new Date(Date.now() - 60_000) }),
     );
-    const { startResponse } =
-      await import('@/server/survey-response/services/response-entry');
     await expect(startResponse({ surveyId: SURVEY_ID })).rejects.toThrow();
   });
 
@@ -225,24 +220,18 @@ describe('assertSurveyAcceptingResponses — startResponse 게이트', () => {
     surveyFindFirstMock.mockResolvedValue(
       publishedSurvey({ endDate: new Date(Date.now() + 60_000) }),
     );
-    const { startResponse } =
-      await import('@/server/survey-response/services/response-entry');
     const res = await startResponse({ surveyId: SURVEY_ID });
     expect(res).toMatchObject({ id: 'r1' });
   });
 
   it('비공개(isPublic=false) + invite(contactTargetId) 없음이면 거부한다', async () => {
     surveyFindFirstMock.mockResolvedValue(publishedSurvey({ isPublic: false }));
-    const { startResponse } =
-      await import('@/server/survey-response/services/response-entry');
     // startResponse 는 inviteToken 을 받지 않으므로 비공개면 항상 거부.
     await expect(startResponse({ surveyId: SURVEY_ID })).rejects.toThrow();
   });
 
   it('설문 자체가 존재하지 않으면 거부한다', async () => {
     surveyFindFirstMock.mockResolvedValue(undefined);
-    const { startResponse } =
-      await import('@/server/survey-response/services/response-entry');
     await expect(startResponse({ surveyId: SURVEY_ID })).rejects.toThrow();
   });
 });
@@ -270,8 +259,6 @@ describe('assertResponseCompletable — completeResponse 완료 게이트', () =
       publishedSurvey({ endDate: new Date(Date.now() - 60_000) }),
     );
     countResultMock.mockResolvedValue([{ total: 0 }]);
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
     const res = await completeResponse({ responseId: 'r1' });
     expect(res).toMatchObject({ id: 'r1' });
   });
@@ -281,8 +268,6 @@ describe('assertResponseCompletable — completeResponse 완료 게이트', () =
       publishedSurvey({ isPaused: true, endDate: new Date(Date.now() - 60_000) }),
     );
     countResultMock.mockResolvedValue([{ total: 0 }]);
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
     await expect(completeResponse({ responseId: 'r1' })).resolves.toMatchObject({
       kind: 'blocked',
       reason: 'survey_paused',
@@ -292,8 +277,6 @@ describe('assertResponseCompletable — completeResponse 완료 게이트', () =
   it('종료된 설문에서도 진행 중이던 응답은 제출된다 — 종료는 신규 접수만 막는다 (ADR-0030)', async () => {
     surveyFindFirstMock.mockResolvedValue(publishedSurvey({ status: 'closed' }));
     countResultMock.mockResolvedValue([{ total: 0 }]);
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
     const res = await completeResponse({ responseId: 'r1' });
     expect(res).toMatchObject({ id: 'r1' });
   });
@@ -301,8 +284,6 @@ describe('assertResponseCompletable — completeResponse 완료 게이트', () =
   it('종료 + 중단은 제출도 차단한다 — 즉시 전면 중단의 수단은 중단이다', async () => {
     surveyFindFirstMock.mockResolvedValue(publishedSurvey({ status: 'closed', isPaused: true }));
     countResultMock.mockResolvedValue([{ total: 0 }]);
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
     await expect(completeResponse({ responseId: 'r1' })).resolves.toMatchObject({
       kind: 'blocked',
       reason: 'survey_paused',
@@ -359,8 +340,6 @@ describe('assertSurveyAcceptingResponses — createResponseWithFirstAnswer 테�
     // Track B: 매칭되는 완료 응답 없음 → 통과 후 paused 게이트에서 거부되는지 확인.
     responseFindFirstMock.mockResolvedValue(undefined);
 
-    const { createResponseWithFirstAnswer } =
-      await import('@/server/survey-response/services/response-entry');
     expect(
       await createResponseWithFirstAnswer({
         surveyId: SURVEY_ID,
@@ -378,8 +357,6 @@ describe('assertSurveyAcceptingResponses — createResponseWithFirstAnswer 테�
     surveyFindFirstMock.mockResolvedValue(publishedSurvey({ status: 'draft' }));
     responseFindFirstMock.mockResolvedValue(undefined);
 
-    const { createResponseWithFirstAnswer } =
-      await import('@/server/survey-response/services/response-entry');
     expect(
       await createResponseWithFirstAnswer({
         surveyId: SURVEY_ID,
@@ -403,8 +380,6 @@ describe('assertSurveyAcceptingResponses — createResponseWithFirstAnswer 테�
     versionFindFirstMock.mockResolvedValue({ surveyId: SURVEY_ID, status: 'published' });
     responseFindFirstMock.mockResolvedValue(undefined);
 
-    const { createResponseWithFirstAnswer } =
-      await import('@/server/survey-response/services/response-entry');
     expect(
       await createResponseWithFirstAnswer({
         surveyId: SURVEY_ID,
@@ -432,8 +407,6 @@ describe('assertSurveyAcceptingResponses — createResponseWithFirstAnswer 테�
         contactTargetId: null,
       });
 
-    const { createResponseWithFirstAnswer } =
-      await import('@/server/survey-response/services/response-entry');
     const result = await createResponseWithFirstAnswer({
       surveyId: SURVEY_ID,
       sessionId: 'real-session-while-test-mode-on',
@@ -472,8 +445,6 @@ describe('assertSurveyAcceptingResponses — createResponseWithFirstAnswer 테�
       isTest: true,
     });
 
-    const { createResponseWithFirstAnswer } =
-      await import('@/server/survey-response/services/response-entry');
     const result = await createResponseWithFirstAnswer({
       surveyId: SURVEY_ID,
       sessionId: 'gate-session-test-token',
@@ -497,8 +468,6 @@ describe('assertSurveyAcceptingResponses — createResponseWithFirstAnswer 테�
     // (테스트 모드 OFF 후 stale 탭의 신규 응답이 익명 실데이터로 새는 것 방지).
     responseFindFirstMock.mockResolvedValue({ id: 'prior-response' });
 
-    const { createResponseWithFirstAnswer } =
-      await import('@/server/survey-response/services/response-entry');
     const result = await createResponseWithFirstAnswer({
       surveyId: SURVEY_ID,
       sessionId: 'gate-session-invalid-token',
@@ -519,8 +488,6 @@ describe('assertSurveyAcceptingResponses — createResponseWithFirstAnswer 테�
     );
     responseFindFirstMock.mockResolvedValue(undefined);
 
-    const { createResponseWithFirstAnswer } =
-      await import('@/server/survey-response/services/response-entry');
     const result = await createResponseWithFirstAnswer({
       surveyId: SURVEY_ID,
       sessionId: 'gate-session-token-mismatch',
@@ -540,8 +507,6 @@ describe('assertSurveyAcceptingResponses — createResponseWithFirstAnswer 테�
       publishedSurvey({ testModeEnabled: true, testToken: 'tok' }),
     );
 
-    const { createResponseWithFirstAnswer } =
-      await import('@/server/survey-response/services/response-entry');
     const result = await createResponseWithFirstAnswer({
       surveyId: SURVEY_ID,
       sessionId: 'gate-session-mixed-token',
@@ -564,8 +529,6 @@ describe('assertSurveyAcceptingResponses — createResponseWithFirstAnswer 테�
     // Track B 차단 후보가 있어도, 무효 테스트 링크는 그 전에 차단돼야 한다.
     responseFindFirstMock.mockResolvedValue({ id: 'prior-response' });
 
-    const { createBlankResponse } =
-      await import('@/server/survey-response/services/response-entry');
     const result = await createBlankResponse({
       surveyId: SURVEY_ID,
       sessionId: 'gate-session-blank-invalid-token',
@@ -583,8 +546,6 @@ describe('assertSurveyAcceptingResponses — createResponseWithFirstAnswer 테�
       publishedSurvey({ testModeEnabled: true, testToken: 'tok' }),
     );
 
-    const { createBlankResponse } =
-      await import('@/server/survey-response/services/response-entry');
     const result = await createBlankResponse({
       surveyId: SURVEY_ID,
       sessionId: 'gate-session-blank-mixed-token',
@@ -617,8 +578,6 @@ describe('resumeOrCreateResponse — 중단 게이트 (Task 6)', () => {
       publishedSurvey({ testModeEnabled: true, testToken: 'tok' }),
     );
 
-    const { resumeOrCreateResponse } =
-      await import('@/server/survey-response/services/lifecycle');
     await expect(
       resumeOrCreateResponse({
         surveyId: SURVEY_ID,
@@ -639,8 +598,6 @@ describe('resumeOrCreateResponse — 중단 게이트 (Task 6)', () => {
       { id: 'anonymous-response', status: 'in_progress', isTest: false },
     ]);
 
-    const { resumeOrCreateResponse } =
-      await import('@/server/survey-response/services/lifecycle');
 
     await expect(
       resumeOrCreateResponse({
@@ -663,8 +620,6 @@ describe('resumeOrCreateResponse — 중단 게이트 (Task 6)', () => {
     });
     selectLimitMock.mockResolvedValue([{ id: 'resp-c1', status: 'drop', isTest: false }]);
 
-    const { resumeOrCreateResponse } =
-      await import('@/server/survey-response/services/lifecycle');
     await expect(
       resumeOrCreateResponse({
         surveyId: SURVEY_ID,
@@ -678,8 +633,6 @@ describe('resumeOrCreateResponse — 중단 게이트 (Task 6)', () => {
     surveyFindFirstMock.mockResolvedValue(publishedSurvey({ isPaused: true }));
     selectLimitMock.mockResolvedValue([{ id: 'resp-1', status: 'in_progress', isTest: false }]);
 
-    const { resumeOrCreateResponse } =
-      await import('@/server/survey-response/services/lifecycle');
     await expect(
       resumeOrCreateResponse({ surveyId: SURVEY_ID, sessionId: 'sess-paused-1' }),
     ).rejects.toThrow(/survey_paused/);
@@ -689,8 +642,6 @@ describe('resumeOrCreateResponse — 중단 게이트 (Task 6)', () => {
     surveyFindFirstMock.mockResolvedValue(publishedSurvey({ isPaused: true }));
     selectLimitMock.mockResolvedValue([{ id: 'resp-2', status: 'drop', isTest: false }]);
 
-    const { resumeOrCreateResponse } =
-      await import('@/server/survey-response/services/lifecycle');
     await expect(
       resumeOrCreateResponse({ surveyId: SURVEY_ID, sessionId: 'sess-paused-2' }),
     ).rejects.toThrow(/survey_paused/);
@@ -703,8 +654,6 @@ describe('resumeOrCreateResponse — 중단 게이트 (Task 6)', () => {
     );
     selectLimitMock.mockResolvedValue([{ id: 'resp-3', status: 'drop', isTest: true }]);
 
-    const { resumeOrCreateResponse } =
-      await import('@/server/survey-response/services/lifecycle');
     const result = await resumeOrCreateResponse({
       surveyId: SURVEY_ID,
       sessionId: 'sess-paused-3',
@@ -739,8 +688,6 @@ describe('resumeOrCreateResponse — 중단 게이트 (Task 6)', () => {
       },
     ]);
 
-    const { resumeOrCreateResponse } =
-      await import('@/server/survey-response/services/lifecycle');
 
     await expect(
       resumeOrCreateResponse({
@@ -779,8 +726,6 @@ describe('resumeOrCreateResponse — 중단 게이트 (Task 6)', () => {
       },
     ]);
 
-    const { resumeOrCreateResponse } =
-      await import('@/server/survey-response/services/lifecycle');
 
     await expect(
       resumeOrCreateResponse({
@@ -802,8 +747,6 @@ describe('updateQuestionResponse — 중단 게이트 (Task 6)', () => {
   });
 
   it('isPaused 설문은 updateQuestionResponse 를 거부한다 (isTest 행은 허용)', async () => {
-    const { updateQuestionResponse } =
-      await import('@/server/survey-response/services/response-answer-write');
     selectLimitMock.mockResolvedValue([{ id: 'q1' }]);
 
     // 비-테스트 행: paused 설문이면 거부한다.
@@ -839,8 +782,6 @@ describe('updateQuestionResponse — 중단 게이트 (Task 6)', () => {
   });
 
   it('대상자 테스트 응답은 active attempt와 세션 없이 저장할 수 없다', async () => {
-    const { updateQuestionResponse } =
-      await import('@/server/survey-response/services/response-answer-write');
     selectLimitMock
       .mockResolvedValueOnce([{ id: 'q1' }])
       .mockResolvedValueOnce([
@@ -917,12 +858,6 @@ describe('회귀: 비공개 설문 + 유효 테스트 세션 create→complete �
       isTest: true,
     });
 
-    const { createResponseWithFirstAnswer } = await import(
-      '@/server/survey-response/services/response-entry'
-    );
-    const { completeResponse } = await import(
-      '@/server/survey-response/services/response-completion'
-    );
 
     const createResult = await createResponseWithFirstAnswer({
       surveyId: SURVEY_ID,
@@ -990,8 +925,6 @@ describe('A-1 사전 박제 — 우선순위·부분집합·fail-open', () => {
       }),
     );
 
-    const { createResponseWithFirstAnswer } =
-      await import('@/server/survey-response/services/response-entry');
     expect(
       await createResponseWithFirstAnswer({
         surveyId: SURVEY_ID,
@@ -1010,8 +943,6 @@ describe('A-1 사전 박제 — 우선순위·부분집합·fail-open', () => {
       publishedSurvey({ isPaused: true, endDate: new Date(Date.now() - 60_000) }),
     );
 
-    const { createResponseWithFirstAnswer } =
-      await import('@/server/survey-response/services/response-entry');
     expect(
       await createResponseWithFirstAnswer({
         surveyId: SURVEY_ID,
@@ -1031,8 +962,6 @@ describe('A-1 사전 박제 — 우선순위·부분집합·fail-open', () => {
       publishedSurvey({ isPublic: true, requireInviteToken: true }),
     );
 
-    const { createResponseWithFirstAnswer } =
-      await import('@/server/survey-response/services/response-entry');
     expect(
       await createResponseWithFirstAnswer({
         surveyId: SURVEY_ID,
@@ -1056,8 +985,6 @@ describe('A-1 사전 박제 — 우선순위·부분집합·fail-open', () => {
       isTest: false,
     });
 
-    const { updateQuestionResponse } =
-      await import('@/server/survey-response/services/response-answer-write');
     await expect(
       updateQuestionResponse({ responseId: 'r1', questionId: 'q1', value: 'a' }),
     ).resolves.toMatchObject({ id: 'r1' });
@@ -1074,8 +1001,6 @@ describe('A-1 사전 박제 — 우선순위·부분집합·fail-open', () => {
       { id: 'resp-ts', status: 'in_progress', isTest: false },
     ]);
 
-    const { resumeOrCreateResponse } =
-      await import('@/server/survey-response/services/lifecycle');
     const result = await resumeOrCreateResponse({
       surveyId: SURVEY_ID,
       sessionId: 'a1-test-session',
@@ -1088,8 +1013,6 @@ describe('A-1 사전 박제 — 우선순위·부분집합·fail-open', () => {
     surveyFindFirstMock.mockResolvedValue(undefined);
     selectLimitMock.mockResolvedValue([{ id: 'resp-fo', status: 'drop', isTest: false }]);
 
-    const { resumeOrCreateResponse } =
-      await import('@/server/survey-response/services/lifecycle');
     const result = await resumeOrCreateResponse({
       surveyId: SURVEY_ID,
       sessionId: 'a1-resume-failopen',
@@ -1106,8 +1029,6 @@ describe('A-1 사전 박제 — 우선순위·부분집합·fail-open', () => {
     );
     selectLimitMock.mockResolvedValue([{ id: 'resp-gap', status: 'in_progress', isTest: false }]);
 
-    const { resumeOrCreateResponse } =
-      await import('@/server/survey-response/services/lifecycle');
     const result = await resumeOrCreateResponse({
       surveyId: SURVEY_ID,
       sessionId: 'a1-resume-gap',

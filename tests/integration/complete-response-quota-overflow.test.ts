@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Param } from 'drizzle-orm';
 
+import { completeResponse } from '@/server/survey-response/services/response-completion';
+
 // ========================
 // 모듈 모킹
 // ========================
@@ -190,9 +192,6 @@ describe('completeResponse — soft quota 초과 플래그', () => {
     // 완료 2건이 이미 같은 셀(남) — target 2 충족 → 이번 완료는 초과분.
     queueSelects([{ [GATE_QID]: '남' }, { [GATE_QID]: '남' }]);
 
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
-
     await completeResponse({
       responseId: RESPONSE_ID,
       data: { questionResponses: { [GATE_QID]: '남' } },
@@ -215,9 +214,6 @@ describe('completeResponse — soft quota 초과 플래그', () => {
     // migratedFromVersionId 등 기존 키가 통째로 사라진다.
     queueSelects([{ [GATE_QID]: '남' }, { [GATE_QID]: '남' }]);
 
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
-
     await completeResponse({
       responseId: RESPONSE_ID,
       data: { questionResponses: { [GATE_QID]: '남' } },
@@ -237,9 +233,6 @@ describe('completeResponse — soft quota 초과 플래그', () => {
   it('셀에 여유가 있으면 플래그를 남기지 않는다', async () => {
     queueSelects([{ [GATE_QID]: '남' }]); // 완료 1건 < target 2
 
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
-
     await completeResponse({
       responseId: RESPONSE_ID,
       data: { questionResponses: { [GATE_QID]: '남' } },
@@ -256,9 +249,6 @@ describe('completeResponse — soft quota 초과 플래그', () => {
     // quota 비활성이면 완료 응답 로드 select 가 소비되지 않는다 — 큐는 앞 2개만 필요.
     selectTerminalQueue.length = 0;
     selectTerminalQueue.push([{ id: GATE_QID }]);
-
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
 
     await completeResponse({
       responseId: RESPONSE_ID,

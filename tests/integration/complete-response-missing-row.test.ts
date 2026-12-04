@@ -1,5 +1,8 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
+import { db } from '@/db';
+import { completeResponse } from '@/server/survey-response/services/response-completion';
+
 // ========================
 // 모듈 모킹
 // ========================
@@ -68,7 +71,6 @@ describe('completeResponse — 대상 행 없음 / 가드 차단 (빈 returning)
   beforeEach(async () => {
     updateReturningMock.mockReset();
     selectLimitMock.mockReset();
-    const { db } = await import('@/db');
     vi.mocked(db.transaction).mockClear();
   });
 
@@ -77,8 +79,6 @@ describe('completeResponse — 대상 행 없음 / 가드 차단 (빈 returning)
     updateReturningMock.mockResolvedValue([]);
     // 0행 이후 폴백 SELECT 도 행 없음
     selectLimitMock.mockResolvedValue([]);
-
-    const { completeResponse } = await import('@/server/survey-response/services/response-completion');
 
     // data 없이 호출 → prefill SELECT 분기 skip, 곧장 트랜잭션 UPDATE 로 진입
     // 500(InternalFailure)이면 응답 화면이 일시 장애로 보고 계속 다시 보낸다 — 첫 읽기 뒤 초기화로 지운 경합이라
@@ -94,7 +94,6 @@ describe('completeResponse — 대상 행 없음 / 가드 차단 (빈 returning)
       { id: 'r1', surveyId: 's1', contactTargetId: null, pageVisits: null },
     ]);
 
-    const { completeResponse } = await import('@/server/survey-response/services/response-completion');
     const result = await completeResponse({ responseId: 'r1' });
 
     expect(result).toMatchObject({ id: 'r1', surveyId: 's1' });
@@ -108,7 +107,6 @@ describe('completeResponse — 대상 행 없음 / 가드 차단 (빈 returning)
       { id: 'r1', surveyId: 's1', isCompleted: true, status: 'completed', deletedAt: null, contactTargetId: null, pageVisits: null },
     ]);
 
-    const { completeResponse } = await import('@/server/survey-response/services/response-completion');
     const result = await completeResponse({ responseId: 'r1' });
 
     expect(result).toMatchObject({ id: 'r1', isCompleted: true });
@@ -120,8 +118,6 @@ describe('completeResponse — 대상 행 없음 / 가드 차단 (빈 returning)
     selectLimitMock.mockResolvedValue([
       { id: 'r1', surveyId: 's1', isCompleted: false, status: 'screened_out', deletedAt: null, contactTargetId: null, pageVisits: null },
     ]);
-
-    const { completeResponse } = await import('@/server/survey-response/services/response-completion');
 
     // 종결 상태(status !== 'in_progress')는 isCompleted 와 무관하게 멱등 흡수 대상이다
     // (fix round 1 — screened_out 재시도가 throw 대신 "이미 완료된 설문" 안내로 접히도록).
@@ -144,17 +140,13 @@ describe('completeResponse — 대상 행 없음 / 가드 차단 (빈 returning)
       { id: 'r1', surveyId: 's1', isCompleted: true, status: 'completed', deletedAt: new Date(), contactTargetId: null, pageVisits: null },
     ]);
 
-    const { completeResponse } = await import('@/server/survey-response/services/response-completion');
-
     await expect(completeResponse({ responseId: 'r1' })).rejects.toMatchObject({
       code: 'RESPONSE_RESET',
     });
   });
 
   it('첫 행 읽기에서 행이 없으면 트랜잭션에 들어가지 않고 응답 초기화 신호로 거부한다', async () => {
-    const { db } = await import('@/db');
     vi.mocked(db.query.surveyResponses.findFirst).mockResolvedValueOnce(undefined);
-    const { completeResponse } = await import('@/server/survey-response/services/response-completion');
 
     await expect(completeResponse({ responseId: 'r1' })).rejects.toMatchObject({
       code: 'RESPONSE_RESET',
@@ -163,14 +155,12 @@ describe('completeResponse — 대상 행 없음 / 가드 차단 (빈 returning)
   });
 
   it('첫 행 읽기에서 휴지통에 있는 행이면 트랜잭션에 들어가지 않고 응답 초기화 신호로 거부한다', async () => {
-    const { db } = await import('@/db');
     vi.mocked(db.query.surveyResponses.findFirst).mockResolvedValueOnce({
       surveyId: 's1',
       versionId: null,
       contactTargetId: null,
       deletedAt: new Date(),
     } as never);
-    const { completeResponse } = await import('@/server/survey-response/services/response-completion');
 
     await expect(completeResponse({ responseId: 'r1' })).rejects.toMatchObject({
       code: 'RESPONSE_RESET',

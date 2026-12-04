@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Param } from 'drizzle-orm';
 
+import { completeResponse } from '@/server/survey-response/services/response-completion';
+
 // ========================
 // 모듈 모킹
 // ========================
@@ -188,8 +190,6 @@ function collectStrings(node: unknown, out: string[] = [], seen = new Set<unknow
 }
 
 async function submit(answers: Record<string, unknown> = { [GATE_QID]: '남' }) {
-  const { completeResponse } =
-    await import('@/server/survey-response/services/response-completion');
   return completeResponse({ responseId: RESPONSE_ID, data: { questionResponses: answers } });
 }
 
@@ -342,8 +342,6 @@ describe('completeResponse — 쿼터 진행 중 마감 하드 차단', () => {
       [{ questionResponses: { [GATE_QID]: '남' } }, { questionResponses: { [GATE_QID]: '남' } }],
     );
 
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
     const result = await completeResponse({ responseId: RESPONSE_ID });
 
     const set = capturedUpdateSets.find((s) => s['status'] !== undefined);
@@ -365,8 +363,6 @@ describe('completeResponse — 쿼터 진행 중 마감 하드 차단', () => {
       [{ questionResponses: { [GATE_QID]: '남' } }],
     );
 
-    const { completeResponse } =
-      await import('@/server/survey-response/services/response-completion');
     const result = await completeResponse({ responseId: RESPONSE_ID });
 
     const set = capturedUpdateSets.find((s) => s['status'] !== undefined);
@@ -467,8 +463,6 @@ describe('completeResponse — 쿼터 진행 중 마감 하드 차단', () => {
       // [2차 tx, 여 잠금] 5) 잠금 아래 저장분 — 여 6) 여 셀 완료 수(목표 1 을 이미 채움)
       selectTerminalQueue.push([], [], stored('남'), stored('여'), stored('여'), stored('여'));
 
-      const { completeResponse } =
-        await import('@/server/survey-response/services/response-completion');
       const result = await completeResponse({ responseId: RESPONSE_ID });
 
       const statusSets = capturedUpdateSets.filter((s) => s['status'] !== undefined);
@@ -482,8 +476,6 @@ describe('completeResponse — 쿼터 진행 중 마감 하드 차단', () => {
     it('잠금 전에는 미분류였다가 잠금 아래에서 마감된 셀로 분류돼도 다시 세어 쿼터마감한다', async () => {
       selectTerminalQueue.push([], [], stored('기타'), stored('여'), stored('여'), stored('여'));
 
-      const { completeResponse } =
-        await import('@/server/survey-response/services/response-completion');
       const result = await completeResponse({ responseId: RESPONSE_ID });
 
       expect(result).toEqual({
@@ -496,8 +488,6 @@ describe('completeResponse — 쿼터 진행 중 마감 하드 차단', () => {
       // 2차 tx 의 남 셀 완료 수 — 1명(목표 2)
       selectTerminalQueue.push([], [], stored('여'), stored('남'), stored('남'), stored('남'));
 
-      const { completeResponse } =
-        await import('@/server/survey-response/services/response-completion');
       const result = await completeResponse({ responseId: RESPONSE_ID });
 
       const statusSets = capturedUpdateSets.filter((s) => s['status'] !== undefined);
@@ -508,8 +498,6 @@ describe('completeResponse — 쿼터 진행 중 마감 하드 차단', () => {
     it('잠금 아래에서 미분류가 됐으면 쿼터에 걸리지 않고 완료된다', async () => {
       selectTerminalQueue.push([], [], stored('여'), stored('기타'));
 
-      const { completeResponse } =
-        await import('@/server/survey-response/services/response-completion');
       const result = await completeResponse({ responseId: RESPONSE_ID });
 
       const statusSets = capturedUpdateSets.filter((s) => s['status'] !== undefined);
@@ -529,8 +517,6 @@ describe('completeResponse — 쿼터 진행 중 마감 하드 차단', () => {
         stored('남'),
       );
 
-      const { completeResponse } =
-        await import('@/server/survey-response/services/response-completion');
       await expect(completeResponse({ responseId: RESPONSE_ID })).rejects.toThrow();
       expect(capturedUpdateSets.filter((s) => s['status'] !== undefined)).toEqual([]);
     });

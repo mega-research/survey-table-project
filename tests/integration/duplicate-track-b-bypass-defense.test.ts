@@ -2,6 +2,8 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ClientSignals } from '@/lib/duplicate-detection/types';
 
+import { createResponseWithFirstAnswer } from '@/server/survey-response/services/response-entry';
+
 beforeAll(() => {
   process.env['DUPLICATE_DETECTION_SALT'] = 'integration-test-salt';
 });
@@ -141,8 +143,6 @@ describe('Track B bypass defense', () => {
     // 매칭되는 완료 응답이 이미 존재하는 상황 시뮬레이션
     mockFindFirst.mockResolvedValue({ id: 'prev-response' });
 
-    const { createResponseWithFirstAnswer } =
-      await import('@/server/survey-response/services/response-entry');
     const result = await createResponseWithFirstAnswer({
       surveyId: SURVEY_ID,
       sessionId: 'fresh-session-bypass',
@@ -175,8 +175,6 @@ describe('중복 응답 허용 설문 — 첫 답 저장 재검증도 건너뛴�
     });
     mockInsert.mockReturnValue(insertChain);
 
-    const { createResponseWithFirstAnswer } =
-      await import('@/server/survey-response/services/response-entry');
     const result = await createResponseWithFirstAnswer({
       surveyId: SURVEY_ID,
       sessionId: 'proxy-interviewer-second',
@@ -210,8 +208,6 @@ describe('테스트 세션(isTest) — Track B skip', () => {
     });
     mockInsert.mockReturnValue(insertChain);
 
-    const { createResponseWithFirstAnswer } =
-      await import('@/server/survey-response/services/response-entry');
     const result = await createResponseWithFirstAnswer({
       surveyId: SURVEY_ID,
       sessionId: 'test-session-skip',
