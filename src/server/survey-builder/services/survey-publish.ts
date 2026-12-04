@@ -5,15 +5,11 @@ import 'server-only';
 import { getSurveyWithDetails } from '@/server/read-models/survey-structure';
 import { db } from '@/db';
 import { surveyDocumentAnchors, surveyResponses, surveyVersions, surveys } from '@/db/schema';
-import { generateSPSSColumns } from '@/lib/analytics/spss-excel-export';
-import { supportsChangeConfirmation } from '@/lib/survey/change-confirmation';
-import { normalizeQuestions } from '@/lib/question';
+import { planExportVariables } from '@/lib/analytics/export-variable-plan';
 import { extractR2KeysFromJsonbValue } from '@/server/storage-lifecycle/key-extract';
 import { recordKeyRefs } from '@/server/storage-lifecycle/key-ref-index';
-import { hydrateQuestionsForSpss } from '@/lib/spss/hydrate-questions';
 import { toAnchorSnapshot } from '@/server/read-models/anchor-row';
 import { assertValidSpssVarNames } from '@/lib/spss/variable-name-guard';
-import { resolveLanguageSetLocales } from '@/utils/survey-language';
 import { buildSurveySnapshot } from './versioning/snapshot-builder';
 import { pruneVersionSnapshots } from './versioning/version-prune';
 import { findPrunableVersionIds } from './versioning/version-retention-sql';
@@ -43,27 +39,16 @@ export async function publishSurvey(input: PublishSurveyInput): Promise<SurveyVe
     throw new ORPCError('BAD_REQUEST', { message: '질문이 없는 설문은 배포할 수 없습니다.' });
   }
 
-  // 변수명 게이트: 깨진 이름은 배포 단계에서 차단 (export 400보다 앞선 방어선)
-  // 주의: export route(raw db.query)와 질문 fetch 경로가 다르지만 검증 체인
-  // (normalizeQuestions -> hydrateQuestionsForSpss -> generateSPSSColumns -> assert)은 동일해야 한다.
-  // 어느 한쪽 fetch가 질문을 필터링/변형하게 바뀌면 두 게이트가 silent하게 어긋난다.
-  // normalizeQuestions(preserve)는 export route 와 동일한 읽기 경계 — 무변형 passthrough.
-  // 추적조사 변동 확인 변수는 이월 응답이 있어야 실제로 생기지만, 배포 시점엔 그 데이터를
-  // 알 수 없다. 그래서 **최악의 집합**(변동 확인을 받을 수 있는 모든 문항)으로 검사한다 —
-  // 그러지 않으면 questionCode 가 _CHG 와 충돌하거나 길이를 넘겨도 배포는 통과하고,
-  // 이월 응답이 붙은 뒤 내보내기에서만 400 으로 터진다.
-  const questionsForVarNameGate = hydrateQuestionsForSpss(normalizeQuestions(surveyData.questions));
+  // 변수명 게이트: 깨진 이름은 배포 단계에서 차단 (export 400보다 앞선 방어선). 준비 사슬과 변수 집합은
+  // 내보내기 변수 계획의 쓰임 publishGate 가 정한다 — 어떤 내보내기도 이 집합의 부분집합이라(변동 확인은 최악 집합,
+  // 행 반복 · 안 쓴 열은 전 열, 언어 묶음은 합침, 일회성 행 제외는 내보내기와 같게) 여기를 통과하면 내보내기 400 이 없다.
   assertValidSpssVarNames(
-    generateSPSSColumns(questionsForVarNameGate, {
-      changeConfirmQuestionIds: new Set(
-        questionsForVarNameGate.filter(supportsChangeConfirmation).map((q) => q.id),
-      ),
-      // 공유 변수명(ADR 0034)은 내보내기처럼 한 변수로 합친 뒤 검사한다 — 언어 묶음 밖 중복은 그대로 막힌다.
-      languageSetLocales: resolveLanguageSetLocales(
-        questionsForVarNameGate,
-        surveyData.groups ?? [],
-      ),
-    }),
+    planExportVariables({
+      use: 'publishGate',
+      surveyId,
+      questions: surveyData.questions,
+      groups: surveyData.groups ?? [],
+    }).columns,
   );
 
   // 앵커는 발행 시점 좌표 그대로 스냅샷에 얼린다 (ADR 0020) — 기존 LUT 사본과 같은 층위.

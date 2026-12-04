@@ -686,3 +686,36 @@ describe('parseCheckArgs', () => {
     expect(() => parseCheckArgs(['--env', 'prod'])).toThrow(/설문 id/);
   });
 });
+
+// 저장본 점검은 설문 id 를 알아 내보내기와 같은 일회성 행 제외를 건다(내보내기 변수 계획 Q11). 파일 점검은 설문 id 가 없어 걸지 않는다.
+describe('일회성 행 제외 (Q11)', () => {
+  const EXCLUDED_SURVEY_ID = '6d9adc1c-d559-44d0-a51e-ce2662fd131f';
+  const table = (): RawQuestion =>
+    question({
+      id: 'q32',
+      type: 'table',
+      order: 1,
+      questionCode: 'Q3_2',
+      tableColumns: [{ id: 'col1', label: '값', columnCode: 'c1' }],
+      tableRowsData: [
+        { id: 'row10', label: '남는 행', rowCode: 'r10', cells: [{ id: 'cell10', type: 'input', content: '' }] },
+        {
+          id: 'row11',
+          label: '빼는 행',
+          rowCode: 'r11',
+          cells: [{ id: 'cell11', type: 'input', content: '', cellCode: 'bad-name', isCustomCellCode: true }],
+        },
+      ],
+    });
+
+  it('등재 설문의 저장본 점검은 제외 행의 변수를 검사하지도 세지도 않는다', () => {
+    const report = checkSurveyStructure({ questions: [table()], groups: [], surveyId: EXCLUDED_SURVEY_ID });
+    expect(codes(report.findings, 'error').filter((c) => c.startsWith('var-name'))).toEqual([]);
+    expect(report.columns.map((c) => c.spssVarName).some((n) => n.includes('bad-name'))).toBe(false);
+  });
+
+  it('설문 id 가 없으면(조립 산출물 파일) 같은 행을 그대로 검사한다', () => {
+    const report = checkSurveyStructure({ questions: [table()], groups: [] });
+    expect(codes(report.findings, 'error').some((c) => c.startsWith('var-name'))).toBe(true);
+  });
+});

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { generateSavBuffer } from '@/lib/spss/sav-builder';
+import { savBufferFor } from '@tests/helpers/export-variable-plan';
+
 import type { Question, SurveySubmission } from '@/types/survey';
 
 // 회귀: sav-writer@1.0.0 WriteStream 의 두 버그(write() this.options 미설정 throw,
@@ -41,7 +42,7 @@ describe('generateSavBuffer - 실 데이터 happy path', () => {
       makeSubmission('r2', { q1: 'world' }),
     ];
 
-    const buf = await generateSavBuffer([question], submissions);
+    const buf = await savBufferFor([question], submissions);
 
     expect(buf.length).toBeGreaterThan(0);
     expect(buf.subarray(0, 4).toString('latin1')).toBe(SAV_MAGIC);
@@ -50,7 +51,7 @@ describe('generateSavBuffer - 실 데이터 happy path', () => {
   it('데이터가 없어도 유효한 헤더의 .sav 버퍼를 반환한다', async () => {
     const question = makeTextQuestion('q1', 'Q1');
 
-    const buf = await generateSavBuffer([question], []);
+    const buf = await savBufferFor([question], []);
 
     expect(buf.length).toBeGreaterThan(0);
     expect(buf.subarray(0, 4).toString('latin1')).toBe(SAV_MAGIC);
@@ -62,7 +63,7 @@ describe('generateSavBuffer - 실 데이터 happy path', () => {
       makeSubmission(`r${i}`, { q1: `value_${i}` }),
     );
 
-    const buf = await generateSavBuffer([question], submissions);
+    const buf = await savBufferFor([question], submissions);
 
     expect(buf.subarray(0, 4).toString('latin1')).toBe(SAV_MAGIC);
     // 행 수에 비례해 본문이 늘어나므로 헤더만 있는 빈 파일보다 충분히 커야 한다.

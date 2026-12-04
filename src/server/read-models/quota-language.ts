@@ -9,8 +9,7 @@ import {
   quotaQuestionIds,
 } from '@/lib/quota/language-bridge';
 import type { NormalizedQuotaConfig } from '@/lib/quota/normalize';
-import { normalizeQuestions } from '@/lib/question';
-import { hydrateQuestionsForSpss } from '@/lib/spss/hydrate-questions';
+import { prepareExportQuestions } from '@/lib/analytics/export-variable-plan';
 import { isValidUUID } from '@/lib/utils';
 import type { Question } from '@/types/survey';
 
@@ -69,7 +68,12 @@ export async function loadQuotaLanguageBridge(
     .where(eq(questionGroups.surveyId, surveyId))
     .orderBy(asc(questionGroups.order));
   // 보기 코드는 내보내기와 같은 사슬로 읽는다(정규화 → 코드 복원) — 값 대응이 내보내기 열의 값과 같아야 한다.
-  const structure = hydrateQuestionsForSpss(normalizeQuestions(questionRows)) as unknown as Question[];
+  // 쓰임 quotaLanguageBridge 는 변수를 만들지 않아 일회성 행 제외를 걸지 않는다(쓰임 표의 why).
+  const structure = prepareExportQuestions(
+    'quotaLanguageBridge',
+    surveyId,
+    questionRows,
+  ) as unknown as Question[];
   const bridge = buildQuotaLanguageBridge(
     structure,
     groupRows.map(mapGroupRow),

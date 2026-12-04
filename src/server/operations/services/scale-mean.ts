@@ -3,7 +3,7 @@ import 'server-only';
 
 import { db } from '@/db';
 import { questions as questionsTable, surveyResponses, surveys } from '@/db/schema';
-import { applyExportRowExclusions } from '@/lib/analytics/export-exclusions';
+import { planExportVariables } from '@/lib/analytics/export-variable-plan';
 import {
   type ScaleMeanCandidate,
   type ScaleMeanSummary,
@@ -11,13 +11,10 @@ import {
   resolveScaleMeanSelection,
   summarizeScaleMeans,
 } from '@/lib/operations/scale-mean-format';
-import { normalizeQuestions } from '@/lib/question';
-import { hydrateQuestionsForSpss } from '@/lib/spss/hydrate-questions';
 import { type OperationsDataScope, responseScopeCondition } from '@/server/data-scope';
 import { getQuestionGroupsBySurvey, mapGroupRow } from '@/server/read-models/survey-structure';
 import { completedResponse, notDeletedResponse } from '@/server/response-filters';
 import type { Question } from '@/types/survey';
-import { resolveLanguageSetLocales } from '@/utils/survey-language';
 
 import type { SetScaleMeanQuestionsInput, SetScaleMeanQuestionsResult } from '../domain/scale-mean';
 
@@ -36,13 +33,15 @@ async function loadScaleMeanStructure(surveyId: string) {
     .from(questionsTable)
     .where(eq(questionsTable.surveyId, surveyId))
     .orderBy(asc(questionsTable.order));
-  const questions = applyExportRowExclusions(
-    surveyId,
-    hydrateQuestionsForSpss(normalizeQuestions(rows)),
-  ) as unknown as Question[];
   const groups = await getQuestionGroupsBySurvey(surveyId);
-  const languageSetLocales = resolveLanguageSetLocales(questions, groups.map(mapGroupRow));
-  return { questions, languageSetLocales };
+  // 준비 사슬과 열 옵션(합친 언어판, 응답 사실 없음)은 내보내기 변수 계획의 쓰임 scaleMean 이 정한다.
+  const plan = planExportVariables({
+    use: 'scaleMean',
+    surveyId,
+    questions: rows,
+    groups: groups.map(mapGroupRow),
+  });
+  return { questions: plan.questions as unknown as Question[], columnOptions: plan.options };
 }
 
 export interface ScaleMeanView {
@@ -55,8 +54,8 @@ export async function getScaleMeanView(
   surveyId: string,
   scope: OperationsDataScope,
 ): Promise<ScaleMeanView> {
-  const { questions, languageSetLocales } = await loadScaleMeanStructure(surveyId);
-  const candidates = listScaleMeanCandidates(questions, { languageSetLocales });
+  const { questions, columnOptions } = await loadScaleMeanStructure(surveyId);
+  const candidates = listScaleMeanCandidates(questions, columnOptions);
 
   // 켠 문항이 없으면 응답을 읽지 않는다 — 대부분의 설문이 여기서 끝난다.
   if (!candidates.some((c) => c.enabled)) {
@@ -80,7 +79,7 @@ export async function getScaleMeanView(
     responses.map((r) => ({
       questionResponses: (r.questionResponses ?? {}) as Record<string, unknown>,
     })),
-    { languageSetLocales },
+    columnOptions,
   );
   return { summary, candidates };
 }
@@ -103,9 +102,9 @@ export async function setScaleMeanQuestions(
     .where(and(eq(surveys.id, surveyId), isNull(surveys.deletedAt)));
   if (!survey) return { ok: false, error: '설문을 찾을 수 없습니다.' };
 
-  const { questions, languageSetLocales } = await loadScaleMeanStructure(surveyId);
+  const { questions, columnOptions } = await loadScaleMeanStructure(surveyId);
   const selection = resolveScaleMeanSelection(
-    listScaleMeanCandidates(questions, { languageSetLocales }),
+    listScaleMeanCandidates(questions, columnOptions),
     input.questionIds,
   );
   if (!selection.ok) return { ok: false, error: selection.error };

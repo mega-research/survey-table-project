@@ -31,9 +31,7 @@ import {
   type OperationsDataScope,
 } from '@/server/data-scope';
 import type { SurveyVersionSnapshot } from '@/shared/contracts/survey';
-import type { Question } from '@/types/survey';
-import type { SurveyLocale } from '@/types/survey-locale';
-import { resolveLanguageSetLocales } from '@/utils/survey-language';
+import type { Question, QuestionGroup } from '@/types/survey';
 
 import { type AnswerableScopeMaterial, scopeMaterialFromSnapshot } from '@/lib/survey/answerable-scope';
 import { buildQuestionMetaMap, buildStepLabelMap } from '@/lib/analytics/raw-export-helpers';
@@ -67,8 +65,6 @@ export interface RawExportContextOptions {
   contactColumns?: readonly RawExportContactColumn[];
   /** 이어 넘길 값 열 — 종료 후 이동 주소 설정의 passParams. 없으면 열이 없다. */
   entryParamNames?: readonly string[];
-  /** 문항 id → 언어 묶음의 언어 — 공유 변수명을 한 열로 합친다(`loadLanguageSetLocales`). */
-  languageSetLocales?: ReadonlyMap<string, SurveyLocale>;
 }
 
 export interface RawExportLoadOptions extends RawExportContextOptions {
@@ -601,10 +597,6 @@ export async function buildRawExportContext(
   const { hasContacts } = await getSurveyContactStats(surveyId, scope);
   // 결과코드 열의 숫자·코딩북 값 라벨 — 조사 대상이 있을 때만 읽는다(기본값 폴백 포함).
   const resultCodes = hasContacts ? await getContactResultCodes(surveyId) : undefined;
-  // 추적조사 — 이월 응답도 raw export 모수와 같은 스코프 파티션만 본다.
-  const changeConfirmQuestionIds = await loadChangeConfirmQuestionIds(surveyId, {
-    isTest: testFlagForScope(scope),
-  });
   const stepQs = questions.map((q) => ({
     id: q.id,
     order: q.order,
@@ -620,24 +612,23 @@ export async function buildRawExportContext(
     hasContacts,
     ...(resultCodes ? { resultCodes } : {}),
     questionMeta: buildQuestionMetaMap(questions),
-    changeConfirmQuestionIds,
     ...(options.contactColumns ? { contactColumns: options.contactColumns } : {}),
     ...(options.entryParamNames?.length ? { entryParamNames: options.entryParamNames } : {}),
-    ...(options.languageSetLocales?.size
-      ? { languageSetLocales: options.languageSetLocales }
-      : {}),
   };
 }
 
 /**
- * 문항 id → 언어 묶음의 언어 — 공유 변수명(ADR 0034)을 한 열로 합치는 판정 재료.
- * 모든 내보내기 형식(Raw·분할·.sav·.sps·분할 미리보기)이 같은 맵을 넘겨야 변수 집합이 같다.
- * 다국어 설문이 아니면 빈 맵이라 열 구성이 그대로다.
+ * 내보내기 변수 계획에 넘길 이 설문의 사실 한 벌 — 문항 그룹(계획이 언어 묶음을 푸는 재료)과 변동 확인 대상.
+ * 계획은 DB 를 읽지 않으므로 라우트 층이 읽어 넘긴다. 변동 확인은 내보내기 모수와 같은 스코프 파티션의
+ * 이월 응답을 본다(테스트 모드면 테스트 이월만). 사용 벌 · 안 쓴 열은 행을 읽은 뒤 계획이 판정한다.
  */
-export async function loadLanguageSetLocales(
+export async function loadExportVariableFacts(
   surveyId: string,
-  questions: readonly Question[],
-): Promise<Map<string, SurveyLocale>> {
-  const groups = await getQuestionGroupsBySurvey(surveyId);
-  return resolveLanguageSetLocales(questions, groups.map(mapGroupRow));
+  scope: OperationsDataScope,
+): Promise<{ groups: QuestionGroup[]; changeConfirmQuestionIds: ReadonlySet<string> }> {
+  const [groups, changeConfirmQuestionIds] = await Promise.all([
+    getQuestionGroupsBySurvey(surveyId),
+    loadChangeConfirmQuestionIds(surveyId, { isTest: testFlagForScope(scope) }),
+  ]);
+  return { groups: groups.map(mapGroupRow), changeConfirmQuestionIds };
 }

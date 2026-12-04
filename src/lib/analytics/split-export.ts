@@ -112,9 +112,12 @@ export interface SplitPlan {
   exceedsExcelLimit: boolean;
 }
 
-/** 식별자 열 1개를 더한 실제 열 수가 Excel 한계를 넘는지 */
-export function splitPlanExceedsExcelLimit(maxVars: number): boolean {
-  return maxVars + 1 > SPLIT_EXCEL_LIMIT;
+/**
+ * 시트 폭(문항 변수 + 메타 열)이 Excel 한계를 넘는지. 메타 열 수는 워크북과 같은 활성 메타 열(`buildRawMetaHeaders`)을
+ * 호출자가 넘긴다 — 모르면 1(식별자 열 하나)로 센다.
+ */
+export function splitPlanExceedsExcelLimit(maxVars: number, metaColumnCount = 1): boolean {
+  return maxVars + metaColumnCount > SPLIT_EXCEL_LIMIT;
 }
 
 export function planSplit(
@@ -122,6 +125,8 @@ export function planSplit(
   basisQuestionId: string,
   respCounts: Record<string, number> = {},
   options?: SpssColumnOptions,
+  /** 시트마다 붙는 메타 열 수 — 「분할 불가」 판정에만 쓴다(표시하는 변수 수는 문항 변수만) */
+  metaColumnCount = 1,
 ): SplitPlan {
   const basis = questions.find((q) => q.id === basisQuestionId);
   if (!basis) throw new Error(`기준 문항을 찾을 수 없습니다: ${basisQuestionId}`);
@@ -165,7 +170,7 @@ export function planSplit(
     sheets,
     maxVars,
     exceedsSoftLimit: maxVars > SPLIT_SOFT_LIMIT,
-    exceedsExcelLimit: splitPlanExceedsExcelLimit(maxVars),
+    exceedsExcelLimit: splitPlanExceedsExcelLimit(maxVars, metaColumnCount),
   };
 }
 
@@ -208,7 +213,17 @@ export interface SplitCandidate {
 export function detectSplitCandidates(
   questions: Question[],
   options?: SpssColumnOptions,
+  /** 시트마다 붙는 메타 열 수 — 후보 안내의 「한계 초과」 판정에만 쓴다(planSplit 과 같다) */
+  metaColumnCount = 1,
 ): SplitCandidate[] {
+  // 후보가 되는가(분할 효과)는 구조가 정한다 — 응답 사실로 한 보기 시트가 비어도 공통 + 다른 보기로 나누는 효과는 그대로다.
+  // 숫자(시트 수 · 최대 변수 수)는 사실로 줄인 집합으로 센다.
+  const structuralOptions: SpssColumnOptions | undefined =
+    options && (options.usedRepeatCounts || options.unusedColumnIds)
+      ? Object.fromEntries(
+          Object.entries(options).filter(([k]) => k !== 'usedRepeatCounts' && k !== 'unusedColumnIds'),
+        )
+      : options;
   // 1) value-match sourceQuestionId 빈도 집계 (질문 + 테이블 행)
   const refCount = new Map<string, number>();
   const bump = (dc: QuestionConditionGroup | undefined) => {
@@ -240,8 +255,10 @@ export function detectSplitCandidates(
   for (const [qid, refs] of refCount) {
     const basis = qmap.get(qid);
     if (!basis || !SPLIT_BASIS_TYPES.includes(basis.type)) continue;
-    const plan = planSplit(questions, qid, {}, options);
-    if (plan.sheets.length < 2) continue; // 분할 효과 없음
+    const plan = planSplit(questions, qid, {}, options, metaColumnCount);
+    const structural =
+      structuralOptions === options ? plan : planSplit(questions, qid, {}, structuralOptions);
+    if (structural.sheets.length < 2) continue; // 분할 효과 없음
     candidates.push({
       questionId: qid,
       code: basis.questionCode ?? '',
@@ -258,22 +275,30 @@ export function detectSplitCandidates(
   // 3) 정렬: maxVars 작을수록 → buckets 적을수록
   candidates.sort((a, b) => a.maxVars - b.maxVars || a.buckets - b.buckets);
 
-  // 4) 권장 + note
+  // 4) 권장 + note — 문항 변수가 권장 한계 안이어도 메타 열까지 더한 시트 폭이 Excel 한계를 넘으면 받을 수 없으니 권장이 아니다
   for (const c of candidates) {
-    c.recommended = c.maxVars <= SPLIT_SOFT_LIMIT;
-    if (c.maxVars <= SPLIT_SOFT_LIMIT) {
+    const exceedsExcel = splitPlanExceedsExcelLimit(c.maxVars, metaColumnCount);
+    c.recommended = c.maxVars <= SPLIT_SOFT_LIMIT && !exceedsExcel;
+    if (c.recommended) {
       c.note =
         c.buckets >= 10
           ? `시트가 ${c.buckets}개로 많지만 시트당 변수는 가장 적음`
           : '분기 경계가 깔끔해 시트 변수가 고르게 작아짐';
-    } else if (c.maxVars <= SPLIT_EXCEL_LIMIT) {
+    } else if (!exceedsExcel) {
       c.note = '일부 시트가 한계에 근접';
     } else {
       c.note = '일부 시트가 Excel 한계를 초과';
     }
   }
-  // 모두 임계 초과면 1순위에만 권장
-  if (!candidates.some((c) => c.recommended) && candidates[0]) candidates[0].recommended = true;
+  // 모두 임계 초과면 1순위에만 권장 — 1순위마저 Excel 한계를 넘으면(정렬상 모든 후보가 넘는다) 권장할 후보가 없다
+  const first = candidates[0];
+  if (
+    !candidates.some((c) => c.recommended) &&
+    first &&
+    !splitPlanExceedsExcelLimit(first.maxVars, metaColumnCount)
+  ) {
+    first.recommended = true;
+  }
 
   return candidates;
 }

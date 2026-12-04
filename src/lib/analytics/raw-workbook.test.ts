@@ -1,13 +1,14 @@
 import type ExcelJS from 'exceljs';
 import { describe, expect, it } from 'vitest';
 
+import { rawWorkbookFor } from '@tests/helpers/export-variable-plan';
+
 import {
   EDITED_CELL_FILL,
   type RawExportContext,
   type RawExportResponseRow,
   buildRawMetaHeaders,
   buildResultCodeNumbers,
-  generateRawDataWorkbook,
 } from '@/lib/analytics/raw-workbook';
 import { NOT_RESPONDED_STATUS } from '@/lib/operations/profiles-format';
 import type { ContactResultCode } from '@/shared/contracts/contacts';
@@ -176,12 +177,12 @@ function makeRow(over: Partial<RawExportResponseRow> = {}): RawExportResponseRow
 
 describe('generateRawDataWorkbook', () => {
   it('3개 시트를 생성한다', () => {
-    const wb = generateRawDataWorkbook([radioQ], [makeRow()], TEST_CTX);
+    const wb = rawWorkbookFor([radioQ], [makeRow()], TEST_CTX);
     expect(wb.worksheets.map((w) => w.name)).toEqual(['응답 내역', 'Raw Data', '코딩북']);
   });
 
   it('Raw Data 시트는 헤더 3행(질문제목/셀라벨/변수명) 후 코드값', () => {
-    const wb = generateRawDataWorkbook(
+    const wb = rawWorkbookFor(
       [radioQ],
       [makeRow({ questionResponses: { q1: 'opt2' } })],
       TEST_CTX,
@@ -195,7 +196,7 @@ describe('generateRawDataWorkbook', () => {
   });
 
   it('코딩북 시트는 변수번호/변수명/값라벨과 SPSS 감사 메타데이터를 담는다', () => {
-    const wb = generateRawDataWorkbook([radioQ], [makeRow()], TEST_CTX);
+    const wb = rawWorkbookFor([radioQ], [makeRow()], TEST_CTX);
     const ws = wb.getWorksheet('코딩북')!;
     expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((c) => ws.getRow(1).getCell(c).value)).toEqual([
       '변수번호',
@@ -217,7 +218,7 @@ describe('generateRawDataWorkbook', () => {
   });
 
   it('코딩북은 숫자 설정과 다중응답 세트명을 실제 export 정의에서 표시한다', () => {
-    const wb = generateRawDataWorkbook([numericTableInputQ, checkboxQ], [makeRow()], TEST_CTX);
+    const wb = rawWorkbookFor([numericTableInputQ, checkboxQ], [makeRow()], TEST_CTX);
     const ws = wb.getWorksheet('코딩북')!;
     const findRow = (varName: string) => {
       const rowIndex = ws.getColumn(2).values.findIndex((value) => value === varName);
@@ -245,7 +246,7 @@ describe('generateRawDataWorkbook', () => {
   // 코딩북 셀라벨 = Raw Data 2행 셀라벨. 코딩북만 표 칸 엑셀라벨을 읽어 복수응답 보기 열의 셀라벨이
   // 비어 있었다 — 값 라벨이 「빈값=비선택, 1=선택」뿐이라 어느 보기의 열인지 알 수 없었다(2026-10-30).
   it('코딩북 셀라벨은 Raw Data 2행과 같다 — 복수응답 보기 열에는 보기 글자', () => {
-    const wb = generateRawDataWorkbook([radioQ, checkboxQ], [makeRow()], TEST_CTX);
+    const wb = rawWorkbookFor([radioQ, checkboxQ], [makeRow()], TEST_CTX);
     const raw = wb.getWorksheet('Raw Data')!;
     const codebook = wb.getWorksheet('코딩북')!;
     const rawLabels = new Map<string, unknown>();
@@ -261,7 +262,7 @@ describe('generateRawDataWorkbook', () => {
 
   // 코딩북 끝 열 = .sav 에 실제로 들어가는 변수 라벨(buildLabel 그대로) — SPSS 화면과 코딩북이 같은 글자
   it('코딩북 SPSS 변수 라벨 열은 .sav 변수 라벨과 같다 — 「문항코드 - 셀라벨」', () => {
-    const wb = generateRawDataWorkbook([radioQ, checkboxQ], [makeRow()], TEST_CTX);
+    const wb = rawWorkbookFor([radioQ, checkboxQ], [makeRow()], TEST_CTX);
     const ws = wb.getWorksheet('코딩북')!;
     const labelOf = (varName: string) => {
       const rowIndex = ws.getColumn(2).values.findIndex((value) => value === varName);
@@ -280,14 +281,14 @@ describe('generateRawDataWorkbook', () => {
         { id: 'b', label: '기타', value: '2', spssNumericCode: 2 },
       ],
     } as unknown as Question;
-    const ws = generateRawDataWorkbook([q], [makeRow()], TEST_CTX).getWorksheet('코딩북')!;
+    const ws = rawWorkbookFor([q], [makeRow()], TEST_CTX).getWorksheet('코딩북')!;
     const rowIndex = ws.getColumn(2).values.findIndex((value) => value === 'Q1');
     expect(ws.getRow(rowIndex).getCell(5).value).toBe('1=SW계열 (전산 등), 2=기타');
   });
 
   it('시트2 1행은 같은 질문 변수 열끼리 가로 병합되고 메타 열은 세로 병합된다', () => {
     // radio(변수1) + checkbox(변수2: Q2_1, Q2_2) → 메타 10열(A~J) 후 K(Q1) L(Q2_1) M(Q2_2)
-    const wb = generateRawDataWorkbook([radioQ, checkboxQ], [makeRow()], TEST_CTX);
+    const wb = rawWorkbookFor([radioQ, checkboxQ], [makeRow()], TEST_CTX);
     const ws = wb.getWorksheet('Raw Data')!;
     const merges = ws.model.merges as string[];
     expect(merges).toContain('A1:A3'); // 메타 첫 열 세로 병합
@@ -298,7 +299,7 @@ describe('generateRawDataWorkbook', () => {
   });
 
   it('테이블 input 셀에 exportLabel 없으면 행2를 질문코드_열_행 자동 라벨로 채운다', () => {
-    const wb = generateRawDataWorkbook([tableInputQ], [makeRow()], TEST_CTX);
+    const wb = rawWorkbookFor([tableInputQ], [makeRow()], TEST_CTX);
     const ws = wb.getWorksheet('Raw Data')!;
     expect(ws.getRow(3).getCell(11).value).toBe('Q3_u00_2020'); // 행3: 변수명
     expect(ws.getRow(2).getCell(11).value).toBe('Q3_2020년 매출액_기업 전체'); // 행2: 자동 셀라벨
@@ -316,13 +317,13 @@ describe('generateRawDataWorkbook', () => {
         },
       ],
     } as unknown as Question;
-    const wb = generateRawDataWorkbook([custom], [makeRow()], TEST_CTX);
+    const wb = rawWorkbookFor([custom], [makeRow()], TEST_CTX);
     const ws = wb.getWorksheet('Raw Data')!;
     expect(ws.getRow(2).getCell(11).value).toBe('내수매출_2020');
   });
 
   it('테이블-소스 체크박스는 옵션 셀의 exportLabel을 행2에 쓴다', () => {
-    const wb = generateRawDataWorkbook([tableSourceCheckboxQ], [makeRow()], TEST_CTX);
+    const wb = rawWorkbookFor([tableSourceCheckboxQ], [makeRow()], TEST_CTX);
     const ws = wb.getWorksheet('Raw Data')!;
     // 열 K=Q3_1, L=Q3_2 (메타 10열 오프셋)
     expect(ws.getRow(3).getCell(11).value).toBe('Q3_1'); // 행3: 변수명
@@ -332,7 +333,7 @@ describe('generateRawDataWorkbook', () => {
 
   // 사이드카는 옵션 셀 exportLabel 을 따르되 「상세 기재」를 붙여 본 변수와 가른다(2026-10-30)
   it('테이블-소스 체크박스의 텍스트 사이드카도 옵션 셀 exportLabel을 유지한다', () => {
-    const wb = generateRawDataWorkbook([tableSourceCheckboxWithTextQ], [makeRow()], TEST_CTX);
+    const wb = rawWorkbookFor([tableSourceCheckboxWithTextQ], [makeRow()], TEST_CTX);
     const raw = wb.getWorksheet('Raw Data')!;
     const codebook = wb.getWorksheet('코딩북')!;
 
@@ -347,7 +348,7 @@ describe('generateRawDataWorkbook', () => {
   });
 
   it('시트2 헤더 1~3행에 색상(fill)과 열 너비가 적용된다', () => {
-    const wb = generateRawDataWorkbook([radioQ], [makeRow()], TEST_CTX);
+    const wb = rawWorkbookFor([radioQ], [makeRow()], TEST_CTX);
     const ws = wb.getWorksheet('Raw Data')!;
     for (const ref of ['A1', 'B1', 'B2', 'B3']) {
       const fill = ws.getCell(ref).fill as { type?: string };
@@ -360,7 +361,7 @@ describe('generateRawDataWorkbook', () => {
 
 describe('Raw Data 시트 메타 컬럼', () => {
   it('왼쪽 10열 헤더가 붙고 1~3행 세로 병합된다 — 조사 대상 그룹 고정 열은 없다', () => {
-    const wb = generateRawDataWorkbook([radioQ], [makeRow()], TEST_CTX);
+    const wb = rawWorkbookFor([radioQ], [makeRow()], TEST_CTX);
     const ws = wb.getWorksheet('Raw Data')!;
     expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((c) => ws.getRow(1).getCell(c).value)).toEqual([
       'IP 해시',
@@ -378,7 +379,7 @@ describe('Raw Data 시트 메타 컬럼', () => {
   });
 
   it('순번 열은 어느 시트에도 없다', () => {
-    const wb = generateRawDataWorkbook([radioQ], [makeRow(), makeRow({ id: 'r-2' })], TEST_CTX);
+    const wb = rawWorkbookFor([radioQ], [makeRow(), makeRow({ id: 'r-2' })], TEST_CTX);
     for (const name of ['Raw Data', '응답 내역']) {
       const headers = wb.getWorksheet(name)!.getRow(1).values as unknown[];
       expect(headers).not.toContain('순번');
@@ -392,7 +393,7 @@ describe('Raw Data 시트 메타 컬럼', () => {
       ...TEST_CTX,
       hasContacts: false,
     };
-    const wb = generateRawDataWorkbook(
+    const wb = rawWorkbookFor(
       [radioQ],
       [makeRow({ resid: null })],
       noContactCtx,
@@ -424,7 +425,7 @@ describe('Raw Data 시트 메타 컬럼', () => {
   });
 
   it('메타 데이터 값이 규칙대로 채워진다', () => {
-    const wb = generateRawDataWorkbook([radioQ], [makeRow()], TEST_CTX);
+    const wb = rawWorkbookFor([radioQ], [makeRow()], TEST_CTX);
     const dr = wb.getWorksheet('Raw Data')!.getRow(4);
     expect(dr.getCell(1).value).toBe('0123456789abcdef'); // IP 해시 앞 16자리
     expect(dr.getCell(2).value).toBe('https://app.example.com/i/abc123defg'); // 시스템ID·순번 열은 없다
@@ -436,7 +437,7 @@ describe('Raw Data 시트 메타 컬럼', () => {
   });
 
   it('익명·진행중 응답은 URL 공백, 상태·소요시간이 진행 표기된다', () => {
-    const wb = generateRawDataWorkbook(
+    const wb = rawWorkbookFor(
       [radioQ],
       [
         makeRow({
@@ -458,7 +459,7 @@ describe('Raw Data 시트 메타 컬럼', () => {
   });
 
   it('자격 미달 응답은 두 시트 모두 상태가 완료(자격 미달)로 표기된다', () => {
-    const wb = generateRawDataWorkbook(
+    const wb = rawWorkbookFor(
       [radioQ],
       [makeRow({ status: 'screened_out' })],
       TEST_CTX,
@@ -468,7 +469,7 @@ describe('Raw Data 시트 메타 컬럼', () => {
   });
 
   it('응답 내역 시트는 컨택 설문에서 시스템ID·순번 없이 접속 단말로 시작하고 온라인 응답 상태 다음에 컨택결과코드·조사 현황이 붙는다', () => {
-    const wb = generateRawDataWorkbook([radioQ], [makeRow()], TEST_CTX);
+    const wb = rawWorkbookFor([radioQ], [makeRow()], TEST_CTX);
     const ws1 = wb.getWorksheet('응답 내역')!;
     expect(ws1.getRow(1).values).toEqual([
       undefined,
@@ -493,7 +494,7 @@ describe('Raw Data 시트 메타 컬럼', () => {
         ['q3', { order: 3, label: 'Q3' }],
       ]),
     };
-    const wb = generateRawDataWorkbook(
+    const wb = rawWorkbookFor(
       [radioQ],
       [
         makeRow({
@@ -508,7 +509,7 @@ describe('Raw Data 시트 메타 컬럼', () => {
   });
 
   it('진행 위치가 현재 문항 구조와 매칭 실패해도 응답값 기준이 동작한다', () => {
-    const wb = generateRawDataWorkbook(
+    const wb = rawWorkbookFor(
       [radioQ],
       [makeRow({ currentStepId: 'group:deleted', questionResponses: { q1: 'opt2' } })],
       TEST_CTX,
@@ -525,7 +526,7 @@ describe('Raw Data 시트 메타 컬럼', () => {
         ['q2', { order: 2, label: 'Q2' }],
       ]),
     };
-    const wb = generateRawDataWorkbook(
+    const wb = rawWorkbookFor(
       [radioQ],
       [makeRow({ questionResponses: { q1: 'opt2', q2: '서울' } })],
       ctx,
@@ -534,7 +535,7 @@ describe('Raw Data 시트 메타 컬럼', () => {
   });
 
   it('다중 행에서 null 메타는 폴백된다', () => {
-    const wb = generateRawDataWorkbook(
+    const wb = rawWorkbookFor(
       [radioQ],
       [
         makeRow(),
@@ -568,7 +569,7 @@ describe('미응답 조사 대상 행', () => {
     });
 
   it('조사 대상 값만 채우고 응답 메타·문항 열은 빈칸이며 상태는 미응답이다', () => {
-    const wb = generateRawDataWorkbook([radioQ], [nonRespondentRow()], TEST_CTX);
+    const wb = rawWorkbookFor([radioQ], [nonRespondentRow()], TEST_CTX);
     const dr = wb.getWorksheet('Raw Data')!.getRow(4);
     expect(dr.getCell(1).value).toBe(''); // IP 해시
     expect(dr.getCell(2).value).toBe('https://app.example.com/i/abc123defg'); // 개별 URL
@@ -584,7 +585,7 @@ describe('미응답 조사 대상 행', () => {
   });
 
   it('응답 행과 미응답 행은 들어온 순서 그대로 놓이고 상태만 갈린다', () => {
-    const wb = generateRawDataWorkbook(
+    const wb = rawWorkbookFor(
       [radioQ],
       [
         makeRow(),
@@ -611,7 +612,7 @@ describe('조사 대상 명단 열', () => {
   };
 
   it('IP 해시 다음·개별 URL 앞에 라벨 헤더가 붙고 1~3행 세로 병합되며 뒤 열이 그만큼 밀린다', () => {
-    const wb = generateRawDataWorkbook([radioQ, checkboxQ], [makeRow()], rosterCtx);
+    const wb = rawWorkbookFor([radioQ, checkboxQ], [makeRow()], rosterCtx);
     const ws = wb.getWorksheet('Raw Data')!;
     expect([1, 2, 3, 4].map((c) => ws.getRow(1).getCell(c).value)).toEqual([
       'IP 해시',
@@ -667,7 +668,7 @@ describe('조사 대상 명단 열', () => {
   });
 
   it('명단 값은 source 키로 채우고 문항 코드값은 그 오른쪽에 온다', () => {
-    const wb = generateRawDataWorkbook(
+    const wb = rawWorkbookFor(
       [radioQ],
       [
         makeRow({
@@ -685,7 +686,7 @@ describe('조사 대상 명단 열', () => {
   });
 
   it('조사 대상이 없는 익명 응답은 전부 빈칸, 값 없는 키만 빈칸이다', () => {
-    const wb = generateRawDataWorkbook(
+    const wb = rawWorkbookFor(
       [radioQ],
       [
         makeRow({ resid: null, inviteCode: null }),
@@ -700,11 +701,11 @@ describe('조사 대상 명단 열', () => {
 
   it('contactColumns 가 비었거나 없으면 명단 열 없는 열 구성이고, 응답 내역 시트에는 맨 앞에 같은 열이 붙는다', () => {
     for (const ctx of [TEST_CTX, { ...TEST_CTX, contactColumns: [] }]) {
-      const wb = generateRawDataWorkbook([radioQ], [makeRow()], ctx);
+      const wb = rawWorkbookFor([radioQ], [makeRow()], ctx);
       expect(wb.getWorksheet('Raw Data')!.getRow(1).getCell(11).value).toBe('Q1. 성별');
       expect(wb.getWorksheet('응답 내역')!.getRow(1).getCell(1).value).toBe('접속 단말');
     }
-    const ws1 = generateRawDataWorkbook(
+    const ws1 = rawWorkbookFor(
       [radioQ],
       [makeRow({ contactValues: { 'attrs.기수': '15기', 'pii.성명': '홍길동' } })],
       rosterCtx,
@@ -726,7 +727,7 @@ describe('조사 대상 명단 열', () => {
   });
 
   it('미응답 조사 대상 행에도 명단 값이 채워지고 상태는 미응답이다', () => {
-    const wb = generateRawDataWorkbook(
+    const wb = rawWorkbookFor(
       [radioQ],
       [
         makeRow({
@@ -752,7 +753,7 @@ describe('조사 대상 명단 열', () => {
   });
 
   it('코딩북에는 명단 열이 없다', () => {
-    const wb = generateRawDataWorkbook([radioQ], [makeRow()], rosterCtx);
+    const wb = rawWorkbookFor([radioQ], [makeRow()], rosterCtx);
     const names = wb.getWorksheet('코딩북')!.getColumn(2).values;
     expect(names).not.toContain('기수');
     expect(names).not.toContain('성명');
@@ -796,7 +797,7 @@ describe('컨택결과코드 열', () => {
       ['수신거부', 5],
     ]);
     // 목록에 없는 옛 코드의 앞 번호가 목록 번호와 겹치면 빈칸 — 남의 번호를 빌리지 않는다
-    const wb = generateRawDataWorkbook(
+    const wb = rawWorkbookFor(
       [radioQ],
       [makeRow({ resultCode: '4.출장' }), makeRow({ id: 'r-2', resultCode: '7.결번' }), makeRow({ id: 'r-3', resultCode: '기타메모' })],
       {
@@ -812,7 +813,7 @@ describe('컨택결과코드 열', () => {
   });
 
   it('온라인 응답 상태 다음 칸에 숫자만 — 목록에 없는 옛 코드는 겹치지 않는 앞 번호만, 회차가 없으면 빈칸', () => {
-    const wb = generateRawDataWorkbook(
+    const wb = rawWorkbookFor(
       [radioQ],
       [
         makeRow({ resultCode: '13. 독려' }),
@@ -834,7 +835,7 @@ describe('컨택결과코드 열', () => {
   });
 
   it('코딩북 끝에 온라인 응답 상태·컨택결과코드·조사 현황 값 라벨이 붙는다 — 변수 행 번호는 그대로', () => {
-    const wb = generateRawDataWorkbook([radioQ], [makeRow()], ctx);
+    const wb = rawWorkbookFor([radioQ], [makeRow()], ctx);
     const ws = wb.getWorksheet('코딩북')!;
     expect(ws.getRow(2).getCell(1).value).toBe(1);
     const tail = [ws.rowCount - 2, ws.rowCount - 1, ws.rowCount].map((r) => ws.getRow(r));
@@ -855,7 +856,7 @@ describe('컨택결과코드 열', () => {
   });
 
   it('조사 대상이 없는 설문은 컨택결과코드·조사 현황 열도 코딩북 행도 없다', () => {
-    const wb = generateRawDataWorkbook([radioQ], [makeRow()], { ...ctx, hasContacts: false });
+    const wb = rawWorkbookFor([radioQ], [makeRow()], { ...ctx, hasContacts: false });
     const headers = buildRawMetaHeaders({ ...ctx, hasContacts: false });
     expect(headers).not.toContain('컨택결과코드');
     expect(headers).not.toContain('조사 현황');
@@ -896,13 +897,13 @@ describe('조사 현황 열', () => {
   ];
 
   it('컨택결과코드 다음 열이다', () => {
-    const wb = generateRawDataWorkbook([radioQ], [makeRow()], ctx);
+    const wb = rawWorkbookFor([radioQ], [makeRow()], ctx);
     expect(wb.getWorksheet('Raw Data')!.getRow(1).getCell(5).value).toBe('조사 현황');
     expect(wb.getWorksheet('응답 내역')!.getRow(1).getCell(5).value).toBe('조사 현황');
   });
 
   it.each(cases)('$name → 「$expected」 — Raw Data·응답 내역 두 시트 모두', ({ row, status, code, expected }) => {
-    const wb = generateRawDataWorkbook([radioQ], [row], ctx);
+    const wb = rawWorkbookFor([radioQ], [row], ctx);
     for (const [name, rowNo] of [['Raw Data', 4], ['응답 내역', 2]] as const) {
       const r = wb.getWorksheet(name)!.getRow(rowNo);
       expect([3, 4, 5].map((c) => r.getCell(c).value)).toEqual([status, code, expected]);
@@ -910,7 +911,7 @@ describe('조사 현황 열', () => {
   });
 
   it('여러 행을 한 파일에 넣어도 행마다 따로 판정한다', () => {
-    const wb = generateRawDataWorkbook([radioQ], cases.map((c) => c.row), ctx);
+    const wb = rawWorkbookFor([radioQ], cases.map((c) => c.row), ctx);
     const expected = cases.map((c) => c.expected);
     const raw = wb.getWorksheet('Raw Data')!;
     expect(cases.map((_, i) => raw.getRow(4 + i).getCell(5).value)).toEqual(expected);
@@ -919,7 +920,7 @@ describe('조사 현황 열', () => {
   });
 
   it('조사 대상이 없는 설문에는 두 시트 모두 열이 없다 — 온라인 완료여도', () => {
-    const wb = generateRawDataWorkbook([radioQ], [makeRow({ resultCode: '1.조사완료' })], {
+    const wb = rawWorkbookFor([radioQ], [makeRow({ resultCode: '1.조사완료' })], {
       ...ctx,
       hasContacts: false,
     });
@@ -944,7 +945,7 @@ describe('손으로 고친 명단 칸', () => {
     cell.fill?.type === 'pattern';
 
   it('고친 열의 칸만 두 시트 모두 노랗다', () => {
-    const wb = generateRawDataWorkbook(
+    const wb = rawWorkbookFor(
       [radioQ],
       [
         makeRow({
@@ -967,7 +968,7 @@ describe('손으로 고친 명단 칸', () => {
   });
 
   it('명단 열로 내보내지 않는 열을 고쳤으면 칠할 칸이 없다', () => {
-    const wb = generateRawDataWorkbook(
+    const wb = rawWorkbookFor(
       [radioQ],
       [makeRow({ contactValues: { 'attrs.기수': '15기', 'pii.성명': '' }, editedSources: new Set(['attrs.연락처']) })],
       rosterCtx,
@@ -991,7 +992,7 @@ describe('이어 넘길 값 열 (패널 회원 ID)', () => {
   });
 
   it('값은 응답 행의 entryParams 에서, 없으면 빈칸', () => {
-    const wb = generateRawDataWorkbook(
+    const wb = rawWorkbookFor(
       [radioQ],
       [makeRow({ entryParams: { euid: '12345' } }), makeRow({ id: 'r-2' })],
       panelCtx,
