@@ -194,7 +194,7 @@ describe('세로 병합의 시작 행이 숨으면 시작 칸이 첫 보이는 �
   });
 });
 
-describe('Problem 2 — 고른 동적 행이 전부 행 조건으로 숨은 그룹의 소계 행 (사용자 결정 대기)', () => {
+describe('Problem 2 — 고른 동적 행이 전부 행 조건으로 숨은 그룹의 소계 행 (12/04 사용자 결정 — 화면에서도 숨긴다)', () => {
   const question = table({
     tableColumns: twoColumns,
     tableRowsData: [
@@ -205,12 +205,26 @@ describe('Problem 2 — 고른 동적 행이 전부 행 조건으로 숨은 그�
     dynamicRowConfigs: [{ groupId: 'g', enabled: true }],
   });
 
-  it('보이는 칸(화면 · 차단 검증)은 소계 행을 보고, strip 갈래는 지금처럼 숨은 칸으로 낸다', () => {
+  it('화면 · 차단 검증 · strip 셋 다 소계 행을 숨은 칸으로 본다 — 저장 결과는 그대로다', () => {
     const verdict = verdictOf({ question, values: { __selectedRowIds: ['d1'] }, allResponses: {} });
-    expect(verdict.visibleCellIds.has('SUB')).toBe(true);
+    expect(verdict.visibleCellIds.has('SUB')).toBe(false);
+    expect(verdict.hiddenReasons.get('SUB')).toBe('structural');
     expect(verdict.hiddenReasons.get('d1c1')).toBe('structural');
-    // 저장 결과를 바꾸지 않는다 — strip 을 화면 쪽으로 맞출지는 사용자 결정(대기열 6번 질문)
     expect(verdict.structuralHiddenCellIds.has('SUB')).toBe(true);
+    expect(verdict.rows.map((row) => row.id)).toEqual(['r0']);
+    expectPartition(verdict, question);
+  });
+
+  it('화면 호출(screenClosed)도 소계 행을 격자에 내지 않는다', () => {
+    const verdict = resolveVisibleCells({
+      question,
+      response: { __selectedRowIds: ['d1'] },
+      allResponses: { q1: { __selectedRowIds: ['d1'] } },
+      allQuestions: [q0, question],
+      screenClosed: { rowIds: new Set(), columnIds: new Set() },
+    });
+    expect(verdict?.rows.map((row) => row.id)).toEqual(['r0']);
+    expect(verdict?.visibleCellIds.has('SUB')).toBe(false);
   });
 
   it('고른 행이 하나라도 보이면 셋 다 소계 행을 본다', () => {

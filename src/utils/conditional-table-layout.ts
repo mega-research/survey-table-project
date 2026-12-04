@@ -118,13 +118,6 @@ interface ProjectResponseTableLayoutInput extends ProjectConditionalTableLayoutI
    * 루트 사이드카 `__dynamicRowSelections__[문항 id]` 에 있다 — 출처는 호출부가 고른다.
    */
   selectedDynamicRowIds: readonly string[];
-  /**
-   * 소계 행(`showWhenDynamicGroupId`)이 「그 그룹에서 하나라도 골랐는가」를 셀 때 **행 조건으로 숨은 고른 행도**
-   * 세는가. 화면 · 차단 검증은 센다(true). 꺼 두면(기본) 행 조건을 통과한 고른 행만 센다 — 저장 경계 strip 의
-   * 지금 결과다. 고른 행이 전부 행 조건으로 숨은 그룹에서만 갈리고, strip 을 화면 쪽으로 맞추면 지우던 소계 행
-   * 값이 남아 저장 결과가 바뀌므로 사용자 결정을 기다린다(`.scratch/visible-cells/PRD.md` 6절 · 대기열 6번 질문).
-   */
-  subtotalCountsConditionHiddenSelections?: boolean | undefined;
 }
 
 export interface ResponseTableLayout extends ConditionalTableLayout {
@@ -141,7 +134,8 @@ export interface ResponseTableLayout extends ConditionalTableLayout {
  *
  * 동적 그룹 규칙은 표 문항의 차단 검증(`collectVisibleTableCells`)과 같다.
  * - 켜진 그룹의 행은 그룹이 보이고 그 행을 골랐을 때만 보인다. 그룹 표시조건이 거짓이면 통째로 숨는다.
- * - `showWhenDynamicGroupId`(소계 행)는 그 그룹이 보이고 하나라도 골랐을 때만 보인다.
+ * - `showWhenDynamicGroupId`(소계 행)는 그 그룹이 보이고 **행 조건을 지난** 고른 행이 하나라도 있을 때만 보인다
+ *   (고른 행이 전부 행 조건으로 숨으면 소계 행도 숨는다 — 화면 · 검증 · strip 이 같다, 2026-12-04 사용자 결정).
  * - 꺼진 그룹의 행은 평범한 행이다.
  *
  * 조건 재료(allResponses·allQuestions)가 없으면 그룹 표시조건은 참으로 본다 — 빌더 편집
@@ -177,7 +171,7 @@ export function projectResponseTableLayout(
 
   const selected = new Set(input.selectedDynamicRowIds);
   const groupsWithSelection = new Set<string>();
-  for (const row of input.subtotalCountsConditionHiddenSelections ? input.rows : conditional.rows) {
+  for (const row of conditional.rows) {
     if (row.dynamicGroupId && shownGroupIds.has(row.dynamicGroupId) && selected.has(row.id)) {
       groupsWithSelection.add(row.dynamicGroupId);
     }

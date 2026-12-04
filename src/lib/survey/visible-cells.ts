@@ -44,9 +44,8 @@ import { deriveOpenStagedCount, hiddenStagedRowIds, resolveStagedRows } from './
  * 받지 않는 것 — 셀 게이팅(「열림」은 `cell-gating`), 수식 · 프리필 잠금 재료, 기기 · 표시 방식, 문항 가시성 · 경로.
  * 조건 재료(`allResponses` · `allQuestions`)가 없으면 조건은 참으로 본다(빌더 편집 미리보기 · 검증 ctx 없음 경로).
  *
- * 남은 갈림 하나 — 고른 동적 행이 **전부 행 조건으로 숨은** 그룹의 소계 행: 화면 · 차단 검증은 보이는 행으로, strip 은
- * 숨은 행으로 본다(지우던 값). strip 결과를 바꾸는 것이라 사용자 결정을 기다리며 지금 결과를 그대로 낸다 —
- * `subtotalCountsConditionHiddenSelections` 주석.
+ * 소계 행은 행 조건을 지난 고른 행이 있을 때만 보인다 — 화면 · 차단 검증 · strip 이 같다(2026-12-04 사용자 결정,
+ * 그전에는 표 문항 화면 · 검증만 행 조건으로 숨은 고른 행도 세어 strip 이 지우는 소계 값을 받았다).
  */
 
 /**
@@ -335,13 +334,11 @@ export function resolveVisibleCells(input: VisibleCellsInput): VisibleCells | nu
     };
   }
 
-  // ② 보이는 격자 — 구조 · 조건 · 동적 행 선택 · 닫힌 행. 소계 행은 각 렌더러의 규칙(표 문항은 행 조건으로 숨은 고른
-  // 행도 센다, 보기 소스 표는 세지 않는다 — `choice-table-response` 의 투영).
+  // ② 보이는 격자 — 구조 · 조건 · 동적 행 선택 · 닫힌 행.
   const projected = projectResponseTableLayout({
     ...projectionBase(input, rows),
     closedRowIds: closed.rowIds,
     ...(screenClosed ? { closedColumnIds: closed.columnIds } : {}),
-    subtotalCountsConditionHiddenSelections: question.type === 'table',
   });
   // 화면 상태를 모르면 닫힌 열 단계는 병합을 다시 투영하지 않고 그 열의 칸만 뺀다 — 응답자가 「+」로 빈 단계를 열면
   // 시작 칸이 돌아와 덮인 칸을 다시 덮는다. 승격 칸을 보이는 칸으로 치면 「+」 뒤 화면에 없는 칸이 「다음」을
@@ -349,7 +346,7 @@ export function resolveVisibleCells(input: VisibleCellsInput): VisibleCells | nu
   const layout = screenClosed ? projected : dropClosedColumns(projected, closed.columnIds);
   const visibleCellIds = collectProjectedCellIds(layout.rows);
 
-  // strip 이 지우는 칸 — 닫힌 범위 없이 구조만 본 투영(지금 strip 결과 그대로 · 소계 행은 위 머리 주석의 갈림).
+  // strip 이 지우는 칸 — 닫힌 범위 없이 구조만 본 투영(지금 strip 결과 그대로).
   // 화면은 이 갈래를 읽지 않는다 — 칸 하나 입력마다 도는 화면 호출에서는 두 번째 투영을 건너뛴다.
   const structuralHiddenCellIds =
     structural && !screenClosed ? resolveStructuralHidden(input, rows).hiddenCellIds : EMPTY_IDS;
