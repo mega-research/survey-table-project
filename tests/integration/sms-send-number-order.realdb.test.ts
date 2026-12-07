@@ -388,20 +388,28 @@ run('문자 발송 순서와 번호 판정 (real local DB)', () => {
     };
 
     await upload([['가나상사', '010-0000-0011', '010-0000-0022']]);
-    // 컬럼 설정에서 「나 휴대폰」을 1순위로 — 열 키 오름차순(가 → 나)과 반대다.
     const first = await readColumns();
+    // 처음 업로드는 휴대폰 열에 표시 순서대로 순위를 미리 채운다(seedSmsOrder).
+    expect(first.columns.map((c) => [c.key, c.smsOrder]).filter(([, rank]) => rank != null)).toEqual([
+      ['가 휴대폰', 1],
+      ['나 휴대폰', 2],
+    ]);
+    // 컬럼 설정에서 「나 휴대폰」을 1순위로 맞바꾼다 — 미리 채운 순서(가 → 나)와 반대다.
     await updateContactColumns({
       surveyId,
       scheme: {
         ...first,
-        columns: first.columns.map((c) => (c.key === '나 휴대폰' ? { ...c, smsOrder: 1 } : c)),
+        columns: first.columns.map((c) =>
+          c.key === '나 휴대폰' ? { ...c, smsOrder: 1 } : c.key === '가 휴대폰' ? { ...c, smsOrder: 2 } : c,
+        ),
       },
     });
 
-    // 교체 업로드 — 조사 대상과 스킴이 다시 만들어진다.
+    // 교체 업로드 — 조사 대상과 스킴이 다시 만들어진다. 이어받은 순위가 있으니 미리 채우기는 건너뛴다.
     await upload([['다라상사', '010-0000-0033', '010-0000-0044']]);
     const second = await readColumns();
     expect(second.columns.map((c) => [c.key, c.smsOrder]).filter(([, rank]) => rank != null)).toEqual([
+      ['가 휴대폰', 2],
       ['나 휴대폰', 1],
     ]);
 
