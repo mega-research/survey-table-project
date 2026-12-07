@@ -155,7 +155,7 @@ export function SmsCampaignWizard({
   // 사전 점검 — 확인 창을 열 때마다 새로 받는다. 늦게 온 앞 응답은 번호가 달라 버린다.
   const [preflight, setPreflight] = useState<SmsPreflightState | null>(null);
   const preflightSeqRef = useRef(0);
-  // 다음 순위로 보내기 — 기본 켜짐. 확인 창을 열 때마다 켜진 채로 시작한다(회차마다 정하는 값이다).
+  // 다음 순위로 보내기 — 기본 켜짐. 바닥 카드에서 고르고 확인 창이 그 값을 보인다(회차마다 정하는 값이다).
   const [fallbackEnabled, setFallbackEnabled] = useState(true);
 
   // 지금 화면의 조건 — 「필터 결과 전체 선택」의 응답이 늦게 왔을 때 요청한 조건과 같은지 본다.
@@ -262,7 +262,6 @@ export function SmsCampaignWizard({
       return;
     }
     requestIdRef.current = crypto.randomUUID();
-    setFallbackEnabled(true);
     setConfirmOpen(true);
     runPreflight();
   }
@@ -317,12 +316,12 @@ export function SmsCampaignWizard({
         </p>
       ) : null}
 
-      {/* ── 1. 템플릿 ── */}
+      {/* ── 1. 회차 정보 — 시안 「단체 문자 보내기」 ── */}
       <Card className="p-6">
-        <h2 className="text-base font-semibold text-slate-900">문자 템플릿</h2>
-        <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-          <div className="space-y-2">
-            <Label htmlFor="sms-template">보낼 템플릿</Label>
+        <h2 className="text-base font-semibold text-slate-900">회차 정보</h2>
+        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="sms-template">문자 템플릿</Label>
             <Select
               items={templates.map((t) => ({ value: t.id, label: t.name }))}
               value={templateId || null}
@@ -330,7 +329,7 @@ export function SmsCampaignWizard({
                 if (id) changeTemplate(id);
               }}
             >
-              <SelectTrigger id="sms-template" className="max-w-md">
+              <SelectTrigger id="sms-template" className="w-full">
                 <SelectValue placeholder="템플릿 선택" />
               </SelectTrigger>
               <SelectContent>
@@ -341,21 +340,18 @@ export function SmsCampaignWizard({
                 ))}
               </SelectContent>
             </Select>
-            <p className="text-xs text-slate-500">
-              개인 링크 줄과 수신거부 문구는 대상마다 자동으로 붙습니다. 오른쪽은 첫 조사 대상의
-              값으로 바꾼 모습입니다.
+          </div>
+          <div className="space-y-1.5">
+            <p className="text-sm font-medium text-slate-900">문자 제목</p>
+            <p className="flex h-9 items-center truncate rounded-md border border-slate-200 bg-slate-50 px-3 text-sm text-slate-700">
+              {template?.title || <span className="text-slate-400">(제목 없음)</span>}
             </p>
           </div>
-          {template ? (
-            <SmsPreviewPanel
-              title={template.title}
-              body={template.body}
-              buttonLabel={template.buttonLabel}
-              sample={previewSample}
-              linkPlaceholder={linkPlaceholder}
-            />
-          ) : null}
         </div>
+        <p className="mt-3 text-xs text-slate-500">
+          개인 링크 줄과 수신거부 문구는 대상마다 자동으로 붙습니다. 대상에게 나갈 모습은 「다음 —
+          발송 확인」에서 봅니다.
+        </p>
       </Card>
 
       {/* ── 2. 필터 ── */}
@@ -389,10 +385,16 @@ export function SmsCampaignWizard({
             미응답자만
           </Label>
         </div>
+        {candidates.excludedByContactResult > 0 ? (
+          <p className="text-xs text-slate-500">
+            컨택 결과가 수신거부이거나 부정적 컨택 결과인{' '}
+            {fmt(candidates.excludedByContactResult)}명은 아래 목록에서 이미 제외되었습니다.
+          </p>
+        ) : null}
       </Card>
 
       {/* ── 3. 대상 선택 ── */}
-      <Card className="space-y-3 p-6">
+      <Card className="space-y-4 p-6">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900">대상 선택</h2>
@@ -400,12 +402,6 @@ export function SmsCampaignWizard({
               필터 결과 {fmt(candidates.total)}명 — 선택{' '}
               <span className="font-semibold text-blue-600">{fmt(selectedCount)}명</span>
             </p>
-            {candidates.excludedByContactResult > 0 ? (
-              <p className="mt-1 text-xs text-slate-500">
-                컨택 결과가 수신거부이거나 부정적 컨택 결과인{' '}
-                {fmt(candidates.excludedByContactResult)}명은 아래 목록에서 이미 제외되었습니다.
-              </p>
-            ) : null}
           </div>
           <div className="flex flex-wrap gap-2">
             <FilterResetButton
@@ -433,10 +429,10 @@ export function SmsCampaignWizard({
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto rounded-lg border border-slate-200">
           <table className="w-full min-w-[640px]">
             <thead>
-              <tr className="border-b border-gray-100 bg-gray-50/50 text-left text-xs font-medium tracking-wide text-gray-500">
+              <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs font-medium text-slate-500">
                 <th className="w-10 px-3 py-2">
                   <Checkbox
                     checked={allVisibleSelected}
@@ -450,8 +446,8 @@ export function SmsCampaignWizard({
                     {c.label}
                   </th>
                 ))}
-                <th className="px-3 py-2">휴대폰</th>
-                <th className="px-3 py-2">응답</th>
+                <th className="px-3 py-2">받는 번호</th>
+                <th className="px-3 py-2">응답 상태</th>
                 <th className="px-3 py-2">최근 결과코드</th>
               </tr>
             </thead>
@@ -466,7 +462,7 @@ export function SmsCampaignWizard({
                 candidates.rows.map((r) => (
                   <tr
                     key={r.id}
-                    className="border-b border-gray-100 text-sm last:border-b-0 hover:bg-gray-50/50"
+                    className="border-b border-slate-100 text-sm last:border-b-0 hover:bg-slate-50"
                   >
                     <td className="px-3 py-2">
                       <Checkbox
@@ -483,7 +479,7 @@ export function SmsCampaignWizard({
                         {r.attrs[c.key] || '—'}
                       </td>
                     ))}
-                    <td className="px-3 py-2 text-slate-900">
+                    <td className="px-3 py-2 text-slate-900 tabular-nums">
                       {r.phoneMasked || <span className="text-slate-400">번호 없음</span>}
                     </td>
                     <td className="px-3 py-2 text-xs">
@@ -543,20 +539,28 @@ export function SmsCampaignWizard({
         ) : null}
       </Card>
 
-      {/* ── 4. 발송 ── */}
-      <div className="sticky bottom-0 -mx-6 border-t border-slate-200 bg-white/80 px-6 py-4 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4">
-          <div className="text-sm text-slate-600">
-            <span className="font-semibold text-blue-600">{fmt(selectedCount)}명</span> 발송 예정
-          </div>
-          <Button onClick={openConfirm} disabled={isPending || blocked || selectedCount === 0 || !template}>
-            발송 시작
-          </Button>
+      {/* ── 4. 발송 — 시안의 바닥 카드: 인원 · 다음 순위 스위치 · 발송 확인 ── */}
+      <Card className="sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-4 p-6">
+        <div className="space-y-3">
+          <p className="text-sm text-slate-600">
+            <span className="text-xl font-semibold text-slate-900 tabular-nums">
+              {fmt(selectedCount)}명
+            </span>{' '}
+            발송 예정
+          </p>
+          <SmsFallbackEnabledCheckbox
+            checked={fallbackEnabled}
+            onCheckedChange={setFallbackEnabled}
+            disabled={isPending}
+          />
         </div>
-      </div>
+        <Button onClick={openConfirm} disabled={isPending || blocked || selectedCount === 0 || !template}>
+          다음 — 발송 확인
+        </Button>
+      </Card>
 
       <Dialog open={confirmOpen} onOpenChange={changeConfirmOpen}>
-        <DialogContent>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>발송 확인</DialogTitle>
             <DialogDescription>
@@ -566,11 +570,20 @@ export function SmsCampaignWizard({
 
           {preflight ? <SmsPreflightSummary state={preflight} onRetry={runPreflight} /> : null}
 
-          <SmsFallbackEnabledCheckbox
-            checked={fallbackEnabled}
-            onCheckedChange={setFallbackEnabled}
-            disabled={isPending}
-          />
+          <p className="flex justify-between gap-4 text-sm text-slate-700">
+            <span className="text-slate-500">1순위 실패 시 다음 순위로</span>
+            <span className="font-medium">{fallbackEnabled ? '켜짐' : '꺼짐'}</span>
+          </p>
+
+          {template ? (
+            <SmsPreviewPanel
+              title={template.title}
+              body={template.body}
+              buttonLabel={template.buttonLabel}
+              sample={previewSample}
+              linkPlaceholder={linkPlaceholder}
+            />
+          ) : null}
 
           <div className="space-y-2 text-sm text-slate-700">
             {sendMode.kind === 'simulated' ? (

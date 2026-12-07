@@ -154,7 +154,8 @@ function renderWizard(
   return render(wizardElement(sendMode, opts));
 }
 
-const sendButton = () => screen.getByRole('button', { name: '발송 시작' });
+/** 바닥 카드의 「다음 — 발송 확인」 — 확인 창을 연다(창 안의 「발송 시작」과 다르다) */
+const sendButton = () => screen.getByRole('button', { name: '다음 — 발송 확인' });
 /**
  * 확인 창의 「발송 시작」 — 사전 점검이 끝나 **켜질 때까지 기다려** 돌려준다. 창이 뜬 직후에는 꺼져 있어,
  * 바로 누르면 아무 일도 일어나지 않고 뒤의 「회차를 만들었다」 단언이 부하 아래에서 시간 초과로 깨진다.
@@ -180,9 +181,15 @@ describe('SmsCampaignWizard', () => {
     expect(screen.getByText('가나상사', { selector: 'td' })).toBeTruthy();
   });
 
-  it('미리보기는 평문으로 그린다 — 본문의 태그를 요소로 만들지 않는다', () => {
+  it('미리보기는 확인 창에 평문으로 그린다 — 본문의 태그를 요소로 만들지 않는다', async () => {
+    const user = userEvent.setup();
     renderWizard();
-    const preview = screen.getByRole('region', { name: '미리보기' });
+    // 화면에는 미리보기가 없다 — 시안대로 확인 창에서 숫자와 함께 본다(2026-12-07 사용자).
+    expect(screen.queryByRole('region', { name: '미리보기' })).toBeNull();
+    await selectFirst(user);
+    await user.click(sendButton());
+    const dialog = await screen.findByRole('dialog');
+    const preview = within(dialog).getByRole('region', { name: '미리보기' });
     expect(within(preview).getByText(/<b>메가리서치<\/b>/)).toBeTruthy();
     expect(preview.querySelector('b')).toBeNull();
   });
@@ -243,42 +250,40 @@ describe('SmsCampaignWizard', () => {
     );
   });
 
-  it('확인 창의 「1순위 실패 시 다음 순위로 보내기」는 기본 켜짐이고, 끄면 꺼진 값으로 회차를 만든다', async () => {
+  it('바닥 카드의 「1순위 실패 시 다음 순위로 보내기」는 기본 켜짐이고, 끄면 확인 창이 「꺼짐」을 보이고 꺼진 값으로 회차를 만든다', async () => {
     const user = userEvent.setup();
     createMock.mockResolvedValue({ campaignId: 'c-1', recipientCount: 1, excludedCount: 0, simulated: true });
     renderWizard();
     await selectFirst(user);
-    await user.click(sendButton());
-    const dialog = await screen.findByRole('dialog');
-    const fallback = within(dialog).getByRole('checkbox', { name: '1순위 실패 시 다음 순위로 보내기' });
+    const fallback = screen.getByRole('checkbox', { name: '1순위 실패 시 다음 순위로 보내기' });
     expect(fallback.getAttribute('aria-checked')).toBe('true');
-    expect(within(dialog).getByText(/없는 번호로 확정되면/)).toBeTruthy();
+    expect(screen.getByText(/없는 번호로 확정되면/)).toBeTruthy();
 
     await user.click(fallback);
     expect(fallback.getAttribute('aria-checked')).toBe('false');
+    await user.click(sendButton());
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('꺼짐')).toBeTruthy();
     await user.click(await readyConfirm(dialog));
 
     await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1));
     expect(createMock.mock.calls[0]![0]).toMatchObject({ fallbackEnabled: false });
   });
 
-  it('창을 닫았다 다시 열면 「다음 순위로 보내기」는 다시 켜져 있다', async () => {
+  it('창을 닫았다 다시 열어도 바닥 카드에서 고른 「다음 순위로 보내기」 값이 그대로다', async () => {
     const user = userEvent.setup();
     renderWizard();
     await selectFirst(user);
+    await user.click(screen.getByRole('checkbox', { name: '1순위 실패 시 다음 순위로 보내기' }));
     await user.click(sendButton());
     const first = await screen.findByRole('dialog');
-    await user.click(within(first).getByRole('checkbox', { name: '1순위 실패 시 다음 순위로 보내기' }));
+    expect(within(first).getByText('꺼짐')).toBeTruthy();
     await user.click(within(first).getByRole('button', { name: '취소' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
     await user.click(sendButton());
     const second = await screen.findByRole('dialog');
-    expect(
-      within(second)
-        .getByRole('checkbox', { name: '1순위 실패 시 다음 순위로 보내기' })
-        .getAttribute('aria-checked'),
-    ).toBe('true');
+    expect(within(second).getByText('꺼짐')).toBeTruthy();
   });
 
   it('발송이 실패해 다시 눌러도 같은 요청 식별자가 간다 — 회차가 둘 생기지 않는다', async () => {
