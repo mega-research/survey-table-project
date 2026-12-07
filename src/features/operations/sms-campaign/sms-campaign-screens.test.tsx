@@ -74,6 +74,12 @@ describe('문자 회차 목록', () => {
     expect(within(row).getByRole('link', { name: '#1' }).getAttribute('href')).toBe(
       '/surveys/sv-1/operations/sms/campaigns/c-1',
     );
+    // 메일 회차 목록처럼 줄 어디를 눌러도 상세로 간다 — 칸마다 같은 주소의 링크다
+    for (const cell of within(row).getAllByRole('cell')) {
+      expect(within(cell).getByRole('link').getAttribute('href')).toBe(
+        '/surveys/sv-1/operations/sms/campaigns/c-1',
+      );
+    }
   });
 
   it('비용 칸 — 확정 전에는 예상 비용에 「잠정」, 확정 뒤에는 과금 금액, 가짜 회차는 대시다', () => {

@@ -29,26 +29,28 @@ export default async function SmsCampaignsListPage({ params }: Props) {
   const simulatedCount = campaigns.filter((c) => c.simulated).length;
 
   return (
-    <main className="mx-auto max-w-7xl space-y-4 px-6 py-8">
-      <div className="flex items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-gray-900">단체 문자</h1>
-          <p className="mt-1 text-sm text-gray-500">
-            조사 대상에게 단체로 보낸 문자 회차와 결과를 봅니다. 총{' '}
-            {campaigns.length.toLocaleString('ko-KR')}건.
-          </p>
+    <main className="mx-auto max-w-7xl space-y-10 px-6 py-8">
+      <section className="space-y-3">
+        <div className="flex items-end justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight text-gray-900">단체 문자</h1>
+            <p className="mt-1 text-sm text-gray-500">
+              조사 대상에게 단체로 보낸 문자 회차와 결과를 봅니다. 총{' '}
+              {campaigns.length.toLocaleString('ko-KR')}건.
+            </p>
+          </div>
+          <Link href={internalOperationsPaths(surveyId).smsCampaignNew} className={buttonVariants()}>
+            <Plus className="mr-1.5 h-4 w-4" />
+            단체 문자 보내기
+          </Link>
         </div>
-        <Link href={internalOperationsPaths(surveyId).smsCampaignNew} className={buttonVariants()}>
-          <Plus className="mr-1.5 h-4 w-4" />
-          단체 문자 보내기
-        </Link>
-      </div>
-      {simulatedCount > 0 ? (
-        <SmsSimulatedBanner
-          detail={`아래 목록의 「가짜 발송」 표식이 붙은 ${simulatedCount.toLocaleString('ko-KR')}개 회차는 화면을 눌러 보기 위한 것으로, 조사 대상에게 문자가 가지 않았습니다.`}
-        />
-      ) : null}
-      <SmsCampaignsList surveyId={surveyId} rows={campaigns} />
+        {simulatedCount > 0 ? (
+          <SmsSimulatedBanner
+            detail={`아래 목록의 「가짜 발송」 표식이 붙은 ${simulatedCount.toLocaleString('ko-KR')}개 회차는 화면을 눌러 보기 위한 것으로, 조사 대상에게 문자가 가지 않았습니다.`}
+          />
+        ) : null}
+        <SmsCampaignsList surveyId={surveyId} rows={campaigns} />
+      </section>
     </main>
   );
 }

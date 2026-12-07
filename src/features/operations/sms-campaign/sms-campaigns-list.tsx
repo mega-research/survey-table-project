@@ -47,7 +47,7 @@ export function SmsCampaignsList({ surveyId, rows }: Props) {
     <Card className="overflow-x-auto">
       <table className="w-full min-w-[980px]">
         <thead>
-          <tr className="border-b border-gray-100 bg-gray-50/50 text-left text-xs font-medium tracking-wide text-gray-500">
+          <tr className="border-b border-gray-100 bg-gray-50/50 text-left text-xs font-medium tracking-wide text-gray-500 uppercase">
             <th className="px-3 py-3">회차</th>
             <th className="px-3 py-3">제목</th>
             <th className="px-3 py-3 text-right">대상</th>
@@ -99,30 +99,54 @@ export function SmsCampaignsList({ surveyId, rows }: Props) {
                     {r.title || '(제목 없음)'}
                   </Link>
                 </td>
-                <td className="px-3 py-3 text-right tabular-nums">{num(r.recipientCount)}</td>
-                <td className="px-3 py-3 text-right text-emerald-700 tabular-nums">
-                  {num(r.deliveredCount)}
+                <td>
+                  <Link href={href} className="block px-3 py-3 text-right tabular-nums">
+                    {num(r.recipientCount)}
+                  </Link>
                 </td>
-                <td className="px-3 py-3 text-right text-rose-700 tabular-nums">{num(r.failedCount)}</td>
-                <td className="px-3 py-3 text-right tabular-nums">{num(inFlight)}</td>
-                <td className="px-3 py-3 text-right tabular-nums">{num(r.skippedUnsubscribedCount)}</td>
-                <td className="px-3 py-3 text-right tabular-nums whitespace-nowrap">
-                  {cost.text}
-                  {cost.provisional ? (
-                    <span className="ml-1 inline-flex items-center rounded-full bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-600">
-                      잠정
+                <td>
+                  <Link href={href} className="block px-3 py-3 text-right text-emerald-700 tabular-nums">
+                    {num(r.deliveredCount)}
+                  </Link>
+                </td>
+                <td>
+                  <Link href={href} className="block px-3 py-3 text-right text-rose-600 tabular-nums">
+                    {num(r.failedCount)}
+                  </Link>
+                </td>
+                <td>
+                  <Link href={href} className="block px-3 py-3 text-right text-blue-600 tabular-nums">
+                    {num(inFlight)}
+                  </Link>
+                </td>
+                <td>
+                  <Link href={href} className="block px-3 py-3 text-right tabular-nums">
+                    {num(r.skippedUnsubscribedCount)}
+                  </Link>
+                </td>
+                <td>
+                  <Link href={href} className="block px-3 py-3 text-right tabular-nums whitespace-nowrap">
+                    {cost.text}
+                    {cost.provisional ? (
+                      <span className="ml-1 inline-flex items-center rounded-full bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-600">
+                        잠정
+                      </span>
+                    ) : null}
+                  </Link>
+                </td>
+                <td>
+                  <Link href={href} className="block px-3 py-3">
+                    <span
+                      className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${status.tone}`}
+                    >
+                      {status.label}
                     </span>
-                  ) : null}
+                  </Link>
                 </td>
-                <td className="px-3 py-3">
-                  <span
-                    className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${status.tone}`}
-                  >
-                    {status.label}
-                  </span>
-                </td>
-                <td className="px-3 py-3 text-xs text-slate-600">
-                  <LocalDateTime value={r.createdAt} />
+                <td className="text-xs text-slate-500">
+                  <Link href={href} className="block px-3 py-3">
+                    <LocalDateTime value={r.createdAt} />
+                  </Link>
                 </td>
               </tr>
             );
