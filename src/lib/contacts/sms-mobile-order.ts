@@ -110,3 +110,24 @@ export function carryOverSmsOrder(
     }),
   };
 }
+
+/**
+ * 처음 만든 스킴(새 업로드 · 교체 업로드)에 순위를 미리 채운다 — 휴대폰 열이 둘 이상인데 순위가 하나도 없으면
+ * 표시 순서대로 1순위부터. 담당자가 「지정 안 함」 칸을 보고 순서를 다시 고를 일이 없게 한다(2026-12-07 사용자).
+ * 이어받은 순위가 하나라도 있으면 손대지 않는다. 휴대폰 열이 하나뿐이면 채우지 않는다 — 순위를 준 열만 후보라,
+ * 나중에 추가 업로드로 둘째 휴대폰 열이 붙었을 때 그 열이 조용히 후보에서 빠진다.
+ */
+export function seedSmsOrder(scheme: ContactColumnScheme): ContactColumnScheme {
+  const columns = scheme.columns;
+  if (columns.some((c) => c.smsOrder != null)) return scheme;
+  const mobiles = columns.filter((c) => canOrderSmsMobile(c)).sort((a, b) => a.order - b.order);
+  if (mobiles.length < 2) return scheme;
+  const rankByKey = new Map(mobiles.map((c, i) => [c.key, i + 1]));
+  return {
+    ...scheme,
+    columns: columns.map((c) => {
+      const rank = rankByKey.get(c.key);
+      return rank != null ? { ...c, smsOrder: rank } : c;
+    }),
+  };
+}

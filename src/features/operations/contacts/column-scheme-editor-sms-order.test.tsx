@@ -61,6 +61,13 @@ describe('ColumnSchemeEditor 문자 발송 순서', () => {
     expect(screen.getByText(/지금 설정: 지정 없음 — 열 이름 가나다순으로 보낼 수 있는 첫 열의 번호/)).toBeInTheDocument();
   });
 
+  it('순위가 없는 칸은 값 이름이 아니라 「지정 안 함」으로 보인다', () => {
+    render(<ColumnSchemeEditor surveyId="sv-1" scheme={twoMobiles} />);
+    const trigger = screen.getByRole('combobox', { name: '대표 휴대폰 문자 발송 순서' });
+    expect(trigger).toHaveTextContent('지정 안 함');
+    expect(trigger).not.toHaveTextContent('_none');
+  });
+
   it('휴대폰 열이 하나뿐이면 칸이 나오지 않는다 — 일반 전화 열은 세지 않는다', () => {
     render(
       <ColumnSchemeEditor

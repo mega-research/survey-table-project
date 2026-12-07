@@ -10,7 +10,7 @@ import { parseExcelRows, previewExcel } from './excel-parser';
 import { type GroupLevel, isGroupLevel } from '@/lib/contacts/group-levels';
 import { carryOverDefaultSort } from '@/lib/contacts/default-sort';
 import { carryOverMailOrder } from '@/lib/contacts/mail-email-order';
-import { carryOverSmsOrder } from '@/lib/contacts/sms-mobile-order';
+import { carryOverSmsOrder, seedSmsOrder } from '@/lib/contacts/sms-mobile-order';
 import {
   type ExistingContactKeyInfo,
   buildKeyTuple,
@@ -613,15 +613,18 @@ async function ingestContactUploadAs(
     // 교체로 다시 만든 스킴에도 발송 주소 순서 · 문자 발송 순서는 이어 붙인다 — 재업로드 한 번에
     // 순서가 열 이름순으로 돌아가면 다음 단체 메일 · 문자가 엉뚱한 주소 · 번호로 나간다.
     // 목록 기본 정렬 열도 같은 이유로 이어 붙인다(같은 이름의 일반 열이 남아 있을 때만).
+    // 이어받은 문자 순위가 없고 휴대폰 열이 둘 이상이면 표시 순서대로 미리 채운다(seedSmsOrder).
     const scheme =
       mode === 'replace' || existingScheme == null
         ? carryOverDefaultSort(
-            carryOverSmsOrder(
-              carryOverMailOrder(
-                autoGenerateColumnScheme(headerKeys, mapping, piiKeySet),
+            seedSmsOrder(
+              carryOverSmsOrder(
+                carryOverMailOrder(
+                  autoGenerateColumnScheme(headerKeys, mapping, piiKeySet),
+                  existingScheme,
+                ),
                 existingScheme,
               ),
-              existingScheme,
             ),
             existingScheme,
           )

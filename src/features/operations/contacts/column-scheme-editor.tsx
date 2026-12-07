@@ -342,6 +342,13 @@ export function ColumnSchemeEditor({ surveyId, scheme }: ColumnSchemeEditorProps
                     >
                       {canOrderSmsMobile(col) ? (
                         <Select
+                          items={[
+                            { value: '_none', label: '지정 안 함' },
+                            ...smsOrderRanks.map((rank) => ({
+                              value: String(rank),
+                              label: <>{rank}순위</>,
+                            })),
+                          ]}
                           value={col.smsOrder != null ? String(col.smsOrder) : '_none'}
                           onValueChange={(v) => setSmsOrder(i, v === '_none' ? null : Number(v))}
                         >

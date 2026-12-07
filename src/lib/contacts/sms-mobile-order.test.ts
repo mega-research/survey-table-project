@@ -7,6 +7,7 @@ import {
   canOrderSmsMobile,
   carryOverSmsOrder,
   resolveSmsMobileOrder,
+  seedSmsOrder,
   validateSmsMobileOrder,
 } from './sms-mobile-order';
 
@@ -181,5 +182,33 @@ describe('carryOverSmsOrder — 교체 업로드 뒤 순위 잇기', () => {
     const next = scheme([mobile('a', 1)]);
     expect(carryOverSmsOrder(next, null)).toBe(next);
     expect(carryOverSmsOrder(next, scheme([mobile('a', 1)]))).toBe(next);
+  });
+});
+
+describe('seedSmsOrder — 처음 만든 스킴에 순위를 미리 채우기', () => {
+  it('휴대폰 열이 둘 이상이고 순위가 하나도 없으면 표시 순서대로 1순위부터 채운다', () => {
+    const next = scheme([attrs('이름', 1), mobile('휴대폰2', 3), mobile('휴대폰1', 2), phone('대표 전화', 4)]);
+    expect(seedSmsOrder(next).columns.map((c) => [c.key, c.smsOrder])).toEqual([
+      ['이름', undefined],
+      ['휴대폰2', 2],
+      ['휴대폰1', 1],
+      ['대표 전화', undefined],
+    ]);
+  });
+
+  it('이미 순위가 있는 스킴(교체 업로드로 이어받은 순위)은 그대로 둔다', () => {
+    const next = scheme([mobile('a', 1, 2), mobile('b', 2)]);
+    expect(seedSmsOrder(next)).toBe(next);
+  });
+
+  it('휴대폰 열이 하나뿐이면 채우지 않는다 — 나중에 둘째 열이 붙어도 후보에서 빠지지 않게', () => {
+    const next = scheme([mobile('a', 1), phone('b', 2)]);
+    expect(seedSmsOrder(next)).toBe(next);
+  });
+
+  it('채운 순위는 저장 전 검사를 통과한다', () => {
+    const seeded = seedSmsOrder(scheme([mobile('a', 1), mobile('b', 2), mobile('c', 3)]));
+    expect(validateSmsMobileOrder(seeded.columns)).toBeNull();
+    expect(resolveSmsMobileOrder(seeded)).toEqual(['a', 'b', 'c']);
   });
 });
