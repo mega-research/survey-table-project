@@ -333,7 +333,7 @@ export function SmsCampaignWizard({
                 if (id) changeTemplate(id);
               }}
             >
-              <SelectTrigger id="sms-template">
+              <SelectTrigger id="sms-template" className="w-full">
                 <SelectValue placeholder="템플릿 선택" />
               </SelectTrigger>
               <SelectContent>

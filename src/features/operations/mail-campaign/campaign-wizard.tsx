@@ -358,7 +358,7 @@ export function CampaignWizard({
                 if (value !== null) changeTemplate(value);
               }}
             >
-              <SelectTrigger id="template">
+              <SelectTrigger id="template" className="w-full">
                 <SelectValue placeholder="템플릿 선택" />
               </SelectTrigger>
               <SelectContent>
