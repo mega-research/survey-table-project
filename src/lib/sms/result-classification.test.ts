@@ -20,6 +20,8 @@ const DOC_TABLE = {
   성공: ['4000'],
   '확정 실패: 다음 순위로': ['3010', '3050'],
   '애매(확정 쪽)': ['3031', '3032'],
+  // 2026-12-07 실측 — 통신사에 배정되지 않은 대역(010-0000-0001)이 3058 로 왔다. 받을 통신사가 없는 번호라 없는 번호로 본다(사용자 결정)
+  '전송경로 없음': ['3058'],
   '일시 실패': [
     '1024',
     '2024',
@@ -77,7 +79,7 @@ const DOC_TABLE = {
     '3113',
     '3117',
   ],
-  '애매(플랫폼 쪽)': ['3052', '3055', '3058'],
+  '애매(플랫폼 쪽)': ['3052', '3055'],
   '애매(수신거부 쪽)': ['3047'],
   애매: ['3011', '3014', '3048', '3051', '5000'],
   'RCS 단계': ['3110', '3111', '3118'],
@@ -110,22 +112,22 @@ describe('classifySmsStatusCode — 조사 문서의 상태코드 표와 전수 
     expect(classifySmsStatusCode('4000')).toEqual({ kind: 'delivered' });
   });
 
-  it.each([...DOC_TABLE['확정 실패: 다음 순위로'], ...DOC_TABLE['애매(확정 쪽)']])(
+  it.each([...DOC_TABLE['확정 실패: 다음 순위로'], ...DOC_TABLE['애매(확정 쪽)'], ...DOC_TABLE['전송경로 없음']])(
     '%s 는 없는 번호다',
     (code) => {
       expect(classifySmsStatusCode(code)).toEqual(failed('dead_number'));
     },
   );
 
-  it('없는 번호 코드는 넷뿐이다 — 다음 순위로 넘기는 코드가 넓어지지 않는다', () => {
-    expect([...SMS_DEAD_NUMBER_CODES].sort()).toEqual(['3010', '3031', '3032', '3050']);
+  it('없는 번호 코드는 다섯뿐이다 — 다음 순위로 넘기는 코드가 넓어지지 않는다', () => {
+    expect([...SMS_DEAD_NUMBER_CODES].sort()).toEqual(['3010', '3031', '3032', '3050', '3058']);
     const dead = listedSmsStatusCodes().filter(
       (code) => {
         const c = classifySmsStatusCode(code);
         return c.kind === 'failed' && c.category === 'dead_number';
       },
     );
-    expect(dead.sort()).toEqual(['3010', '3031', '3032', '3050']);
+    expect(dead.sort()).toEqual(['3010', '3031', '3032', '3050', '3058']);
   });
 
   it.each([...DOC_TABLE['일시 실패'], ...DOC_TABLE['시간초과'], ...DOC_TABLE['애매(일시 쪽)']])(
