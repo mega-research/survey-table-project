@@ -21,7 +21,6 @@ import { SmsFallbackEnabledCheckbox } from '@/features/operations/sms-campaign/s
 import { SmsPreviewPanel } from '@/features/operations/sms-template/sms-preview-panel';
 import { getErrorMessage } from '@/lib/get-error-message';
 import { FAKE_SMS_RESULT_GUIDE } from '@/lib/sms/fake-result';
-import { withSmsTestPrefix } from '@/lib/sms/message';
 import { SMS_SIMULATED_CONFIRM_NOTICE } from '@/lib/sms/send-availability';
 import {
   SINGLE_SMS_CONTACT_RESULT_WARNING,
@@ -325,7 +324,7 @@ export function SendSingleSmsDialog({ surveyId, contactTargetId, templates, disa
 
           {options && selectedTemplate && (
             <SmsPreviewPanel
-              title={withSmsTestPrefix(selectedTemplate.title, options.isTest)}
+              title={selectedTemplate.title}
               body={selectedTemplate.body}
               buttonLabel={selectedTemplate.buttonLabel}
               sample={options.sample}

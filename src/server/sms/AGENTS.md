@@ -9,7 +9,7 @@
 ## 자리
 
 - **`server/sms`** — domain(계약 재수출 · 게이트웨이 계약 `sms-gateway.ts`) · procedures · services. **메일 도메인(`server/mail`)을 import 하지 않는다**(ADR-0037). 두 채널이 같이 쓰는 것은 순수 계산뿐이고 그 집은 `src/lib`, 모양은 `src/shared/contracts`(`sms.ts` 어휘 · `sms-io.ts` 경계 모양)다. 메일 쪽 코드는 본보기로 읽기만 한다.
-- **순수 규칙 `src/lib/sms/`** — `euc-kr`(바이트 수 · 못 보내는 글자) · `message`(한 통의 모양 · 치환 · `[TEST]` 머리) · `template-validation` · `send-number`(번호 판정) · `send-exclusion`(제외 이유 일곱) · `send-availability`(발송 가능 판정) · `result-classification`(상태코드 → 분류) · `fallback-number`(다음 번호) · `fallback-gate`(막힘 이유별 보류 / 하지 않음) · `single-send` · `optout-number` · `phone-redaction` · `fake-result`. 문자 발송 순서 해석은 `src/lib/contacts/sms-mobile-order.ts` 의 `resolveSmsMobileOrder`.
+- **순수 규칙 `src/lib/sms/`** — `euc-kr`(바이트 수 · 못 보내는 글자) · `message`(한 통의 모양 · 치환) · `template-validation` · `send-number`(번호 판정) · `send-exclusion`(제외 이유 일곱) · `send-availability`(발송 가능 판정) · `result-classification`(상태코드 → 분류) · `fallback-number`(다음 번호) · `fallback-gate`(막힘 이유별 보류 / 하지 않음) · `single-send` · `optout-number` · `phone-redaction` · `fake-result`. 문자 발송 순서 해석은 `src/lib/contacts/sms-mobile-order.ts` 의 `resolveSmsMobileOrder`.
 - **번호 재료 `server/read-models/sms-send-number.ts`** — 순서 · 수신거부 번호 · 없는 번호를 읽는 유일한 얼굴(`loadSendNumberMaterials`).
 - **잡 넷 `server/workflows/jobs/sms-*.ts`** — 루트 「백그라운드 잡」 표. 넷 다 새 Inngest 함수라 **배포 뒤 대시보드 수동 Resync**.
 - **웹훅** `POST /api/webhooks/solapi`(`services/solapi-webhook.ts`).
@@ -29,7 +29,7 @@
 
 - 최종 본문 = 템플릿 본문(일반 명단 값 치환, 평문) + 빈 줄 + 「<버튼 이름>: <개인 링크>」 + 빈 줄 + 「무료수신거부 080-500-4233」. 링크 줄과 수신거부 문구는 시스템이 붙인다 — 템플릿 본문의 링크 토큰은 저장을 막는다.
 - 한도는 LMS: 제목 40byte · 최종 본문 2,000byte(EUC-KR). 완성형 밖 글자는 템플릿 저장을 막고, 명단 값에 든 글자는 검사하지 않는다.
-- **수신자에게 나갈 글자는 `services/recipient-message.ts` 의 `buildSmsRecipientMessage` 하나가 만든다**(`isTest` 필수 — 테스트 회차면 치환 뒤 제목 머리에 `[TEST] ` 7byte). 길이는 이 함수의 **결과**로 잰다(`isSmsMessageTooLong`) — 넘는 대상은 잘라 보내지 않고 「길이 초과」로 뺀다. 그래서 테스트 회차의 제목은 33byte 까지다(편집 화면이 알린다).
+- **수신자에게 나갈 글자는 `services/recipient-message.ts` 의 `buildSmsRecipientMessage` 하나가 만든다**. 길이는 이 함수의 **결과**로 잰다(`isSmsMessageTooLong`) — 넘는 대상은 잘라 보내지 않고 「길이 초과」로 뺀다. 테스트 회차도 제목을 쓴 그대로 보낸다 — 머리(`[TEST]`)를 붙이지 않으므로 한도는 실제 회차와 같은 40byte 다(2026-12-07 사용자).
 - 치환 재료는 일반 명단 값(attrs)과 개인 링크뿐이다. **암호화된 명단 열 값을 본문에 넣지 않는다.**
 - 문자는 평문이다 — 어느 화면도 HTML 로 그리지 않는다(미리보기도 텍스트 노드).
 
@@ -85,7 +85,7 @@
 
 ## 테스트
 
-- 테스트 조사 대상자 생성은 받는 이메일에 더해 **받는 휴대폰 번호**(선택, `GenerateTestContactsInput.recipientMobile`)를 받는다 — 테스트 대상 전원의 휴대폰 열(문자 발송 순서의 첫 열, `resolveTestContactFieldBindings` 의 `mobile`)에 같은 번호가 들어가 테스트 회차 문자를 담당자 폰으로 받는다. 가짜 전화번호는 일반 전화 열에만 넣는다. **테스트 회차의 문자도 연결된 뒤에는 실제로 나가고 요금이 든다**(제목 머리 `[TEST]`) — `src/server/sms/AGENTS.md`.
+- 테스트 조사 대상자 생성은 받는 이메일에 더해 **받는 휴대폰 번호**(선택, `GenerateTestContactsInput.recipientMobile`)를 받는다 — 테스트 대상 전원의 휴대폰 열(문자 발송 순서의 첫 열, `resolveTestContactFieldBindings` 의 `mobile`)에 같은 번호가 들어가 테스트 회차 문자를 담당자 폰으로 받는다. 가짜 전화번호는 일반 전화 열에만 넣는다. **테스트 회차의 문자도 연결된 뒤에는 실제로 나가고 요금이 든다**(제목은 쓴 그대로) — `src/server/sms/AGENTS.md`.
 - 실DB 스위트는 `tests/integration/sms-*.realdb.test.ts`. **`sms_optout_numbers` 는 전사 공통이라 같은 DB 의 다른 스위트와 섞인다** — 스위트마다 자기 번호 대역(`010-00NN-NNNN`)을 쓰고 넣은 번호를 지울 것. 다른 스위트의 대상 번호를 넣으면 그 대상이 발송에서 빠진다.
 - 실제 회차를 발송 잡으로 돌리는 테스트는 시각을 넘긴다(`prepareSmsBatchDispatch(batchId, { now })` · `addSmsBatchMessages(batchId, { gateway, now })` · `sendSmsBatch(batchId, { gateway, now })`) — 안 그러면 밤에 빨갛다. 오래 멈춘 묶음은 묶음의 시각 열을 되돌려 만든다(JS 시계만 돌리면 DB 가 찍은 시각과 어긋난다). 스위트의 `dispatchOps` 가 그 자리다.
 - 게이트웨이는 `tests/helpers/in-memory-sms-gateway.ts`(호출 기록), 솔라피 HTTP 계약은 MSW(`msw/node`, `onUnhandledRequest: 'error'`) + `tests/fixtures/solapi/api-fixtures.ts` — **픽스처는 문서 기준이고 실측 전이다**(`.scratch/sms-channel/issues/23-live-solapi-trial.md`). 계정이 열려도 실측 전에는 운영에 env 넷을 넣지 않는다.
@@ -107,7 +107,7 @@ sms_campaigns              # 문자 회차 (0182)
 ├── kind                   # bulk(단체 1~) | single(단건 1000001~) | fallback(대체 2000001~) — 번호는 메일 회차와 따로, 발번 함수 next_sms_campaign_run_number
 ├── parentCampaignId       # 대체 회차의 원래 회차 (부모마다 대체 회차 하나 — 부분 유일 인덱스)
 ├── clientRequestId        # 발송 요청의 식별자 (부분 유일) — 같은 요청이 다시 오면 새 회차를 만들지 않는다
-├── titleSnapshot, bodySnapshot, buttonLabelSnapshot, senderNumberSnapshot, filterSnapshot  # 발송 시점 스냅샷 (테스트 회차의 제목은 머리 [TEST] 까지)
+├── titleSnapshot, bodySnapshot, buttonLabelSnapshot, senderNumberSnapshot, filterSnapshot  # 발송 시점 스냅샷 (테스트 회차도 템플릿 제목 그대로)
 ├── createdBy, fallbackEnabled (기본 켜짐)
 ├── simulated              # 가짜 발송 표식 — 만들 때 한 번 정해지고 바뀌지 않는다
 ├── status                 # queued|sending|completed|rejected(접수 실패)|cancelled, rejectReason
@@ -163,7 +163,7 @@ CONTEXT.md 「문자 발송」 절의 용어마다 붙어 있던 구현 사실�
 
 ### 문자 회차
 
-(2026-11-10): 회차 하나는 **발송 묶음**(문자 서비스의 그룹 하나에 대응)으로 나간다 — 단체 · 단건 회차는 묶음 하나, 대체 회차는 대체 발송이 나갈 때마다 묶음 하나다. 서비스가 묶음을 통째로 받지 않으면(잔액 · 하루 한도) 회차는 **접수 실패**로 닫히고 수신자 전원이 「우리 쪽 문제」 실패가 된다 — 다음 순위로 넘기지 않고, 단체 회차는 「같은 대상으로 다시 보내기」로 새 회차를 만든다. 비용은 **잠정**(발송 직전 인원 × 단가)으로 보이다가 결과가 다 정해지면 서비스가 과금한 금액으로 확정된다. 테스트 회차의 제목에는 머리 `[TEST]` 가 붙어 제목 한도가 33byte 다. 단건 회차는 회차 목록에 나오지 않고 조사 대상 상세의 「문자 발송 현황」에 보인다.
+(2026-11-10): 회차 하나는 **발송 묶음**(문자 서비스의 그룹 하나에 대응)으로 나간다 — 단체 · 단건 회차는 묶음 하나, 대체 회차는 대체 발송이 나갈 때마다 묶음 하나다. 서비스가 묶음을 통째로 받지 않으면(잔액 · 하루 한도) 회차는 **접수 실패**로 닫히고 수신자 전원이 「우리 쪽 문제」 실패가 된다 — 다음 순위로 넘기지 않고, 단체 회차는 「같은 대상으로 다시 보내기」로 새 회차를 만든다. 비용은 **잠정**(발송 직전 인원 × 단가)으로 보이다가 결과가 다 정해지면 서비스가 과금한 금액으로 확정된다. 테스트 회차도 제목을 쓴 그대로 보내 제목 한도는 40byte 다(머리 `[TEST]` 를 붙이지 않는다 — 2026-12-07). 단건 회차는 회차 목록에 나오지 않고 조사 대상 상세의 「문자 발송 현황」에 보인다.
 
 발송 직전 확인 (2026-11-11): 발송 잡은 준비 · 메시지 넣기 · 발송 세 단계마다 같은 확인(조사 대상이 지워졌는가 · 문자 수신거부 번호인가 · 대체 회차인데 응답을 끝냈는가 · 개인정보 보관기한이 지났는가 · 야간인가)을 다시 거친다 — 단계 사이에서 실패해 다시 도는 잡은 끝난 단계를 건너뛰므로, 앞 단계의 확인만으로는 그사이 등록된 수신거부 번호나 지난 기한을 놓친다. 메시지를 문자 서비스의 그룹에 넣은 **뒤** 걸린 수신자가 있으면 그 그룹은 보내지 않고 버리고, 남은 수신자를 새 그룹으로 다시 보낸다(걸린 수신자는 건너뜀). 메시지를 넣은 채 멈춘 묶음은 복구 잡이 다시 올린다 — 이미 나갔으면 기록만 맞추고, 아직이면 확인을 거쳐 이어 보내고, 그룹이 사라졌거나 만든 지 하루가 넘었으면 접수 실패로 닫는다.
 

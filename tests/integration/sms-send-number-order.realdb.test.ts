@@ -557,11 +557,11 @@ run('문자 발송 순서와 번호 판정 (real local DB)', () => {
     expect((await recipientsOf(created.campaignId)).map((r) => r[0])).toEqual([short]);
   });
 
-  it('테스트 회차는 제목 머리 [TEST] 까지 넣어 잰다 — 실 파티션에서 나가는 40byte 제목이 테스트 파티션에서는 길이 초과다', async () => {
+  it('테스트 회차도 제목을 쓴 그대로 잰다 — 실 파티션에서 나가는 40byte 제목이 테스트 파티션에서도 나간다(머리 [TEST] 없음)', async () => {
     const surveyId = await newSurvey({ testMode: true });
-    // 한글 20자 = 40byte. 테스트 회차는 머리 7byte 가 붙어 47byte 가 된다.
-    const templateId = await newTemplate(surveyId, { title: '가'.repeat(20) });
-    const shortTemplateId = await newTemplate(surveyId, { title: '설문 안내' });
+    // 한글 20자 = 40byte — 제목 한도 그대로다. 테스트 회차에도 머리가 붙지 않는다.
+    const title = '가'.repeat(20);
+    const templateId = await newTemplate(surveyId, { title });
     const real = await newTarget(surveyId, 1, { 휴대폰: '010-0000-0001' });
     const test = await newTarget(surveyId, 1, { 휴대폰: '010-0000-0002' }, { isTest: true });
 
@@ -578,21 +578,19 @@ run('문자 발송 순서와 번호 판정 (real local DB)', () => {
       smsTemplateId: templateId,
       contactTargetIds: [test],
     });
-    expect(testPreflight).toMatchObject({
-      sendCount: 0,
-      excluded: { ...NO_EXCLUSIONS, too_long: 1 },
-    });
-    // 회차 만들기도 같은 판정이다 — 보낼 수신자가 없어 회차를 만들지 않는다
-    await expect(
-      createSmsCampaign(createInput(surveyId, templateId, [test]), USER_ID),
-    ).rejects.toBeInstanceOf(SmsCampaignInputError);
-    // 짧은 제목은 머리가 붙은 채로 나간다
-    const created = await createSmsCampaign(createInput(surveyId, shortTemplateId, [test]), USER_ID);
+    expect(testPreflight).toMatchObject({ sendCount: 1, excluded: NO_EXCLUSIONS });
+    // 회차 만들기도 같은 판정이다 — 제목 스냅샷 · 보낸 제목 모두 쓴 그대로다
+    const created = await createSmsCampaign(createInput(surveyId, templateId, [test]), USER_ID);
+    const [campaign] = await db
+      .select({ isTest: smsCampaigns.isTest, titleSnapshot: smsCampaigns.titleSnapshot })
+      .from(smsCampaigns)
+      .where(eq(smsCampaigns.id, created.campaignId));
+    expect(campaign).toEqual({ isTest: true, titleSnapshot: title });
     const [row] = await db
       .select({ sentTitle: smsRecipients.sentTitle })
       .from(smsRecipients)
       .where(eq(smsRecipients.campaignId, created.campaignId));
-    expect(row?.sentTitle).toBe('[TEST] 설문 안내');
+    expect(row?.sentTitle).toBe(title);
   });
 
   it('컨택 결과코드가 「수신거부」인 대상은 문자 대상에서 빠진다 — 목록 · 전체 선택 · 사전 점검 · 발송 모두', async () => {

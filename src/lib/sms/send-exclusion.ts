@@ -50,8 +50,7 @@ export function totalSmsExclusions(counts: SmsExclusionCounts): number {
 
 /**
  * 한 통의 글자가 LMS 한도를 넘는가 — 제목 40byte · 최종 본문 2,000byte(EUC-KR).
- * **수신자에게 나갈 글자 그대로**(치환 뒤, 링크 줄 · 수신거부 문구 · 테스트 회차의 제목 머리까지
- * 붙은 것)를 넘긴다. 넘는 대상은 잘라 보내지 않고 뺀다.
+ * **수신자에게 나갈 글자 그대로**(치환 뒤, 링크 줄 · 수신거부 문구까지 붙은 것)를 넘긴다. 넘는 대상은 잘라 보내지 않고 뺀다.
  */
 export function isSmsMessageTooLong(message: { title: string; body: string }): boolean {
   return (

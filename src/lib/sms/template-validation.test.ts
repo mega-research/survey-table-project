@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { eucKrByteLength } from './euc-kr';
-import { SMS_OPTOUT_NOTICE, withSmsTestPrefix } from './message';
+import { SMS_OPTOUT_NOTICE, SMS_TITLE_MAX_BYTES } from './message';
 import { isSmsMessageTooLong } from './send-exclusion';
 import {
-  SMS_TEST_TITLE_MAX_BYTES,
   measureSmsTemplate,
   normalizeSmsTemplateDraft,
   smsTemplateIssueMessage,
@@ -52,26 +51,20 @@ describe('measureSmsTemplate — 편집 화면에 보일 바이트 수', () => {
   });
 });
 
-describe('테스트 회차의 제목 한도 — 제목 머리 [TEST] 가 한도에 든다', () => {
-  it('테스트 회차에서 제목은 33byte 까지다', () => {
-    expect(SMS_TEST_TITLE_MAX_BYTES).toBe(33);
+describe('제목 한도 — 테스트 회차도 실제 회차와 같은 40byte 다(머리를 붙이지 않는다)', () => {
+  it('40byte 제목은 발송 한도 안이고, 41byte 부터는 「길이 초과」다 — 발송 판정과 같은 경계', () => {
+    const fits = '가'.repeat(20); // 40byte
+    const over = `${'가'.repeat(20)}a`; // 41byte
+    expect(eucKrByteLength(fits)).toBe(SMS_TITLE_MAX_BYTES);
+    expect(isSmsMessageTooLong({ title: fits, body: '본문' })).toBe(false);
+    expect(isSmsMessageTooLong({ title: over, body: '본문' })).toBe(true);
   });
 
-  it('33byte 제목은 머리를 붙여도 발송 한도 안이고, 34byte 부터는 「길이 초과」다 — 발송 판정과 같은 경계', () => {
-    const fits = `${'가'.repeat(16)}a`; // 33byte
-    const over = '가'.repeat(17); // 34byte
-    expect(eucKrByteLength(fits)).toBe(SMS_TEST_TITLE_MAX_BYTES);
-    expect(isSmsMessageTooLong({ title: withSmsTestPrefix(fits, true), body: '본문' })).toBe(false);
-    expect(isSmsMessageTooLong({ title: withSmsTestPrefix(over, true), body: '본문' })).toBe(true);
-    // 실제 회차에서는 둘 다 나간다
-    expect(isSmsMessageTooLong({ title: withSmsTestPrefix(over, false), body: '본문' })).toBe(false);
-  });
-
-  it('measure 는 머리를 붙인 제목의 바이트 수를 같이 준다', () => {
-    const m = measureSmsTemplate(draft({ title: '가'.repeat(17) }), LINK);
-    expect(m.titleBytes).toBe(34);
-    expect(m.testTitleBytes).toBe(41);
-    expect(measureSmsTemplate(draft({ title: '안내' }), LINK).testTitleBytes).toBe(11);
+  it('measure 는 쓴 제목의 바이트 수와 같은 한도 하나만 준다 — 테스트 회차용 값이 따로 없다', () => {
+    const m = measureSmsTemplate(draft({ title: '가'.repeat(20) }), LINK);
+    expect(m.titleBytes).toBe(40);
+    expect(m.titleLimit).toBe(40);
+    expect(m).not.toHaveProperty('testTitleBytes');
   });
 });
 

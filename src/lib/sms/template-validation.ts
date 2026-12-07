@@ -12,25 +12,17 @@ import { eucKrByteLength, findUnsupportedSmsChars } from './euc-kr';
 import {
   SMS_BODY_MAX_BYTES,
   SMS_LINK_TOKEN_KEY,
-  SMS_TEST_TITLE_PREFIX,
   SMS_TITLE_MAX_BYTES,
   buildSmsFinalBody,
   extractSmsTokenKeys,
   hasSmsQuoteToken,
   normalizeSmsText,
-  withSmsTestPrefix,
 } from './message';
 
 /** 템플릿 이름 글자 수 상한 — 메일 템플릿 이름과 같다 */
 export const SMS_TEMPLATE_NAME_MAX_LENGTH = 100;
 /** 버튼 이름 글자 수 상한 — 통신사 한도는 확인 전이라 넉넉한 쪽의 남용 방지선 */
 export const SMS_BUTTON_LABEL_MAX_LENGTH = 30;
-/**
- * 테스트 회차에서 제목이 쓸 수 있는 바이트 — 제목 머리(`[TEST] `, 7byte)가 한도에 들기 때문이다.
- * 이보다 긴 제목은 저장은 되지만 테스트 회차의 사전 점검이 「길이 초과」로 뺀다. 편집 화면이 미리 알린다.
- */
-export const SMS_TEST_TITLE_MAX_BYTES =
-  SMS_TITLE_MAX_BYTES - eucKrByteLength(`${SMS_TEST_TITLE_PREFIX} `);
 
 export interface SmsTemplateDraft {
   name: string;
@@ -73,8 +65,6 @@ export type SmsTemplateIssue =
 export interface SmsTemplateMeasure {
   titleBytes: number;
   titleLimit: number;
-  /** 테스트 회차에 나갈 제목(머리 `[TEST]` 를 붙인 것)의 바이트 — 한도는 같은 `titleLimit` */
-  testTitleBytes: number;
   /** 링크 줄 · 수신거부 문구까지 붙인 최종 본문 */
   bodyBytes: number;
   bodyLimit: number;
@@ -92,7 +82,6 @@ export function measureSmsTemplate(
   return {
     titleBytes: eucKrByteLength(draft.title.trim()),
     titleLimit: SMS_TITLE_MAX_BYTES,
-    testTitleBytes: eucKrByteLength(withSmsTestPrefix(draft.title, true)),
     bodyBytes: eucKrByteLength(finalBody(draft.body)),
     bodyLimit: SMS_BODY_MAX_BYTES,
     fixedBytes: eucKrByteLength(finalBody('')),

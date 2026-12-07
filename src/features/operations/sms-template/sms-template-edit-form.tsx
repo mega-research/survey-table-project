@@ -16,7 +16,6 @@ import { SMS_DEFAULT_BUTTON_LABEL } from '@/lib/sms/message';
 import {
   SMS_BUTTON_LABEL_MAX_LENGTH,
   SMS_TEMPLATE_NAME_MAX_LENGTH,
-  SMS_TEST_TITLE_MAX_BYTES,
   type SmsTemplateDraft,
   type SmsTemplateIssue,
   measureSmsTemplate,
@@ -185,8 +184,6 @@ export function SmsTemplateEditForm({ surveyId, catalog, sample, linkPlaceholder
   };
 
   const titleOver = measure.titleBytes > measure.titleLimit;
-  // 실제 회차에는 나가지만 테스트 회차에서는 머리 `[TEST]` 때문에 한도를 넘는 제목 — 저장은 막지 않는다.
-  const titleOverInTest = !titleOver && measure.testTitleBytes > measure.titleLimit;
   const bodyOver = measure.bodyBytes > measure.bodyLimit;
   const fieldId = (key: FieldKey) => `${ids}-${key}`;
   const noteId = (key: FieldKey) => `${ids}-${key}-note`;
@@ -217,12 +214,6 @@ export function SmsTemplateEditForm({ surveyId, catalog, sample, linkPlaceholder
             label="제목"
             counter={
               <ByteCounter bytes={measure.titleBytes} limit={measure.titleLimit} over={titleOver} />
-            }
-            hint={`테스트 회차에서는 제목 머리에 [TEST] 가 붙어 ${formatBytes(SMS_TEST_TITLE_MAX_BYTES)}byte 까지 들어갑니다.`}
-            notice={
-              titleOverInTest
-                ? `지금 제목(${formatBytes(measure.titleBytes)}byte)은 테스트 회차에서는 「길이 초과」로 빠집니다. 실제 회차에는 그대로 나갑니다.`
-                : null
             }
             messages={messagesOf('title')}
           >

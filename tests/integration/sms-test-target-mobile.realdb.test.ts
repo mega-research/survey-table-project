@@ -2,7 +2,8 @@
  * 테스트 대상자의 받는 휴대폰 번호 → 번호 판정 → 테스트 문자 회차 (real local DB).
  *
  * 테스트 대상자 만들기가 넣은 번호가 테스트 파티션의 휴대폰 열에 암호화돼 저장되고, 문자 번호 판정이
- * 그 번호를 고르며, 테스트 회차의 제목이 `[TEST]` 로 시작하는 것을 실제 표에서 고정한다.
+ * 그 번호를 고르며, 테스트 회차의 제목에 머리(`[TEST]`)가 붙지 않고 쓴 그대로 나가는 것을 실제 표에서
+ * 고정한다(2026-12-07 사용자 결정).
  *
  * 실행 조건: RUN_REALDB=1 + 로컬 DATABASE_URL(`pnpm db:isolated sms_19`). 일반 pnpm test 에서는 스킵.
  */
@@ -231,7 +232,7 @@ run('테스트 대상자의 받는 휴대폰 번호 (real local DB)', () => {
     expect(created).toMatchObject({ recipientCount: 1, excludedCount: 1 });
   });
 
-  it('테스트 회차의 제목은 [TEST] 로 시작하고 그 번호로 나간다', async () => {
+  it('테스트 회차의 제목은 쓴 그대로(머리 [TEST] 없이) 그 번호로 나간다', async () => {
     const surveyId = await newSurvey();
     const templateId = await newTemplate(surveyId);
     await generateTestContacts(
@@ -249,7 +250,7 @@ run('테스트 대상자의 받는 휴대폰 번호 (real local DB)', () => {
       .where(eq(smsCampaigns.id, created.campaignId));
     expect(campaign).toMatchObject({
       isTest: true,
-      titleSnapshot: '[TEST] {{test_company}} 설문 안내',
+      titleSnapshot: '{{test_company}} 설문 안내',
     });
 
     const recipients = await db
@@ -266,8 +267,8 @@ run('테스트 대상자의 받는 휴대폰 번호 (real local DB)', () => {
       .where(eq(smsRecipients.campaignId, created.campaignId))
       .orderBy(asc(contactTargets.resid));
     expect(recipients.map((recipient) => recipient.sentTitle)).toEqual([
-      '[TEST] 테스트기업 01 설문 안내',
-      '[TEST] 테스트기업 02 설문 안내',
+      '테스트기업 01 설문 안내',
+      '테스트기업 02 설문 안내',
     ]);
     for (const recipient of recipients) {
       expect(recipient.sentBody.startsWith('메가리서치입니다.')).toBe(true);
@@ -290,7 +291,10 @@ run('테스트 대상자의 받는 휴대폰 번호 (real local DB)', () => {
     await runSmsBatchDispatch(queued, fakeStep(), ops);
     const sent = gateway.messagesIn(gateway.groupIds()[0]!);
     expect(sent).toHaveLength(2);
-    expect(sent.every((message) => message.subject.startsWith('[TEST] 테스트기업 0'))).toBe(true);
+    expect(sent.map((message) => message.subject).sort()).toEqual([
+      '테스트기업 01 설문 안내',
+      '테스트기업 02 설문 안내',
+    ]);
     expect(sent.every((message) => message.to === MOBILE_DIGITS)).toBe(true);
   });
 

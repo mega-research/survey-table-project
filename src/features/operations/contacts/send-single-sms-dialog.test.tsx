@@ -266,13 +266,14 @@ describe('SendSingleSmsDialog — 단건 문자 발송 창', () => {
     expect(screen.getByText('가짜 발송 — 실제로 나가지 않습니다')).toBeInTheDocument();
   });
 
-  it('연결된 뒤의 테스트 대상은 제목 머리 [TEST] 와 「실제로 발송되며 요금이 나갑니다」를 보인다', async () => {
+  it('연결된 뒤의 테스트 대상은 제목을 쓴 그대로 보이고(머리 [TEST] 없음) 「실제로 발송되며 요금이 나갑니다」를 보인다', async () => {
     optionsMock.mockResolvedValue(optionsResult({ isTest: true, sendMode: { kind: 'real' } }));
     const user = userEvent.setup();
     renderDialog();
     await openWithTemplate(user);
 
-    expect(screen.getByTestId('sms-preview-title')).toHaveTextContent('[TEST] 가나상사 설문 안내');
+    expect(screen.getByTestId('sms-preview-title')).toHaveTextContent(/^가나상사 설문 안내$/);
+    expect(screen.getByTestId('sms-preview-title')).not.toHaveTextContent('[TEST]');
     expect(screen.getByText(/실제로 발송되며 요금이 나갑니다/)).toBeInTheDocument();
     expect(screen.queryByText('가짜 발송 — 실제로 나가지 않습니다')).not.toBeInTheDocument();
   });

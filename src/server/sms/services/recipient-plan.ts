@@ -25,13 +25,13 @@ import { buildSmsRecipientMessage } from './recipient-message';
  *
  * 한 명의 판정은 `lib/sms/send-exclusion` 의 `decideSmsRecipient`, 번호는 번호 판정 모듈
  * (`server/read-models/sms-send-number`), 글자는 `buildSmsRecipientMessage` — 여기서는 재료를 읽어
- * 넘기기만 한다. 길이 한도는 **`buildSmsRecipientMessage` 가 돌려준 글자 그대로** 잰다(테스트 회차의
- * 제목 머리처럼 그 함수가 붙이는 것까지 들어간다 — 여기서 따로 더하지 않는다).
+ * 넘기기만 한다. 길이 한도는 **`buildSmsRecipientMessage` 가 돌려준 글자 그대로** 잰다(링크 줄 ·
+ * 수신거부 문구처럼 그 함수가 붙이는 것까지 들어간다 — 여기서 따로 더하지 않는다).
  */
 
 export interface SmsRecipientPlanInput {
   surveyId: string;
-  /** 대상 · 문자 발송 순서를 읽을 파티션 — 테스트 회차의 제목 머리(`[TEST]`)도 이 값으로 붙는다 */
+  /** 대상 · 문자 발송 순서를 읽을 파티션 */
   isTest: boolean;
   /** 고른 조사 대상 id — 중복 없이 */
   contactTargetIds: readonly string[];
@@ -113,7 +113,6 @@ export async function planSmsRecipients(
           attrs: target.attrs,
           inviteCode: target.inviteCode,
           linkBaseUrl: input.linkBaseUrl,
-          isTest: input.isTest,
         }),
     });
     if (decision.kind === 'excluded') {

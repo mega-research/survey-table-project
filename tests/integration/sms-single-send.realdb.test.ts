@@ -603,7 +603,7 @@ run('단건 문자 발송과 문자 기록 (real local DB)', () => {
     });
   });
 
-  it('테스트 파티션의 단건은 가짜로 돌고 제목 머리에 [TEST] 가 붙는다 — 기록도 파티션마다 따로다', async () => {
+  it('테스트 파티션의 단건은 가짜로 돌고 제목은 쓴 그대로다(머리 [TEST] 없음) — 기록도 파티션마다 따로다', async () => {
     vi.stubEnv('VERCEL_ENV', 'production');
     cookieState.testView = true;
     const surveyId = await newSurvey({ testMode: true });
@@ -620,9 +620,9 @@ run('단건 문자 발송과 문자 기록 (real local DB)', () => {
       isTest: true,
       simulated: true,
       runNumber: 1_000_001,
-      titleSnapshot: '[TEST] {{업체명}} 설문 안내',
+      titleSnapshot: '{{업체명}} 설문 안내',
     });
-    expect((await loadRecipients(sent.campaignId))[0]!.sentTitle).toBe('[TEST] 1번상사 설문 안내');
+    expect((await loadRecipients(sent.campaignId))[0]!.sentTitle).toBe('1번상사 설문 안내');
 
     expect(await listSmsHistoryForTarget(target.id, 'test')).toHaveLength(1);
     expect(await listSmsHistoryForTarget(target.id, 'real')).toEqual([]);

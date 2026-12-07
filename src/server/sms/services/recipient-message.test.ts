@@ -11,7 +11,6 @@ const base = {
   buttonLabelSnapshot: '설문하러 가기',
   inviteCode: 'AbCdEfGhIj',
   linkBaseUrl: 'https://survey.example.kr',
-  isTest: false,
 };
 
 describe('buildSmsRecipientMessage — 수신자 한 명에게 나갈 제목과 최종 본문', () => {
@@ -46,33 +45,14 @@ describe('buildSmsRecipientMessage — 수신자 한 명에게 나갈 제목과 
     expect(eucKrByteLength(a.body)).toBe(eucKrByteLength(b.body));
   });
 
-  it('테스트 회차의 제목은 [TEST] 로 시작한다 — 치환한 뒤에 붙고 본문은 그대로다', () => {
-    const attrs = { 업체명: '', DQ2: '메가상사', 담당자: '김담당' };
-    const real = buildSmsRecipientMessage({ ...base, attrs });
-    const test = buildSmsRecipientMessage({ ...base, attrs, isTest: true });
-    expect(test.title).toBe('[TEST] 메가상사 설문 안내');
-    expect(real.title).toBe('메가상사 설문 안내');
-    expect(test.body).toBe(real.body);
-  });
-
-  it('제목 스냅샷에 이미 [TEST] 가 있어도 머리는 하나다 — 대체 회차가 부모의 스냅샷을 물려받아도 같다', () => {
+  it('제목은 치환한 그대로다 — 머리를 붙이지 않는다(테스트 회차도 같은 글자가 나간다)', () => {
     const message = buildSmsRecipientMessage({
       ...base,
       titleSnapshot: '[TEST] {{업체명}} 설문 안내',
       attrs: { 업체명: '가나상사' },
-      isTest: true,
     });
+    // 담당자가 쓴 글자는 건드리지 않는다 — 머리를 더하지도 빼지도 않는다
     expect(message.title).toBe('[TEST] 가나상사 설문 안내');
-  });
-
-  it('머리는 제목 한도에 든다 — 길이는 이 함수의 결과로 잰다', () => {
-    const message = buildSmsRecipientMessage({
-      ...base,
-      titleSnapshot: '설문 안내',
-      attrs: {},
-      isTest: true,
-    });
-    // '[TEST] ' 7byte + '설문 안내' 9byte
-    expect(eucKrByteLength(message.title)).toBe(16);
+    expect(eucKrByteLength(buildSmsRecipientMessage({ ...base, titleSnapshot: '설문 안내', attrs: {} }).title)).toBe(9);
   });
 });

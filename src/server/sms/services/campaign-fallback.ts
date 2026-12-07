@@ -238,7 +238,6 @@ async function planFallbackRecipients(
       attrs: contact.attrs,
       inviteCode: contact.inviteCode,
       linkBaseUrl,
-      isTest: parent.isTest,
     });
     if (isSmsMessageTooLong(message)) continue;
     planned.push({

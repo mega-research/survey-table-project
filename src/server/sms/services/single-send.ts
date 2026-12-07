@@ -10,7 +10,6 @@ import { blindIndex } from '@/lib/crypto/blind';
 import { latestResultUnsubscribedSql } from '@/lib/operations/contacts-filter-sql.server';
 import { piiKeyOf } from '@/lib/operations/contacts-format';
 import { isUniqueViolation } from '@/lib/pg-error';
-import { withSmsTestPrefix } from '@/lib/sms/message';
 import { smsSendBlockMessage } from '@/lib/sms/send-availability';
 import { isSmsMessageTooLong } from '@/lib/sms/send-exclusion';
 import { type SendNumberCell, maskPhoneNumber } from '@/lib/sms/send-number';
@@ -277,7 +276,6 @@ async function insertSingleCampaign(
       attrs: target.attrs,
       inviteCode: target.inviteCode,
       linkBaseUrl,
-      isTest,
     });
     if (isSmsMessageTooLong(message)) throw new SmsCampaignInputError(TOO_LONG_MESSAGE);
 
@@ -291,7 +289,7 @@ async function insertSingleCampaign(
         isTest,
         kind: 'single',
         clientRequestId: input.requestId,
-        titleSnapshot: withSmsTestPrefix(template.title, isTest),
+        titleSnapshot: template.title,
         bodySnapshot: template.body,
         buttonLabelSnapshot: template.buttonLabel,
         senderNumberSnapshot: simulated ? '' : (process.env['SOLAPI_SENDER_NUMBER'] ?? ''),

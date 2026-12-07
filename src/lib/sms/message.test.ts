@@ -15,7 +15,6 @@ import {
   renderSmsPreview,
   smsInviteUrlPlaceholder,
   type SmsPreviewSegment,
-  withSmsTestPrefix,
 } from './message';
 
 const INVITE_URL = 'https://survey.example.kr/i/AbCdEfGhIj';
@@ -216,27 +215,5 @@ describe('renderSmsPreview — 편집 화면 미리보기 조각', () => {
     });
     expect(preview.body[0]).toEqual({ kind: 'text', text: '<b>굵게</b> ' });
     expect(preview.body[1]).toEqual({ kind: 'value', text: '<i>상사</i>' });
-  });
-});
-
-describe('withSmsTestPrefix — 테스트 회차의 제목 머리', () => {
-  it('테스트 회차의 제목은 [TEST] 로 시작한다', () => {
-    expect(withSmsTestPrefix('가나상사 설문 안내', true)).toBe('[TEST] 가나상사 설문 안내');
-  });
-
-  it('실제 회차의 제목은 그대로다 — 담당자가 [TEST] 로 시작하게 썼어도 건드리지 않는다', () => {
-    expect(withSmsTestPrefix('가나상사 설문 안내', false)).toBe('가나상사 설문 안내');
-    expect(withSmsTestPrefix('[TEST] 설문 안내', false)).toBe('[TEST] 설문 안내');
-  });
-
-  it('이미 머리가 붙은 제목에 다시 붙여도 하나다', () => {
-    const once = withSmsTestPrefix('설문 안내', true);
-    expect(withSmsTestPrefix(once, true)).toBe('[TEST] 설문 안내');
-    expect(withSmsTestPrefix('[TEST][TEST]  설문 안내', true)).toBe('[TEST] 설문 안내');
-  });
-
-  it('치환 뒤 제목이 비어도 머리만 남고 끝 공백은 없다', () => {
-    expect(withSmsTestPrefix('', true)).toBe('[TEST]');
-    expect(withSmsTestPrefix('   ', true)).toBe('[TEST]');
   });
 });

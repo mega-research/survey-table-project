@@ -358,7 +358,7 @@ export const singleSmsOptionsResultSchema = z.object({
   contactResult: z.enum(singleSmsContactResultValues).nullable(),
   /** 이 대상의 일반 명단 값과 개인 링크 — 미리보기 치환 재료 */
   sample: SmsPreviewSampleSchema,
-  /** 테스트 파티션의 대상인가 — 제목 머리 `[TEST]` 와 「실제로 발송됩니다」 안내 */
+  /** 테스트 파티션의 대상인가 — 「실제로 발송됩니다」 안내 */
   isTest: z.boolean(),
   /** 지금 보내면 어떻게 되는가 — 단체 발송과 같은 발송 가능 판정 */
   sendMode: z.discriminatedUnion('kind', [

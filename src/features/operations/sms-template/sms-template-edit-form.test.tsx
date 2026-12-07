@@ -80,26 +80,14 @@ describe('SmsTemplateEditForm', () => {
     expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('제목 칸 아래에 「테스트 회차에서는 [TEST] 가 붙어 33byte 까지」 안내가 있다', () => {
+  it('제목 칸에 테스트 회차의 [TEST] 머리 안내가 없다 — 34~40byte 제목도 경고 없이 저장된다', () => {
     renderForm();
-    expect(
-      screen.getByText('테스트 회차에서는 제목 머리에 [TEST] 가 붙어 33byte 까지 들어갑니다.'),
-    ).toBeTruthy();
-  });
-
-  it('제목이 34~40byte 면 테스트 회차에서 빠진다고 글자로 알리되 저장은 막지 않는다', () => {
-    renderForm();
+    expect(screen.queryByText(/\[TEST\]/)).toBeNull();
     type('템플릿 이름', '1차 안내');
     type('본문', '본문');
-    type('제목', `${'가'.repeat(16)}a`); // 33byte
-    expect(screen.queryByText(/테스트 회차에서는 「길이 초과」로 빠집니다/)).toBeNull();
-
-    type('제목', '가'.repeat(17)); // 34byte — 머리를 붙이면 41byte
-    expect(
-      screen.getByText(
-        '지금 제목(34byte)은 테스트 회차에서는 「길이 초과」로 빠집니다. 실제 회차에는 그대로 나갑니다.',
-      ),
-    ).toBeTruthy();
+    type('제목', '가'.repeat(20)); // 40byte — 실제 · 테스트 회차 모두 한도 안
+    expect(screen.queryByText(/테스트 회차/)).toBeNull();
+    expect(screen.queryByText(/40byte 를 넘습니다/)).toBeNull();
     expect((saveButton() as HTMLButtonElement).disabled).toBe(false);
   });
 
