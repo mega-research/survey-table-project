@@ -21,6 +21,8 @@ interface Props {
    * 단건 발송 창은 받는 사람 본인의 값으로 그리므로 그 글자를 넘긴다.
    */
   sampleNote?: string;
+  /** 감싼 창이 이미 「미리보기」 제목을 달았을 때 머리글을 화면에서 감춘다(영역 이름으로는 남는다). */
+  hideHeading?: boolean;
 }
 
 const formatBytes = (n: number) => n.toLocaleString('ko-KR');
@@ -67,6 +69,7 @@ export function SmsPreviewPanel({
   sample,
   linkPlaceholder,
   sampleNote,
+  hideHeading = false,
 }: Props) {
   const rendered = renderSmsPreview({ title, body, buttonLabel, sample, linkPlaceholder });
   const hasBlankTokens = [...rendered.title, ...rendered.body].some(
@@ -79,10 +82,13 @@ export function SmsPreviewPanel({
   return (
     <section aria-labelledby="sms-preview-heading" className="space-y-3">
       <div>
-        <h2 id="sms-preview-heading" className="text-sm font-semibold text-gray-900">
+        <h2
+          id="sms-preview-heading"
+          className={hideHeading ? 'sr-only' : 'text-sm font-semibold text-gray-900'}
+        >
           미리보기
         </h2>
-        <p className="mt-1 text-xs text-gray-500">
+        <p className={cn('text-xs text-gray-500', !hideHeading && 'mt-1')}>
           {sample
             ? (sampleNote ?? `첫 번째 조사 대상(resid #${sample.resid})의 명단 값으로 바꿔 보였습니다.`)
             : '조사 대상이 없어 명단 토큰이 그대로 보입니다. 링크는 자리만 잡아 둔 주소입니다.'}

@@ -7,6 +7,7 @@ import { CheckCircle2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
@@ -91,6 +92,7 @@ export function SmsTemplateEditForm({ surveyId, catalog, sample, linkPlaceholder
   const initial = useMemo(() => buildInitialState(template), [template]);
   const [state, setState] = useState<SmsTemplateDraft>(initial);
   const [savedAt, setSavedAt] = useState<number | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   // 저장 직후 「저장됨」을 잠깐 띄운다 — 목록으로 나가지 않으므로 저장됐다는 표시가 필요하다.
   useEffect(() => {
@@ -189,132 +191,141 @@ export function SmsTemplateEditForm({ surveyId, catalog, sample, linkPlaceholder
   const noteId = (key: FieldKey) => `${ids}-${key}-note`;
 
   return (
-    <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
-      <Card>
-        <CardContent className="space-y-6 p-8 pt-8">
-          <Field
+    // 메일 템플릿 편집과 같은 한 칸 카드 — 미리보기는 옆 칸이 아니라 바닥 줄 「미리보기」가 여는 창이다(2026-12-07)
+    <Card>
+      <CardContent className="space-y-8 p-8 pt-8">
+        <Field
+          id={fieldId('name')}
+          noteId={noteId('name')}
+          label="템플릿 이름"
+          messages={messagesOf('name')}
+        >
+          <Input
             id={fieldId('name')}
-            noteId={noteId('name')}
-            label="템플릿 이름"
-            messages={messagesOf('name')}
-          >
-            <Input
-              id={fieldId('name')}
-              value={state.name}
-              onChange={(e) => set('name', e.target.value)}
-              placeholder="예: 1차 안내 문자"
-              maxLength={SMS_TEMPLATE_NAME_MAX_LENGTH}
-              aria-describedby={noteId('name')}
-            />
-          </Field>
+            value={state.name}
+            onChange={(e) => set('name', e.target.value)}
+            placeholder="예: 1차 안내 문자"
+            maxLength={SMS_TEMPLATE_NAME_MAX_LENGTH}
+            aria-describedby={noteId('name')}
+          />
+        </Field>
 
-          <Field
+        <Field
+          id={fieldId('title')}
+          noteId={noteId('title')}
+          label="제목"
+          counter={
+            <ByteCounter bytes={measure.titleBytes} limit={measure.titleLimit} over={titleOver} />
+          }
+          messages={messagesOf('title')}
+        >
+          <Input
             id={fieldId('title')}
-            noteId={noteId('title')}
-            label="제목"
-            counter={
-              <ByteCounter bytes={measure.titleBytes} limit={measure.titleLimit} over={titleOver} />
-            }
-            messages={messagesOf('title')}
-          >
-            <Input
-              id={fieldId('title')}
-              value={state.title}
-              onChange={(e) => set('title', e.target.value)}
-              placeholder="예: 2026 실태조사 참여 안내"
-              aria-invalid={messagesOf('title').length > 0}
-              aria-describedby={noteId('title')}
-            />
-          </Field>
+            value={state.title}
+            onChange={(e) => set('title', e.target.value)}
+            placeholder="예: 2026 실태조사 참여 안내"
+            aria-invalid={messagesOf('title').length > 0}
+            aria-describedby={noteId('title')}
+          />
+        </Field>
 
-          <Field
+        <Field
+          id={fieldId('body')}
+          noteId={noteId('body')}
+          label="본문"
+          action={<SmsTokenMenu catalog={catalog} onPick={insertToken} />}
+          counter={
+            <ByteCounter bytes={measure.bodyBytes} limit={measure.bodyLimit} over={bodyOver} />
+          }
+          hint={`링크 줄과 수신거부 문구(${formatBytes(measure.fixedBytes)}byte)까지 더한 최종 본문 기준입니다. 한글은 2byte, 영문 · 숫자는 1byte 로 셉니다.`}
+          messages={messagesOf('body')}
+        >
+          <Textarea
             id={fieldId('body')}
-            noteId={noteId('body')}
-            label="본문"
-            action={<SmsTokenMenu catalog={catalog} onPick={insertToken} />}
-            counter={
-              <ByteCounter bytes={measure.bodyBytes} limit={measure.bodyLimit} over={bodyOver} />
+            ref={bodyRef}
+            value={state.body}
+            onChange={(e) => set('body', e.target.value)}
+            rows={12}
+            placeholder={
+              '예: 안녕하세요, {{업체명}} 담당자님.\n메가리서치에서 2026 실태조사를 진행하고 있습니다.'
             }
-            hint={`링크 줄과 수신거부 문구(${formatBytes(measure.fixedBytes)}byte)까지 더한 최종 본문 기준입니다. 한글은 2byte, 영문 · 숫자는 1byte 로 셉니다.`}
-            messages={messagesOf('body')}
-          >
-            <Textarea
-              id={fieldId('body')}
-              ref={bodyRef}
-              value={state.body}
-              onChange={(e) => set('body', e.target.value)}
-              rows={12}
-              placeholder={
-                '예: 안녕하세요, {{업체명}} 담당자님.\n메가리서치에서 2026 실태조사를 진행하고 있습니다.'
-              }
-              className="min-h-[240px] resize-y text-sm leading-relaxed"
-              aria-invalid={messagesOf('body').length > 0}
-              aria-describedby={noteId('body')}
-            />
-          </Field>
+            className="min-h-[240px] resize-y text-sm leading-relaxed"
+            aria-invalid={messagesOf('body').length > 0}
+            aria-describedby={noteId('body')}
+          />
+        </Field>
 
-          <Field
+        <Field
+          id={fieldId('buttonLabel')}
+          noteId={noteId('buttonLabel')}
+          label="버튼 이름"
+          hint="문자에서는 버튼 이름 줄 아래에 개인 링크가 붙습니다. RCS 버튼은 브랜드 심사 뒤에 붙습니다."
+          messages={messagesOf('buttonLabel')}
+        >
+          <Input
             id={fieldId('buttonLabel')}
-            noteId={noteId('buttonLabel')}
-            label="버튼 이름"
-            hint="문자에서는 버튼 이름 줄 아래에 개인 링크가 붙습니다. RCS 버튼은 브랜드 심사 뒤에 붙습니다."
-            messages={messagesOf('buttonLabel')}
+            value={state.buttonLabel}
+            onChange={(e) => set('buttonLabel', e.target.value)}
+            placeholder={SMS_DEFAULT_BUTTON_LABEL}
+            maxLength={SMS_BUTTON_LABEL_MAX_LENGTH}
+            className="max-w-xs"
+            aria-invalid={messagesOf('buttonLabel').length > 0}
+            aria-describedby={noteId('buttonLabel')}
+          />
+        </Field>
+
+        {error && (
+          <div
+            role="alert"
+            className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
           >
-            <Input
-              id={fieldId('buttonLabel')}
-              value={state.buttonLabel}
-              onChange={(e) => set('buttonLabel', e.target.value)}
-              placeholder={SMS_DEFAULT_BUTTON_LABEL}
-              maxLength={SMS_BUTTON_LABEL_MAX_LENGTH}
-              className="max-w-xs"
-              aria-invalid={messagesOf('buttonLabel').length > 0}
-              aria-describedby={noteId('buttonLabel')}
-            />
-          </Field>
-
-          {error && (
-            <div
-              role="alert"
-              className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
-            >
-              {error}
-            </div>
-          )}
-
-          <div className="flex items-center justify-end gap-2 border-t border-gray-100 pt-6">
-            {savedAt && (
-              <span className="mr-2 inline-flex items-center gap-1 text-sm text-emerald-600">
-                <CheckCircle2 className="h-4 w-4" aria-hidden />
-                저장됨
-              </span>
-            )}
-            <Button type="button" variant="outline" onClick={onCancel} disabled={pending}>
-              취소
-            </Button>
-            <Button type="button" onClick={onSave} disabled={!canSave}>
-              {pending ? (
-                <>
-                  <Spinner aria-hidden className="mr-1.5 size-3.5" />
-                  저장 중...
-                </>
-              ) : (
-                '저장'
-              )}
-            </Button>
+            {error}
           </div>
-        </CardContent>
-      </Card>
+        )}
 
-      <div className="lg:sticky lg:top-6">
-        <SmsPreviewPanel
-          title={saveInput.title}
-          body={saveInput.body}
-          buttonLabel={saveInput.buttonLabel}
-          sample={sample}
-          linkPlaceholder={linkPlaceholder}
-        />
-      </div>
-    </div>
+        <div className="flex items-center justify-end gap-2 border-t border-gray-100 pt-6">
+          {savedAt && (
+            <span className="mr-2 inline-flex items-center gap-1 text-sm text-emerald-600">
+              <CheckCircle2 className="h-4 w-4" aria-hidden />
+              저장됨
+            </span>
+          )}
+          <Button type="button" variant="outline" onClick={onCancel} disabled={pending}>
+            취소
+          </Button>
+          <Button type="button" variant="outline" onClick={() => setPreviewOpen(true)}>
+            미리보기
+          </Button>
+          <Button type="button" onClick={onSave} disabled={!canSave}>
+            {pending ? (
+              <>
+                <Spinner aria-hidden className="mr-1.5 size-3.5" />
+                저장 중...
+              </>
+            ) : (
+              '저장'
+            )}
+          </Button>
+        </div>
+      </CardContent>
+
+      <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+        <DialogContent className="max-h-[90vh] max-w-[min(32rem,calc(100%-2rem))] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>미리보기</DialogTitle>
+          </DialogHeader>
+          {/* 창 제목이 「미리보기」라 패널 머리글은 화면에서 감추고 영역 이름으로만 남긴다 */}
+          <SmsPreviewPanel
+            title={saveInput.title}
+            body={saveInput.body}
+            buttonLabel={saveInput.buttonLabel}
+            sample={sample}
+            linkPlaceholder={linkPlaceholder}
+            hideHeading
+          />
+        </DialogContent>
+      </Dialog>
+    </Card>
   );
 }
 

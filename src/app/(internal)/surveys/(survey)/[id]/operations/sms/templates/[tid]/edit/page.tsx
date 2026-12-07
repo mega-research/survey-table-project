@@ -30,7 +30,7 @@ export default async function EditSmsTemplatePage({ params }: Props) {
   ]);
 
   return (
-    <main className="mx-auto max-w-6xl px-6 py-8">
+    <main className="mx-auto max-w-5xl px-6 py-8">
       <div className="mb-6">
         <h1 className="text-2xl font-semibold tracking-tight text-gray-900">문자 템플릿 편집</h1>
         <p className="mt-1 text-sm text-gray-500">{template.name}</p>

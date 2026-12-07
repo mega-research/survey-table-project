@@ -46,7 +46,12 @@ const field = (label: string) => screen.getByLabelText(label, { exact: false });
 const type = (label: string, value: string) =>
   fireEvent.change(field(label), { target: { value } });
 const saveButton = () => screen.getByRole('button', { name: '저장' });
-const preview = () => screen.getByRole('region', { name: '미리보기' });
+const previewRegion = () => screen.queryByRole('region', { name: '미리보기' });
+/** 미리보기는 바닥 줄 「미리보기」 버튼이 여는 창에 있다(메일 템플릿 편집과 같은 자리) — 닫혀 있으면 연다. */
+const preview = () => {
+  if (!previewRegion()) fireEvent.click(screen.getByRole('button', { name: '미리보기' }));
+  return screen.getByRole('region', { name: '미리보기' });
+};
 
 describe('SmsTemplateEditForm', () => {
   beforeEach(() => {
@@ -117,6 +122,14 @@ describe('SmsTemplateEditForm', () => {
     type('본문', '여기로 {{invite_link}}');
     expect(screen.getByText(/링크 토큰\(\{\{invite_link\}\}\)을 쓸 수 없습니다/)).toBeTruthy();
     expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('미리보기는 옆 칸에 늘 펼치지 않고 바닥 줄 「미리보기」 버튼이 창으로 연다', () => {
+    renderForm();
+    expect(previewRegion()).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '미리보기' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(within(screen.getByRole('dialog')).getByRole('region', { name: '미리보기' })).toBeTruthy();
   });
 
   it('미리보기는 명단 토큰을 샘플 대상 값으로 바꾸고 링크 줄 · 수신거부 문구를 붙인다', () => {
