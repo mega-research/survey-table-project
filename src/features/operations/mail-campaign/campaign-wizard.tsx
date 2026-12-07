@@ -30,7 +30,11 @@ import { ContactsFilterBar } from '@/features/operations/contacts/contacts-filte
 import { FilterResetButton } from '@/features/operations/filters/filter-reset-button';
 import { HeaderFilterPopover } from '@/features/operations/filters/header-filter-popover';
 import { StatusPill } from '@/features/operations/profiles/status-pill';
-import { FallbackEnabledCheckbox } from '@/features/operations/mail-campaign/fallback-enabled-checkbox';
+import {
+  FallbackEnabledCheckbox,
+  MAIL_FALLBACK_DESCRIPTION,
+} from '@/features/operations/fallback-enabled-checkbox';
+import { SendBar } from '@/features/operations/send-bar';
 import { LinkClickMark } from '@/features/operations/link-click-mark';
 import { RecipientStatusBadge } from '@/features/operations/mail-campaign/recipient-status-badge';
 import { SendBillingForecast } from '@/features/operations/mail-campaign/send-billing-forecast';
@@ -682,22 +686,11 @@ export function CampaignWizard({
       </Card>
 
       {/* ── 4. 발송 ── */}
-      <div className="sticky bottom-0 -mx-6 border-t border-slate-200 bg-white/80 px-6 py-4 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4">
-          <div className="text-sm text-slate-600">
-            <span className="font-semibold text-blue-600">
-              {selectedCount.toLocaleString('ko-KR')}명
-            </span>{' '}
-            발송 예정
-          </div>
-          <Button
-            onClick={openConfirm}
-            disabled={isPending || selectedCount === 0 || !templateId || !title.trim()}
-          >
-            발송 시작
-          </Button>
-        </div>
-      </div>
+      <SendBar
+        count={selectedCount}
+        onSend={openConfirm}
+        disabled={isPending || selectedCount === 0 || !templateId || !title.trim()}
+      />
 
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <DialogContent>
@@ -751,6 +744,7 @@ export function CampaignWizard({
             <FallbackEnabledCheckbox
               checked={fallbackEnabled}
               onCheckedChange={setFallbackEnabled}
+              description={MAIL_FALLBACK_DESCRIPTION}
               disabled={isPending}
             />
           </div>

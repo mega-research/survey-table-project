@@ -17,7 +17,10 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { FallbackEnabledCheckbox } from '@/features/operations/mail-campaign/fallback-enabled-checkbox';
+import {
+  FallbackEnabledCheckbox,
+  MAIL_FALLBACK_DESCRIPTION,
+} from '@/features/operations/fallback-enabled-checkbox';
 import { type PreviewSample, renderMailPreview } from '@/lib/mail/render-preview';
 import { sanitizeRichHtml } from '@/lib/sanitize';
 import type { MailPreviewSample } from '@/shared/contracts/mail-io';
@@ -305,6 +308,7 @@ export function SendSingleMailDialog({
             <FallbackEnabledCheckbox
               checked={fallbackEnabled}
               onCheckedChange={setFallbackEnabled}
+              description={MAIL_FALLBACK_DESCRIPTION}
               disabled={isPending}
             />
             <Button type="button" className="shrink-0" onClick={handleSend} disabled={!canSend}>

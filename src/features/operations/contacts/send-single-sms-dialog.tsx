@@ -17,7 +17,10 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { SmsFallbackEnabledCheckbox } from '@/features/operations/sms-campaign/sms-fallback-enabled-checkbox';
+import {
+  FallbackEnabledCheckbox,
+  SMS_FALLBACK_DESCRIPTION,
+} from '@/features/operations/fallback-enabled-checkbox';
 import { SmsPreviewPanel } from '@/features/operations/sms-template/sms-preview-panel';
 import { getErrorMessage } from '@/lib/get-error-message';
 import { FAKE_SMS_RESULT_GUIDE } from '@/lib/sms/fake-result';
@@ -369,9 +372,10 @@ export function SendSingleSmsDialog({ surveyId, contactTargetId, templates, disa
 
         <div className="shrink-0 border-t border-gray-200 bg-gray-50 px-6 py-4">
           <div className="flex items-center justify-between gap-4">
-            <SmsFallbackEnabledCheckbox
+            <FallbackEnabledCheckbox
               checked={fallbackEnabled}
               onCheckedChange={setFallbackEnabled}
+              description={SMS_FALLBACK_DESCRIPTION}
               disabled={isPending}
             />
             <Button type="button" className="shrink-0" onClick={handleSend} disabled={!canSend}>
