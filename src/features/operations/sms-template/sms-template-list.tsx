@@ -38,13 +38,13 @@ export function SmsTemplateList({ surveyId, templates }: Props) {
 
   return (
     <Card className="overflow-hidden">
-      <table className="w-full table-fixed">
+      <table className="w-full">
         <thead>
-          <tr className="border-b border-gray-100 bg-gray-50/50 text-left text-xs font-medium tracking-wide text-gray-500">
-            <th className="w-[22%] px-6 py-3">이름</th>
-            <th className="w-[22%] px-6 py-3">제목</th>
+          <tr className="border-b border-gray-100 bg-gray-50/50 text-left text-xs font-medium tracking-wide text-gray-500 uppercase">
+            <th className="px-6 py-3">이름</th>
+            <th className="px-6 py-3">제목</th>
             <th className="px-6 py-3">본문</th>
-            <th className="w-44 px-6 py-3">최근 수정</th>
+            <th className="px-6 py-3">최근 수정</th>
             <th className="w-20 px-4 py-3">
               <span className="sr-only">삭제</span>
             </th>
@@ -59,18 +59,19 @@ export function SmsTemplateList({ surveyId, templates }: Props) {
                 className="border-b border-gray-100 text-sm last:border-b-0 hover:bg-gray-50/50"
               >
                 <td className="font-medium text-gray-900">
-                  <Link href={editHref} className="block truncate px-6 py-4">
+                  <Link href={editHref} className="block px-6 py-4">
                     {t.name}
                   </Link>
                 </td>
-                <td className="text-gray-600">
+                <td className="max-w-md text-gray-600">
                   <Link href={editHref} className="block truncate px-6 py-4">
                     {t.title || '—'}
                   </Link>
                 </td>
                 <td className="text-gray-500">
-                  {/* 본문은 평문 한 줄로 줄여 보인다 — 줄바꿈은 공백으로 */}
-                  <Link href={editHref} className="block truncate px-6 py-4" tabIndex={-1}>
+                  {/* 본문은 평문 한 줄로 줄여 보인다 — 줄바꿈은 공백으로. 고정 표가 아니라서 칸 너비는
+                      안쪽 링크의 max-w 가 묶는다(긴 본문이 표를 밀어내지 않게) */}
+                  <Link href={editHref} className="block max-w-md truncate px-6 py-4" tabIndex={-1}>
                     {t.body.replace(/\s+/g, ' ') || '—'}
                   </Link>
                 </td>
