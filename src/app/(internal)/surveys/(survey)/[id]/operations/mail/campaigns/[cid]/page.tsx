@@ -1,8 +1,7 @@
-import type { ReactNode } from 'react';
-
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 
+import { CampaignCounter, CampaignMeta } from '@/features/operations/campaign-detail-parts';
 import { CancelCampaignButton } from '@/features/operations/mail-campaign/cancel-campaign-button';
 import { CampaignRecipientsTable } from '@/features/operations/mail-campaign/campaign-recipients-table';
 import { splitRecipientHeaderEntries } from '@/features/operations/mail-campaign/recipient-header-filters';
@@ -264,10 +263,10 @@ export default async function CampaignDetailPage({ params, searchParams }: Props
         </div>
 
         <dl className="grid grid-cols-2 gap-4 border-t border-slate-200 pt-4 text-sm sm:grid-cols-4">
-          <Meta label="등록일시" value={<LocalDateTime value={campaign.createdAt} />} />
-          <Meta label="발송 시작" value={<LocalDateTime value={campaign.startedAt} />} />
-          <Meta label="발송 완료" value={<LocalDateTime value={campaign.completedAt} />} />
-          <Meta label="제목 (메일)" value={campaign.subjectSnapshot} />
+          <CampaignMeta label="등록일시" value={<LocalDateTime value={campaign.createdAt} />} />
+          <CampaignMeta label="발송 시작" value={<LocalDateTime value={campaign.startedAt} />} />
+          <CampaignMeta label="발송 완료" value={<LocalDateTime value={campaign.completedAt} />} />
+          <CampaignMeta label="제목 (메일)" value={campaign.subjectSnapshot} />
         </dl>
       </Card>
 
@@ -275,34 +274,34 @@ export default async function CampaignDetailPage({ params, searchParams }: Props
       <Card className="p-6">
         <h2 className="mb-4 text-base font-semibold text-slate-900">발송 현황</h2>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
-          <Counter
+          <CampaignCounter
             label="발송대상수"
             value={campaign.recipientCount}
             href={recipientsHref([])}
           />
-          <Counter
+          <CampaignCounter
             label="성공"
             value={success}
             tone="emerald"
             href={recipientsHref(['delivered', 'opened'])}
           />
-          <Counter
+          <CampaignCounter
             label="열람"
             value={campaign.openedCount}
             href={recipientsHref(['opened'])}
           />
-          <Counter
+          <CampaignCounter
             label="미열람"
             value={campaign.deliveredCount}
             href={recipientsHref(['delivered'])}
           />
-          <Counter
+          <CampaignCounter
             label="미전달"
             value={errors}
             tone="rose"
             href={recipientsHref(['bounced', 'failed', 'complained'])}
           />
-          <Counter
+          <CampaignCounter
             label="진행중"
             value={inflight}
             tone="blue"
@@ -310,7 +309,7 @@ export default async function CampaignDetailPage({ params, searchParams }: Props
             href={recipientsHref(['queued', 'sent'])}
           />
           {/* 수신거부 카운터는 status 집계가 아니라 현재 수신거부 인원(발송 후 해지 포함)이라 클릭 필터 미제공 */}
-          <Counter label="수신거부" value={campaign.currentUnsubscribedCount} />
+          <CampaignCounter label="수신거부" value={campaign.currentUnsubscribedCount} />
         </div>
       </Card>
 
@@ -331,65 +330,5 @@ export default async function CampaignDetailPage({ params, searchParams }: Props
         showResid={resolveMailShowsResid(scheme)}
       />
     </main>
-  );
-}
-
-function Meta({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div>
-      <dt className="text-xs text-slate-500">{label}</dt>
-      <dd className="mt-0.5 truncate text-sm text-slate-900">{value}</dd>
-    </div>
-  );
-}
-
-function Counter({
-  label,
-  value,
-  tone,
-  hint,
-  href,
-}: {
-  label: string;
-  value: number;
-  tone?: 'emerald' | 'rose' | 'blue';
-  hint?: string;
-  href?: string;
-}) {
-  const toneClass =
-    tone === 'emerald'
-      ? 'text-emerald-700'
-      : tone === 'rose'
-        ? 'text-rose-600'
-        : tone === 'blue'
-          ? 'text-blue-600'
-          : 'text-slate-900';
-  // 브라우저 기본 title 은 표시까지 ~1초 지연이 있어 group-hover 즉시 표시 CSS tooltip 사용
-  // (Radix tooltip 은 RSC 페이지에서 hydration mismatch 로 카드가 사라지는 문제가 있어 미사용)
-  const inner = (
-    <>
-      <div className="text-xs text-slate-500">{label}</div>
-      <div className={`mt-1 text-xl font-semibold tabular-nums ${toneClass}`}>
-        {value.toLocaleString('ko-KR')}
-      </div>
-      {hint ? (
-        <span className="bg-popover text-popover-foreground pointer-events-none invisible absolute top-full left-1/2 z-10 mt-1.5 w-max max-w-56 -translate-x-1/2 rounded-md border px-3 py-1.5 text-xs font-normal opacity-0 shadow-md transition-opacity duration-100 group-hover:visible group-hover:opacity-100">
-          {hint}
-        </span>
-      ) : null}
-    </>
-  );
-  if (href) {
-    return (
-      <Link
-        href={href}
-        className="group relative block rounded-lg border border-slate-200 bg-white p-3 transition-colors hover:border-slate-300 hover:bg-slate-50"
-      >
-        {inner}
-      </Link>
-    );
-  }
-  return (
-    <div className="group relative rounded-lg border border-slate-200 bg-white p-3">{inner}</div>
   );
 }

@@ -142,3 +142,17 @@ describe('문자 수신자 표 — 다음 순위로 보내기', () => {
     expect(document.body.textContent).not.toContain(SMS_PHONE_REDACTED_MARKER);
   });
 });
+
+describe('문자 수신자 표 — 메일 회차 상세와 같은 머리 · 빈 상태', () => {
+  it('「수신자 목록」 머리 아래 총 건수를 보인다', () => {
+    renderTable([recipient({ id: 'r-1' }), recipient({ id: 'r-2', resid: 2 })]);
+    expect(screen.getByRole('heading', { name: '수신자 목록' })).toBeInTheDocument();
+    expect(screen.getByText('총 2건')).toBeInTheDocument();
+  });
+
+  it('수신자가 없으면 표 대신 빈 상태 카드를 보인다', () => {
+    renderTable([]);
+    expect(screen.getByText('수신자가 없습니다.')).toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+});
