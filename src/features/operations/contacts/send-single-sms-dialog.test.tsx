@@ -255,7 +255,7 @@ describe('SendSingleSmsDialog — 단건 문자 발송 창', () => {
     expect(screen.getByTestId('sms-preview-title')).toHaveTextContent('가나상사 설문 안내');
     const body = screen.getByTestId('sms-preview-body');
     expect(body).toHaveTextContent('홍길동님, 메가리서치입니다.');
-    expect(body).toHaveTextContent('설문하러 가기: https://survey.example.kr/i/abc1234567');
+    expect(body).toHaveTextContent('설문하러 가기 https://survey.example.kr/i/abc1234567');
     expect(screen.getByText(/이 조사 대상\(resid #7\)의 명단 값으로 바꿔 보였습니다/)).toBeInTheDocument();
   });
 

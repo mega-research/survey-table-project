@@ -317,7 +317,7 @@ run('단건 문자 발송과 문자 기록 (real local DB)', () => {
     expect(recipient.sentBody).toBe(
       [
         '홍길동님, 메가리서치입니다.',
-        `설문하러 가기: ${LINK_BASE}/i/${target.inviteCode}`,
+        `설문하러 가기\n${LINK_BASE}/i/${target.inviteCode}`,
         SMS_OPTOUT_NOTICE,
       ].join('\n\n'),
     );

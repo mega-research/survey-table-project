@@ -55,10 +55,11 @@ describe('SmsTemplateEditForm', () => {
     Element.prototype.scrollIntoView = vi.fn();
   });
 
-  it('버튼 이름 기본값은 「설문하러 가기」이고 발신 기관명 안내가 있다', () => {
+  it('버튼 이름 기본값은 「설문하러 가기」이고 발신 기관명 안내 상자는 없다', () => {
     renderForm();
     expect((field('버튼 이름') as HTMLInputElement).value).toBe('설문하러 가기');
-    expect(screen.getByText(/발신 기관명/)).toBeTruthy();
+    // 2026-12-07 사용자 — 본문 아래 안내 상자를 뺐다
+    expect(screen.queryByText(/발신 기관명/)).toBeNull();
   });
 
   it('제목 · 최종 본문의 바이트 수와 한도를 보인다', () => {
@@ -66,8 +67,8 @@ describe('SmsTemplateEditForm', () => {
     type('제목', '설문 안내');
     type('본문', '가나다');
     expect(screen.getByText('9 / 40byte')).toBeTruthy();
-    // 본문 6byte + 고정 줄(빈 줄 둘 · 「설문하러 가기: 링크」 · 수신거부 문구)
-    const fixed = 2 + (13 + 2 + LINK.length) + 2 + 25;
+    // 본문 6byte + 고정 줄(빈 줄 둘 · 「설문하러 가기」 줄 + 링크 줄 · 수신거부 문구)
+    const fixed = 2 + (13 + 1 + LINK.length) + 2 + 25;
     expect(screen.getByText(`${6 + fixed} / 2,000byte`)).toBeTruthy();
   });
 
@@ -125,7 +126,7 @@ describe('SmsTemplateEditForm', () => {
     const region = preview();
     expect(within(region).getByTestId('sms-preview-title').textContent).toBe('메가상사 설문 안내');
     expect(within(region).getByTestId('sms-preview-body').textContent).toBe(
-      `김담당님, 안녕하세요.\n\n설문하러 가기: ${SAMPLE.inviteUrl}\n\n무료수신거부 080-500-4233`,
+      `김담당님, 안녕하세요.\n\n설문하러 가기\n${SAMPLE.inviteUrl}\n\n무료수신거부 080-500-4233`,
     );
     expect(within(region).getByText(/resid #7/)).toBeTruthy();
   });

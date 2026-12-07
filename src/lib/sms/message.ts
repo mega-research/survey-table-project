@@ -1,7 +1,7 @@
 /**
  * 문자 한 통의 모양 — 최종 본문 조립 · 명단 토큰 치환 · 편집 화면 미리보기 조각.
  *
- * 최종 본문 = 템플릿 본문(토큰 치환, 평문) + 빈 줄 + 「<버튼 이름>: <개인 링크>」 + 빈 줄 +
+ * 최종 본문 = 템플릿 본문(토큰 치환, 평문) + 빈 줄 + 「<버튼 이름>」 줄 + 「<개인 링크>」 줄 + 빈 줄 +
  * 「무료수신거부 080-500-4233」 (PRD 「문자 한 통의 모양」). 링크 줄과 수신거부 문구는 시스템이
  * 붙이는 고정 줄이라 담당자가 지울 수 없다(ADR-0036).
  *
@@ -43,9 +43,12 @@ export function normalizeSmsText(text: string): string {
     .replace(ODD_SPACE_PATTERN, ' ');
 }
 
-/** 「<버튼 이름>: <개인 링크>」 한 줄 */
+/**
+ * 링크 줄 — 버튼 이름 줄 아래에 개인 링크를 혼자 둔다. 한 줄에 붙이면 폰 폭에서 어차피 두 줄로 꺾이고
+ * 꺾이는 자리가 기종마다 다르다. 줄 맨 앞에서 시작하는 링크는 메시지 앱이 앞 글자와 붙여 읽지 않는다(2026-12-07 사용자).
+ */
 export function buildSmsLinkLine(buttonLabel: string, inviteUrl: string): string {
-  return `${buttonLabel.trim()}: ${inviteUrl}`;
+  return `${buttonLabel.trim()}\n${inviteUrl}`;
 }
 
 /** 치환이 끝난 본문에 링크 줄 · 수신거부 문구를 붙인 최종 본문. 본문 끝 공백 · 빈 줄은 걷는다. */

@@ -37,19 +37,19 @@ describe('buildSmsFinalBody — 최종 본문 조립', () => {
   it('본문 + 빈 줄 + 「버튼 이름: 개인 링크」 + 빈 줄 + 수신거부 문구', () => {
     expect(
       buildSmsFinalBody({ body: '안녕하세요.', buttonLabel: '설문하러 가기', inviteUrl: INVITE_URL }),
-    ).toBe(`안녕하세요.\n\n설문하러 가기: ${INVITE_URL}\n\n무료수신거부 080-500-4233`);
+    ).toBe(`안녕하세요.\n\n설문하러 가기\n${INVITE_URL}\n\n무료수신거부 080-500-4233`);
   });
 
   it('본문 끝의 빈 줄·공백은 걷고 붙인다', () => {
     expect(
       buildSmsFinalBody({ body: '안녕하세요.\n\n  ', buttonLabel: '참여', inviteUrl: INVITE_URL }),
-    ).toBe(`안녕하세요.\n\n참여: ${INVITE_URL}\n\n무료수신거부 080-500-4233`);
+    ).toBe(`안녕하세요.\n\n참여\n${INVITE_URL}\n\n무료수신거부 080-500-4233`);
   });
 
   it('버튼 이름 앞뒤 공백은 걷는다', () => {
     expect(
       buildSmsFinalBody({ body: '본문', buttonLabel: '  참여  ', inviteUrl: INVITE_URL }),
-    ).toContain(`\n\n참여: ${INVITE_URL}\n\n`);
+    ).toContain(`\n\n참여\n${INVITE_URL}\n\n`);
   });
 });
 
@@ -108,7 +108,7 @@ describe('renderSmsMessage — 대상 한 명에게 나갈 제목·본문', () =
     });
     expect(out.title).toBe('메가상사 설문 안내');
     expect(out.body).toBe(
-      `김담당님, 메가리서치입니다.\n\n설문하러 가기: ${INVITE_URL}\n\n무료수신거부 080-500-4233`,
+      `김담당님, 메가리서치입니다.\n\n설문하러 가기\n${INVITE_URL}\n\n무료수신거부 080-500-4233`,
     );
   });
 
@@ -131,7 +131,7 @@ describe('renderSmsMessage — 대상 한 명에게 나갈 제목·본문', () =
       attrs,
       inviteUrl: INVITE_URL,
     });
-    expect(out.body).toContain(`{{담당자}}: ${INVITE_URL}`);
+    expect(out.body).toContain(`{{담당자}}\n${INVITE_URL}`);
   });
 });
 
@@ -200,7 +200,7 @@ describe('renderSmsPreview — 편집 화면 미리보기 조각', () => {
     expect(preview.title).toEqual([{ kind: 'missing', text: '{{업체명}}' }]);
     expect(preview.body.find((s) => s.kind === 'link')).toEqual({
       kind: 'link',
-      text: '참여: https://x/i/0000000000',
+      text: '참여\nhttps://x/i/0000000000',
     });
     expect(preview.body.at(-1)).toEqual({ kind: 'optout', text: '무료수신거부 080-500-4233' });
   });

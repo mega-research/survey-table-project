@@ -253,21 +253,11 @@ export function SmsTemplateEditForm({ surveyId, catalog, sample, linkPlaceholder
             />
           </Field>
 
-          <div className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700">
-            <p>
-              <span className="font-semibold text-gray-900">발신 기관명</span>(조사 수행 기관)을
-              본문에 꼭 적어 주세요. 누가 보낸 문자인지 본문에서 알 수 있어야 합니다.
-            </p>
-            <p className="mt-1 text-gray-600">
-              개인 링크와 무료 수신거부 안내는 본문 아래에 자동으로 붙으니 따로 적지 않습니다.
-            </p>
-          </div>
-
           <Field
             id={fieldId('buttonLabel')}
             noteId={noteId('buttonLabel')}
             label="버튼 이름"
-            hint="문자에서는 「버튼 이름: 개인 링크」 한 줄로 붙습니다. RCS 버튼은 브랜드 심사 뒤에 붙습니다."
+            hint="문자에서는 버튼 이름 줄 아래에 개인 링크가 붙습니다. RCS 버튼은 브랜드 심사 뒤에 붙습니다."
             messages={messagesOf('buttonLabel')}
           >
             <Input

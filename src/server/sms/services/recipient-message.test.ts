@@ -21,7 +21,7 @@ describe('buildSmsRecipientMessage — 수신자 한 명에게 나갈 제목과 
     });
     expect(message.title).toBe('메가상사 설문 안내');
     expect(message.body).toBe(
-      ['김담당님, 안녕하세요.', '설문하러 가기: https://survey.example.kr/i/AbCdEfGhIj', SMS_OPTOUT_NOTICE].join(
+      ['김담당님, 안녕하세요.', '설문하러 가기\nhttps://survey.example.kr/i/AbCdEfGhIj', SMS_OPTOUT_NOTICE].join(
         '\n\n',
       ),
     );

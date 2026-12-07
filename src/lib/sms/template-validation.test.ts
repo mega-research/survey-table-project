@@ -25,7 +25,7 @@ function draft(over: Partial<SmsTemplateDraft> = {}): SmsTemplateDraft {
 
 /** 고정 줄(빈 줄 둘 + 링크 줄 + 수신거부 문구)이 차지하는 바이트 */
 function fixedBytes(buttonLabel: string): number {
-  return eucKrByteLength(`\n\n${buttonLabel}: ${LINK}\n\n${SMS_OPTOUT_NOTICE}`);
+  return eucKrByteLength(`\n\n${buttonLabel}\n${LINK}\n\n${SMS_OPTOUT_NOTICE}`);
 }
 
 function codes(d: SmsTemplateDraft): string[] {
