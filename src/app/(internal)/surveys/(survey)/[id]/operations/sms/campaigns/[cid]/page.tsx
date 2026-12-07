@@ -183,7 +183,7 @@ export default async function SmsCampaignDetailPage({ params, searchParams }: Pr
       {/* 카운터 카드 — 메일 「발송 현황」과 같은 칸. 문자 수신자 표는 상태로 거르지 않아 링크가 없다 */}
       <Card className="p-6">
         <h2 className="mb-4 text-base font-semibold text-slate-900">발송 현황</h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           <CampaignCounter label="대상" value={campaign.recipientCount} />
           <CampaignCounter label="받음" value={campaign.deliveredCount} tone="emerald" />
           <CampaignCounter label="실패" value={campaign.failedCount} tone="rose" />

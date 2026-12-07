@@ -15,7 +15,7 @@ interface Props {
  */
 export function SendBar({ count, onSend, disabled }: Props) {
   return (
-    <div className="sticky bottom-0 z-10 border-t border-slate-200 bg-white/80 py-4 backdrop-blur">
+    <div className="sticky bottom-0 z-10 border-t border-slate-200 bg-white/80 px-6 py-4 backdrop-blur">
       <div className="flex items-center justify-between gap-4">
         <div className="text-sm text-slate-600">
           <span className="font-semibold text-blue-600">{count.toLocaleString('ko-KR')}명</span>{' '}
