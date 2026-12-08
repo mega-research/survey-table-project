@@ -171,7 +171,7 @@ surveys                    # 설문 설정
 ├── isPublic, allowMultipleResponses, showProgressBar, shuffleQuestions, requireLogin
 │                                 #   allowMultipleResponses = 「중복 응답 허용」(조사원 대리 응답) — 라이브 컬럼(control 로 흘린다). 켜면 초대 토큰 없는 응답의 기기 중복 검사(Track B)를 진입·첫 답 저장 둘 다 건너뛰고 완료 화면에 「새 응답 시작」. 초대 링크는 그대로 토큰당 하나
 ├── endDate, maxResponses, thankYouMessage, screenedOutMessage (자격미달 종료 문구, NULL=완료 문구 폴백, 0110), contactEmail, responseHeader (JSONB)
-├── localizedMessages (JSONB)     # 언어별 설문 글자 (0145, NULL=한국어만) — 발행 스냅샷에 얼린다. 계약 LocalizedSurveyTexts, src/features/AGENTS.md 「다국어 설문」
+├── localizedMessages (JSONB)     # 언어별 설문 글자 (0145, NULL=한국어만) — 발행 스냅샷에 얼린다. 계약 LocalizedSurveyTexts, features/survey-response/AGENTS.md
 ├── piiRetentionUntil (개인정보 보관기한)
 ├── contactColumns / testContactColumns (JSONB)  # 컨택리스트 표시 컬럼 스킴 (실/테스트 분리)
 │                                 #   시스템 열 system.link_click 은 0170 전 스킴에 없어 읽을 때 끼운다(withLinkClickColumn)

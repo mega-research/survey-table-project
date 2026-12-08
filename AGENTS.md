@@ -20,8 +20,9 @@ Next.js 16 기반의 고급 설문조사 빌더 + 운영 플랫폼. 복잡한 �
 | 메일 발송 주소·대체 발송 · 회신 전달(받은 메일 넘기기) · 메일 비용 팀별 정산                                                                      | `src/server/mail/AGENTS.md`                      |
 | 문자 발송 · 문자 수신거부 번호 · 가짜 발송 | `src/server/sms/AGENTS.md` |
 | 서버 트리 · 설문 관문·procedure 베이스·capability 코어 · soft delete · 테스트 모드·테스트 버전 · 설문 목록 조회                           | `src/server/AGENTS.md`                           |
-| 팀·소유권·참여자·공개 범위·그룹·재배치 · 외주 링크(업체별 여럿·이름표)/클라이언트 링크 · 설문 종료 · 대리 응답 · 옛 게스트/실사 계정 모델 | `src/server/workspace/AGENTS.md`                 |
-| 설문 그룹 구조 쓰기 — 팀 키 잠금 순서 · 옮기기 · 지우기(한 단계 위로) · 그룹 목록 가시성                                                  | `src/server/workspace/services/AGENTS.md`        |
+| 팀·소유권·참여자·공개 범위·그룹·재배치 · 외주 링크(업체별 여럿·이름표)/클라이언트 링크 · 설문 종료 · 대리 응답                         | `src/server/workspace/AGENTS.md`                 |
+| 설문 그룹 구조 쓰기 — 팀 키 잠금 순서 · 옮기기 · 지우기(한 단계 위로) · 그룹 목록 가시성 · 옛 게스트/실사 계정 모델                         | `src/server/workspace/services/AGENTS.md`        |
+| 설문 목록 조회 — 거르기·검색·자동완성·즐겨찾기 고정                                                                                       | `src/server/survey-builder/AGENTS.md`            |
 | 계정 수명주기 · 프로필 · 계정 발급 입구                                                                                                   | `src/server/auth/AGENTS.md`                      |
 | 세션(Better Auth) · 1차 게이트(proxy) · 로그인 · 유형별 목적지                                                                            | `src/lib/auth/AGENTS.md`                         |
 | 쿼터                                                                                                                                      | `src/server/quota/AGENTS.md`                     |
@@ -31,7 +32,8 @@ Next.js 16 기반의 고급 설문조사 빌더 + 운영 플랫폼. 복잡한 �
 | 운영 콘솔 필터 바 구조                                                                                                                    | `src/features/operations/AGENTS.md`              |
 | DB 스키마 (테이블·컬럼·관계)                                                                                                              | `src/db/schema/AGENTS.md`                        |
 | 마이그레이션 번호 고르기·배열 순서·배포 전후 · DB 드리프트 점검                                                                           | `supabase/AGENTS.md`                             |
-| 프론트 기능 묶음 트리 · 질문 유형·셀 타입·테이블 검증 규칙 · 행 반복·차례로 열기 · 다국어 설문                                            | `src/features/AGENTS.md`                         |
+| 프론트 기능 묶음 트리 · 질문 유형·셀 타입·테이블 검증 규칙 · 행 반복·차례로 열기                                                          | `src/features/AGENTS.md`                         |
+| 다국어 설문 — 언어 문항·언어 묶음·언어 변경·시스템 글자                                                                                   | `src/features/survey-response/AGENTS.md`         |
 | 응답 화면 렌더 — 보기 모양·척도 슬라이더 · 모바일 원본 표 조각(좌우 반전·한 화면 칸 수) · 표 줄이기                                       | `src/features/question-renderer/AGENTS.md`       |
 | 설문 편집기 하위 폴더 지도 (설문 목록·공유·질문 편집·표 편집기 …)                                                                         | `src/features/survey-builder/AGENTS.md`          |
 | 숨은 답 지우기 — 저장 경계 순서·조건 평가 컨텍스트·경로 밖 문항·표의 숨은 칸                                                              | `src/lib/survey/AGENTS.md`                       |
@@ -53,11 +55,9 @@ TailwindCSS 4 · shadcn/ui(Base UI) · Zustand + Immer · TanStack Query·Table 
 Drizzle ORM + postgres-js(Supabase PostgreSQL) · Cloudflare R2 · Resend + React Email · postal-mime(회신 전달 — 받은 메일 풀기) · Inngest · Upstash 레이트리밋 ·
 pino + Axiom · Sentry · TipTap · ExcelJS · sav-writer · pdfjs-dist · Vitest + Testing Library + MSW + Playwright.
 
-> 참고: `xlsx`, `jszip` 의존성은 제거됨(2026-06-05). 엑셀 생성은 ExcelJS, SPSS는 sav-writer 사용.
 > sav-writer 1.0.0 은 사용자 결측값을 쓰지 못해 `patches/sav-writer@1.0.0.patch`(`pnpm-workspace.yaml` patchedDependencies)로 연다 — 올리면 패치를 다시 맞추고 `sav-builder-missing.test.ts` 로 확인.
 > postgres 3.4.9 도 `patches/postgres@3.4.9.patch` 로 **바쁜 연결에 쿼리를 이어 보내지 않게** 고쳐 쓴다 — 트랜잭션 풀러(Supavisor)가 이어 보낸 쿼리를 다른 연결로 갈라 멈추게 했다(2026-12-01 운영 장애). 옵션 `max_pipeline: 0` 은 `sql.begin` 을 깨므로 쓰지 않는다. `sql.reserve()` 는 패치 밖이라 쓰지 않는다(`postgres-no-reserve.test.ts`). 올리면 패치를 다시 맞추고 `postgres-no-pipeline.realdb.test.ts` 로 확인.
-> `react-hook-form`, `@tanstack/react-virtual` 도 제거됨(2026-08-22).
-> 폼은 제어 컴포넌트 + zod 로, 목록은 TanStack Table 로 직접 다룬다.
+> 폼은 제어 컴포넌트 + zod 로, 목록은 TanStack Table 로 직접 다룬다(react-hook-form·react-virtual 없음).
 > sharp 0.35는 Vercel libvips 이슈로 `next.config.ts`의 `outputFileTracingIncludes` 우회가 걸려 있다 (업스트림 수정 시 제거).
 > TipTap 36개 패키지는 `pnpm-workspace.yaml` overrides 로 한 버전에 묶는다 — `@tiptap/react` 가 `@tiptap/core`·`@tiptap/pm` 을 정확히 같은 버전으로 요구해 일부만 올리면 설치가 갈린다.
 > 같은 자리에 `prosemirror-view` 도 묶여 있다. `@tiptap/pm` 은 정확한 버전을 못박는데 형제 `prosemirror-*` 는 `^1.x` 라, 풀어 두면 두 벌이 설치되어 `DecorationSet` 의 private 필드가 서로 다른 선언이 되고 tsc 가 TS2322 를 낸다.
@@ -121,19 +121,18 @@ src/
 │                               # 상세 트리 → src/lib/AGENTS.md
 ├── utils/                      # 순수 유틸리티 함수
 │   ├── branch-logic / branch-eval.ts # 분기 로직 평가
-│   │                           # (renders-as-table·trailing-coalescer 는 features/question-renderer/utils, classify-table 도 거기)
 │   ├── choice-source / ranking-source / ranking-shared / choice-group-helpers.ts # 옵션 소스 해석
-│   ├── option-code-generator / table-cell-code-generator.ts # 코드 발번 (option-value-remap 은 features/survey-builder/utils)
+│   ├── option-code-generator / table-cell-code-generator.ts # 코드 발번
 │   ├── spss-var-name.ts        # SPSS 변수명 생성
-│   ├── cell-label / cell-style / cell-library-helpers.ts  # (cell-type-detector·serialize-cell 은 survey-builder 아래로 이동)
+│   ├── cell-label / cell-style / cell-library-helpers.ts
 │   ├── table-cell-field-policy.ts  # 셀 필드 정책 — TableCell 키마다 폼 소유(owned·kept·dropped)·보관함(carry·drop). 새 필드는 여기 한 줄 없으면 tsc 오류, owned 면 serialize-cell 견본 셀도 넣을 것 (CONTEXT.md 「셀 필드 정책」)
-│   ├── table-merge-helpers / table-cell-optimizer.ts  # (table-grid-utils · expand-header-grid 는 question-renderer/utils)
+│   ├── table-merge-helpers / table-cell-optimizer.ts
 │   ├── mobile-drilldown-repeat-header / mobile-table-display-mode.ts  # 서버도 import — 나머지 mobile-* 는 question-renderer/utils
-│   ├── number-format / numeric-input.ts  # (expression-migration 은 survey-builder/condition/utils, header-style 은 table-editor/utils)
-│   ├── table-cell-refs.ts      # 표 셀 참조 재배선 (lib/question/row-repeat 가 import 해 공용 잔류). 입력 형식·응답 품질·순위 클릭·보기 그룹 외곽선/섹션 라벨은 소비자가 features 뿐이라 question-renderer/utils 로 (2026-09-15)
+│   ├── number-format / numeric-input.ts
+│   ├── table-cell-refs.ts      # 표 셀 참조 재배선 (lib/question/row-repeat 가 import 해 공용 잔류)
 │   ├── conditional-table-layout.ts  # 응답 표 가시 투영(행·열 표시조건 + 동적 행 선택 + 닫힌 범위) — 「보이는 칸」 판정(lib/survey/visible-cells)이 그 위에 선다, 서버도 부르므로 공용 구역
 │   ├── cell-gate-tree.ts       # 셀 게이팅 조건 트리 순회(잎 수집·컨트롤러 id·잎 매핑·잎 재해석) — 타입만 import 하는 잎 모듈, lib·utils·features 공용
-│   ├── survey-language / system-strings.ts  # 다국어 판정(언어 문항·현재 언어·언어 묶음)·응답 화면 시스템 글자 사전 ko·zh·en — 공용 구역 (src/features/AGENTS.md "다국어 설문")
+│   ├── survey-language / system-strings.ts  # 다국어 판정(언어 문항·현재 언어·언어 묶음)·응답 화면 시스템 글자 사전 ko·zh·en — 공용 구역 (src/features/survey-response/AGENTS.md "다국어 설문")
 │   ├── survey-group-tree.ts    # 설문 그룹 3단계 트리 — 조립·위쪽 경로·옮길 수 있는 자리 판정. 사이드바(workspace)·설문 목록(survey-builder)·서버(옮기기 재판정) 공용
 │   ├── dynamic-row-selection-sidecar.ts  # 동적 행 선택 사이드카 키·정제 — lib/survey/response-sidecars 등록부가 import 하므로 공용 구역 (구 question-renderer/utils)
 │   └── ...
@@ -211,10 +210,11 @@ pnpm test:integration # 실DB 왕복 (*.realdb.test.ts, 로컬 supabase 54322 �
 pnpm db:setup-test    # 공유 테스트 DB 를 통째로 다시 만든다 — 형제 워크트리의 realdb 가 깨진다
 pnpm db:isolated <이름> # 내 브랜치 전용 테스트 DB(같은 컨테이너, 마이그레이션 전량 재생 = 재생 검증). 실행은 출력된 URL 로
                       #   RUN_REALDB=1 DATABASE_URL=<URL> pnpm exec vitest run <realdb 파일> · 지우기 `--drop`
-pnpm worktree:new <브랜치> [시작점] # .claude/worktrees 에 워크트리 생성 + env·공유 자료 링크 + 설치 (아래 Worktree bootstrap)
+pnpm worktree:new <브랜치> [origin/main] # .claude/worktrees 에 워크트리 생성 + env·공유 자료 링크 + 설치 (아래 Worktree bootstrap)
 pnpm db:drift         # 실 DB ↔ 레포 객체 대조 (supabase/AGENTS.md 「DB 드리프트 점검」)
 pnpm db:size          # 실 DB 테이블·인덱스 크기·사용 횟수 (읽기 전용 — 부풀었으면 손으로 REINDEX)
 pnpm deploy:wait [sha] # main 에 푸시한 커밋의 Vercel 배포가 끝날 때까지 기다렸다가 결과 한 줄 (에이전트는 백그라운드로)
+pnpm ci:wait [sha] [--rerun-failed] # 그 커밋의 GitHub CI 결과(작업별 · 실패한 테스트 파일). 흔들림 확인은 --rerun-failed
 pnpm audit:gate       # CI 공급망 감사 게이트를 로컬에서 그대로 (허용 목록은 ci.yml 의 AUDIT_ALLOWLIST 를 읽는다) — 푸시 전에
 pnpm sentry:issues [id | --query 검색어] # Sentry 미해결 이슈·최근 이벤트 태그 조회 (읽기 전용, .env.local 의 SENTRY_READ_TOKEN)
 pnpm review:codex <base> [--spec PRD] [초점] # Codex 적대적 리뷰 — 체크리스트·한국어 출력을 붙여 부른다 (에이전트는 백그라운드로)
@@ -283,7 +283,7 @@ GUEST_SURVEY_GRANTS=            # 옛 게스트 주소 다리의 허용 목록 (
 ```
 
 > 메일/컨택 메타(발신 표시명, 수행기관 등)는 env default 금지. DB 컬럼 또는 attrs로 관리. env는 비밀+인프라 상수만.
-> `.env.example`의 `EMAIL_SEND_MODE` 는 코드 참조 0건이다 — 발송 모드 분기가 구현되지 않은 자리다. (`BETTER_AUTH_*` 는 2026-08-25 티켓 01부터 실사용.)
+> `.env.example`의 `EMAIL_SEND_MODE` 는 코드 참조 0건이다 — 발송 모드 분기가 구현되지 않은 자리다.
 
 ---
 
