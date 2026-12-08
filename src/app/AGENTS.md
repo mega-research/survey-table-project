@@ -28,8 +28,8 @@ src/
 │   │   ├── login/              # 로그인
 │   │   └── profile/            # 프로필
 │   ├── api/                    # API 라우트 (아래 "API 엔드포인트" 참조)
-│   ├── _operations/            # **두 라우트 트리가 공유하는 페이지 본문** (ADR-0026)
-│   │                           # overview-screen·report-screen·contact-detail-screen·profiles-screen
+│   ├── _operations/            # **두 라우트 트리가 공유하는 페이지 본문** (ADR-0026) — profiles-screen 은 클라이언트 링크도 쓴다(ADR-0047)
+│   │                           # overview-screen·report-screen·contact-detail-screen·profiles-screen(+ 주소 해석 profiles-query — 화면·클라이언트 엑셀 공용)
 │   │                           # ·response-edit-screen(+ 클라이언트 admin-response-editor) — 조립이
 │   │                           # 여러 서버 도메인을 가로질러 읽어(operations+quota+mail+read-models)
 │   │                           # 도메인도 UI 도 소유할 수 없다. `_` 접두라 라우팅에서 제외된다
@@ -48,7 +48,7 @@ src/
 │   │   │                       # 세션은 허용된 첫 탭(없으면 미리보기)으로 보낸다. 「탭 없는 주소」가 곧 이 화면이다
 │   │   └── (console)/          # 셸(화면 머리·탭·나가기) + overview·report·contacts·quota·responses(·[responseId]·export)·preview. 라우트 그룹인
 │   │                           # 이유는 입구 화면에 셸이 서면 비밀번호 전에 조사 이름이 그려지기 때문이다.
-│   │                           # QueryProvider 를 열지 않는다(부를 데이터 RPC 가 없다)
+│   │                           # QueryProvider 는 레이아웃이 아니라 응답 내역 페이지만 연다(헤더 깔때기 값 목록 — RPC 가 아니라 Route Handler)
 │   │                           # **얼굴은 운영 콘솔과 한 벌이다** — 화면 머리는 `OperationsPageHeader`(internalShell=false:
 │   │                           # 새로고침·설문 보기·나가기 셋), 탭 줄은 같은 모양의 `GuestTabStrip`(판정만 탭 화이트리스트).
 │   │                           # 설문 미리보기는 탭이 아니라 「설문 보기」가 연다. 기간·진행 상태는 탭 줄 오른쪽 한 줄.
@@ -159,9 +159,13 @@ GET    /api/legacy-guest-link/[surveyId]/[[...rest]]  # 옛 게스트 주소 다
 /client/[token]/overview          # 응답 현황 · report 진척 보고 · contacts 조사 대상(마스킹) · quota 쿼터 현황 —
                                   # 연구원이 켠 탭만 열린다. 게스트 콘솔과 **같은 본문**(app/_client-console)
 /client/[token]/preview           # 설문지 미리보기 — 「설문 보기」 칩이 연다
-/client/[token]/responses         # 응답 내역(보기 전용 투영) — 「응답 내역」 칩. 딸린 칩 둘이 아래 둘을 연다(부모 AND, isClientLinkTabOpen)
+/client/[token]/responses         # 응답 내역 — 「응답 내역」 칩. **직원 응답 내역과 같은 본문**(profiles-screen, ADR-0047): 직원 컬럼 설정 그대로(개인정보 열 포함)
+                                  # · 검색·조건·헤더 필터·정렬 같음 · 관리 칸 없음. 행의 응답 id·조사 대상 id 는 불투명 값으로 바꿔 나간다
+                                  # (projectProfilesForClientLink). 딸린 칩 둘이 아래 둘을 연다(부모 AND, isClientLinkTabOpen)
+/client/[token]/responses/attr-values  # 헤더 깔때기의 명단 열 값 목록(Route Handler, ?key=) — 쿠키가 /api/rpc 에 안 실려 RPC 대신 이것.
+                                  # 직원 RPC 보다 좁다: 응답 내역에 보이는 명단 열만, 응답이 있는 대상의 값만(respondedOnly). 401·404·403
 /client/[token]/responses/[responseId]  # 응답 조회 — 「응답 조회」 칩. 주소 값은 응답 id 가 아니라 링크에 묶인 조회 키. 응답 수정 본문을 readOnly·externalViewer 로
-/client/[token]/responses/export  # 응답 내역 엑셀(Route Handler) — 「엑셀 다운로드」 칩. 화면의 열 그대로, ?status= 만, no-store
+/client/[token]/responses/export  # 응답 내역 엑셀(Route Handler) — 「엑셀 다운로드」 칩. 화면의 열·조건 그대로(resolveProfilesQuery → loadResponseListTable), no-store
                                   # 관문은 assertClientLinkPageAccess(token, tab?) — 접속 전·닫힘은 입구로, 탭 밖은 notFound
 /fw/[token]                       # 외주 실사 링크의 입구 — 비밀번호 화면 + 닫힘 안내 (ADR-0026)
                                   # 가드가 **없는 것이 정의**다(세션을 만드는 자리). 없는 토큰과 틀린
@@ -181,7 +185,7 @@ GET    /api/legacy-guest-link/[surveyId]/[[...rest]]  # 옛 게스트 주소 다
                                   # + 이 대상의 정보 수정(명단 값·개인정보 열 — contacts.editInfo, 2026-12-02, 「외주」로 기록)
                                   # 삭제·컬럼 표시 토글·컨택원·응답 초기화·재응답 허용은 없고, 그리지 않는 것은 읽지도 않는다
 /fw/[token]/operations/profiles   # 응답 내역 — 내부 콘솔과 같은 본문(profiles-screen). 삭제·복원·초기화·휴지통 보기·
-                                  # 컬럼 설정은 없다 · [responseId]/edit 응답 수정 (ADR-0027)
+                                  # 컬럼 설정은 없다 · [responseId]/edit 응답 수정 (ADR-0027). 브라우저 ID·기기 사양 열도 컬럼 설정대로 보인다(ADR-0047)
 /fw/[token]/operations/overview   # 응답 현황 · report 진척 보고 — 운영 위젯을 그대로 쓰되 숫자는 그 링크의 **담당 범위 대상** 기준이다
                                   # (나누지 않은 링크는 설문 전체 — 연구원과 같은 숫자). 응답 현황의 쿼터 조각은 아래 투영과 같다
 /fw/[token]/operations/quota      # 쿼터 현황 — **읽기 전용 현황판 하나**(2026-10-12). 플랜 편집은 없다(`survey.edit` 축).

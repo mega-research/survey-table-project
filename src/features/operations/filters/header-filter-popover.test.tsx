@@ -24,6 +24,7 @@ vi.mock('@/shared/lib/rpc', () => ({
 
 import { client } from '@/shared/lib/rpc';
 import { HeaderFilterPopover } from '@/features/operations/filters/header-filter-popover';
+import { AttrValuesEndpointProvider } from '@/features/operations/filters/attr-values-source';
 
 const listMock = vi.mocked(client.contacts.attrValues.list);
 
@@ -289,5 +290,36 @@ describe('HeaderFilterPopover', () => {
 
     const p = pushedParams();
     expect(p.has('hcol')).toBe(false);
+  });
+
+  // 클라이언트 링크 응답 내역(ADR-0047) — 쿠키가 /api/rpc 에 실리지 않아 자기 경로의 GET 으로 받는다.
+  it('값 목록 출처를 주입하면 RPC 대신 그 주소에서 받는다', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(
+        new Response(JSON.stringify({ values: ['밸리애'], truncated: false, hasEmpty: false })),
+      );
+    const user = userEvent.setup();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AttrValuesEndpointProvider endpoint="/client/tok/responses/attr-values">
+          <HeaderFilterPopover
+            surveyId="00000000-0000-4000-8000-000000000001"
+            source="attrs.업소명"
+            label="업소명"
+          />
+        </AttrValuesEndpointProvider>
+      </QueryClientProvider>,
+    );
+
+    await user.click(screen.getByRole('button', { name: '업소명 필터' }));
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: '밸리애' })).toBeInTheDocument());
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/client/tok/responses/attr-values?key=${encodeURIComponent('업소명')}`,
+      expect.objectContaining({ cache: 'no-store' }),
+    );
+    expect(listMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
   });
 });

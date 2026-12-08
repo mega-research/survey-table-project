@@ -220,9 +220,10 @@ export function formatResponseSignal(value: string | null): string {
 }
 
 /**
- * 관리자에게만 보이는 시스템 열 — 브라우저 ID·기기 사양. 게스트 화면·게스트가 받는 파일에는 열도 값도
- * 나가지 않는다. 응답자 브라우저에 남아 있는 식별값을 응답 행과 묶어 밖으로 내보내지 않기 위해서다.
- * IP 해시는 이 기능 전부터 게스트에게도 보이던 열이라 여기 넣지 않았다(기존 화면 유지).
+ * 옛 게스트 파일에서 빼는 시스템 열 — 브라우저 ID·기기 사양. 응답 내역 **화면**은 ADR-0047(2026-12-08)부터
+ * 내부·외주 링크·클라이언트 링크 모두 컬럼 설정대로 이 두 열을 보인다. 남은 소비자는 개인정보를 가린
+ * 응답 내역 목록 엑셀(`maskPii`, 옛 보기 전용 게스트용 — 지금 여는 길은 없다) 하나다.
+ * IP 해시는 처음부터 게스트에게도 보이던 열이라 여기 넣지 않았다.
  */
 const ADMIN_ONLY_PROFILE_COLUMN_KEYS: ReadonlySet<string> = new Set([
   'sys.deviceId',
@@ -238,7 +239,8 @@ export function withoutAdminOnlyProfileColumns<T extends { key: string }>(
 
 /**
  * 조회 결과에 실을 접속 식별값. 서버가 이 모양으로 줄여서만 내보낸다 — 화면에서 자르면 전체 값이
- * RSC 데이터로 브라우저까지 간다. 브라우저 ID·기기 사양은 `includeBrowserSignals`(관리자 조회)일 때만 싣는다.
+ * RSC 데이터로 브라우저까지 간다. 브라우저 ID·기기 사양은 `includeBrowserSignals` 일 때만 싣는다 — 응답 내역 화면은
+ * 언제나 켜고(ADR-0047), 개인정보를 가린 옛 게스트 파일만 끈다.
  */
 export function pickResponseSignals(
   raw: {

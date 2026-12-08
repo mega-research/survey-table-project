@@ -222,4 +222,43 @@ describe('loadResponseListTable', () => {
     });
     expect(answerValuesMock).not.toHaveBeenCalled();
   });
+
+  // 클라이언트 링크 엑셀(ADR-0047) — 화면이 해석한 조건·열 그대로 읽는다.
+  it('해석된 조건을 받으면 그 열·조건·상태·정렬로 전부 읽는다', async () => {
+    const clause = { condition: { source: 'system.all', value: '메가' }, op: null } as never;
+    const result = await loadResponseListTable('s1', 'real', {
+      maskPii: false,
+      forClient: false,
+      query: {
+        displayColumns: [
+          { key: 'sys.idx', label: '순번', order: 0 },
+          { key: 'pii.연락처', label: '연락처', order: 1 },
+          { key: 'sys.deviceId', label: '브라우저 ID', order: 2 },
+        ],
+        clauses: [clause],
+        status: 'completed',
+        sort: 'idx',
+        dir: 'asc',
+      },
+    });
+    expect(listMock).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'completed', sort: 'idx', dir: 'asc', clauses: [clause] }),
+    );
+    if (result.kind !== 'ok') throw new Error('ok 가 아니다');
+    expect(result.headers).toEqual(['순번', '연락처', '브라우저 ID']);
+    expect(result.rows[0]).toEqual([5, '010-2233-4455', '5cce2545']);
+  });
+
+  it('조건이 있는 파일은 건수를 먼저 보고, 상한을 넘으면 행을 읽지 않는다', async () => {
+    listMock.mockResolvedValueOnce({ rows: [], total: 10001, page: 1 });
+    const result = await loadResponseListTable('s1', 'real', {
+      maskPii: false,
+      forClient: false,
+      query: { displayColumns: [], clauses: [], status: 'all', sort: 'idx', dir: 'desc' },
+    });
+    expect(result).toEqual({ kind: 'too_many', total: 10001 });
+    expect(listMock).toHaveBeenCalledTimes(1);
+    expect(listMock).toHaveBeenCalledWith(expect.objectContaining({ pageSize: 1, page: 1 }));
+    expect(answerValuesMock).not.toHaveBeenCalled();
+  });
 });

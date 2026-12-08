@@ -56,10 +56,11 @@ interface Props {
  * 레이아웃은 관문을 **탭 없이** 한 번 지난다(링크가 열려 있는가까지). 탭 판정은 각 페이지가
  * 자기 탭으로 다시 한다 — App Router 는 소프트 내비게이션에서 레이아웃을 다시 돌리지 않는다.
  *
- * **QueryProvider 를 열지 않는다.** 이 트리의 클라이언트 조각은 전부 서버가 넘긴 props 만
+ * **QueryProvider 를 레이아웃에서 열지 않는다** — 응답 내역 화면만 자기 페이지에서 연다(헤더 깔때기의 값 목록,
+ * ADR-0047). 그 밖의 클라이언트 조각은 전부 서버가 넘긴 props 만
  * 그린다 — 클라이언트 링크에게는 조회할 RPC 표면이 하나도 없다(쿠키가 RPC 주소에 실리지도
- * 않는다). 브라우저가 부르는 것은 「나가기」의 세션 표면 하나뿐이고, 새로고침은 RSC 를 다시
- * 받는 일이라 RPC 가 아니다.
+ * 않는다). 브라우저가 부르는 것은 「나가기」의 세션 표면과 응답 내역의 값 목록 Route Handler 뿐이고,
+ * 새로고침은 RSC 를 다시 받는 일이라 RPC 가 아니다.
  */
 export default async function ClientLinkConsoleLayout({ params, children }: Props) {
   const { token } = await params;

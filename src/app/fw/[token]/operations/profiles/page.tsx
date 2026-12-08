@@ -40,7 +40,7 @@ export default async function FieldworkLinkProfilesPage({ params, searchParams }
     <ProfilesScreen
       surveyId={surveyId}
       basePath={fieldworkLinkOperationsBase(token)}
-      capabilities={capabilities}
+      viewer={{ kind: 'console', capabilities }}
       scope={scope}
       share={resolveFieldworkShare(actor, surveyId)}
       searchParams={sp}

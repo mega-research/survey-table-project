@@ -205,6 +205,8 @@ describe('링크 콘솔 Route Handler 는 자기 링크 관문을 진다', () =>
     // 손으로 적은 목록이다. 새 라우트가 생기면 빨개진다 — 외주 트리는 담당 범위 등재표
     // (`tests/helpers/fieldwork-share-surfaces`)에도 한 줄이 있어야 한다.
     expect(linkRoutes.map((route) => route.rel).sort()).toEqual([
+      // 응답 내역 헤더 깔때기의 명단 열 값 목록(ADR-0047) — 「응답 내역」 칩 관문, 클라이언트에는 담당 범위가 없다.
+      'client/[token]/(console)/responses/attr-values/route.ts',
       'client/[token]/(console)/responses/export/route.ts',
       'fw/[token]/operations/contacts/export/route.ts',
     ]);

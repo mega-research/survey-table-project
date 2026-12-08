@@ -932,43 +932,6 @@ export interface GuestContactsPage {
   pageSize: number;
 }
 
-/**
- * 클라이언트 링크의 응답 내역 한 칸 (`.scratch/client-link-response-list` 티켓 03).
- *
- * 조사 대상 표와 같은 계약이다 — **표시 값만 싣는다.** 상태 칸만 모양이 다른 것은 내부 응답
- * 내역과 같은 알약(색 + 진행 위치 「4/33(61) · Q1」)을 그려야 해서다. 진행 위치는 문구로만 온다 —
- * 그 문구를 만든 페이지 id·문항 id 는 싣지 않는다.
- */
-export type ClientResponseCell =
-  | { kind: 'text'; text: string | null }
-  | {
-      kind: 'status';
-      label: string;
-      tone: 'green' | 'blue' | 'gray' | 'amber' | 'red';
-      sub?: string;
-    };
-
-/**
- * 표 한 줄 — 줄의 이름은 접수 순번이다(행 key 로도 쓴다). 응답 id 는 기본으로 없고, 「응답 조회」
- * 칩이 열린 링크에서만 `viewId` 로 실린다(그 줄의 「조회」 주소).
- */
-export interface ClientResponseRow {
-  idx: number;
-  viewId?: string;
-  cells: ClientResponseCell[];
-}
-
-export interface ClientResponsesPage {
-  /** 표 머리 — 내부 응답 내역의 열 라벨을 그대로 쓴다. */
-  columns: string[];
-  rows: ClientResponseRow[];
-  total: number;
-  page: number;
-  pageSize: number;
-  /** 해석된 상태 필터 — 주소의 값이 어휘 밖이거나 휴지통이면 `all` 로 접힌 값이다. */
-  status: string;
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // 소유권 이전 · 승계 (.pen FLOW 4-4·9-3, 티켓 19)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1334,30 +1297,6 @@ export const AccessLinkView = z.object({
   createdAt: z.date(),
 });
 export type AccessLinkView = z.infer<typeof AccessLinkView>;
-
-/**
- * 클라이언트 링크 응답 내역의 열 설정 — 고르는 화면이 받는 모양 (`.scratch/client-link-response-list`
- * 티켓 04).
- *
- * `candidates` 에는 **보일 수 있는 열만** 있다 — 개인정보 열·암호화 응답 칸·IP 해시는 후보에서부터
- * 빠진다. `keys` 는 지금 저장된 열을 같은 판정으로 거른 결과라 언제나 후보 안에 있고 순번이 맨
- * 앞이다. `version` 을 저장 요청에 그대로 돌려보낸다(낙관 잠금).
- */
-export const ClientResponseColumnCandidateView = z.object({
-  key: z.string(),
-  label: z.string(),
-  kind: z.enum(['sys', 'entry', 'attrs', 'answer']),
-  /** 응답값 열이면 내보내기 변수명. */
-  varName: z.string().optional(),
-});
-export type ClientResponseColumnCandidateView = z.infer<typeof ClientResponseColumnCandidateView>;
-
-export const ClientResponseColumnsOutput = z.object({
-  candidates: z.array(ClientResponseColumnCandidateView),
-  keys: z.array(z.string()),
-  version: z.number().int().min(0),
-});
-export type ClientResponseColumnsOutput = z.infer<typeof ClientResponseColumnsOutput>;
 
 /**
  * 목록의 링크 한 줄 — 발급 순번이 붙는다. 이름표가 없는 링크도 「링크 2」로 구별되게 하는 재료다

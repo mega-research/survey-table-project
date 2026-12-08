@@ -9,42 +9,38 @@ import { questions as questionsTable } from '@/db/schema';
 import { EmptyState } from '@/features/operations/empty-state';
 import { operationsPaths } from '@/utils/operations-paths';
 import { ProfilesFilterBar } from '@/features/operations/profiles/profiles-filter-bar';
-import { ProfilesTable } from '@/features/operations/profiles/profiles-table';
-import { decryptPiiForTargets } from '@/lib/crypto/contact-pii-repo';
-import type { FilterClause } from '@/lib/operations/filter-shared';
-import { FILTER_SOURCE } from '@/lib/operations/filter-shared';
 import {
-  answerKeyOf,
-  entryKeyOf,
-  hydrateProfileColumns,
-  visibleProfileColumns,
-  withoutAdminOnlyProfileColumns,
-} from '@/lib/operations/profile-columns-format';
+  type ProfilesRowAction,
+  ProfilesTable,
+} from '@/features/operations/profiles/profiles-table';
+import { decryptPiiForTargets } from '@/lib/crypto/contact-pii-repo';
+import { answerKeyOf } from '@/lib/operations/profile-columns-format';
 import {
   PROFILES_PAGE_SIZE,
   buildStepLocationMap,
   hasActiveFilters,
-  normalizeListArgs,
 } from '@/lib/operations/profiles-format';
 import type { OperationsDataScope } from '@/server/data-scope';
-import { type FieldworkShare, withoutShareColumn } from '@/server/fieldwork-share-scope';
-import { getSurveyContactStats } from '@/server/operations/services/contact-stats';
+import type { FieldworkShare } from '@/server/fieldwork-share-scope';
+import { projectProfilesForClientLink } from '@/server/operations/services/client-responses';
 import { loadProfileAnswerValues } from '@/server/operations/services/profile-answer-values';
 import { listResponsesForProfiles } from '@/server/operations/services/profiles';
-import {
-  parseProfilesClausesFromUrl,
-  parseProfilesHeaderFiltersFromUrl,
-  PROFILES_EXTRA_CANDIDATES,
-} from '@/server/operations/services/profiles-filters';
-import { buildColumnCandidates, getContactColumnScheme } from '@/server/read-models/contacts';
-import {
-  getProfileAnswerChoices,
-  getProfileAnswerSources,
-  getProfileColumnScheme,
-  getProfileEntryParamNames,
-} from '@/server/read-models/profile-column-scheme';
 import { getQuestionGroupsBySurvey } from '@/server/read-models/survey-structure';
 import type { SurveyCapability } from '@/shared/contracts/workspace';
+
+import {
+  type ProfilesSearchParams,
+  profilesConditionQuery,
+  resolveProfilesQuery,
+} from './profiles-query';
+
+export type { ProfilesSearchParams } from './profiles-query';
+
+const NO_CAPABILITIES: ReadonlySet<SurveyCapability> = new Set();
+
+function withQuery(href: string, query: string): string {
+  return query === '' ? href : `${href}?${query}`;
+}
 
 /**
  * 응답 내역 화면의 본문 — 내부 콘솔(`app/(internal)`)과 외주 실사 링크 트리가 함께 쓰는 **한 벌**
@@ -67,26 +63,37 @@ import type { SurveyCapability } from '@/shared/contracts/workspace';
  *  - `share` — 담당 범위(ADR-0035). 내부는 설문 전체, `/fw` 는 페이지가 링크 주체로 해석해 넘긴다 —
  *    나눈 링크에서는 자기 범위 대상의 응답만 보이고 공개 링크 응답은 빠진다.
  *
- * 관문(`responses.view`)은 라우트가 먼저 지난다 — 이 화면은 그 결과를 받기만 한다.
+ * 관문(`responses.view`, 클라이언트 링크는 「응답 내역」 칩)은 라우트가 먼저 지난다 — 이 화면은 그 결과를
+ * 받기만 한다.
+ *
+ * ## 클라이언트 링크 (ADR-0047)
+ *
+ * `/client/<token>/responses` 도 이 본문이다. 열·검색·필터·정렬·개인정보 열이 직원과 같고, 다른 것은 —
+ * 관리 칸이 없다(삭제·복원·초기화·휴지통·컬럼 설정 없음) · 행 끝은 「응답 조회」 칩이면 「조회」, 아니면 없음 ·
+ * 머리 오른쪽은 「엑셀 다운로드」 칩이면 지금 조건을 실은 내려받기 · **행의 응답 id·조사 대상 id 는 불투명한
+ * 값으로 바뀌어 나간다**(`projectProfilesForClientLink`).
  */
-export interface ProfilesSearchParams {
-  page?: string;
-  q?: string | string[];
-  col?: string | string[];
-  op?: string | string[];
-  hcol?: string | string[];
-  hm?: string | string[];
-  hv?: string | string[];
-  status?: string;
-  sort?: string;
-  dir?: string;
-}
+export type ProfilesViewer =
+  | {
+      /** 내부 콘솔·외주 링크 — capability 로 관리 칸·컬럼 설정을 가른다. */
+      kind: 'console';
+      capabilities: ReadonlySet<SurveyCapability>;
+    }
+  | {
+      kind: 'clientLink';
+      /** 관문이 승인한 링크 — 조회 키를 이 링크에 묶는다. */
+      linkId: string;
+      /** 「응답 조회」 칩. */
+      responseView: boolean;
+      /** 「엑셀 다운로드」 칩이 열렸을 때의 내려받기 주소(조건 쿼리는 이 화면이 붙인다). 닫혔으면 없다. */
+      exportHref?: string;
+    };
 
 interface Props {
   surveyId: string;
-  /** 이 콘솔의 주소 접두. */
+  /** 이 콘솔의 주소 접두 — 클라이언트 링크는 응답 내역 화면 자신의 주소(조회가 그 아래다). */
   basePath: string;
-  capabilities: ReadonlySet<SurveyCapability>;
+  viewer: ProfilesViewer;
   scope: OperationsDataScope;
   share: FieldworkShare;
   searchParams: ProfilesSearchParams;
@@ -95,99 +102,19 @@ interface Props {
 export async function ProfilesScreen({
   surveyId,
   basePath,
-  capabilities,
+  viewer,
   scope,
   share,
   searchParams: sp,
 }: Props) {
+  const capabilities = viewer.kind === 'console' ? viewer.capabilities : NO_CAPABILITIES;
   const canManageResponses = capabilities.has('responses.manage');
   const canConfigureColumns = capabilities.has('survey.edit');
-  // 브라우저 ID·기기 사양은 응답자 브라우저에 남는 식별값이라 내부 계정만 본다 — 외주 링크에는 열도 값도 싣지 않는다.
-  // 응답을 지우고 되살리는 칸(`responses.manage`)은 내부 계정에만 있어 그것으로 가른다(이 화면은 주체를 받지 않는다) —
-  // 그 칸이 없는 내부 열람 계정에도 두 열은 보이지 않는다(닫는 쪽).
-  const showBrowserSignals = canManageResponses;
 
-  // col/q 는 다중 조건 필터로 전환돼 배열일 수 있다 — normalize 는 스칼라 파라미터만 받는다.
-  // 휴지통은 복원(responses.manage)을 위한 보기다 — 그 칸이 없으면 주소로 넣어도 전체로 접는다.
-  const requestedStatus =
-    sp.status === 'deleted' && !canManageResponses ? undefined : sp.status;
-  const args = normalizeListArgs({
-    ...(sp.page !== undefined ? { page: sp.page } : {}),
-    ...(requestedStatus !== undefined ? { status: requestedStatus } : {}),
-    ...(sp.sort !== undefined ? { sort: sp.sort } : {}),
-    ...(sp.dir !== undefined ? { dir: sp.dir } : {}),
+  const query = await resolveProfilesQuery(surveyId, scope, share, sp, {
+    allowDeletedView: canManageResponses,
   });
-  const [loadedContactScheme, profileScheme, entryParamNames, answerSources, answerChoices] =
-    await Promise.all([
-      getContactColumnScheme(surveyId, scope),
-      getProfileColumnScheme(surveyId),
-      getProfileEntryParamNames(surveyId),
-      getProfileAnswerSources(surveyId),
-      getProfileAnswerChoices(surveyId),
-    ]);
-  // 범위를 가르는 명단 열은 범위에 묶인 주체에게 없는 열이다 — 표시 열·검색 후보·정렬에서 함께 빠진다
-  // (외주 링크의 범위는 명단 열이 아니라 따로 둔 표라 지금은 빠지는 열이 없다).
-  const contactScheme = withoutShareColumn(loadedContactScheme, share);
-  // 표시 컬럼 스킴 — NULL(미설정)이면 hydrate 가 기본 스킴(기존 9컬럼)을 만든다.
-  const configuredColumns = visibleProfileColumns(
-    hydrateProfileColumns(
-      contactScheme,
-      profileScheme,
-      entryParamNames,
-      new Set(answerSources.map((s) => s.key)),
-    ),
-  );
-  // 브라우저 ID·기기 사양은 내부 계정만 본다 — 연구원이 켜 둔 열이라도 외주 링크 화면에서는 뺀다.
-  const displayColumns = showBrowserSignals
-    ? configuredColumns
-    : withoutAdminOnlyProfileColumns(configuredColumns);
-  const filterableAnswerKeys = new Set(
-    answerSources.filter((s) => !s.encrypted).map((s) => s.key),
-  );
-  // 전체(system.all) 는 컨택 유무와 무관하게 상시 노출 — 컨택 없는 설문에서도
-  // 브라우저 부분일치 전개(파서 훅)로 유효하다.
-  const columnCandidates = [
-    { source: FILTER_SOURCE.ALL, label: '전체' },
-    ...PROFILES_EXTRA_CANDIDATES,
-    // 이어 넘길 값(euid 등)은 표에 보이는 열만 — 숨긴 열의 매칭은 결과를 설명할 수 없다.
-    ...displayColumns
-      .filter((c) => entryKeyOf(c.key) !== null)
-      .map((c) => ({ source: c.key, label: c.label })),
-    // 응답값 열도 표에 보이는 것만 — 암호화 저장 칸은 암호문이라 검색할 수 없어 뺀다.
-    ...displayColumns
-      .filter((c) => filterableAnswerKeys.has(c.key))
-      .map((c) => ({ source: c.key, label: c.label })),
-    ...buildColumnCandidates(contactScheme).filter(
-      (c) =>
-        c.source === 'system.resid' ||
-        c.source.startsWith('attrs.') ||
-        c.source.startsWith('pii.'),
-    ),
-  ];
-  const builderClauses = parseProfilesClausesFromUrl(sp.col, sp.q, sp.op, columnCandidates);
-  const headerClauses = parseProfilesHeaderFiltersFromUrl(sp.hcol, sp.hm, sp.hv, columnCandidates);
-  // UI 가 상호배타를 강제하므로 정상 흐름에선 한쪽만 존재.
-  // URL 직접 조작으로 둘 다 있으면 AND 결합으로 무해하게 처리 (조사 대상과 동일).
-  const clauses: FilterClause[] = [
-    ...builderClauses,
-    ...headerClauses.map((c, i) => ({
-      condition: c.condition,
-      op: builderClauses.length === 0 && i === 0 ? null : ('AND' as const),
-    })),
-  ];
-
-  // 번호(ID) 열 노출 판정 — 엑셀 내보내기와 조건부 규칙 공유(설문 설정 기준, 매칭 무관).
-  // 목록 쿼리보다 먼저 조회해 고아 sort(컨택 없는데 ?sort=resid 잔존 URL)를 순번 정렬로 폴백한다.
-  // attrs.<key> 정렬은 표시 스킴에 있는 컬럼만 허용 (URL 직접 조작 가드) — 없으면 순번 폴백.
-  const { hasContacts } = await getSurveyContactStats(surveyId, scope);
-  const visibleAttrsSortKeys = new Set(
-    displayColumns.map((c) => c.key).filter((k) => k.startsWith('attrs.')),
-  );
-  const sort =
-    (!hasContacts && args.sort === 'resid') ||
-    (args.sort.startsWith('attrs.') && !visibleAttrsSortKeys.has(args.sort))
-      ? 'idx'
-      : args.sort;
+  const { displayColumns } = query;
 
   const [{ rows, total, page: clampedPage }, qs, groups] = await Promise.all([
     listResponsesForProfiles({
@@ -195,14 +122,15 @@ export async function ProfilesScreen({
       scope,
       share,
       pageSize: PROFILES_PAGE_SIZE,
-      page: args.page,
-      status: args.status,
-      sort,
-      dir: args.dir,
-      view: args.view,
-      clauses,
-      answerChoices,
-      includeBrowserSignals: showBrowserSignals,
+      page: query.page,
+      status: query.status,
+      sort: query.sort,
+      dir: query.dir,
+      view: query.view,
+      clauses: query.clauses,
+      answerChoices: query.answerChoices,
+      // 브라우저 ID·기기 사양은 모든 주체에게 컬럼 설정대로 보인다(ADR-0047).
+      includeBrowserSignals: true,
     }),
     db
       .select({
@@ -243,15 +171,38 @@ export async function ProfilesScreen({
       ? await loadProfileAnswerValues(
           rows.map((r) => r.id),
           answerColumnKeys,
-          answerChoices,
+          query.answerChoices,
         )
       : {};
+
+  // 클라이언트 링크 — 행 id 둘을 불투명 값으로 바꾸고 그 id 로 찾는 두 사전도 같이 바꾼다(ADR-0047).
+  const shown =
+    viewer.kind === 'clientLink'
+      ? projectProfilesForClientLink({
+          rows,
+          answerValues,
+          piiByTarget,
+          linkId: viewer.linkId,
+          viewKeys: viewer.responseView,
+        })
+      : { rows, answerValues, piiByTarget };
+  const rowAction: ProfilesRowAction =
+    viewer.kind === 'console'
+      ? { kind: 'menu', canManage: canManageResponses }
+      : viewer.responseView
+        ? { kind: 'view' }
+        : { kind: 'none' };
+  // 내려받기는 지금 화면의 조건(쪽 번호 제외)을 그대로 싣는다 — 화면에서 본 목록 그대로가 파일이 된다.
+  const exportHref =
+    viewer.kind === 'clientLink' && viewer.exportHref !== undefined
+      ? withQuery(viewer.exportHref, profilesConditionQuery(sp))
+      : undefined;
 
   // currentStepId(페이지 step ID) → 대표 질문 order/번호 역매핑. 진행중 응답의 N/M·Qx 표기에 사용.
   const stepLocations = Object.fromEntries(buildStepLocationMap(qs, groups));
   const totalSteps = qs.length;
 
-  const hasFilter = clauses.length > 0 || hasActiveFilters({ status: args.status });
+  const hasFilter = query.clauses.length > 0 || hasActiveFilters({ status: query.status });
 
   return (
     // 응답 내역은 컬럼 설정으로 열이 늘 수 있어 다른 운영 탭(max-w-7xl)보다 넓게 쓴다
@@ -259,10 +210,10 @@ export async function ProfilesScreen({
       <div className="mb-4 flex items-center justify-between">
         <div>
           <h2 className="text-xl font-bold text-gray-900">
-            {args.view === 'deleted' ? '삭제된 응답' : '응답 내역'}
+            {query.view === 'deleted' ? '삭제된 응답' : '응답 내역'}
           </h2>
           <p className="text-sm text-slate-500">
-            {args.view === 'deleted'
+            {query.view === 'deleted'
               ? `삭제된 응답 — ${total.toLocaleString('ko-KR')}건. 복원하면 통계에 다시 포함됩니다.`
               : `응답자별 세션 트래킹 — ${total.toLocaleString('ko-KR')}건`}
           </p>
@@ -275,47 +226,53 @@ export async function ProfilesScreen({
             컬럼 설정
           </Link>
         )}
+        {exportHref !== undefined && (
+          // 파일 응답이라 클라이언트 라우터가 가로채지 않게 일반 링크로 둔다(Next Link 가 아니다).
+          <a href={exportHref} download className={buttonVariants({ variant: 'outline' })}>
+            엑셀 다운로드
+          </a>
+        )}
       </div>
 
       <Card>
         <CardContent className="px-5 py-4">
           <div className="mb-4">
             <ProfilesFilterBar
-              initialClauses={builderClauses.map((c) => ({
+              initialClauses={query.builderClauses.map((c) => ({
                 op: c.op,
                 source: c.condition.source,
                 value: c.condition.value,
               }))}
-              initialStatus={args.status}
-              columnCandidates={columnCandidates}
+              initialStatus={query.status}
+              columnCandidates={query.columnCandidates}
               showDeleted={canManageResponses}
             />
           </div>
 
           {total === 0 && !hasFilter ? (
             <EmptyState
-              message={args.view === 'deleted' ? '삭제된 응답이 없습니다' : '아직 응답이 없습니다'}
-              description={args.view === 'deleted' ? '응답을 삭제하면 여기에 모입니다' : '응답이 들어오면 여기에 표시됩니다'}
+              message={query.view === 'deleted' ? '삭제된 응답이 없습니다' : '아직 응답이 없습니다'}
+              description={query.view === 'deleted' ? '응답을 삭제하면 여기에 모입니다' : '응답이 들어오면 여기에 표시됩니다'}
             />
           ) : (
             <ProfilesTable
-              rows={rows}
+              rows={shown.rows}
               total={total}
               page={clampedPage}
               pageSize={PROFILES_PAGE_SIZE}
-              sort={sort}
-              dir={args.dir}
+              sort={query.sort}
+              dir={query.dir}
               stepLocations={stepLocations}
               totalSteps={totalSteps}
               surveyId={surveyId}
-              view={args.view}
-              hasContacts={hasContacts}
+              view={query.view}
+              hasContacts={query.hasContacts}
               basePath={basePath}
-              canManageResponses={canManageResponses}
+              rowAction={rowAction}
               columnScheme={displayColumns}
-              piiByTarget={piiByTarget}
-              answerValues={answerValues}
-              filterableAnswerKeys={[...filterableAnswerKeys]}
+              piiByTarget={shown.piiByTarget}
+              answerValues={shown.answerValues}
+              filterableAnswerKeys={[...query.filterableAnswerKeys]}
             />
           )}
         </CardContent>
