@@ -59,6 +59,10 @@ delete process.env['SOLAPI_API_SECRET'];
 delete process.env['SOLAPI_SENDER_NUMBER'];
 delete process.env['SOLAPI_WEBHOOK_SECRET'];
 delete process.env['SOLAPI_RCS_BRAND_ID'];
+delete process.env['SOLAPI_RELAY_URL'];
+delete process.env['SOLAPI_RELAY_TOKEN'];
+delete process.env['SOLAPI_READ_API_KEY'];
+delete process.env['SOLAPI_READ_API_SECRET'];
 
 // signals.ts 가 module-level 에서 salt 부재 시 throw 하므로 dummy 부여.
 process.env['DUPLICATE_DETECTION_SALT'] ??= 'test-salt-do-not-use-in-prod';

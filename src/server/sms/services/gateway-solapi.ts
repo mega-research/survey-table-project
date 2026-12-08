@@ -71,6 +71,17 @@ export interface SolapiConfig {
    * RCS 를 못 받는 번호에는 솔라피가 LMS 로 대체 발송한다.
    */
   rcsBrandId: string | null;
+  /**
+   * 고정 IP 중계(Cloud Run + Cloud NAT, `workers/solapi-relay`). 솔라피는 발송 권한이 있는 키에 고정 공인 IP 를
+   * 강제하는데 Vercel 은 나가는 IP 가 고정이 아니다 — 있으면 발송 키로 서명한 호출을 이 주소로 보낸다.
+   * 중계는 키를 모르고 서명된 요청을 `api.solapi.com` 으로 넘기기만 한다. 없으면 솔라피로 바로(사무실 IP 시험).
+   */
+  relay: { url: string; token: string } | null;
+  /**
+   * 조회 전용 키(발송 권한 없음 — 허용 IP 를 비워 둘 수 있다). 있으면 조회는 이 키로 솔라피에 바로 가서
+   * 중계가 멈춰도 발송 확인 창 · 결과 재조정이 돈다. 없으면 조회도 발송 키로(중계가 있으면 중계로).
+   */
+  readKey: { apiKey: string; apiSecret: string } | null;
 }
 
 /** 실제 발송에 필요한 env 넷. 하나라도 빠지면 솔라피 구현은 선택되지 않는다. */
@@ -83,6 +94,15 @@ export const SOLAPI_REQUIRED_ENV = [
 
 /** 메시지 타입을 바꾸는 설정 하나(선택) */
 export const SOLAPI_RCS_BRAND_ENV = 'SOLAPI_RCS_BRAND_ID';
+
+/** 고정 IP 중계 — 주소 · 토큰 짝(선택). 하나만 있으면 설정이 없는 것으로 본다. */
+export const SOLAPI_RELAY_ENV = ['SOLAPI_RELAY_URL', 'SOLAPI_RELAY_TOKEN'] as const;
+
+/** 조회 전용 키 — 키 · 시크릿 짝(선택). 하나만 있으면 설정이 없는 것으로 본다. */
+export const SOLAPI_READ_KEY_ENV = ['SOLAPI_READ_API_KEY', 'SOLAPI_READ_API_SECRET'] as const;
+
+/** 중계에 실어 보내는 토큰 헤더 — 중계(`workers/solapi-relay`)가 같은 이름을 본다. */
+export const SOLAPI_RELAY_TOKEN_HEADER = 'x-solapi-relay-token';
 
 function digitsOf(value: string | null | undefined): string {
   return (value ?? '').replace(/[^0-9]/g, '');
@@ -104,12 +124,32 @@ export function readSolapiConfig(
   }
   const senderNumber = digitsOf(envValue(env, 'SOLAPI_SENDER_NUMBER'));
   if (senderNumber === '') return null;
+
+  // 짝 설정은 반쪽이면 「연결 전」 — 조용히 솔라피로 바로 가서 403 을 받는 대신 화면 머리에 드러난다.
+  const relayUrl = envValue(env, 'SOLAPI_RELAY_URL').replace(/\/+$/, '');
+  const relayToken = envValue(env, 'SOLAPI_RELAY_TOKEN');
+  if ((relayUrl === '') !== (relayToken === '')) return null;
+  if (relayUrl !== '' && !isHttpsUrl(relayUrl)) return null;
+  const readApiKey = envValue(env, 'SOLAPI_READ_API_KEY');
+  const readApiSecret = envValue(env, 'SOLAPI_READ_API_SECRET');
+  if ((readApiKey === '') !== (readApiSecret === '')) return null;
+
   return {
     apiKey: envValue(env, 'SOLAPI_API_KEY'),
     apiSecret: envValue(env, 'SOLAPI_API_SECRET'),
     senderNumber,
     rcsBrandId: envValue(env, SOLAPI_RCS_BRAND_ENV) || null,
+    relay: relayUrl === '' ? null : { url: relayUrl, token: relayToken },
+    readKey: readApiKey === '' ? null : { apiKey: readApiKey, apiSecret: readApiSecret },
   };
+}
+
+function isHttpsUrl(value: string): boolean {
+  try {
+    return new URL(value).protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -293,6 +333,11 @@ export interface SolapiGatewayDeps {
 interface RequestOptions {
   /** 로그에 남는 호출 이름 */
   op: string;
+  /**
+   * 발송(그룹 만들기 · 메시지 넣기 · 발송)인가 조회인가 — 키와 경로가 갈린다. 발송은 언제나 발송 키이고 중계가
+   * 있으면 중계로, 조회는 조회 전용 키가 있으면 그 키로 솔라피에 바로 간다(`SolapiConfig.relay` · `readKey`).
+   */
+  kind: 'send' | 'read';
   method: 'GET' | 'POST' | 'PUT';
   path: string;
   query?: Record<string, string | undefined>;
@@ -320,6 +365,7 @@ export function createSolapiSmsGateway(config: SolapiConfig, deps: SolapiGateway
     logger.warn(
       {
         op: options.op,
+        via: routeOf(options.kind).relay ? 'relay' : 'direct',
         kind: error.kind,
         code: error.code,
         httpStatus,
@@ -332,26 +378,39 @@ export function createSolapiSmsGateway(config: SolapiConfig, deps: SolapiGateway
   }
 
   /** 요청 한 번. 실패해도 다시 보내지 않는다. */
+  /** 이 호출의 키와 나갈 길. */
+  function routeOf(kind: RequestOptions['kind']): {
+    key: { apiKey: string; apiSecret: string };
+    relay: SolapiConfig['relay'];
+  } {
+    if (kind === 'read' && config.readKey) return { key: config.readKey, relay: null };
+    return { key: { apiKey: config.apiKey, apiSecret: config.apiSecret }, relay: config.relay };
+  }
+
   async function request<T>(options: RequestOptions, schema: z.ZodType<T>): Promise<T> {
-    const url = new URL(options.path, SOLAPI_API_BASE_URL);
+    const route = routeOf(options.kind);
+    const url = new URL(options.path, route.relay ? `${route.relay.url}/` : SOLAPI_API_BASE_URL);
     for (const [key, value] of Object.entries(options.query ?? {})) {
       if (value !== undefined) url.searchParams.set(key, value);
     }
     const startedAt = Date.now();
 
+    const headers: Record<string, string> = {
+      Authorization: buildSolapiAuthorization({
+        apiKey: route.key.apiKey,
+        apiSecret: route.key.apiSecret,
+        date: now().toISOString(),
+        salt: salt(),
+      }),
+      'Content-Type': 'application/json',
+    };
+    if (route.relay) headers[SOLAPI_RELAY_TOKEN_HEADER] = route.relay.token;
+
     let response: Response;
     try {
       response = await fetch(url, {
         method: options.method,
-        headers: {
-          Authorization: buildSolapiAuthorization({
-            apiKey: config.apiKey,
-            apiSecret: config.apiSecret,
-            date: now().toISOString(),
-            salt: salt(),
-          }),
-          'Content-Type': 'application/json',
-        },
+        headers,
         body: options.body === undefined ? null : JSON.stringify(options.body),
         signal: AbortSignal.timeout(timeoutMs),
         cache: 'no-store',
@@ -393,7 +452,7 @@ export function createSolapiSmsGateway(config: SolapiConfig, deps: SolapiGateway
   }
 
   async function fetchGroup(groupId: string): Promise<SolapiGroup> {
-    return request({ op: 'getGroup', method: 'GET', path: groupPath(groupId) }, groupSchema);
+    return request({ op: 'getGroup', kind: 'read', method: 'GET', path: groupPath(groupId) }, groupSchema);
   }
 
   function toPayload(message: SmsGatewayMessage) {
@@ -417,6 +476,7 @@ export function createSolapiSmsGateway(config: SolapiConfig, deps: SolapiGateway
       const group = await request(
         {
           op: 'createGroup',
+          kind: 'send',
           method: 'POST',
           path: '/messages/v4/groups',
           body: {
@@ -437,6 +497,7 @@ export function createSolapiSmsGateway(config: SolapiConfig, deps: SolapiGateway
       if (messages.length === 0) return { accepted: [], rejected: [] };
       const options: RequestOptions = {
         op: 'addMessages',
+        kind: 'send',
         method: 'PUT',
         path: groupPath(groupId, '/messages'),
         body: { messages: messages.map(toPayload) },
@@ -472,6 +533,7 @@ export function createSolapiSmsGateway(config: SolapiConfig, deps: SolapiGateway
     async sendGroup(groupId) {
       const options: RequestOptions = {
         op: 'sendGroup',
+        kind: 'send',
         method: 'POST',
         path: groupPath(groupId, '/send'),
         // 「이미 발송됨」은 성공이다.
@@ -498,6 +560,7 @@ export function createSolapiSmsGateway(config: SolapiConfig, deps: SolapiGateway
       const page = await request(
         {
           op: 'listGroupMessages',
+          kind: 'read',
           method: 'GET',
           path: groupPath(groupId, '/messages'),
           query: { limit: String(SMS_GATEWAY_LIST_PAGE), startKey: opts?.startKey || undefined },
@@ -531,14 +594,17 @@ export function createSolapiSmsGateway(config: SolapiConfig, deps: SolapiGateway
     },
 
     async getDailyQuota() {
-      const { quota } = await request({ op: 'getDailyQuota', method: 'GET', path: '/quota/v1/me' }, quotaSchema);
+      const { quota } = await request(
+        { op: 'getDailyQuota', kind: 'read', method: 'GET', path: '/quota/v1/me' },
+        quotaSchema,
+      );
       // 문서에 「남은 건수」 필드가 없다 — 파일 머리 「문서로 못 닫은 것」 1.
       return { remaining: quota, limit: quota };
     },
 
     async getBalance() {
       const { balance, point } = await request(
-        { op: 'getBalance', method: 'GET', path: '/cash/v1/balance' },
+        { op: 'getBalance', kind: 'read', method: 'GET', path: '/cash/v1/balance' },
         balanceSchema,
       );
       // 발송은 포인트 → 캐시 순으로 차감된다. 쓸 수 있는 금액은 둘의 합이다.
@@ -547,7 +613,13 @@ export function createSolapiSmsGateway(config: SolapiConfig, deps: SolapiGateway
 
     async getUnitPrice() {
       const price = await request(
-        { op: 'getUnitPrice', method: 'GET', path: '/pricing/v1/messaging', query: { countryId: '82' } },
+        {
+          op: 'getUnitPrice',
+          kind: 'read',
+          method: 'GET',
+          path: '/pricing/v1/messaging',
+          query: { countryId: '82' },
+        },
         pricingSchema,
       );
       return { lms: price.lms, rcsLms: rcsOn ? (price.rcs_lms ?? null) : null };
@@ -557,6 +629,7 @@ export function createSolapiSmsGateway(config: SolapiConfig, deps: SolapiGateway
       const page = await request(
         {
           op: 'listOptoutNumbers',
+          kind: 'read',
           method: 'GET',
           path: '/iam/v1/black',
           query: {

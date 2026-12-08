@@ -17,6 +17,7 @@
 - **표** — `sms_templates`(0180) · `sms_campaigns` · `sms_send_batches` · `sms_recipients`(0182) · `sms_optout_numbers`(0183) + 파기 스윕(0184). 열은 아래 「표와 열」.
 
 - **env** — `SOLAPI_API_KEY` · `SOLAPI_API_SECRET` · `SOLAPI_SENDER_NUMBER`(전사 발신번호 한 개) · `SOLAPI_WEBHOOK_SECRET`(결과 webhook 의 secret 헤더 — 없으면 webhook 은 401, 발송도 열리지 않는다) 넷이 다 있어야 실제로 나간다. 하나라도 비면 「연결 전」(운영 실 파티션은 막힘, 그 밖은 가짜 발송). `SOLAPI_RCS_BRAND_ID`(선택)가 있으면 RCS LMS + LMS 대체, 없으면 LMS. `SMS_FAKE_*`(QUOTA_REMAINING · BALANCE · UNIT_PRICE · NIGHT)는 가짜 발송의 막힘 화면 연습 값이다.
+- **고정 IP 중계** — 솔라피는 발송 권한이 있는 키에 고정 공인 IP 를 강제하고(리전 대역 · `0.0.0.0/0` 불가) Vercel 은 나가는 IP 가 고정이 아니다. `SOLAPI_RELAY_URL` · `SOLAPI_RELAY_TOKEN`(짝, https)이 있으면 발송 키로 서명한 호출이 Cloud Run 중계(`workers/solapi-relay` — Cloud NAT 예약 고정 IP)를 거친다. `SOLAPI_READ_API_KEY` · `SOLAPI_READ_API_SECRET`(짝, 조회 전용 키 — 허용 IP 비움)이 있으면 조회는 그 키로 솔라피에 바로 간다. **발송(그룹 만들기 · 메시지 넣기 · 발송)과 조회(그 밖 전부)는 `gateway-solapi` 의 `RequestOptions.kind` 가 가른다 — 솔라피 호출을 새로 더하면 이 칸을 정할 것.** 짝 중 하나만 있으면 「연결 전」이다. 중계 없이는 솔라피로 바로(사무실 IP 를 등록한 로컬 시험). 세팅은 `workers/solapi-relay/README.md`.
 
 ## 권한
 

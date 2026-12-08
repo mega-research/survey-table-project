@@ -51,6 +51,8 @@ const CONFIG: SolapiConfig = {
   apiSecret: API_SECRET,
   senderNumber: SENDER,
   rcsBrandId: null,
+  relay: null,
+  readKey: null,
 };
 
 const BODY_TEXT = '안내 본문입니다 설문 참여 링크: https://example.test/survey/i/abc12345';
@@ -68,6 +70,9 @@ interface Recorded {
   query: Record<string, string>;
   authorization: string | null;
   contentType: string | null;
+  /** 고정 IP 중계의 토큰 헤더 */
+  relayToken: string | null;
+  origin: string;
   body: unknown;
 }
 
@@ -82,6 +87,8 @@ async function record(request: Request): Promise<void> {
     query: Object.fromEntries(url.searchParams.entries()),
     authorization: request.headers.get('authorization'),
     contentType: request.headers.get('content-type'),
+    relayToken: request.headers.get('x-solapi-relay-token'),
+    origin: url.origin,
     body: text ? JSON.parse(text) : null,
   });
 }
@@ -95,8 +102,9 @@ function on(
   method: 'get' | 'post' | 'put',
   path: string,
   fixture: fixtures.SolapiFixture | (() => Response | Promise<Response>),
+  base: string = SOLAPI_API_BASE_URL,
 ) {
-  return http[method](`${SOLAPI_API_BASE_URL}${path}`, async ({ request }) => {
+  return http[method](`${base}${path}`, async ({ request }) => {
     await record(request);
     return typeof fixture === 'function' ? fixture() : reply(fixture);
   });
@@ -681,6 +689,107 @@ describe('개인정보 — 요청 · 응답 본문을 로그 · 오류에 싣지
   });
 });
 
+describe('고정 IP 중계 · 조회 전용 키', () => {
+  const RELAY_URL = 'https://relay.example.test';
+  const RELAY_TOKEN = 'relay-token-0123456789abcdef0123456789';
+  const READ_KEY = 'READONLYKEY000001';
+  const READ_SECRET = 'read-secret-do-not-use';
+  const relay = { url: RELAY_URL, token: RELAY_TOKEN };
+  const readKey = { apiKey: READ_KEY, apiSecret: READ_SECRET };
+  const apiKeyOf = (r: Recorded | undefined) => /apiKey=([^,]+),/.exec(r?.authorization ?? '')?.[1];
+
+  function sendHandlers(base: string) {
+    return [
+      on('post', '/messages/v4/groups', fixtures.groupCreated, base),
+      on('put', `/messages/v4/groups/${GROUP_ID}/messages`, fixtures.messagesAdded, base),
+      on('post', `/messages/v4/groups/${GROUP_ID}/send`, fixtures.groupSent, base),
+    ];
+  }
+
+  async function sendThree(gw: SmsGateway): Promise<void> {
+    const { groupId } = await gw.createGroup({ campaignId: 'c', batchId: 'b' });
+    await gw.addMessages(groupId, MESSAGES);
+    await gw.sendGroup(groupId);
+  }
+
+  it('중계가 있으면 발송 호출 셋(그룹 만들기 · 메시지 넣기 · 발송)은 중계 주소로, 발송 키 서명 + 중계 토큰을 싣는다', async () => {
+    server.use(...sendHandlers(RELAY_URL));
+    await sendThree(gateway({ relay, readKey }));
+    expect(requests.map((r) => `${r.origin} ${r.method} ${r.path}`)).toEqual([
+      `${RELAY_URL} POST /messages/v4/groups`,
+      `${RELAY_URL} PUT /messages/v4/groups/${GROUP_ID}/messages`,
+      `${RELAY_URL} POST /messages/v4/groups/${GROUP_ID}/send`,
+    ]);
+    for (const r of requests) {
+      expect(r.relayToken).toBe(RELAY_TOKEN);
+      expect(apiKeyOf(r)).toBe(API_KEY);
+    }
+  });
+
+  it('조회 전용 키가 있으면 조회는 솔라피로 바로, 조회 키로 서명하고 중계 토큰을 싣지 않는다', async () => {
+    server.use(
+      on('get', '/cash/v1/balance', fixtures.balance),
+      on('get', '/quota/v1/me', fixtures.quota),
+    );
+    const gw = gateway({ relay, readKey });
+    await gw.getBalance();
+    await gw.getDailyQuota();
+    expect(requests).toHaveLength(2);
+    for (const r of requests) {
+      expect(r.origin).toBe(SOLAPI_API_BASE_URL);
+      expect(apiKeyOf(r)).toBe(READ_KEY);
+      expect(r.relayToken).toBeNull();
+    }
+  });
+
+  it('조회 전용 키가 없으면 조회도 발송 키로 중계를 거친다', async () => {
+    server.use(on('get', '/cash/v1/balance', fixtures.balance, RELAY_URL));
+    await gateway({ relay }).getBalance();
+    expect(requests[0]?.origin).toBe(RELAY_URL);
+    expect(requests[0]?.relayToken).toBe(RELAY_TOKEN);
+    expect(apiKeyOf(requests[0])).toBe(API_KEY);
+  });
+
+  it('중계가 없으면 발송도 솔라피로 바로 — 조회 키가 있어도 발송은 발송 키다', async () => {
+    server.use(...sendHandlers(SOLAPI_API_BASE_URL));
+    await sendThree(gateway({ readKey }));
+    for (const r of requests) {
+      expect(r.origin).toBe(SOLAPI_API_BASE_URL);
+      expect(r.relayToken).toBeNull();
+      expect(apiKeyOf(r)).toBe(API_KEY);
+    }
+  });
+
+  it('중계가 토큰을 거절하면(401) 인증 오류로 옮긴다', async () => {
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    server.use(
+      on(
+        'post',
+        '/messages/v4/groups',
+        () => HttpResponse.json({ errorCode: 'RelayUnauthorized' }, { status: 401 }),
+        RELAY_URL,
+      ),
+    );
+    const error = await catchGatewayError(() => gateway({ relay }).createGroup({ campaignId: 'c', batchId: 'b' }));
+    expect(error.kind).toBe('auth');
+    expect(error.code).toBe('RelayUnauthorized');
+  });
+
+  it('중계가 솔라피에 닿지 못하면(502 · 504) 연결 불가로 옮긴다', async () => {
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    server.use(
+      on(
+        'post',
+        '/messages/v4/groups',
+        () => HttpResponse.json({ errorCode: 'RelayUpstreamTimeout' }, { status: 504 }),
+        RELAY_URL,
+      ),
+    );
+    const error = await catchGatewayError(() => gateway({ relay }).createGroup({ campaignId: 'c', batchId: 'b' }));
+    expect(error.kind).toBe('unavailable');
+  });
+});
+
 describe('설정 읽기', () => {
   const FULL = {
     SOLAPI_API_KEY: API_KEY,
@@ -695,7 +804,29 @@ describe('설정 읽기', () => {
       apiSecret: API_SECRET,
       senderNumber: SENDER,
       rcsBrandId: null,
+      relay: null,
+      readKey: null,
     });
+  });
+
+  it('고정 IP 중계는 주소 · 토큰 짝으로 켠다 — 주소 끝의 / 는 떼고 https 만 받는다', () => {
+    const token = 'x'.repeat(32);
+    expect(
+      readSolapiConfig({ ...FULL, SOLAPI_RELAY_URL: ' https://relay.example.test/ ', SOLAPI_RELAY_TOKEN: token })?.relay,
+    ).toEqual({ url: 'https://relay.example.test', token });
+    // 짝이 안 맞거나 https 가 아니면 「연결 전」 — 반쪽 설정이 조용히 직접 호출로 새지 않게
+    expect(readSolapiConfig({ ...FULL, SOLAPI_RELAY_URL: 'https://relay.example.test' })).toBeNull();
+    expect(readSolapiConfig({ ...FULL, SOLAPI_RELAY_TOKEN: token })).toBeNull();
+    expect(readSolapiConfig({ ...FULL, SOLAPI_RELAY_URL: 'http://relay.example.test', SOLAPI_RELAY_TOKEN: token })).toBeNull();
+    expect(readSolapiConfig({ ...FULL, SOLAPI_RELAY_URL: '중계', SOLAPI_RELAY_TOKEN: token })).toBeNull();
+  });
+
+  it('조회 전용 키는 키 · 시크릿 짝으로 켠다 — 반쪽이면 「연결 전」', () => {
+    expect(
+      readSolapiConfig({ ...FULL, SOLAPI_READ_API_KEY: ' RK ', SOLAPI_READ_API_SECRET: ' RS ' })?.readKey,
+    ).toEqual({ apiKey: 'RK', apiSecret: 'RS' });
+    expect(readSolapiConfig({ ...FULL, SOLAPI_READ_API_KEY: 'RK' })).toBeNull();
+    expect(readSolapiConfig({ ...FULL, SOLAPI_READ_API_SECRET: 'RS' })).toBeNull();
   });
 
   it.each(Object.keys(FULL))('%s 가 없거나 비었으면 설정이 없다', (key) => {
