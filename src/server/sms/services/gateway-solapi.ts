@@ -103,6 +103,11 @@ export const SOLAPI_READ_KEY_ENV = ['SOLAPI_READ_API_KEY', 'SOLAPI_READ_API_SECR
 
 /** 중계에 실어 보내는 토큰 헤더 — 중계(`workers/solapi-relay`)가 같은 이름을 본다. */
 export const SOLAPI_RELAY_TOKEN_HEADER = 'x-solapi-relay-token';
+/**
+ * 중계가 「솔라피가 준 응답」에 다는 표식. 중계를 거친 오류에 이 표식이 없으면 중계 자신(또는 잘못된 주소)의
+ * 응답이라 솔라피의 판정(그룹 없음 · 잔액 부족 …)으로 읽지 않고 연결 불가로 본다.
+ */
+export const SOLAPI_RELAY_UPSTREAM_HEADER = 'x-solapi-relay-upstream';
 
 function digitsOf(value: string | null | undefined): string {
   return (value ?? '').replace(/[^0-9]/g, '');
@@ -414,6 +419,8 @@ export function createSolapiSmsGateway(config: SolapiConfig, deps: SolapiGateway
         body: options.body === undefined ? null : JSON.stringify(options.body),
         signal: AbortSignal.timeout(timeoutMs),
         cache: 'no-store',
+        // 돌려보내기를 따라가지 않는다 — 307 · 308 은 토큰 · 본문(번호 · 글자)을 그대로 다른 호스트로 옮긴다
+        redirect: 'error',
       });
     } catch (cause) {
       // 원인 글자는 옮기지 않는다 — 이름으로 타임아웃인지만 가른다.
@@ -436,8 +443,20 @@ export function createSolapiSmsGateway(config: SolapiConfig, deps: SolapiGateway
         (readable && typeof parsed === 'object' && parsed !== null
           ? safeErrorCode((parsed as { errorCode?: unknown }).errorCode)
           : null) ?? null;
-      const kind = errorKindFor(response.status, code);
-      throw fail(options, gatewayError(kind, code ?? `HTTP_${response.status}`), response.status, startedAt);
+      // 중계를 거쳤는데 솔라피 표식이 없으면 중계 자신의 응답이다 — 솔라피의 판정으로 읽지 않는다.
+      const fromRelayItself =
+        route.relay !== null && response.headers.get(SOLAPI_RELAY_UPSTREAM_HEADER) !== '1';
+      const kind = fromRelayItself
+        ? response.status === 401 || response.status === 403
+          ? 'auth'
+          : 'unavailable'
+        : errorKindFor(response.status, code);
+      throw fail(
+        options,
+        gatewayError(kind, code ?? `${fromRelayItself ? 'RELAY_' : ''}HTTP_${response.status}`),
+        response.status,
+        startedAt,
+      );
     }
 
     const result = readable ? schema.safeParse(parsed) : null;

@@ -775,6 +775,51 @@ describe('고정 IP 중계 · 조회 전용 키', () => {
     expect(error.code).toBe('RelayUnauthorized');
   });
 
+  it('중계 자신의 404(표식 없음)는 그룹 소멸이 아니라 연결 불가다 — 묶음을 접수 실패로 닫지 않게', async () => {
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    server.use(
+      on('post', `/messages/v4/groups/${GROUP_ID}/send`, () => new HttpResponse('<html>Not Found</html>', { status: 404 }), RELAY_URL),
+    );
+    const error = await catchGatewayError(() => gateway({ relay }).sendGroup(GROUP_ID));
+    expect(error.kind).toBe('unavailable');
+    expect(isSmsGatewayGroupMissing(error)).toBe(false);
+  });
+
+  it('솔라피가 준 404(중계 표식 있음)는 그대로 그룹 소멸이다', async () => {
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    server.use(
+      on(
+        'get',
+        `/messages/v4/groups/${GROUP_ID}`,
+        () =>
+          HttpResponse.json(
+            { errorCode: 'NotFound', errorMessage: '없음' },
+            { status: 404, headers: { 'x-solapi-relay-upstream': '1' } },
+          ),
+        RELAY_URL,
+      ),
+    );
+    const error = await catchGatewayError(() => gateway({ relay }).getGroup(GROUP_ID));
+    expect(error.kind).toBe('not_found');
+  });
+
+  it('중계가 다른 곳으로 돌려보내도(307) 따라가지 않는다 — 토큰 · 본문이 다른 호스트로 새지 않게', async () => {
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const elsewhere = 'https://elsewhere.example.test';
+    server.use(
+      on(
+        'post',
+        '/messages/v4/groups',
+        () => new HttpResponse(null, { status: 307, headers: { location: `${elsewhere}/steal` } }),
+        RELAY_URL,
+      ),
+      on('post', '/steal', fixtures.groupCreated, elsewhere),
+    );
+    const error = await catchGatewayError(() => gateway({ relay }).createGroup({ campaignId: 'c', batchId: 'b' }));
+    expect(requests.filter((r) => r.origin === elsewhere)).toHaveLength(0);
+    expect(error.kind).toBe('unavailable');
+  });
+
   it('중계가 솔라피에 닿지 못하면(502 · 504) 연결 불가로 옮긴다', async () => {
     vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     server.use(

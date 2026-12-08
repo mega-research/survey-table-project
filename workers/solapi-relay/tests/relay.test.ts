@@ -3,6 +3,8 @@ import { describe, expect, test, vi } from 'vitest';
 import {
   EGRESS_IP_PATH,
   RELAY_TOKEN_HEADER,
+  RELAY_UPSTREAM_HEADER,
+  rejectBeforeBody,
   SOLAPI_ORIGIN,
   type Fetcher,
   type RelayLog,
@@ -161,5 +163,37 @@ describe('나가는 IP 확인', () => {
   test('토큰이 없으면 알려 주지 않는다', async () => {
     const response = await handleRelayRequest(relayRequest(EGRESS_IP_PATH, { token: null }), env, okFetcher());
     expect(response.status).toBe(401);
+  });
+});
+
+describe('Codex 1회차 반영', () => {
+  test('솔라피가 준 응답에는 출처 표식을 단다 — 앱이 중계 자신의 404 를 그룹 소멸로 읽지 않게', async () => {
+    const response = await handleRelayRequest(relayRequest('/messages/v4/groups/G1'), env, okFetcher({}, 404));
+    expect(response.status).toBe(404);
+    expect(response.headers.get(RELAY_UPSTREAM_HEADER)).toBe('1');
+    const own = await handleRelayRequest(relayRequest('/x', { token: null }), env, okFetcher());
+    expect(own.headers.get(RELAY_UPSTREAM_HEADER)).toBeNull();
+  });
+
+  test('본문을 읽기 전에 토큰을 본다 — 토큰 없는 요청은 본문을 모으지 않고 401', () => {
+    const noToken = rejectBeforeBody('/messages/v4/groups/G1/messages', null, env);
+    expect(noToken?.status).toBe(401);
+    expect(rejectBeforeBody('/messages/v4/groups/G1/messages', 'wrong', env)?.status).toBe(401);
+    expect(rejectBeforeBody('/messages/v4/groups/G1/messages', TOKEN, env)).toBeNull();
+    expect(rejectBeforeBody('/healthz', null, env)).toBeNull();
+  });
+
+  test('솔라피가 헤더를 준 뒤 본문을 늦게 주다 끊겨도 504 로 답한다', async () => {
+    const stalled = vi.fn<Fetcher>(async () => {
+      const body = new ReadableStream({
+        start(controller) {
+          controller.error(new DOMException('timed out', 'TimeoutError'));
+        },
+      });
+      return new Response(body, { status: 200 });
+    });
+    const response = await handleRelayRequest(relayRequest('/cash/v1/balance'), env, stalled);
+    expect(response.status).toBe(504);
+    await expect(response.json()).resolves.toMatchObject({ errorCode: 'RelayUpstreamTimeout' });
   });
 });

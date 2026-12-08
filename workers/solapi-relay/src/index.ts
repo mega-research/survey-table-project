@@ -19,6 +19,11 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 
 export const SOLAPI_ORIGIN = 'https://api.solapi.com';
 export const RELAY_TOKEN_HEADER = 'x-solapi-relay-token';
+/**
+ * 솔라피가 준 응답에 다는 출처 표식. 앱은 표식 없는 오류(중계 자신 · 잘못된 주소의 404 등)를 솔라피의 판정으로
+ * 읽지 않는다 — 중계 주소가 틀려 404 가 났는데 「그룹이 사라졌다」로 읽으면 묶음을 접수 실패로 닫아 버린다.
+ */
+export const RELAY_UPSTREAM_HEADER = 'x-solapi-relay-upstream';
 /** 메시지 넣기 한 번(최대 1,000건)이 넉넉히 드는 크기. Cloud Run 요청 상한은 32MiB. */
 export const MAX_BODY_BYTES = 10 * 1024 * 1024;
 export const UPSTREAM_TIMEOUT_MS = 14_000;
@@ -141,10 +146,32 @@ export async function handleRelayRequest(
     );
   }
 
-  const responseHeaders = new Headers();
+  // 헤더를 받은 뒤 본문이 늦거나 끊겨도 같은 분류(504 · 502)로 답한다 — 중계 내부 오류(500)로 보이지 않게.
+  let upstreamBody: ArrayBuffer;
+  try {
+    upstreamBody = await upstream.arrayBuffer();
+  } catch (cause) {
+    const name = errorName(cause);
+    const timedOut = name === 'TimeoutError' || name === 'AbortError';
+    return done(
+      json(timedOut ? 504 : 502, { errorCode: timedOut ? 'RelayUpstreamTimeout' : 'RelayUpstreamError' }),
+      name,
+    );
+  }
+  const responseHeaders = new Headers({ [RELAY_UPSTREAM_HEADER]: '1' });
   const contentType = upstream.headers.get('content-type');
   if (contentType) responseHeaders.set('content-type', contentType);
-  return done(new Response(await upstream.arrayBuffer(), { status: upstream.status, headers: responseHeaders }));
+  return done(new Response(upstreamBody, { status: upstream.status, headers: responseHeaders }));
+}
+
+/**
+ * 본문을 읽기 **전에** 거를 요청 — 토큰이 맞지 않으면 401. 토큰 없는 요청이 본문(최대 10MiB)을 메모리에 쌓아
+ * 같은 인스턴스의 정상 발송을 끊지 못하게 한다. 상태 확인만 토큰 없이 통과한다.
+ */
+export function rejectBeforeBody(path: string, token: string | null, env: RelayEnv): Response | null {
+  if (path === '/healthz') return null;
+  if (relayTokenMatches(token, env.RELAY_TOKEN)) return null;
+  return json(401, { errorCode: 'RelayUnauthorized', errorMessage: 'relay token mismatch' });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -180,6 +207,18 @@ export function startRelayServer(env: RelayEnv, port: number): void {
   const server = createServer(async (req, res) => {
     try {
       const method = req.method ?? 'GET';
+      const rawToken = req.headers[RELAY_TOKEN_HEADER];
+      const early = rejectBeforeBody(
+        new URL(req.url ?? '/', 'http://relay.internal').pathname,
+        typeof rawToken === 'string' ? rawToken : null,
+        env,
+      );
+      if (early) {
+        res.setHeader('connection', 'close');
+        await writeResponse(res, early);
+        req.destroy();
+        return;
+      }
       const body = method === 'GET' || method === 'HEAD' ? undefined : await readBody(req);
       const headers = new Headers();
       for (const [key, value] of Object.entries(req.headers)) {
