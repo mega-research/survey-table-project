@@ -3,6 +3,7 @@
 #
 # 사용:
 #   pnpm worktree:new <브랜치> [시작점=HEAD]   # .claude/worktrees/<브랜치 이름의 / 를 - 로>
+#                                               # 시작점은 origin/main 처럼 원격 이름을 쓴다(뒤처진 로컬 브랜치는 거부)
 #   pnpm worktree:new <브랜치> --existing      # 이미 있는 브랜치를 체크아웃
 # 같은 이름의 워크트리가 이미 있으면 생성은 건너뛰고 링크·설치·검사만 다시 한다.
 #
@@ -27,6 +28,22 @@ fi
 WT="$MAIN/.claude/worktrees/${BRANCH//\//-}"
 
 cd "$MAIN"
+
+# 시작점이 로컬 브랜치인데 같은 이름의 origin 브랜치보다 뒤에 있으면 멈춘다. 로컬 main 은 아무도 갱신하지
+# 않아 몇 주 뒤처지기 쉽고(2026-12-08 — 119커밋 뒤의 main 에서 조용히 시작했다), 거기서 판 브랜치는 운영에
+# 없는 옛 코드 위에서 일하게 된다. 원격 이름(origin/main)이나 sha 는 그대로 쓴다.
+if [ ! -d "$WT" ] && [ "$FROM" != --existing ] && git show-ref --verify --quiet "refs/heads/$FROM"; then
+  git fetch --quiet origin "$FROM" 2>/dev/null || true
+  if git show-ref --verify --quiet "refs/remotes/origin/$FROM"; then
+    behind="$(git rev-list --count "$FROM..origin/$FROM")"
+    if [ "$behind" -gt 0 ]; then
+      echo "ERROR: 로컬 ${FROM} 이 origin/${FROM} 보다 ${behind}커밋 뒤에 있습니다." >&2
+      echo "       pnpm worktree:new ${BRANCH} origin/${FROM}  처럼 원격 이름으로 시작하세요." >&2
+      exit 2
+    fi
+  fi
+fi
+
 if [ -d "$WT" ]; then
   echo "[1/4] 워크트리 있음 — 생성 건너뜀: $WT"
 elif [ "$FROM" = --existing ]; then
