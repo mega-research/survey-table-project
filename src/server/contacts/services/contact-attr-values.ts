@@ -1,9 +1,9 @@
 import 'server-only';
 
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql, type SQL } from 'drizzle-orm';
 
 import { db } from '@/db';
-import { contactTargets, surveys } from '@/db/schema';
+import { contactTargets, surveyResponses, surveys } from '@/db/schema';
 import { isShownInMail } from '@/lib/contacts/mail-display-columns';
 import { normalizeContactColumnScheme } from '@/lib/operations/contacts-format';
 import {
@@ -42,6 +42,12 @@ export interface ListContactAttrValuesInput {
    * 필수다: 빠뜨린 호출이 설문 전체의 attrs 값을 외주에게 보내는 일이 타입상 생기지 않게.
    */
   share: FieldworkShare;
+  /**
+   * 살아 있는 응답이 이어진 대상의 값만 (ADR-0047 — 클라이언트 링크 응답 내역의 깔때기). 응답 내역은 응답 행
+   * 위의 표라, 미응답 대상의 값까지 내주면 응답 내역 칩만 연 링크로 명단 전체(조사 대상 탭이 닫혀 있어도)를
+   * 훑을 수 있다. 같은 파티션의 삭제되지 않은 응답만 센다.
+   */
+  respondedOnly?: boolean;
 }
 
 export interface ListContactAttrValuesResult {
@@ -108,6 +114,7 @@ export async function listContactAttrValues(
   await assertAttrColumnAllowed(surveyId, attrsKey, scope);
 
   const valueExpr = sql<string>`${contactTargets.attrs} ->> ${attrsKey}`;
+  const responded = input.respondedOnly === true ? respondedTargetCondition() : undefined;
 
   // 값 목록과 "빈 값 존재 여부" 를 한 번에 왕복한다.
   // 빈 값을 DISTINCT 목록에 섞지 않는 이유는 위 주석 참조 — 대신 LIMIT 1 존재 확인만
@@ -121,6 +128,7 @@ export async function listContactAttrValues(
           eq(contactTargets.surveyId, surveyId),
           targetScopeCondition(scope),
           shareTargetCondition(share),
+          responded,
           sql`${valueExpr} IS NOT NULL AND ${valueExpr} <> ''`,
         ),
       )
@@ -137,6 +145,7 @@ export async function listContactAttrValues(
           eq(contactTargets.surveyId, surveyId),
           targetScopeCondition(scope),
           shareTargetCondition(share),
+          responded,
           sql`(${valueExpr} IS NULL OR ${valueExpr} = '')`,
         ),
       )
@@ -155,6 +164,20 @@ export async function listContactAttrValues(
     truncated: shaped.overflowed,
     hasEmpty: emptyRows.length > 0,
   };
+}
+
+/** 같은 파티션의 삭제되지 않은 응답이 이어진 대상인가 — `respondedOnly` 의 술어. */
+function respondedTargetCondition(): SQL {
+  return sql`EXISTS (${db
+    .select({ one: sql`1` })
+    .from(surveyResponses)
+    .where(
+      and(
+        eq(surveyResponses.contactTargetId, contactTargets.id),
+        eq(surveyResponses.isTest, contactTargets.isTest),
+        isNull(surveyResponses.deletedAt),
+      ),
+    )})`;
 }
 
 /**

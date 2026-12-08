@@ -14,6 +14,17 @@ describe('scrubAccessTokensInUrl', () => {
     ['/i/Ab3dE', '/i/[Filtered]'],
     ['https://survey.example.com/api/i/keep', 'https://survey.example.com/api/i/keep'],
     ['/survey/abc?contest=1&invited=2', '/survey/abc?contest=1&invited=2'],
+    // 콘솔 목록의 검색값 — 명단 개인정보가 그대로 실린다(ADR-0047).
+    [
+      '/client/tok/responses?col=pii.%EC%97%B0%EB%9D%BD%EC%B2%98&q=010-1234-5678&op=&status=completed',
+      '/client/tok/responses?col=pii.%EC%97%B0%EB%9D%BD%EC%B2%98&q=[Filtered]&op=&status=completed',
+    ],
+    [
+      '/client/tok/responses/export?hcol=pii.x&hm=exact&hv=010-1234-5678',
+      '/client/tok/responses/export?hcol=pii.x&hm=exact&hv=[Filtered]',
+    ],
+    ['/surveys/s/operations/mail/campaigns/c?rq=a%40b.com', '/surveys/s/operations/mail/campaigns/c?rq=[Filtered]'],
+    ['/surveys?sq=1&faq=2', '/surveys?sq=1&faq=2'],
   ])('%s → %s', (input, expected) => {
     expect(scrubAccessTokensInUrl(input)).toBe(expected);
   });

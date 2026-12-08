@@ -156,7 +156,8 @@ GET    /api/legacy-guest-link/[surveyId]/[[...rest]]  # 옛 게스트 주소 다
 /client/[token]/responses         # 응답 내역 — 「응답 내역」 칩. **직원 응답 내역과 같은 본문**(profiles-screen, ADR-0047): 직원 컬럼 설정 그대로(개인정보 열 포함)
                                   # · 검색·조건·헤더 필터·정렬 같음 · 관리 칸 없음. 행의 응답 id·조사 대상 id 는 불투명 값으로 바꿔 나간다
                                   # (projectProfilesForClientLink). 딸린 칩 둘이 아래 둘을 연다(부모 AND, isClientLinkTabOpen)
-/client/[token]/responses/attr-values  # 헤더 깔때기의 명단 열 값 목록(Route Handler, ?key=) — 쿠키가 /api/rpc 에 안 실려 RPC 대신 이것. 401·404·403(스킴 밖)
+/client/[token]/responses/attr-values  # 헤더 깔때기의 명단 열 값 목록(Route Handler, ?key=) — 쿠키가 /api/rpc 에 안 실려 RPC 대신 이것.
+                                  # 직원 RPC 보다 좁다: 응답 내역에 보이는 명단 열만, 응답이 있는 대상의 값만(respondedOnly). 401·404·403
 /client/[token]/responses/[responseId]  # 응답 조회 — 「응답 조회」 칩. 주소 값은 응답 id 가 아니라 링크에 묶인 조회 키. 응답 수정 본문을 readOnly·externalViewer 로
 /client/[token]/responses/export  # 응답 내역 엑셀(Route Handler) — 「엑셀 다운로드」 칩. 화면의 열·조건 그대로(resolveProfilesQuery → loadResponseListTable), no-store
                                   # 관문은 assertClientLinkPageAccess(token, tab?) — 접속 전·닫힘은 입구로, 탭 밖은 notFound

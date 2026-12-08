@@ -83,6 +83,11 @@ export function profilesConditionQuery(sp: ProfilesSearchParams): string {
   return query.toString();
 }
 
+function firstValue(value: unknown): string | undefined {
+  const one = Array.isArray(value) ? value[0] : value;
+  return typeof one === 'string' ? one : undefined;
+}
+
 export interface ProfilesQuery {
   page: number;
   status: StatusFilter;
@@ -117,14 +122,18 @@ export async function resolveProfilesQuery(
   sp: ProfilesSearchParams,
   options: { allowDeletedView: boolean },
 ): Promise<ProfilesQuery> {
-  // col/q 는 다중 조건 필터로 전환돼 배열일 수 있다 — normalize 는 스칼라 파라미터만 받는다.
-  const requestedStatus =
-    sp.status === 'deleted' && !options.allowDeletedView ? undefined : sp.status;
+  // col/q 는 다중 조건 필터로 전환돼 배열일 수 있다 — normalize 는 스칼라 파라미터만 받는다. 같은 이름이 두 번 온
+  // 주소(손으로 고친 주소)는 page·status·sort·dir 도 배열로 오므로 첫 값으로 접는다(배열 그대로면 문자열 함수가 던진다).
+  const page = firstValue(sp.page);
+  const status = firstValue(sp.status);
+  const sortParam = firstValue(sp.sort);
+  const dirParam = firstValue(sp.dir);
+  const requestedStatus = status === 'deleted' && !options.allowDeletedView ? undefined : status;
   const args = normalizeListArgs({
-    ...(sp.page !== undefined ? { page: sp.page } : {}),
+    ...(page !== undefined ? { page } : {}),
     ...(requestedStatus !== undefined ? { status: requestedStatus } : {}),
-    ...(sp.sort !== undefined ? { sort: sp.sort } : {}),
-    ...(sp.dir !== undefined ? { dir: sp.dir } : {}),
+    ...(sortParam !== undefined ? { sort: sortParam } : {}),
+    ...(dirParam !== undefined ? { dir: dirParam } : {}),
   });
   const [loadedContactScheme, profileScheme, entryParamNames, answerSources, answerChoices] =
     await Promise.all([

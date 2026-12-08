@@ -113,22 +113,28 @@ export async function loadResponseListTable(
       ? withoutClientHiddenProfileColumns(guestColumns)
       : guestColumns;
 
+  const listArgs = {
+    surveyId,
+    scope,
+    status: query?.status ?? 'all',
+    sort: query?.sort ?? 'idx',
+    dir: query?.dir ?? 'desc',
+    view: 'active' as const,
+    clauses: query?.clauses ?? [],
+    answerChoices,
+    // 지나는 주체는 내부 계정(export.download)과 클라이언트 링크(설문 전체) — 외주 담당 범위로 깎지 않는다.
+    share: FIELDWORK_SHARE_ALL,
+    includeBrowserSignals: !options.maskPii,
+  };
+  // 조건이 있는 파일(클라이언트 링크)은 건수를 먼저 본다 — 상한을 넘으면 행을 읽지 않고 돌아간다(조건으로 좁히라는
+  // 안내가 시간 제한보다 먼저 나가게).
+  if (query) {
+    const { total: counted } = await listResponsesForProfiles({ ...listArgs, pageSize: 1, page: 1 });
+    if (counted > MAX_EXPORT_RESPONSES) return { kind: 'too_many', total: counted };
+  }
+
   const [{ rows, total }, questionRows, groups, { hasContacts }] = await Promise.all([
-    listResponsesForProfiles({
-      surveyId,
-      scope,
-      pageSize: MAX_EXPORT_RESPONSES,
-      page: 1,
-      status: query?.status ?? 'all',
-      sort: query?.sort ?? 'idx',
-      dir: query?.dir ?? 'desc',
-      view: 'active',
-      clauses: query?.clauses ?? [],
-      answerChoices,
-      // 지나는 주체는 내부 계정(export.download)과 클라이언트 링크(설문 전체) — 외주 담당 범위로 깎지 않는다.
-      share: FIELDWORK_SHARE_ALL,
-      includeBrowserSignals: !options.maskPii,
-    }),
+    listResponsesForProfiles({ ...listArgs, pageSize: MAX_EXPORT_RESPONSES, page: 1 }),
     db
       .select({
         id: questionsTable.id,

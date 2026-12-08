@@ -703,6 +703,13 @@ describe.skipIf(!isLocalDb)('클라이언트 링크 콘솔 (real local DB)', () 
       const { table } = await openClientResponses(token, { status: 'deleted' });
       expect(table!.view).toBe('active');
       expect(table!.total).toBe(2);
+      // 같은 이름이 두 번 온 주소도 화면이 깨지지 않는다(첫 값).
+      const dup = await openClientResponses(token, {
+        sort: ['idx', 'resid'],
+        dir: ['asc', 'desc'],
+      } as never);
+      expect(dup.table!.sort).toBe('idx');
+      expect(dup.table!.dir).toBe('asc');
     });
 
     it('엑셀 칩이 켜져야 내려받기 링크가 서고, 지금 조건(쪽 번호 제외)을 싣는다', async () => {
@@ -761,13 +768,41 @@ describe.skipIf(!isLocalDb)('클라이언트 링크 콘솔 (real local DB)', () 
         expect((await attrValues(token, '기관명')).status).toBe(401);
       });
 
-      it('명단 열의 값 목록을 주고, 스킴에 없는 열은 403 이다 · 캐시에 남기지 않는다', async () => {
+      it('응답이 있는 대상의 값만 주고, 응답 내역에 보이지 않는 열은 403 이다 · 캐시에 남기지 않는다', async () => {
         await seedStaffColumns();
+        // 미응답 대상 — 응답 내역 칩만 연 링크가 이 값을 훑으면 안 된다.
+        await db.insert(contactTargetsTable).values({
+          id: crypto.randomUUID(),
+          surveyId,
+          resid: 2,
+          isTest: false,
+          inviteCode: crypto.randomUUID().slice(0, 8),
+          attrs: { 기관명: '미응답업체', 메일용: '메일에만' },
+        });
+        // 조사 대상 목록에서는 숨기고 메일 표에만 보이는 열 — 직원 RPC 는 받지만 이 문은 받지 않는다.
+        const [row] = await db
+          .select({ scheme: surveysTable.contactColumns })
+          .from(surveysTable)
+          .where(eq(surveysTable.id, surveyId));
+        const scheme = row!.scheme as { columns: Array<Record<string, unknown>> };
+        await db
+          .update(surveysTable)
+          .set({
+            contactColumns: {
+              ...scheme,
+              columns: [
+                ...scheme.columns,
+                { key: '메일용', label: '메일용', source: 'attrs.메일용', order: 9, hidden: true, showInMail: true },
+              ],
+            } as never,
+          })
+          .where(eq(surveysTable.id, surveyId));
         const { token } = await enterWithResponses();
         const res = await attrValues(token, '기관명');
         expect(res.status).toBe(200);
         expect(res.headers.get('cache-control')).toBe('no-store');
         expect(await res.json()).toEqual({ values: [SECRET_ATTR], truncated: false, hasEmpty: false });
+        expect((await attrValues(token, '메일용')).status).toBe(403);
         expect((await attrValues(token, '스킴에없는열')).status).toBe(403);
       });
     });
@@ -839,6 +874,10 @@ describe.skipIf(!isLocalDb)('클라이언트 링크 콘솔 (real local DB)', () 
         // 정렬도 화면과 같다 — 순번 오름차순이면 첫 행이 1번.
         const asc = await sheetRows(await download(token, '?sort=idx&dir=asc'));
         expect(asc.slice(1).map((r) => r[0])).toEqual(['1', '2']);
+        // 같은 이름을 두 번 실은 주소도 첫 값으로 접는다 — 500 이 아니다.
+        const dup = await download(token, '?sort=idx&sort=resid&dir=asc&dir=desc&status=all&status=completed');
+        expect(dup.status).toBe(200);
+        expect((await sheetRows(dup)).slice(1).map((r) => r[0])).toEqual(['1', '2']);
       });
     });
 
