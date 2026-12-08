@@ -12,6 +12,8 @@
  *     다음 요청에서 입구로 간다.
  *  ④ **칸막이** — 다른 링크의 쿠키, 외주 실사 링크의 토큰으로는 아무것도 열리지 않는다.
  *  ⑤ **마스킹 투영** — 조사 대상 표에 원문·암호문·초대 토큰·컨택 id·메일 열이 오지 않는다.
+ *  ⑥ **응답 내역은 직원 화면과 한 벌**(ADR-0047) — 직원 컬럼 설정·검색·필터·정렬 그대로(개인정보 열 포함),
+ *     다만 응답 id·조사 대상 id 는 불투명한 값으로 바뀌어 나간다. 엑셀·헤더 깔때기 값 목록도 같은 관문.
  *
  * 실 DB 인 이유: 관문의 입력이 전부 조인 결과다(링크 행 × 설문 상태 × 탭 컬럼). 목이
  * 돌려주는 행은 테스트가 정한 행이라 조건이 무엇이든 통과한다.
@@ -24,8 +26,6 @@ import { db } from '@/db';
 import {
   contactPii as contactPiiTable,
   contactTargets as contactTargetsTable,
-  questions as questionsTable,
-  surveyAccessLinks as surveyAccessLinksTable,
   surveyResponses as responsesTable,
   surveys as surveysTable,
   surveyVersions as versionsTable,
@@ -34,12 +34,13 @@ import {
   users as usersTable,
 } from '@/db/schema';
 import type { ORPCContext } from '@/server/context';
-import { encryptAnswerValue } from '@/lib/crypto/response-pii';
+import { buildPiiRows } from '@/lib/crypto/contact-pii-repo';
+import { FILTER_SOURCE } from '@/lib/operations/filter-shared';
+import { LAST_QUESTION_HEADER } from '@/lib/operations/response-list-sheet';
+import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 import {
-  ClientLinkGoneError,
   decodeClientResponseViewKey,
   encodeClientResponseViewKey,
-  listClientResponses,
 } from '@/server/operations/services/client-responses';
 import {
   type ClientLinkTabs,
@@ -519,150 +520,207 @@ describe.skipIf(!isLocalDb)('클라이언트 링크 콘솔 (real local DB)', () 
       ]);
     });
 
+    // ── ADR-0047: 직원 응답 내역과 같은 본문 ────────────────────────────────────
+    // 연구원의 직원 컬럼 설정 — 명단 일반 열·개인정보 열·브라우저 ID 가 켜져 있다.
+    const PHONE = '010-2468-1357';
+    async function seedStaffColumns(): Promise<void> {
+      await db
+        .update(surveysTable)
+        .set({
+          contactColumns: {
+            version: 1,
+            headerRow: 1,
+            columns: [
+              { key: 'resid', label: '시스템ID', source: 'system.resid', order: 0 },
+              { key: '기관명', label: '기관명', source: 'attrs.기관명', order: 1 },
+              { key: '연락처', label: '연락처', source: 'pii.연락처', order: 2, piiType: 'phone' },
+            ],
+          },
+          profileColumns: {
+            version: 1,
+            columns: [
+              { key: 'sys.idx', label: '순번', order: 0 },
+              { key: 'attrs.기관명', label: '업소명', order: 1 },
+              { key: 'pii.연락처', label: '연락처', order: 2 },
+              { key: 'sys.deviceId', label: '브라우저 ID', order: 3 },
+              { key: 'sys.status', label: '상태', order: 4 },
+            ],
+          },
+        })
+        .where(eq(surveysTable.id, surveyId));
+      await db.insert(contactPiiTable).values(
+        buildPiiRows(targetId, [{ columnKey: '연락처', fieldType: 'phone', plain: PHONE }]),
+      );
+      await db
+        .update(responsesTable)
+        .set({ deviceId: 'device-abcdef-1234' })
+        .where(eq(responsesTable.id, responseIds[0]!));
+    }
+
+    type Node = { type?: unknown; props?: Record<string, unknown> } | null | undefined;
+    /** 서버 컴포넌트가 돌려준 트리에서 조건에 맞는 요소를 모두 찾는다(실행하지 않은 하위 컴포넌트는 그대로 둔다). */
+    function findAll(node: unknown, pred: (n: Node) => boolean, out: Node[] = []): Node[] {
+      if (Array.isArray(node)) {
+        for (const child of node) findAll(child, pred, out);
+        return out;
+      }
+      if (node === null || typeof node !== 'object') return out;
+      const n = node as Node;
+      if (pred(n)) out.push(n);
+      findAll(n?.props?.['children'], pred, out);
+      return out;
+    }
+
+    /** 클라이언트 응답 내역 페이지를 그리고, 브라우저로 가는 표 props 와 내려받기 링크를 꺼낸다. */
+    async function openClientResponses(token: string, searchParams: Record<string, string> = {}) {
+      const { default: Page } = await import('@/app/client/[token]/(console)/responses/page');
+      const { ProfilesScreen } = await import('@/app/_operations/profiles-screen');
+      const { ProfilesTable } = await import('@/features/operations/profiles/profiles-table');
+      const page = await Page({
+        params: Promise.resolve({ token }),
+        searchParams: Promise.resolve(searchParams),
+      });
+      const [screen] = findAll(page, (n) => n?.type === ProfilesScreen);
+      if (!screen) throw new Error('ProfilesScreen 없음');
+      const tree = await ProfilesScreen(screen.props as unknown as Parameters<typeof ProfilesScreen>[0]);
+      const [table] = findAll(tree, (n) => n?.type === ProfilesTable);
+      const exportLinks = findAll(tree, (n) => n?.type === 'a' && n.props?.['download'] === true);
+      return {
+        table: (table?.props ?? null) as Parameters<typeof ProfilesTable>[0] | null,
+        exportHref: (exportLinks[0]?.props?.['href'] as string | undefined) ?? null,
+        tree,
+      };
+    }
+
+    /** 같은 주소 조건으로 직원 화면(내부 콘솔)이 표에 넘기는 행 — 대조 기준. */
+    async function staffRows(searchParams: Record<string, string> = {}) {
+      const { ProfilesScreen } = await import('@/app/_operations/profiles-screen');
+      const { ProfilesTable } = await import('@/features/operations/profiles/profiles-table');
+      const tree = await ProfilesScreen({
+        surveyId,
+        basePath: `/surveys/${surveyId}/operations`,
+        viewer: { kind: 'console', capabilities: new Set(['responses.view']) },
+        scope: 'real',
+        share: FIELDWORK_SHARE_ALL,
+        searchParams,
+      });
+      const [table] = findAll(tree, (n) => n?.type === ProfilesTable);
+      return (table?.props ?? null) as Parameters<typeof ProfilesTable>[0] | null;
+    }
+
+    async function enterWithResponses(extra: Array<'responseView' | 'responsesExport'> = []) {
+      const entered = await issueAndEnter();
+      await admin.accessLinks.setClientTab({ surveyId, tab: 'responses', enabled: true });
+      for (const tab of extra) await admin.accessLinks.setClientTab({ surveyId, tab, enabled: true });
+      return entered;
+    }
+
     it('칩이 꺼져 있으면 응답 내역 주소는 notFound 다 — 새 링크는 꺼진 채 시작한다', async () => {
       const { token } = await issueAndEnter();
       await expect(assertClientLinkPageAccess(token, 'responses')).rejects.toThrow(
         'NEXT_NOT_FOUND',
       );
+      await expect(openClientResponses(token)).rejects.toThrow('NEXT_NOT_FOUND');
     });
 
-    it('켜면 기본 열만 싣고, 응답 id·조사 대상 id·IP 해시·고르지 않은 값은 오지 않는다', async () => {
-      const { token } = await issueAndEnter();
-      await admin.accessLinks.setClientTab({ surveyId, tab: 'responses', enabled: true });
-      const viewer = await assertClientLinkPageAccess(token, 'responses');
+    it('직원 컬럼 설정 그대로 — 명단 열·개인정보 열·브라우저 ID 가 보인다', async () => {
+      await seedStaffColumns();
+      const { token } = await enterWithResponses();
+      const { table } = await openClientResponses(token);
+      const staff = await staffRows();
 
-      // 화면이 하는 것과 같은 호출이다 — 관문이 돌려준 설문 id 로 읽는다.
-      const page = await listClientResponses(viewer.surveyId, {});
-      const serialized = JSON.stringify(page);
+      expect(table!.columnScheme.map((c) => c.key)).toEqual(
+        staff!.columnScheme.map((c) => c.key),
+      );
+      expect(table!.columnScheme.map((c) => c.label)).toEqual(
+        expect.arrayContaining(['순번', '업소명', '연락처', '브라우저 ID', '상태']),
+      );
+      const serialized = JSON.stringify(table);
+      expect(serialized).toContain(SECRET_ATTR);
+      expect(serialized).toContain(PHONE);
+      expect(serialized).toContain('device-a');
+      // 삭제·테스트 응답은 없다 — 실 파티션의 살아 있는 응답 둘.
+      expect(table!.total).toBe(2);
+      // 관리 칸이 없다 — 칩이 꺼졌으니 행 끝도 없다.
+      expect(table!.rowAction).toEqual({ kind: 'none' });
+    });
 
-      expect(page.columns).toEqual(['순번', '상태', '시작일시', '종료일시', '소요시간']);
-      // 삭제된 응답·테스트 응답은 없다 — 실 파티션의 살아 있는 응답 둘.
-      expect(page.total).toBe(2);
-      expect(page.rows).toHaveLength(2);
+    it('응답 id·조사 대상 id 는 브라우저로 가지 않는다 — 조회 칩이 꺼져도 켜져도', async () => {
+      await seedStaffColumns();
+      const { token } = await enterWithResponses();
+      const off = JSON.stringify((await openClientResponses(token)).table);
+      for (const id of responseIds) expect(off).not.toContain(id);
+      expect(off).not.toContain(targetId);
+
+      await admin.accessLinks.setClientTab({ surveyId, tab: 'responseView', enabled: true });
+      const on = (await openClientResponses(token)).table!;
+      const serialized = JSON.stringify(on);
       for (const id of responseIds) expect(serialized).not.toContain(id);
       expect(serialized).not.toContain(targetId);
-      expect(serialized).not.toContain(SECRET_IP);
-      expect(serialized).not.toContain(SECRET_EUID);
-      expect(serialized).not.toContain(SECRET_ATTR);
+      // 그래도 개인정보 칸은 그 행에 붙어 있다 — 키를 함께 바꿔 끼웠다.
+      const completedRow = on.rows.find((r) => r.status === 'completed')!;
+      expect(on.piiByTarget[completedRow.contactTargetId!]).toEqual({ 연락처: PHONE });
     });
 
-    it('상태 칸은 내부와 같은 알약이다 — 이탈 위치가 함께 온다', async () => {
-      const page = await listClientResponses(surveyId, {});
-      const statuses = page.rows.map((row) => row.cells[1]);
-      expect(statuses).toContainEqual({ kind: 'status', label: '완료', tone: 'green' });
-      expect(statuses).toContainEqual(
-        expect.objectContaining({ kind: 'status', label: '이탈', sub: expect.stringContaining('3/33') }),
+    it('응답 조회 칩이 켜지면 행 끝이 「조회」이고 행 id 는 그 링크에서만 풀리는 조회 키다', async () => {
+      const [completed, dropped] = responseIds;
+      const { token, linkId } = await enterWithResponses(['responseView']);
+      const { table } = await openClientResponses(token);
+      expect(table!.rowAction).toEqual({ kind: 'view' });
+      expect(table!.basePath).toBe(`/client/${token}/responses`);
+      const keys = table!.rows.map((r) => r.id);
+      expect(keys.every((k) => /^[A-Za-z0-9._-]+$/.test(k))).toBe(true);
+      expect(keys.map((k) => decodeClientResponseViewKey(linkId, k)).sort()).toEqual(
+        [completed, dropped].sort(),
       );
+      expect(decodeClientResponseViewKey(crypto.randomUUID(), keys[0]!)).toBeNull();
+      expect(decodeClientResponseViewKey(linkId, `${keys[0]!.slice(0, -2)}AA`)).toBeNull();
+      expect(decodeClientResponseViewKey(linkId, completed!)).toBeNull();
     });
 
-    it('연구원이 고른 열이 순서대로 서고, 고른 이어 넘길 값만 나온다 — 고르지 않은 명단 값·IP 해시는 없다', async () => {
-      await db
-        .update(surveysTable)
-        .set({ endRedirects: { passParams: ['euid'] } })
-        .where(eq(surveysTable.id, surveyId));
-      const { token } = await issueAndEnter();
-      await admin.accessLinks.setClientTab({ surveyId, tab: 'responses', enabled: true });
-      await admin.accessLinks.setClientResponseColumns({
-        surveyId,
-        keys: ['sys.idx', 'entry.euid', 'sys.status'],
-        expectedVersion: 0,
-      });
-      const viewer = await assertClientLinkPageAccess(token, 'responses');
+    it('검색·조건·헤더 필터·상태·정렬이 직원 화면과 같은 행을 돌려준다', async () => {
+      await seedStaffColumns();
+      const { token } = await enterWithResponses();
+      const cases: Array<{ sp: Record<string, string>; total: number }> = [
+        { sp: {}, total: 2 },
+        { sp: { status: 'completed' }, total: 1 },
+        { sp: { col: FILTER_SOURCE.ALL, q: SECRET_ATTR.slice(0, 3) }, total: 1 },
+        { sp: { hcol: 'status', hm: 'in', hv: 'drop' }, total: 1 },
+        { sp: { sort: 'idx', dir: 'asc' }, total: 2 },
+      ];
+      for (const { sp, total } of cases) {
+        const client = (await openClientResponses(token, sp)).table!;
+        const staff = (await staffRows(sp))!;
+        expect({ sp, total: client.total }).toEqual({ sp, total });
+        expect(client.rows.map((r) => r.idx)).toEqual(staff.rows.map((r) => r.idx));
+        expect(client.sort).toBe(staff.sort);
+        expect(client.dir).toBe(staff.dir);
+      }
+    });
 
-      const page = await listClientResponses(viewer.surveyId, {});
-      const serialized = JSON.stringify(page);
-      expect(page.columns).toEqual(['순번', 'euid', '상태']);
-      // 이번에는 euid 를 골랐다 — 값이 칸에 온다.
-      const completedRow = page.rows.find((row) =>
-        row.cells.some((cell) => cell.kind === 'status' && cell.label === '완료'),
+    it('휴지통 보기는 없다 — status=deleted 는 전체로 접는다', async () => {
+      const { token } = await enterWithResponses();
+      const { table } = await openClientResponses(token, { status: 'deleted' });
+      expect(table!.view).toBe('active');
+      expect(table!.total).toBe(2);
+    });
+
+    it('엑셀 칩이 켜져야 내려받기 링크가 서고, 지금 조건(쪽 번호 제외)을 싣는다', async () => {
+      const { token } = await enterWithResponses();
+      expect((await openClientResponses(token)).exportHref).toBeNull();
+      await admin.accessLinks.setClientTab({ surveyId, tab: 'responsesExport', enabled: true });
+      expect((await openClientResponses(token)).exportHref).toBe(
+        `/client/${token}/responses/export`,
       );
-      expect(completedRow?.cells[1]).toEqual({ kind: 'text', text: SECRET_EUID });
-      expect(serialized).not.toContain(SECRET_ATTR);
-      expect(serialized).not.toContain(SECRET_IP);
-      for (const id of responseIds) expect(serialized).not.toContain(id);
-      expect(serialized).not.toContain(targetId);
-    });
-
-    it('행에 손으로 넣은 개인정보·IP 해시·없는 열은 목록에 서지 않는다 — 읽기가 다시 거른다', async () => {
-      await issueAndEnter();
-      await db
-        .update(surveyAccessLinksTable)
-        .set({
-          clientResponseColumns: {
-            version: 9,
-            keys: ['sys.idx', 'pii.담당자', 'sys.ipHash', 'attrs.기관명', 'sys.status'],
-          },
-        })
-        .where(eq(surveyAccessLinksTable.surveyId, surveyId));
-
-      const page = await listClientResponses(surveyId, {});
-      const serialized = JSON.stringify(page);
-      // attrs.기관명 은 명단 컬럼 스킴에 없는 열이라 이 설문에서는 고를 수 없다 — 함께 빠진다.
-      expect(page.columns).toEqual(['순번', '상태']);
-      expect(serialized).not.toContain(SECRET_IP);
-      expect(serialized).not.toContain(SECRET_ATTR);
-    });
-
-    it('응답값 열은 평문 칸만 — 암호화 저장 칸은 고를 수 없고, 손으로 넣어도 값이 나가지 않는다', async () => {
-      const plainId = crypto.randomUUID();
-      const encryptedId = crypto.randomUUID();
-      await db.insert(questionsTable).values([
-        // 문항코드가 있어야 내보내기 변수가 서고, 응답값 열 후보도 그 변수에서 나온다.
-        { id: plainId, surveyId, type: 'text', title: '추천 의향 이유', order: 0, questionCode: 'Q1' },
-        {
-          id: encryptedId,
-          surveyId,
-          type: 'text',
-          title: '응답자 성명',
-          order: 1,
-          questionCode: 'Q2',
-          piiEncrypted: true,
-        },
-      ]);
-      await db
-        .update(responsesTable)
-        .set({ questionResponses: { [plainId]: '가격이 합리적', [encryptedId]: 'ENC-SECRET' } })
-        .where(eq(responsesTable.id, responseIds[0]!));
-      await issueAndEnter();
-
-      const columns = await admin.accessLinks.clientResponseColumns({ surveyId });
-      expect(columns.candidates.map((c) => c.key)).toContain(`answer.${plainId}`);
-      expect(columns.candidates.map((c) => c.key)).not.toContain(`answer.${encryptedId}`);
-      await expect(
-        admin.accessLinks.setClientResponseColumns({
-          surveyId,
-          keys: [`answer.${encryptedId}`],
-          expectedVersion: 0,
-        }),
-      ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
-
-      await admin.accessLinks.setClientResponseColumns({
-        surveyId,
-        keys: [`answer.${plainId}`],
-        expectedVersion: 0,
+      const { exportHref } = await openClientResponses(token, {
+        status: 'completed',
+        sort: 'idx',
+        dir: 'asc',
+        page: '2',
       });
-      const chosen = await listClientResponses(surveyId, {});
-      expect(chosen.columns).toEqual(['순번', '추천 의향 이유']);
-      expect(JSON.stringify(chosen)).toContain('가격이 합리적');
-
-      // 손으로 암호화 칸을 넣어도 읽기가 뺀다 — 그 로더는 암호문을 복호화한다.
-      await db
-        .update(surveyAccessLinksTable)
-        .set({ clientResponseColumns: { version: 5, keys: ['sys.idx', `answer.${encryptedId}`] } })
-        .where(eq(surveyAccessLinksTable.surveyId, surveyId));
-      const forced = await listClientResponses(surveyId, {});
-      expect(forced.columns).toEqual(['순번']);
-      expect(JSON.stringify(forced)).not.toContain('ENC-SECRET');
-    });
-
-    it('상태로 좁힌다 — 휴지통 보기는 없다', async () => {
-      const completed = await listClientResponses(surveyId, { status: 'completed' });
-      expect(completed.total).toBe(1);
-      expect(completed.status).toBe('completed');
-      // 삭제된 응답을 보는 값은 전체로 접는다 — 복원 권한이 없는 사람의 보기가 아니다.
-      const deleted = await listClientResponses(surveyId, { status: 'deleted' });
-      expect(deleted.status).toBe('all');
-      expect(deleted.total).toBe(2);
+      expect(exportHref).toBe(
+        `/client/${token}/responses/export?status=completed&sort=idx&dir=asc`,
+      );
     });
 
     // ── 딸린 칩 둘 (.scratch/client-link-response-extras) ──────────────────────
@@ -681,67 +739,37 @@ describe.skipIf(!isLocalDb)('클라이언트 링크 콘솔 (real local DB)', () 
       }
     });
 
-    it('응답 조회가 켜진 목록만 행마다 조회 키를 싣는다 — 응답 id 는 어디에도 없고, 키는 그 링크에서만 풀린다', async () => {
-      const [completed, dropped, deleted, test] = responseIds;
-      const { linkId } = await issueAndEnter();
-      const off = JSON.stringify(await listClientResponses(surveyId, {}, { linkId }));
-      for (const id of responseIds) expect(off).not.toContain(id);
+    describe('헤더 깔때기 값 목록', () => {
+      async function attrValues(token: string, key: string) {
+        const { GET } = await import(
+          '@/app/client/[token]/(console)/responses/attr-values/route'
+        );
+        const { NextRequest } = await import('next/server');
+        const req = new NextRequest(
+          `http://localhost:3000/client/${token}/responses/attr-values?key=${encodeURIComponent(key)}`,
+          { headers: requestState.headers },
+        );
+        return GET(req, { params: Promise.resolve({ token }) });
+      }
 
-      const on = await listClientResponses(surveyId, {}, { linkId, viewKeys: true });
-      const serialized = JSON.stringify(on);
-      // 응답 id 는 진행 중 실응답의 쓰기 권한이다 — 조회 키에도 평문으로 들어 있지 않다.
-      for (const id of responseIds) expect(serialized).not.toContain(id);
-      expect(serialized).not.toContain(targetId);
-      const keys = on.rows.map((r) => r.viewId!);
-      expect(keys.every((k) => /^[A-Za-z0-9._-]+$/.test(k))).toBe(true);
-      expect(keys.map((k) => decodeClientResponseViewKey(linkId, k)).sort()).toEqual(
-        [completed, dropped].sort(),
-      );
-      expect(keys.map((k) => decodeClientResponseViewKey(linkId, k))).not.toContain(deleted);
-      expect(keys.map((k) => decodeClientResponseViewKey(linkId, k))).not.toContain(test);
-      // 다른 링크·손상된 키는 풀리지 않는다.
-      expect(decodeClientResponseViewKey(crypto.randomUUID(), keys[0]!)).toBeNull();
-      expect(decodeClientResponseViewKey(linkId, `${keys[0]!.slice(0, -2)}AA`)).toBeNull();
-      expect(decodeClientResponseViewKey(linkId, completed!)).toBeNull();
-    });
-
-    it('관문이 승인한 링크가 그사이 닫히면 다른 링크의 열 설정으로 접지 않는다', async () => {
-      const { linkId } = await issueAndEnter();
-      await admin.accessLinks.close({ surveyId, linkId });
-      await admin.accessLinks.issue({ surveyId, kind: 'client', password: PASSWORD });
-      await expect(listClientResponses(surveyId, {}, { linkId })).rejects.toBeInstanceOf(
-        ClientLinkGoneError,
-      );
-    });
-
-    it('개인정보 저장을 나중에 끈 문항의 옛 암호문 답은 목록·엑셀에서 비운다', async () => {
-      const questionId = crypto.randomUUID();
-      await db.insert(questionsTable).values({
-        id: questionId,
-        surveyId,
-        type: 'text',
-        title: '담당자 연락처',
-        order: 0,
-        questionCode: 'Q9',
+      it('응답 내역 칩이 꺼져 있으면 404, 세션이 없으면 401 이다', async () => {
+        await seedStaffColumns();
+        const { token } = await issueAndEnter();
+        expect((await attrValues(token, '기관명')).status).toBe(404);
+        await admin.accessLinks.setClientTab({ surveyId, tab: 'responses', enabled: true });
+        requestState.headers = new Headers();
+        expect((await attrValues(token, '기관명')).status).toBe(401);
       });
-      await db
-        .update(responsesTable)
-        .set({ questionResponses: { [questionId]: encryptAnswerValue('010-1234-5678') } })
-        .where(eq(responsesTable.id, responseIds[0]!));
-      await db
-        .update(responsesTable)
-        .set({ questionResponses: { [questionId]: '평문 새 답' } })
-        .where(eq(responsesTable.id, responseIds[1]!));
-      const { linkId } = await issueAndEnter();
-      await admin.accessLinks.setClientResponseColumns({
-        surveyId,
-        keys: ['sys.idx', `answer.${questionId}`],
-        expectedVersion: 0,
+
+      it('명단 열의 값 목록을 주고, 스킴에 없는 열은 403 이다 · 캐시에 남기지 않는다', async () => {
+        await seedStaffColumns();
+        const { token } = await enterWithResponses();
+        const res = await attrValues(token, '기관명');
+        expect(res.status).toBe(200);
+        expect(res.headers.get('cache-control')).toBe('no-store');
+        expect(await res.json()).toEqual({ values: [SECRET_ATTR], truncated: false, hasEmpty: false });
+        expect((await attrValues(token, '스킴에없는열')).status).toBe(403);
       });
-      const page = await listClientResponses(surveyId, {}, { linkId });
-      const serialized = JSON.stringify(page);
-      expect(serialized).not.toContain('010-1234-5678');
-      expect(serialized).toContain('평문 새 답');
     });
 
     describe('엑셀 다운로드', () => {
@@ -779,27 +807,38 @@ describe.skipIf(!isLocalDb)('클라이언트 링크 콘솔 (real local DB)', () 
         expect(res.headers.get('location')).toContain(`/client/${token}`);
       });
 
-      it('화면의 열 그대로 · 실 파티션의 살아 있는 응답만 · 상태로 좁힌다 · 캐시에 남기지 않는다', async () => {
-        const { token } = await issueAndEnter();
-        await admin.accessLinks.setClientTab({ surveyId, tab: 'responses', enabled: true });
-        await admin.accessLinks.setClientTab({ surveyId, tab: 'responsesExport', enabled: true });
+      it('화면의 열 그대로(개인정보 포함) · 실 파티션의 살아 있는 응답만 · 조건을 싣는다 · 캐시에 남기지 않는다', async () => {
+        await seedStaffColumns();
+        const { token } = await enterWithResponses(['responsesExport']);
 
         const res = await download(token);
         expect(res.status).toBe(200);
         expect(res.headers.get('cache-control')).toBe('no-store');
         expect(res.headers.get('content-disposition')).toContain('attachment');
         const rows = await sheetRows(res);
-        const screen = await listClientResponses(surveyId, {});
-        expect(rows[0]).toEqual(screen.columns);
+        const screen = (await openClientResponses(token)).table!;
+        // 직원 목록 엑셀과 같은 조립이다 — 상태 열 뒤에 「멈춘 문항」 열이 하나 더 선다.
+        expect(rows[0]!.filter((h) => h !== LAST_QUESTION_HEADER)).toEqual(
+          screen.columnScheme.map((c) => c.label),
+        );
         expect(rows).toHaveLength(1 + 2);
         const flat = JSON.stringify(rows);
+        expect(flat).toContain(PHONE);
+        expect(flat).toContain(SECRET_ATTR);
         for (const id of responseIds) expect(flat).not.toContain(id);
-        expect(flat).not.toContain(SECRET_IP);
-        expect(flat).not.toContain(SECRET_EUID);
-        expect(flat).not.toContain(SECRET_ATTR);
+        expect(flat).not.toContain(targetId);
 
-        const completedOnly = await sheetRows(await download(token, '?status=completed'));
-        expect(completedOnly).toHaveLength(1 + 1);
+        expect(await sheetRows(await download(token, '?status=completed'))).toHaveLength(1 + 1);
+        const searched = await sheetRows(
+          await download(
+            token,
+            `?col=${FILTER_SOURCE.ALL}&q=${encodeURIComponent(SECRET_ATTR.slice(0, 3))}`,
+          ),
+        );
+        expect(searched).toHaveLength(1 + 1);
+        // 정렬도 화면과 같다 — 순번 오름차순이면 첫 행이 1번.
+        const asc = await sheetRows(await download(token, '?sort=idx&dir=asc'));
+        expect(asc.slice(1).map((r) => r[0])).toEqual(['1', '2']);
       });
     });
 

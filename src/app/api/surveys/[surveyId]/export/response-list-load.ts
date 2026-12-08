@@ -13,7 +13,13 @@ import {
   withoutAdminOnlyProfileColumns,
   withoutClientHiddenProfileColumns,
 } from '@/lib/operations/profile-columns-format';
-import { buildStepLocationMap } from '@/lib/operations/profiles-format';
+import type { FilterClause } from '@/lib/operations/filter-shared';
+import {
+  type SortDir,
+  type SortKey,
+  type StatusFilter,
+  buildStepLocationMap,
+} from '@/lib/operations/profiles-format';
 import {
   type ResponseListSheetInput,
   buildResponseListTable,
@@ -31,6 +37,7 @@ import {
   getProfileEntryParamNames,
 } from '@/server/read-models/profile-column-scheme';
 import { getQuestionGroupsBySurvey } from '@/server/read-models/survey-structure';
+import type { ProfileColumnDef } from '@/shared/contracts/operations';
 
 import { MAX_EXPORT_RESPONSES } from './raw-export-load';
 
@@ -43,14 +50,27 @@ function chunks<T>(items: readonly T[], size: number): T[][] {
   return out;
 }
 
+/**
+ * 화면에서 해석한 조회 조건(`app/_operations/profiles-query` 의 `resolveProfilesQuery`) — 주면 그 열·조건·
+ * 상태·정렬 그대로 전부 읽는다(클라이언트 링크 엑셀, ADR-0047). 없으면 직원 목록 엑셀처럼 조건 없이 전부.
+ */
+export interface ResponseListQuery {
+  displayColumns: ProfileColumnDef[];
+  clauses: FilterClause[];
+  status: StatusFilter;
+  sort: SortKey;
+  dir: SortDir;
+}
+
 export type ResponseListLoadResult =
   | { kind: 'ok'; headers: string[]; rows: (string | number)[][] }
   | { kind: 'too_many'; total: number };
 
 /**
  * 응답 내역 목록 엑셀의 재료 — **응답 내역 화면(`operations/profiles/page.tsx`)과 같은 함수들**로 같은
- * 열·같은 값을 만든다. 화면과 다른 것은 쪽을 나누지 않고 전부 읽는다는 것뿐이다(검색·필터 없음,
- * 화면 기본과 같은 순번 내림차순). 열 조립은 `lib/operations/response-list-sheet`.
+ * 열·같은 값을 만든다. 화면과 다른 것은 쪽을 나누지 않고 전부 읽는다는 것뿐이다. `query` 가 없으면 검색·필터
+ * 없이 화면 기본과 같은 순번 내림차순(직원 목록 엑셀), 있으면 그 조건 그대로(클라이언트 링크 엑셀).
+ * 열 조립은 `lib/operations/response-list-sheet`.
  *
  * `maskPii`(게스트가 받는 파일)면 개인정보로 암호화해 저장하는 응답값 열과 명단의 개인정보 열을 가린다
  * (`lib/crypto/export-pii-mask` — 성명은 마지막 글자만). 화면은 그 값을 그대로 보이지만 파일은 밖으로
@@ -62,8 +82,9 @@ export type ResponseListLoadResult =
 export async function loadResponseListTable(
   surveyId: string,
   scope: OperationsDataScope,
-  options: { maskPii: boolean; forClient: boolean },
+  options: { maskPii: boolean; forClient: boolean; query?: ResponseListQuery },
 ): Promise<ResponseListLoadResult> {
+  const query = options.query;
   const [contactScheme, profileScheme, entryParamNames, answerSources, answerChoices] =
     await Promise.all([
       getContactColumnScheme(surveyId, scope),
@@ -85,9 +106,12 @@ export async function loadResponseListTable(
     ? withoutAdminOnlyProfileColumns(configuredColumns)
     : configuredColumns;
   // 고객 계정이 받는 파일에는 시작일시·소요시간 열을 내지 않는다(화면과 같은 규칙) — 종료일시는 남는다.
-  const columns = options.forClient
-    ? withoutClientHiddenProfileColumns(guestColumns)
-    : guestColumns;
+  // 화면이 해석한 조건이 있으면 열도 그 화면의 것이다 — 화면 열 = 파일 열.
+  const columns = query
+    ? query.displayColumns
+    : options.forClient
+      ? withoutClientHiddenProfileColumns(guestColumns)
+      : guestColumns;
 
   const [{ rows, total }, questionRows, groups, { hasContacts }] = await Promise.all([
     listResponsesForProfiles({
@@ -95,13 +119,13 @@ export async function loadResponseListTable(
       scope,
       pageSize: MAX_EXPORT_RESPONSES,
       page: 1,
-      status: 'all',
-      sort: 'idx',
-      dir: 'desc',
+      status: query?.status ?? 'all',
+      sort: query?.sort ?? 'idx',
+      dir: query?.dir ?? 'desc',
       view: 'active',
-      clauses: [],
+      clauses: query?.clauses ?? [],
       answerChoices,
-      // 이 주소를 지나는 사람은 내부 계정뿐이다(export.download 관문) — 외주 담당 범위로 깎지 않는다.
+      // 지나는 주체는 내부 계정(export.download)과 클라이언트 링크(설문 전체) — 외주 담당 범위로 깎지 않는다.
       share: FIELDWORK_SHARE_ALL,
       includeBrowserSignals: !options.maskPii,
     }),

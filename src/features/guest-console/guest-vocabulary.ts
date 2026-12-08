@@ -105,9 +105,15 @@ export const CLIENT_RESPONSES_SEGMENT = 'responses';
 
 /**
  * 응답 내역 엑셀 내려받기 — 응답 내역 아래 Route Handler(`/client/<t>/responses/export`).
- * 응답 id 는 UUID 라 이 이름과 겹치지 않는다(조회 페이지 `/responses/<응답 id>` 와 형제).
+ * 조회 키는 `v1.` 로 시작해 이 이름과 겹치지 않는다(조회 페이지 `/responses/<조회 키>` 와 형제).
  */
 export const CLIENT_RESPONSES_EXPORT_SEGMENT = 'export';
+
+/**
+ * 응답 내역 헤더 깔때기의 명단 열 값 목록 — Route Handler(`/client/<t>/responses/attr-values?key=`, ADR-0047).
+ * 클라이언트 링크 쿠키는 `/api/rpc` 에 실리지 않아 RPC 대신 이 경로로 받는다.
+ */
+export const CLIENT_RESPONSES_ATTR_VALUES_SEGMENT = 'attr-values';
 
 /**
  * 클라이언트 링크의 탭 줄 — 게스트 탭에 응답 내역을 더한다. 응답 내역은 **응답 현황 바로 뒤**다
