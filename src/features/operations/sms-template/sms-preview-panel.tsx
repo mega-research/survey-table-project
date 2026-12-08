@@ -1,5 +1,7 @@
 'use client';
 
+import { useId } from 'react';
+
 import { eucKrByteLength } from '@/lib/sms/euc-kr';
 import {
   SMS_BODY_MAX_BYTES,
@@ -71,6 +73,8 @@ export function SmsPreviewPanel({
   sampleNote,
   hideHeading = false,
 }: Props) {
+  // 한 화면에 패널이 둘 설 수 있다(템플릿 편집의 오른쪽 칸 + 좁은 화면의 창) — 머리글 id 를 겹치지 않게 만든다.
+  const headingId = useId();
   const rendered = renderSmsPreview({ title, body, buttonLabel, sample, linkPlaceholder });
   const hasBlankTokens = [...rendered.title, ...rendered.body].some(
     (s) => s.kind === 'missing' || s.kind === 'empty',
@@ -80,10 +84,10 @@ export function SmsPreviewPanel({
   const titleIsEmpty = rendered.title.length === 0;
 
   return (
-    <section aria-labelledby="sms-preview-heading" className="space-y-3">
+    <section aria-labelledby={headingId} className="space-y-3">
       <div>
         <h2
-          id="sms-preview-heading"
+          id={headingId}
           className={hideHeading ? 'sr-only' : 'text-sm font-semibold text-gray-900'}
         >
           미리보기

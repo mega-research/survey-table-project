@@ -46,12 +46,11 @@ const field = (label: string) => screen.getByLabelText(label, { exact: false });
 const type = (label: string, value: string) =>
   fireEvent.change(field(label), { target: { value } });
 const saveButton = () => screen.getByRole('button', { name: '저장' });
-const previewRegion = () => screen.queryByRole('region', { name: '미리보기' });
-/** 미리보기는 바닥 줄 「미리보기」 버튼이 여는 창에 있다(메일 템플릿 편집과 같은 자리) — 닫혀 있으면 연다. */
-const preview = () => {
-  if (!previewRegion()) fireEvent.click(screen.getByRole('button', { name: '미리보기' }));
-  return screen.getByRole('region', { name: '미리보기' });
-};
+/**
+ * 오른쪽 칸의 미리보기 — 창(좁은 화면)이 닫혀 있으면 이것 하나뿐이다. 칸을 가리는 것은 CSS(lg 미만 hidden)라
+ * jsdom 에서는 늘 문서에 있다.
+ */
+const preview = () => screen.getByRole('region', { name: '미리보기' });
 
 describe('SmsTemplateEditForm', () => {
   beforeEach(() => {
@@ -124,12 +123,24 @@ describe('SmsTemplateEditForm', () => {
     expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('미리보기는 옆 칸에 늘 펼치지 않고 바닥 줄 「미리보기」 버튼이 창으로 연다', () => {
+  it('넓은 화면은 오른쪽 칸에 미리보기를 늘 띄우고, 좁은 화면만 바닥 줄 「미리보기」 버튼이 창으로 연다', () => {
     renderForm();
-    expect(previewRegion()).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '미리보기' }));
-    expect(screen.getByRole('dialog')).toBeTruthy();
+    // 오른쪽 칸 — 누르지 않아도 있고, 좁은 화면에서만 숨는다
+    const side = preview();
+    expect(side.parentElement?.className).toMatch(/\bhidden\b/);
+    expect(side.parentElement?.className).toMatch(/\blg:block\b/);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // 버튼은 좁은 화면에만 — 누르면 같은 미리보기가 창으로 열린다
+    const button = screen.getByRole('button', { name: '미리보기' });
+    expect(button.className).toMatch(/\blg:hidden\b/);
+    fireEvent.click(button);
     expect(within(screen.getByRole('dialog')).getByRole('region', { name: '미리보기' })).toBeTruthy();
+    // 두 패널이 함께 서도 머리글 id 가 겹치지 않는다(창이 열리면 뒤 칸은 보조기기에서 가려지므로 hidden 까지 센다)
+    const ids = screen
+      .getAllByRole('region', { name: '미리보기', hidden: true })
+      .map((r) => r.getAttribute('aria-labelledby'));
+    expect(new Set(ids).size).toBe(2);
   });
 
   it('미리보기는 명단 토큰을 샘플 대상 값으로 바꾸고 링크 줄 · 수신거부 문구를 붙인다', () => {
