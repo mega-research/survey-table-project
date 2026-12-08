@@ -9,7 +9,7 @@
 ## 설문 그룹 — 구조 쓰기와 목록
 
 그룹은 3단계까지 겹친다(`SURVEY_GROUP_MAX_DEPTH`, `shared/contracts/workspace-io`). 표의 제약은
-`src/db/schema/AGENTS.md` 의 `survey_groups`, 표면은 `workspace.surveyGroups.*` 다.
+`src/db/schema/workspace.md` 의 `survey_groups`, 표면은 `workspace.surveyGroups.*` 다.
 
 ### 구조 쓰기 다섯은 한 줄로 선다
 

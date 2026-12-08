@@ -1,3 +1,4 @@
+// 표·열 설명과 함정: ./surveys.md — 이 파일의 표·열을 더하거나 바꾸기 전에 읽는다.
 import { relations, sql } from 'drizzle-orm';
 import {
   boolean,
