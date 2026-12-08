@@ -51,6 +51,15 @@ delete process.env['CLOUDFLARE_R2_RESCUE_BUCKET'];
 delete process.env['CLOUDFLARE_R2_RESCUE_ACCESS_KEY'];
 delete process.env['CLOUDFLARE_R2_RESCUE_SECRET_KEY'];
 
+// 솔라피 — 셸이나 env 파일에서 진짜 키가 들어와도 테스트(단위 · 실DB)는 실제 문자를 보내지 않는다.
+// 키 넷이 다 있어야 실제 게이트웨이가 골라지므로(server/sms/services/gateway) 지우면 늘 「연결 전」이다.
+// 연결된 경우를 보는 테스트는 vi.stubEnv 로 가짜 값을 직접 채운다(가짜 키라 솔라피가 받지 않는다).
+delete process.env['SOLAPI_API_KEY'];
+delete process.env['SOLAPI_API_SECRET'];
+delete process.env['SOLAPI_SENDER_NUMBER'];
+delete process.env['SOLAPI_WEBHOOK_SECRET'];
+delete process.env['SOLAPI_RCS_BRAND_ID'];
+
 // signals.ts 가 module-level 에서 salt 부재 시 throw 하므로 dummy 부여.
 process.env['DUPLICATE_DETECTION_SALT'] ??= 'test-salt-do-not-use-in-prod';
 
