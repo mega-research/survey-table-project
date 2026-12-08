@@ -166,10 +166,15 @@ export async function handleRelayRequest(
 
 /**
  * 본문을 읽기 **전에** 거를 요청 — 토큰이 맞지 않으면 401. 토큰 없는 요청이 본문(최대 10MiB)을 메모리에 쌓아
- * 같은 인스턴스의 정상 발송을 끊지 못하게 한다. 상태 확인만 토큰 없이 통과한다.
+ * 같은 인스턴스의 정상 발송을 끊지 못하게 한다. 토큰 없이 통과하는 것은 `GET /healthz` 하나다.
  */
-export function rejectBeforeBody(path: string, token: string | null, env: RelayEnv): Response | null {
-  if (path === '/healthz') return null;
+export function rejectBeforeBody(
+  method: string,
+  path: string,
+  token: string | null,
+  env: RelayEnv,
+): Response | null {
+  if (method === 'GET' && path === '/healthz') return null;
   if (relayTokenMatches(token, env.RELAY_TOKEN)) return null;
   return json(401, { errorCode: 'RelayUnauthorized', errorMessage: 'relay token mismatch' });
 }
@@ -209,6 +214,7 @@ export function startRelayServer(env: RelayEnv, port: number): void {
       const method = req.method ?? 'GET';
       const rawToken = req.headers[RELAY_TOKEN_HEADER];
       const early = rejectBeforeBody(
+        method,
         new URL(req.url ?? '/', 'http://relay.internal').pathname,
         typeof rawToken === 'string' ? rawToken : null,
         env,

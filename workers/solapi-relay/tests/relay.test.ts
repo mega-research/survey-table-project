@@ -176,11 +176,13 @@ describe('Codex 1회차 반영', () => {
   });
 
   test('본문을 읽기 전에 토큰을 본다 — 토큰 없는 요청은 본문을 모으지 않고 401', () => {
-    const noToken = rejectBeforeBody('/messages/v4/groups/G1/messages', null, env);
+    const noToken = rejectBeforeBody('PUT', '/messages/v4/groups/G1/messages', null, env);
     expect(noToken?.status).toBe(401);
-    expect(rejectBeforeBody('/messages/v4/groups/G1/messages', 'wrong', env)?.status).toBe(401);
-    expect(rejectBeforeBody('/messages/v4/groups/G1/messages', TOKEN, env)).toBeNull();
-    expect(rejectBeforeBody('/healthz', null, env)).toBeNull();
+    expect(rejectBeforeBody('PUT', '/messages/v4/groups/G1/messages', 'wrong', env)?.status).toBe(401);
+    expect(rejectBeforeBody('PUT', '/messages/v4/groups/G1/messages', TOKEN, env)).toBeNull();
+    // 토큰 없이 통과하는 것은 GET /healthz 하나 — 다른 방법의 /healthz 는 본문을 모으기 전에 막는다
+    expect(rejectBeforeBody('GET', '/healthz', null, env)).toBeNull();
+    expect(rejectBeforeBody('POST', '/healthz', null, env)?.status).toBe(401);
   });
 
   test('솔라피가 헤더를 준 뒤 본문을 늦게 주다 끊겨도 504 로 답한다', async () => {

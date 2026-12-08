@@ -21,6 +21,7 @@ import {
 } from '../domain/sms-gateway';
 import {
   SOLAPI_API_BASE_URL,
+  SOLAPI_RELAY_UPSTREAM_HEADER,
   type SolapiConfig,
   buildSolapiAuthorization,
   createSolapiSmsGateway,
@@ -103,10 +104,16 @@ function on(
   path: string,
   fixture: fixtures.SolapiFixture | (() => Response | Promise<Response>),
   base: string = SOLAPI_API_BASE_URL,
+  /** 중계 주소에서 「솔라피가 준 응답」 표식을 달까 — 중계 자신의 응답을 흉내 낼 때만 false */
+  fromSolapi = true,
 ) {
   return http[method](`${base}${path}`, async ({ request }) => {
     await record(request);
-    return typeof fixture === 'function' ? fixture() : reply(fixture);
+    const response = typeof fixture === 'function' ? await fixture() : reply(fixture);
+    if (base === SOLAPI_API_BASE_URL || !fromSolapi) return response;
+    const headers = new Headers(response.headers);
+    headers.set(SOLAPI_RELAY_UPSTREAM_HEADER, '1');
+    return new Response(response.body, { status: response.status, headers });
   });
 }
 
@@ -768,6 +775,7 @@ describe('고정 IP 중계 · 조회 전용 키', () => {
         '/messages/v4/groups',
         () => HttpResponse.json({ errorCode: 'RelayUnauthorized' }, { status: 401 }),
         RELAY_URL,
+        false,
       ),
     );
     const error = await catchGatewayError(() => gateway({ relay }).createGroup({ campaignId: 'c', batchId: 'b' }));
@@ -778,7 +786,7 @@ describe('고정 IP 중계 · 조회 전용 키', () => {
   it('중계 자신의 404(표식 없음)는 그룹 소멸이 아니라 연결 불가다 — 묶음을 접수 실패로 닫지 않게', async () => {
     vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     server.use(
-      on('post', `/messages/v4/groups/${GROUP_ID}/send`, () => new HttpResponse('<html>Not Found</html>', { status: 404 }), RELAY_URL),
+      on('post', `/messages/v4/groups/${GROUP_ID}/send`, () => new HttpResponse('<html>Not Found</html>', { status: 404 }), RELAY_URL, false),
     );
     const error = await catchGatewayError(() => gateway({ relay }).sendGroup(GROUP_ID));
     expect(error.kind).toBe('unavailable');
@@ -812,12 +820,32 @@ describe('고정 IP 중계 · 조회 전용 키', () => {
         '/messages/v4/groups',
         () => new HttpResponse(null, { status: 307, headers: { location: `${elsewhere}/steal` } }),
         RELAY_URL,
+        false,
       ),
       on('post', '/steal', fixtures.groupCreated, elsewhere),
     );
     const error = await catchGatewayError(() => gateway({ relay }).createGroup({ campaignId: 'c', batchId: 'b' }));
     expect(requests.filter((r) => r.origin === elsewhere)).toHaveLength(0);
     expect(error.kind).toBe('unavailable');
+  });
+
+  it('표식 없는 응답은 성공 · 솔라피 판정으로 읽지 않는다 — 잘못 이어진 곳의 AlreadySent · 200 빈 몸', async () => {
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    server.use(
+      on(
+        'post',
+        `/messages/v4/groups/${GROUP_ID}/send`,
+        () => HttpResponse.json({ errorCode: 'AlreadySent' }, { status: 400 }),
+        RELAY_URL,
+        false,
+      ),
+      on('get', `/messages/v4/groups/${GROUP_ID}`, () => HttpResponse.json({}), RELAY_URL, false),
+    );
+    const sendError = await catchGatewayError(() => gateway({ relay }).sendGroup(GROUP_ID));
+    expect(sendError.kind).toBe('unavailable');
+    expect(sendError.code).not.toBe('AlreadySent');
+    const readError = await catchGatewayError(() => gateway({ relay }).getGroup(GROUP_ID));
+    expect(readError.kind).toBe('unavailable');
   });
 
   it('중계가 솔라피에 닿지 못하면(502 · 504) 연결 불가로 옮긴다', async () => {
@@ -828,6 +856,7 @@ describe('고정 IP 중계 · 조회 전용 키', () => {
         '/messages/v4/groups',
         () => HttpResponse.json({ errorCode: 'RelayUpstreamTimeout' }, { status: 504 }),
         RELAY_URL,
+        false,
       ),
     );
     const error = await catchGatewayError(() => gateway({ relay }).createGroup({ campaignId: 'c', batchId: 'b' }));

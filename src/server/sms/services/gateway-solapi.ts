@@ -438,25 +438,29 @@ export function createSolapiSmsGateway(config: SolapiConfig, deps: SolapiGateway
       readable = false;
     }
 
+    // 중계를 거쳤는데 솔라피 표식이 없으면 중계 자신(또는 잘못 이어진 곳)의 응답이다 — 성공이든 오류든 솔라피의
+    // 판정으로 읽지 않는다. 그 몸의 AlreadySent 가 「발송됨」이, 200 빈 몸이 「빈 목록」이 되면 안 된다.
+    if (route.relay !== null && response.headers.get(SOLAPI_RELAY_UPSTREAM_HEADER) !== '1') {
+      const relayCode =
+        readable && typeof parsed === 'object' && parsed !== null
+          ? safeErrorCode((parsed as { errorCode?: unknown }).errorCode)
+          : null;
+      const kind = response.status === 401 || response.status === 403 ? 'auth' : 'unavailable';
+      throw fail(
+        options,
+        gatewayError(kind, relayCode?.startsWith('Relay') ? relayCode : `RELAY_HTTP_${response.status}`),
+        response.status,
+        startedAt,
+      );
+    }
+
     if (!response.ok) {
       const code =
         (readable && typeof parsed === 'object' && parsed !== null
           ? safeErrorCode((parsed as { errorCode?: unknown }).errorCode)
           : null) ?? null;
-      // 중계를 거쳤는데 솔라피 표식이 없으면 중계 자신의 응답이다 — 솔라피의 판정으로 읽지 않는다.
-      const fromRelayItself =
-        route.relay !== null && response.headers.get(SOLAPI_RELAY_UPSTREAM_HEADER) !== '1';
-      const kind = fromRelayItself
-        ? response.status === 401 || response.status === 403
-          ? 'auth'
-          : 'unavailable'
-        : errorKindFor(response.status, code);
-      throw fail(
-        options,
-        gatewayError(kind, code ?? `${fromRelayItself ? 'RELAY_' : ''}HTTP_${response.status}`),
-        response.status,
-        startedAt,
-      );
+      const kind = errorKindFor(response.status, code);
+      throw fail(options, gatewayError(kind, code ?? `HTTP_${response.status}`), response.status, startedAt);
     }
 
     const result = readable ? schema.safeParse(parsed) : null;
