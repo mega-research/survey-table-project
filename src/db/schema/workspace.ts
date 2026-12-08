@@ -17,7 +17,6 @@ import {
 import type {
   AccessLinkKind,
   ClientLinkTabs,
-  ClientResponseColumns,
   FieldworkOrgStatus,
   PersonalTagColor,
   SurveyGuestTabs,
@@ -301,11 +300,11 @@ export const surveyAccessLinks = pgTable(
      */
     clientTabs: jsonb('client_tabs').$type<ClientLinkTabs>(),
     /**
-     * 클라이언트 링크 응답 내역의 열 `{version, keys}` — **`kind='client'` 전용**(0148 CHECK).
-     * NULL 이면 기본 열이고 version 0 이다. 읽는 쪽은 `normalizeClientResponseColumns` 로 접고,
-     * 열 키의 허용 판정은 쓰기·읽기 모두 `isClientResponseColumnAllowed` 하나를 부른다.
+     * [읽는 곳 없음] 옛 클라이언트 링크 응답 내역의 링크별 열 설정 `{version, keys}` — `kind='client'` 전용(0148 CHECK).
+     * ADR-0047(2026-12-08)부터 클라이언트 응답 내역은 직원 응답 내역의 컬럼 설정(`surveys.profile_columns`)을
+     * 그대로 쓴다 — 이 칸은 쓰지도 읽지도 않는다. 걷을 때는 별도 마이그레이션(CHECK 와 함께).
      */
-    clientResponseColumns: jsonb('client_response_columns').$type<ClientResponseColumns>(),
+    clientResponseColumns: jsonb('client_response_columns').$type<unknown>(),
     /**
      * 외주 링크의 **연구원용 이름표**(「프롬」·「프라임」) — `kind='fieldwork'` 전용, 1~40자(0159 CHECK).
      * 업체를 개체로 등록하지 않으므로(ADR-0026·0035) 링크가 여럿일 때 내부 화면이 이것으로 구별한다.
