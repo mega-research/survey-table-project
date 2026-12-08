@@ -34,6 +34,14 @@ function scrubBreadcrumb(crumb: Breadcrumb): Breadcrumb {
   return { ...crumb, data };
 }
 
+/** 성능 span 의 글자 값 — 주소가 `http.url`·`url.full`·`http.query` 등에, 요청 줄이 description 에 실린다. */
+function scrubSpanData(data: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (!data) return data;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(data)) out[key] = scrubValue(value);
+  return out;
+}
+
 /** `beforeSend`·`beforeSendTransaction` 공용 — 이벤트를 고쳐 돌려준다. */
 export function scrubAccessTokensInEvent<T extends Event>(event: T): T {
   if (event.request) {
@@ -57,6 +65,20 @@ export function scrubAccessTokensInEvent<T extends Event>(event: T): T {
   if (event.breadcrumbs) event.breadcrumbs = event.breadcrumbs.map(scrubBreadcrumb);
   if (event.tags && typeof event.tags['url'] === 'string') {
     event.tags = { ...event.tags, url: scrubAccessTokensInUrl(event.tags['url']) };
+  }
+  // 트랜잭션의 span — 검색 뒤 RSC 요청의 전체 주소가 span 데이터에 담긴다(SDK 가 따로 싣는다).
+  if (event.spans) {
+    event.spans = event.spans.map((span) => ({
+      ...span,
+      ...(typeof span.description === 'string'
+        ? { description: scrubAccessTokensInUrl(span.description) }
+        : {}),
+      ...(span.data ? { data: scrubSpanData(span.data) as typeof span.data } : {}),
+    }));
+  }
+  const trace = event.contexts?.trace;
+  if (trace?.data) {
+    event.contexts = { ...event.contexts, trace: { ...trace, data: scrubSpanData(trace.data) as typeof trace.data } };
   }
   return event;
 }

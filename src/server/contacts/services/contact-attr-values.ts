@@ -18,6 +18,10 @@ import {
 } from '@/server/fieldwork-share-scope';
 import { hydrateProfileColumns } from '@/lib/operations/profile-columns-format';
 import { getProfileColumnScheme } from '@/server/read-models/profile-column-scheme';
+import {
+  buildNegativeCodeExists,
+  getResultCodeStatuses,
+} from '@/server/read-models/result-code-statuses';
 
 /**
  * 헤더 필터 드롭다운의 체크박스 표시 상한.
@@ -114,7 +118,8 @@ export async function listContactAttrValues(
   await assertAttrColumnAllowed(surveyId, attrsKey, scope);
 
   const valueExpr = sql<string>`${contactTargets.attrs} ->> ${attrsKey}`;
-  const responded = input.respondedOnly === true ? respondedTargetCondition() : undefined;
+  const responded =
+    input.respondedOnly === true ? await respondedTargetCondition(surveyId) : undefined;
 
   // 값 목록과 "빈 값 존재 여부" 를 한 번에 왕복한다.
   // 빈 값을 DISTINCT 목록에 섞지 않는 이유는 위 주석 참조 — 대신 LIMIT 1 존재 확인만
@@ -166,18 +171,27 @@ export async function listContactAttrValues(
   };
 }
 
-/** 같은 파티션의 삭제되지 않은 응답이 이어진 대상인가 — `respondedOnly` 의 술어. */
-function respondedTargetCondition(): SQL {
-  return sql`EXISTS (${db
+/**
+ * 응답 내역에 행이 서는 대상인가 — `respondedOnly` 의 술어. 응답 내역(`listResponsesForProfiles`)과 같은 모집단이다:
+ * 같은 설문·파티션의 삭제되지 않은 응답이 이어져 있고, 수신거부·부정 결과코드로 모집단에서 빠지지 않은 대상.
+ * 응답 내역이 가린 대상의 값이 깔때기에 서면 고객이 그 대상의 존재를 읽는다.
+ */
+async function respondedTargetCondition(surveyId: string): Promise<SQL> {
+  const { negative } = await getResultCodeStatuses(surveyId);
+  return sql`(EXISTS (${db
     .select({ one: sql`1` })
     .from(surveyResponses)
     .where(
       and(
         eq(surveyResponses.contactTargetId, contactTargets.id),
+        eq(surveyResponses.surveyId, contactTargets.surveyId),
         eq(surveyResponses.isTest, contactTargets.isTest),
         isNull(surveyResponses.deletedAt),
       ),
-    )})`;
+    )}) AND ${contactTargets.unsubscribedAt} IS NULL AND NOT ${buildNegativeCodeExists(
+    negative,
+    sql`${contactTargets.id}`,
+  )})`;
 }
 
 /**

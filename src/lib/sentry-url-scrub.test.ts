@@ -56,4 +56,27 @@ describe('scrubAccessTokensInEvent', () => {
     const event = { message: 'm' } as ErrorEvent;
     expect(scrubAccessTokensInEvent(event)).toEqual({ message: 'm' });
   });
+
+  it('트랜잭션 span 의 주소·요청 줄과 trace 데이터에서도 검색값을 지운다', () => {
+    const event = scrubAccessTokensInEvent({
+      type: 'transaction',
+      spans: [
+        {
+          span_id: 's1',
+          trace_id: 't1',
+          start_timestamp: 0,
+          description: 'GET /client/tok/responses?q=010-1234-5678&_rsc=1',
+          data: {
+            'http.url': 'https://x.test/client/tok/responses?q=010-1234-5678',
+            'url.full': 'https://x.test/client/tok/responses?hv=010-1234-5678',
+            'http.query': '?q=010-1234-5678',
+            'http.response.status_code': 200,
+          },
+        },
+      ],
+      contexts: { trace: { trace_id: 't1', span_id: 's0', data: { url: '/x?q=010-1234-5678' } } },
+    } as never) as unknown as Record<string, unknown>;
+    expect(JSON.stringify(event)).not.toContain('010-1234-5678');
+    expect(JSON.stringify(event)).toContain('"http.response.status_code":200');
+  });
 });

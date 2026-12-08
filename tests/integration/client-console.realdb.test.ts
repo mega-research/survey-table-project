@@ -784,7 +784,7 @@ describe.skipIf(!isLocalDb)('클라이언트 링크 콘솔 (real local DB)', () 
           .select({ scheme: surveysTable.contactColumns })
           .from(surveysTable)
           .where(eq(surveysTable.id, surveyId));
-        const scheme = row!.scheme as { columns: Array<Record<string, unknown>> };
+        const scheme = row!.scheme as unknown as { columns: Array<Record<string, unknown>> };
         await db
           .update(surveysTable)
           .set({
@@ -797,7 +797,27 @@ describe.skipIf(!isLocalDb)('클라이언트 링크 콘솔 (real local DB)', () 
             } as never,
           })
           .where(eq(surveysTable.id, surveyId));
+        // 응답했지만 수신거부해 응답 내역 모집단에서 빠진 대상 — 깔때기에도 서지 않는다.
+        const unsubscribed = crypto.randomUUID();
+        await db.insert(contactTargetsTable).values({
+          id: unsubscribed,
+          surveyId,
+          resid: 3,
+          isTest: false,
+          inviteCode: unsubscribed.slice(0, 8),
+          attrs: { 기관명: '수신거부업체' },
+          unsubscribedAt: new Date(),
+        });
+        await db.insert(responsesTable).values({
+          surveyId,
+          questionResponses: {},
+          sessionId: crypto.randomUUID(),
+          status: 'completed',
+          isCompleted: true,
+          contactTargetId: unsubscribed,
+        });
         const { token } = await enterWithResponses();
+        expect((await openClientResponses(token)).table!.total).toBe(2);
         const res = await attrValues(token, '기관명');
         expect(res.status).toBe(200);
         expect(res.headers.get('cache-control')).toBe('no-store');
