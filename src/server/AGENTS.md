@@ -123,7 +123,7 @@ src/
   팀장이 자기 팀 설문을 관리할 수 없어 승계·해산이 잠긴다. 팀 미배치 사용자는 **초대 설문을 포함해**
   전부 차단이고(CONTEXT.md 「팀 미배치 사용자」), 배치 대기 설문은 소유자에게도 닫힌다 — 팀이 정해지기
   전에는 아무도 열 수 없다(ADR-0006). **게스트는 이 사슬을 타지 않는다** — 팀도 소유권도 없어
-  4~8번이 무의미하고 자격은 「이 설문에 부여됐는가」 하나뿐이다(`src/server/workspace/AGENTS.md` 의 게스트 절). 실사는 부여
+  4~8번이 무의미하고 자격은 「이 설문에 부여됐는가」 하나뿐이다(`src/server/workspace/services/AGENTS.md` 「옛 계정 모델」). 실사는 부여
   모델이 붙기 전까지 기본 거부다(티켓 24).
   **매트릭스 검증은 두 파일이 방향을 나눠 진다.** `src/server/survey-access.test.ts` 는 분기를
   **열 단위**로 서술하고(왜 그렇게 되는가), `tests/integration/capability-matrix-spec.test.ts`
@@ -274,15 +274,4 @@ src/
 
 ## 설문 목록 조회
 
-설문 목록 화면(`/surveys`)의 거르기·정렬·페이지 나누기·숫자 세기는 서버가 한다. 표면은 `surveyBuilder.read` 의 셋이고(전부 `authed`), 거부 매핑은 procedure 의 `rethrowListError` 하나다 — 일반 사용자의 system 범위·휴지통은 FORBIDDEN, 목록 조건 거부(`SurveyListQueryError`)는 아래 「검색」.
-
-- **`listPage`** — 한 페이지(`SURVEY_LIST_PAGE_SIZE` 24). 서비스 `listSurveyPage` → `read-models/survey-list-page` 의 `querySurveyListPage`. 조건은 세 겹이다: 원천(범위 | 휴지통) → **좁힘**(그룹·팀·미분류·「내 설문」 — 내가 소유하거나 참여자로 초대된 설문, 0158) → 거르기(검색·검색 칩·즐겨찾기·목록 상태·상세 검색). **목록 상태별 숫자·즐겨찾기 숫자·소유자 목록은 좁힘까지만** 보고, `total`·항목은 전부 본다. **그룹 좁힘의 범위만은 검색어를 따른다** — 검색어가 없으면 그 그룹에 직접 담긴 설문, 있으면 그 그룹 아래 전체다(`resolveGroupSubtree` — 검색어가 있고 · 팀 범위이고 · 그 그룹이 범위 팀의 것일 때만. 검색 칩·즐겨찾기·목록 상태·상세 검색만으로는 넓히지 않는다). 넓혔으면 응답의 `groupSubtree` 가 true 이고 항목마다 그 그룹에서부터의 하위 그룹 이름 `groupPath` 가 실리며, 숫자·소유자 목록·`teamWideTotal` 도 아래 전체를 센다. **타 팀 그룹(협업 그룹)은 넓히지 않는다** — 넓히면 아래쪽 그룹 이름이 타 팀에 나간다(ADR-0038, 겸직자가 다른 팀 범위에서 연 자기 팀 그룹도 협업 그룹이다). 깊이 3 전제의 자기 조인이고(`inGroupSubtreeSql`) 실DB 검증은 `survey-list-group-subtree.realdb`. 범위 WHERE 는 `survey-structure` 의 `scopedSurveyWhere` 하나를 요약 조회·분석 페이지 전체 목록과 공유한다 — 사본을 만들면 사이드바 숫자와 카드 수가 갈린다. 입력(`SurveyListPageInputSchema`)은 `.strict()` 에 **모든 칸 필수**다. 원천의 요청자는 `SurveyListSource` 가 쥔다(범위 필터의 `viewerId` | 휴지통의 `viewerId`) — 별·태그·참여 칸이 같은 값을 본다. 보는 자리(`whose`)는 주소(`mine=1|0`)가 없으면 서비스가 계정에 저장된 마지막 선택(`users.survey_list_whose`), 그것도 없으면 역할 기본값(`defaultSurveyListWhose` — 그 팀 팀장·슈퍼어드민은 팀 전체, 팀원은 내 설문)으로 정해 응답에 싣는다. **단 저장값·기본값은 내 소속 팀의 첫 화면에서만 쓴다**(`remembersSurveyListWhose`) — 그룹을 열거나 소속이 아닌 팀·팀 좁힘이면 주소에 없을 때 팀 전체다. 그룹 링크·팀 전환은 주소 없이 열므로 「내 설문」이 거기로 따라가지 않는다. 화면은 주소가 조건의 정본이고(`features/survey-builder/survey-list/survey-list-url`), RSC 페이지가 같은 parse + `applyTrashAccess` 로 첫 페이지를 미리 받는다.
-- **응답 수는 그 페이지 항목만 센다**(`getResponseCountsGroupedBySurvey(pageIds)`). 범위 전체 집계 서브쿼리는 응답순 정렬과 상세 검색 「응답 수 범위」일 때만 붙는다 — 느려지면 완료 수 카운터 컬럼을 별도 작업으로 검토한다. 분석 페이지는 RSC 가 `getSurveyListWithCounts`(전체 + 전체 응답 수)를 그대로 부른다. 행 조립 `toSurveyListItem` 을 둘이 공유하므로 `SurveyListItem` 에 칸을 더하면 양쪽을 채운다. 페이지 전용 칸(`isFavorite`·`myTagIds`)은 `SurveyListPageItem` 에만 있다.
-- **검색** read model 안의 `surveyListSearchSql(q, tagViewerId)` — 공백으로 나눈 단어(최대 8개·100자, 계약의 `splitSurveyListSearchWords`)마다 카드 제목 | 제목 | 설명 | 소유자 이름 | **요청자의** 태그 이름에 ILIKE(`lib/operations/filter-shared` 의 `escapeLikePattern`), 단어끼리 AND. 휴지통은 태그 이름 조각을 뺀다(카드에 태그가 없다). `users` 가 조인된 문장에서만 쓸 수 있다. 내 태그 서브쿼리 셋(검색·카드 태그 id·검색 칩)은 `fromMyTagLinks` 한 조각에서 출발한다. 검색 칩은 지정한 내 태그가 **모두** 붙은 설문이고(`allTagsAttachedSql`), 요청자 소유가 아닌 tagId 가 섞이면 조용히 빼지 않고 NOT_FOUND 「태그를 찾을 수 없습니다.」다(`SurveyListQueryError('tag_not_found')`, 빼면 결과가 넓어진다). 휴지통 + 즐겨찾기·태그는 입력 오류 BAD_REQUEST(`trash_with_personal_marks`). 즐겨찾기·태그 테이블은 workspace 소유지만 「타 도메인 테이블 직접 쿼리」로 읽는다(언제나 `user_id = 요청자`). 검색어·태그 이름은 로그에 싣지 않는다(`rpc-logging.test.ts`).
-- **`suggest`** — 자동완성 설문 후보 최대 5건(`id`·`displayTitle`·`ownerName`·`lifecycle`, 응답 수 없음), `querySurveySuggestions(filter, q)` 가 `listPage` 와 같은 검색 조각을 스스로 만든다. 내 태그·소유자 후보는 서버를 부르지 않고 브라우저가 `mine`·`owners` 에서 거른다. **서버 캐시(Redis)·잡은 두지 않는다** — 권한이 사람마다 달라 캐시가 사람별로 갈리고 무효화가 늘어나는데, 원본 조회가 이미 빠르다. 화면은 200ms 디바운스 + 앞 요청 취소 + TanStack Query 30초.
-- **`listSummaries`** — 실사팀 사이드바 참여 트리용. 응답 수 없이 id·제목·카드 제목·팀·그룹만 준다(`SurveySummaryItem`).
-- **trigram 인덱스는 일부러 없다.** 범위 안 설문 1만 개, 또는 목록·자동완성 p95 200ms 초과가 RPC 로그에 보이면 카드 제목·제목·설명에 붙인다.
-- **즐겨찾기 고정** — 범위 목록은 요청자의 별을 정렬 키 맨 앞에 둔다(`pinnedFavoritesOrder`): 별 켠 설문 먼저, 그 안은 고른 정렬과 무관하게 최신 수정순, 나머지는 고른 정렬. 휴지통과 「즐겨찾기만」에는 걸지 않는다. 별은 서버 정렬이라 페이지 경계를 넘어도 이어지고, 카드의 별을 켜면 정착 후 무효화로 다시 읽을 때 자리가 옮겨진다.
-- 제목순은 `collate "ko-x-icu"` 다 — 그 정렬이 없는 DB 에서는 깨지므로 승격 전에 프로덕션 `pg_collation` 을 확인한다.
-- **목록 상태**(CONTEXT.md)의 판정은 두 벌이다 — SQL `read-models/survey-list-lifecycle` 의 `surveyListLifecycleSql`, TS `shared/contracts/survey-builder-io` 의 `resolveSurveyListLifecycle`. 같은 표(`tests/fixtures/survey-list-lifecycle-cases.ts`)로 대조하니 판정을 바꾸면 표부터 고친다.
-- 쿼리 키는 셋 다(페이지·요약은 `shared/lib/survey-list-queries`, 자동완성은 `features/survey-builder/queries/use-survey-suggestions`) `surveyKeys.lists()` 아래라 설문 mutation 무효화를 그대로 받는다. 별·태그 낙관적 갱신의 `setQueriesData` 접두는 `surveyKeys.pages()` 다 — `lists()` 로 훑으면 모양이 다른 요약 캐시(배열)까지 잡힌다.
+설문 목록 화면(`/surveys`)의 거르기·검색·자동완성·즐겨찾기 고정·목록 상태 판정은 `src/server/survey-builder/AGENTS.md` 로 내렸다.
