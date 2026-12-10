@@ -18,6 +18,7 @@ import {
   isSmsGatewayBatchRejection,
   isSmsGatewayGroupMissing,
 } from '../domain/sms-gateway';
+import { confirmSmsCampaignZeroCostIfUnsent } from './charge-state';
 import { planBatchMessages } from './dispatch-plan';
 import { getSmsGatewayFor } from './gateway';
 import { completeSmsCampaignIfSettled } from './recipient-transition';
@@ -428,6 +429,7 @@ function rejectReasonOf(error: SmsGatewayError): string {
  *    바뀐 행 수만큼 올린다.
  *  - 회차: 단체 · 단건(묶음이 하나다)은 `status='rejected'` + 이유. **대체 회차는 닫지 않는다** —
  *    부모당 하나라 닫으면 그 부모의 뒤 대체 발송이 전부 버려진다. 묶음만 닫고 완료 판정만 본다.
+ *    닫은 회차에 나간 문자가 없으면 실제 비용을 0원으로 확정한다(`confirmSmsCampaignZeroCostIfUnsent`).
  *
  * 닫은 수신자 수를 돌려준다.
  */
@@ -485,6 +487,8 @@ async function closeRejectedSmsBatch(ctx: BatchContext, reason: string): Promise
         .where(
           and(eq(smsCampaigns.id, ctx.campaignId), inArray(smsCampaigns.status, ['queued', 'sending'])),
         );
+      // 접수되지 않았으니 과금도 없다 — 나간 문자가 없으면 0원으로 확정한다(Q15).
+      await confirmSmsCampaignZeroCostIfUnsent(tx, ctx.campaignId, now);
     } else {
       await completeSmsCampaignIfSettled(tx, ctx.campaignId);
     }

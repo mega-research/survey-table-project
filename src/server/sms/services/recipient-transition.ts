@@ -14,6 +14,7 @@ import type {
   SmsRecipientStatus,
 } from '@/shared/contracts/sms';
 
+import { confirmSmsCampaignZeroCostIfUnsent } from './charge-state';
 import { addSmsOptoutFromRecipient } from './optout-numbers';
 
 /**
@@ -105,14 +106,18 @@ export type SmsRecipientTransitionResult =
 /**
  * 회차의 수신자가 전부 끝났으면(받음 + 실패 + 건너뜀 ≥ 대상) 「발송 중」 회차를 완료로 닫는다.
  * 회차 행 잠금을 쥔 트랜잭션에서 부른다. 닫았으면 true.
+ *
+ * 닫을 때 그 회차에 실제로 나간 문자가 한 통도 없으면(전원 건너뜀) 실제 비용 0원으로 확정한다 —
+ * 같은 트랜잭션(`confirmSmsCampaignZeroCostIfUnsent`, Q15). 가짜 회차는 손대지 않는다.
  */
 export async function completeSmsCampaignIfSettled(
   tx: DbOrTx,
   campaignId: string,
 ): Promise<boolean> {
+  const now = new Date();
   const closed = await tx
     .update(smsCampaigns)
-    .set({ status: 'completed', completedAt: new Date(), updatedAt: new Date() })
+    .set({ status: 'completed', completedAt: now, updatedAt: now })
     .where(
       and(
         eq(smsCampaigns.id, campaignId),
@@ -121,7 +126,9 @@ export async function completeSmsCampaignIfSettled(
       ),
     )
     .returning({ id: smsCampaigns.id });
-  return closed.length > 0;
+  if (closed.length === 0) return false;
+  await confirmSmsCampaignZeroCostIfUnsent(tx, campaignId, now);
+  return true;
 }
 
 /** 0 이 아닌 증감만 SET 에 싣는다. */

@@ -11,6 +11,7 @@ import { confirmSmsBatchCost } from './campaign-cost';
 import { SMS_DISPATCH_MAX_AGE_MS, SMS_SENDING_STALL_MS } from './campaign-dispatch';
 import { resolveSmsFallbackGate } from './campaign-fallback';
 import { reconcileSmsBatch } from './campaign-reconcile';
+import { SMS_CHARGE_UNSETTLED_AGE_MS, smsBatchChargePendingSql } from './charge-state';
 import { closeUnconfirmedSmsRecipients } from './recipient-transition';
 
 /**
@@ -59,8 +60,11 @@ export const SMS_STALLED_BATCH_MAX_AGE_MS = SMS_DISPATCH_MAX_AGE_MS;
 /** 재조정 잡의 마지막 회차(73시간) + 그 재시도가 끝났다고 보는 시점. */
 export const SMS_OVERDUE_BATCH_MS = 75 * 60 * 60_000;
 
-/** 그보다 오래된 묶음은 더 훑지 않는다 — 점검이 지난 묶음 전체를 매번 다시 보지 않게. */
-export const SMS_OVERDUE_BATCH_MAX_AGE_MS = 14 * 24 * 60 * 60_000;
+/**
+ * 그보다 오래된 묶음은 더 훑지 않는다 — 점검이 지난 묶음 전체를 매번 다시 보지 않게. 이 나이를 넘긴
+ * 잠정 묶음이 「과금 미정」이라 그 판정(`charge-state`)의 나이와 같은 값이다.
+ */
+export const SMS_OVERDUE_BATCH_MAX_AGE_MS = SMS_CHARGE_UNSETTLED_AGE_MS;
 
 /** 점검 한 번에 다시 보는 수신자 · 묶음 수 */
 const PENDING_RECIPIENT_LIMIT = 500;
@@ -259,18 +263,10 @@ export async function closeOverdueSmsBatches(
        AND r.status IN ('sending', 'sent')
   )`;
   // 수신자는 다 정해졌는데 실제 비용이 아직 적히지 않은 묶음 — 재조정 잡의 확정 단계나 앞 점검의
-  // 확정이 실패한 것이다. 실제로 나간 문자가 있는 실제 회차의 묶음만 본다(가짜 회차 · 전원이
-  // 건너뛰어졌거나 넣기에서 실패해 발송되지 않은 묶음은 과금이 없어 영영 확정되지 않는다).
-  const costPendingSql = sql<boolean>`(
-    ${smsCampaigns.simulated} = false
-    AND ${smsSendBatches.chargedAmount} IS NULL
-    AND ${smsSendBatches.solapiGroupId} IS NOT NULL
-    AND EXISTS (
-      SELECT 1 FROM sms_recipients AS r
-       WHERE r.batch_id = ${smsSendBatches.id}
-         AND r.sent_at IS NOT NULL
-    )
-  )`;
+  // 확정이 실패한 것이다. 「잠정 묶음」 판정(`charge-state` — 달 정산과 같은 식)을 그대로 쓴다: 실제로
+  // 나간 문자가 있는 실제 회차의 묶음만(가짜 회차 · 전원이 건너뛰어졌거나 넣기에서 실패해 발송되지
+  // 않은 묶음은 과금이 없어 영영 확정되지 않는다).
+  const costPendingSql = smsBatchChargePendingSql;
   const batches = await db
     .select({
       id: smsSendBatches.id,
