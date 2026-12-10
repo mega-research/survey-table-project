@@ -462,3 +462,142 @@ export type RemoveSmsOptoutInput = z.infer<typeof removeSmsOptoutInputSchema>;
 
 export const removeSmsOptoutResultSchema = z.object({ removed: z.boolean() });
 export type RemoveSmsOptoutResult = z.infer<typeof removeSmsOptoutResultSchema>;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 문자 달 정산 — 비용 화면 「문자」 탭(ADR-0048 · CONTEXT.md 「문자 달 정산」)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** 지금 솔라피 단가 한 줄 — 보여 주기만 하고 계산에 쓰지 않는다. */
+export type SmsUnitPriceLine =
+  | { kind: 'ok'; lms: number; rcsLms: number | null }
+  /** 솔라피 연결 전(env 가 비었다) — 가짜 발송만 도는 환경이라 단가가 없다 */
+  | { kind: 'not_connected' }
+  /** 조회 실패 — 화면은 계속 그린다 */
+  | { kind: 'unavailable' };
+
+/**
+ * 한 줄(팀 · 미배정 · 합계)의 사용량. 통수는 실제로 나간 문자(`sent_at` 있는 수신자)만 센다.
+ * 받음 RCS · 받음 LMS · 실패는 결과가 정해진 것만이라 셋의 합이 보낸 통수보다 작을 수 있다(결과 대기).
+ */
+export interface SmsUsageCounts {
+  sent: number;
+  deliveredRcs: number;
+  deliveredLms: number;
+  failed: number;
+  /** 실패 중 솔라피가 환급하지 않는 것(스팸 3054) — 엑셀 설문별 시트에만 */
+  chargedFailed: number;
+  /** 보낸 통수 중 테스트 회차의 것 */
+  testSent: number;
+  /** 결과가 아직 없는 통수 = 보냄 − (받음 RCS + 받음 LMS + 실패) */
+  resultPending: number;
+  /** 실제 비용(원). 잠정 묶음은 「나간 통수 × 회차 예상 단가」를 묶음마다 반올림해 더한 값 */
+  costKrw: number;
+  /** 이 줄에 든 잠정 묶음 수(과금 미정 포함) — 0 보다 크면 금액에 「잠정 포함」 */
+  provisionalBatches: number;
+  /** 평균 단가(원, 소수) — 과금이 확정된 묶음만으로 센다. 확정 묶음이 없으면 null */
+  averageUnitPriceKrw: number | null;
+}
+
+export interface SmsTeamUsageRow extends SmsUsageCounts {
+  teamId: string;
+  name: string;
+  /** 해산한 팀 — 쓴 것이 있을 때만 줄이 선다 */
+  archived: boolean;
+}
+
+/** 팀 없는 설문의 발송(미배정 줄) — 알림이 설문 이름 · 통수를 보인다. */
+export interface SmsUnassignedUsage extends SmsUsageCounts {
+  surveys: { surveyId: string; title: string; sent: number }[];
+}
+
+/** 회차별 발송 표의 한 줄 — 그 달에 묶음이 있는 회차. */
+export interface SmsMonthCampaignRow {
+  campaignId: string;
+  surveyId: string;
+  surveyTitle: string;
+  /** 설문을 지웠으면 회차 화면으로 잇지 않는다 */
+  surveyDeleted: boolean;
+  teamName: string | null;
+  kind: SmsCampaignKind;
+  runNumber: number;
+  isTest: boolean;
+  status: SmsCampaignStatus;
+  /** 이 달의 첫 묶음 발송 시각 */
+  firstSentAt: Date;
+  /** 이 달 통수 */
+  sent: number;
+  /** 이 달 금액 */
+  costKrw: number;
+  /** 이 달 묶음 중 잠정이 있다 */
+  provisional: boolean;
+  /** 이 달 잠정 묶음 수(과금 미정 포함) */
+  provisionalBatches: number;
+}
+
+/** 설문별 줄 — 확정 스냅샷 · 엑셀 「설문별 통수」 시트의 재료. 통수는 실제로 나간 문자. */
+export interface SmsMonthSurveyRow {
+  surveyId: string;
+  surveyTitle: string;
+  teamId: string | null;
+  teamName: string | null;
+  bulkSent: number;
+  singleSent: number;
+  fallbackSent: number;
+  testSent: number;
+  failed: number;
+  chargedFailed: number;
+  sent: number;
+  costKrw: number;
+  provisional: boolean;
+}
+
+/** 확정 버튼이 꺼진 이유 — 진행 중인 달 · 잠정(과금 미정 포함) 묶음이 남음. */
+export type SmsMonthConfirmBlock = 'month_not_ended' | 'pending_batches';
+
+/** 한 달(한국 시간 1일 0시 ~ 다음 달 1일 0시)의 문자 사용량 요약. */
+export interface SmsMonthSummary {
+  /** `YYYY-MM` */
+  monthKey: string;
+  /** 한국 시간 그달 1일 0시 */
+  monthStart: Date;
+  /** 한국 시간 다음 달 1일 0시(이 시각은 들지 않는다) */
+  monthEnd: Date;
+  /** `2026-12-01` · `2026-12-31` */
+  startLabel: string;
+  endLabel: string;
+  /** 지금 이 달이 진행 중이다 */
+  isCurrent: boolean;
+  teams: SmsTeamUsageRow[];
+  unassigned: SmsUnassignedUsage;
+  total: SmsUsageCounts;
+  /** 잠정 묶음 수(과금 미정 포함) — 「잠정 N건」 */
+  pendingBatches: number;
+  /** 그중 보낸 지 14일이 넘은 것 — 「과금 미정 N건」(기준은 지금 시각) */
+  overdueBatches: number;
+  campaigns: SmsMonthCampaignRow[];
+  surveys: SmsMonthSurveyRow[];
+  /** 확정할 수 있는가(달이 끝났고 잠정 0). 확정 · 취소 자체는 티켓 07 */
+  canConfirm: boolean;
+  confirmBlock: SmsMonthConfirmBlock | null;
+}
+
+/** 달 고르기의 한 칸. */
+export interface SmsMonthOption {
+  monthKey: string;
+  startLabel: string;
+  endLabel: string;
+  isCurrent: boolean;
+  totalCostKrw: number;
+  /** 이 달에 잠정 묶음이 있다 */
+  provisional: boolean;
+}
+
+/** 문자 탭 화면 한 벌 — RSC 가 서비스를 직접 불러 props 로 넘긴다. */
+export interface SmsMonthOverview {
+  /** 문자를 보낸 달(최근순, 지금 달 포함). 지금 달만 있고 발송이 없으면 그 한 칸 */
+  months: SmsMonthOption[];
+  /** 고른 달의 요약 */
+  summary: SmsMonthSummary;
+  /** 문자를 실제로 보낸 적이 한 번도 없다(빈 상태 문구) */
+  hasAnySms: boolean;
+}

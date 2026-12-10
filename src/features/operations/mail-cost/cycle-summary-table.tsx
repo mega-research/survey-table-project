@@ -1,4 +1,4 @@
-import { AlertTriangle, Download } from 'lucide-react';
+import { Download } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 
@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 import type { CycleSummary, TeamSettlementRow } from '@/shared/contracts/mail-io';
 
 import { formatInt, formatKrw } from './_format';
+import { BillingNotice } from './billing-notice';
 import { SettledSurveyTable } from './settled-survey-table';
 import { SettlementActions } from './settlement-actions';
 import { OpenTeamSharesButton } from './team-shares-dialog';
@@ -114,18 +115,6 @@ function CycleStatusBadge({ cycle }: { cycle: CycleSummary }) {
   return <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600">끝남</span>;
 }
 
-function Notice({ children }: { children: ReactNode }) {
-  return (
-    <div
-      role="note"
-      className="flex gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
-    >
-      <AlertTriangle aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-      <div className="min-w-0 space-y-1">{children}</div>
-    </div>
-  );
-}
-
 /** 정산 숫자를 읽기 전에 알아야 할 것 — 미배정 설문 발송 · 몫 미정 · 공통비 · 팀 없음. */
 function CycleNotices({ cycle, canManage }: Props) {
   const { surveys } = cycle.unassigned;
@@ -133,14 +122,14 @@ function CycleNotices({ cycle, canManage }: Props) {
 
   if (cycle.shareStatus === 'no-teams') {
     notices.push(
-      <Notice key="no-teams">
+      <BillingNotice key="no-teams">
         <p className="font-medium">아직 팀이 없어 모든 발송을 미배정으로 셉니다.</p>
         <p className="text-amber-800">팀 관리에서 팀을 만들고 재배치 센터에서 설문의 팀을 정하면 팀별로 나눠 보입니다.</p>
-      </Notice>,
+      </BillingNotice>,
     );
   } else if (surveys.length > 0) {
     notices.push(
-      <Notice key="unassigned">
+      <BillingNotice key="unassigned">
         <p className="font-medium">팀이 정해지지 않은 설문 {formatInt(surveys.length)}개가 보냈습니다.</p>
         <p className="text-amber-800">
           미배정 발송은 통수에 들지만 어느 팀에도 청구되지 않습니다 —{' '}
@@ -152,13 +141,13 @@ function CycleNotices({ cycle, canManage }: Props) {
           ))}
         </p>
         <p className="text-amber-800">설문의 팀은 재배치 센터에서 정합니다 — 정하면 확정하지 않은 주기에 바로 반영됩니다.</p>
-      </Notice>,
+      </BillingNotice>,
     );
   }
 
   if (cycle.shareStatus === 'provisional-equal') {
     notices.push(
-      <Notice key="provisional">
+      <BillingNotice key="provisional">
         <p className="font-medium">이 요금제 기간의 몫을 아직 정하지 않아 팀마다 균등으로 계산하고 있습니다.</p>
         <p className="text-amber-800">
           몫을 저장해야 이 주기를 정산 확정할 수 있습니다{canManage ? '.' : ' — 몫은 슈퍼어드민이 정합니다.'}
@@ -168,13 +157,13 @@ function CycleNotices({ cycle, canManage }: Props) {
             <OpenTeamSharesButton label="몫 정하기" cycleStartedAt={cycle.startedAt} />
           </div>
         )}
-      </Notice>,
+      </BillingNotice>,
     );
   }
 
   if (cycle.commonOverageCostKrw > 0) {
     notices.push(
-      <Notice key="common">
+      <BillingNotice key="common">
         <p className="font-medium">
           몫을 넘긴 팀이 없는데 미배정 발송으로 포함 통수를 넘었습니다.
         </p>
@@ -184,7 +173,7 @@ function CycleNotices({ cycle, canManage }: Props) {
             ? '확정된 주기라 설문의 팀을 바꿔도 이 숫자는 그대로입니다 — 다시 계산하려면 확정을 취소하세요.'
             : '설문의 팀을 지정하면 다시 계산됩니다.'}
         </p>
-      </Notice>,
+      </BillingNotice>,
     );
   }
 

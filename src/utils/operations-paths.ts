@@ -159,6 +159,16 @@ export function mailCostPath(): string {
   return '/billing/mail-cost';
 }
 
+/**
+ * 발송 비용 정산의 「문자」 탭 — 메일 비용 화면과 같은 주소에 `?channel=sms`(주소가 곧 탭 상태다).
+ * 달을 주면 `&month=YYYY-MM`.
+ */
+export function smsCostPath(month?: string): string {
+  const params = new URLSearchParams({ channel: 'sms' });
+  if (month) params.set('month', month);
+  return `${mailCostPath()}?${params.toString()}`;
+}
+
 /** 문자 수신거부 번호 — 전사 공통이라 설문 밖 내부 페이지다. */
 export function smsOptoutPath(): string {
   return '/sms-optout';
