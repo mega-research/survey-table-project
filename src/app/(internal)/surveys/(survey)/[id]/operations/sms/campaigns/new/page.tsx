@@ -3,7 +3,13 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 
 import { SmsCampaignWizard } from '@/features/operations/sms-campaign/sms-campaign-wizard';
-import { resolveMailDisplayColumns, resolveMailShowsResid } from '@/lib/contacts/mail-display-columns';
+import { isExternalViewer } from '@/lib/auth/external-viewer';
+import {
+  mailPiiMaskKeys,
+  mailShowsContactOwner,
+  resolveMailDisplayColumns,
+  resolveMailShowsResid,
+} from '@/lib/contacts/mail-display-columns';
 import { isStandingSmsSendBlock, smsSendBlockMessage } from '@/lib/sms/send-availability';
 import { db } from '@/db';
 import { getOperationsDataScope } from '@/server/data-scope';
@@ -90,7 +96,7 @@ export default async function NewSmsCampaignPage({ params, searchParams }: Props
   }
 
   const scope = await getOperationsDataScope(surveyId);
-  // 문자 화면은 내부 계정만 연다(mail.send) — 컨택원 조건까지 싣는다.
+  // 문자 화면은 내부 계정만 연다(mail.send) — 컨택원 조건까지 싣는다(표시 열의 외부 주체 판정은 아래에서 따로).
   const filterCtx = await loadContactFilterContext(surveyId, scope, {
     isExternal: false,
     surface: 'contacts',
@@ -101,6 +107,11 @@ export default async function NewSmsCampaignPage({ params, searchParams }: Props
   });
   const unrespondedOnly = sp.unresponded === '1';
 
+  // 대상 표의 열은 메일 위저드와 같은 「발송 표 표시」 설정이다 — 개인정보 열은 가린 값만 싣는다(평문 0).
+  // 컨택원은 내부 실사 정보라 외부 주체 화면에는 켜 두어도 싣지 않는다.
+  const isExternal = await isExternalViewer();
+  const displayColumns = resolveMailDisplayColumns(filterCtx.scheme, { includeContactOwner: !isExternal });
+
   const [candidates, previewSample] = await Promise.all([
     listSmsCandidates({
       surveyId,
@@ -109,6 +120,8 @@ export default async function NewSmsCampaignPage({ params, searchParams }: Props
       unrespondedOnly,
       page: parsePage(sp.page),
       pageSize: PAGE_SIZE,
+      piiMaskKeys: mailPiiMaskKeys(displayColumns),
+      includeAssignment: mailShowsContactOwner(displayColumns),
     }),
     getSmsPreviewSample(surveyId),
   ]);
@@ -166,7 +179,7 @@ export default async function NewSmsCampaignPage({ params, searchParams }: Props
         resultCodeOptions={filterCtx.resultCodes}
         assignmentOptions={filterCtx.assignmentOptions}
         unresolvedClauseCount={filter.unresolved.length}
-        displayColumns={resolveMailDisplayColumns(filterCtx.scheme).filter((c) => c.kind === 'attrs')}
+        displayColumns={displayColumns}
         showResid={resolveMailShowsResid(filterCtx.scheme)}
         sendMode={
           standingBlock

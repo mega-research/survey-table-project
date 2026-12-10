@@ -150,6 +150,29 @@ export async function getMaskHintsForTargets(
 }
 
 /**
+ * 발송 표(메일 · 문자의 대상 표 · 회차 상세 표)에 얹을 개인정보 열의 가린 값 — 조사 대상 목록과 같은
+ * mask_hint 이고 평문 복호화는 없다. 고른 열(`keys`)이 없으면 조회하지 않는다.
+ * 반환: targetId → (columnKey → 가린 값). 고른 열 밖 · 힌트가 없는 칸은 뺀다.
+ */
+export async function getPiiMasksForTargets(
+  targetIds: readonly string[],
+  keys: readonly string[] | undefined,
+): Promise<Map<string, Record<string, string>>> {
+  const result = new Map<string, Record<string, string>>();
+  if (!keys || keys.length === 0 || targetIds.length === 0) return result;
+  const wanted = new Set(keys);
+  const hints = await getMaskHintsForTargets(targetIds);
+  for (const [id, byKey] of hints) {
+    const masks: Record<string, string> = {};
+    for (const [key, hint] of Object.entries(byKey)) {
+      if (wanted.has(key) && hint.maskHint) masks[key] = hint.maskHint;
+    }
+    result.set(id, masks);
+  }
+  return result;
+}
+
+/**
  * 여러 contact 의 지정 columnKey PII 만 일괄 복호화 — 응답 내역·조사 대상 목록 표시용.
  * 페이지 단위 targetIds 로만 호출할 것 (복호화 비용). 복호화 실패 항목은 결과에서 제외
  * (목록은 '—'·마스킹 힌트 폴백 — 상세 페이지의 failed readonly 처리와 달리 편집 경로가 아니므로 안전)하고,
