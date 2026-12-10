@@ -1,8 +1,8 @@
-import { Info } from 'lucide-react';
+import { Download, Info } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { LocalDateTime } from '@/components/ui/local-date-time';
 import { SMS_CAMPAIGN_STATUS_META } from '@/features/operations/sms-campaign/sms-status';
@@ -37,7 +37,8 @@ const NUM = 'px-3 py-2.5 text-right tabular-nums';
  * 금액은 솔라피가 묶음마다 차감한 금액의 합이고, 과금이 아직 정해지지 않은 묶음은 「잠정」으로 표시한다.
  * 숫자 · 가능 여부는 서버(`computeSmsMonthSummary`)가 정하고 여기서는 그리기만 한다. 확정할 수 없는 달은 꺼진 버튼 옆에
  * 이유 글자를, 확정한 달(`summary.settlement`)은 확정 배지와 「확정 때 고정된 숫자」 설문별 통수 표를 보인다.
- * 확정 · 취소는 슈퍼어드민만(`SmsSettlementActions`).
+ * 확정 · 취소는 슈퍼어드민만(`SmsSettlementActions`). 머리의 「엑셀」은 보기 권한과 같아 내부 직원 누구나 —
+ * `/api/billing/sms-cost/export?month=`(같은 달 요약을 옮긴 xlsx).
  */
 export function SmsCostTab({ overview, unitPrice, canManage }: Props) {
   const { months, summary, hasAnySms } = overview;
@@ -173,11 +174,19 @@ function SmsMonthCard({ summary, canManage }: { summary: SmsMonthSummary; canMan
               {summary.startLabel} ~ {summary.endLabel}
             </span>
           </div>
-          {canManage && (
-            <div data-month-actions className="flex flex-wrap items-center justify-end gap-2">
-              <MonthActions summary={summary} reasonId={reasonId} />
-            </div>
-          )}
+          <div data-month-actions className="flex flex-wrap items-center justify-end gap-2">
+            {/* 파일은 Route Handler 가 내려 준다 — 숫자는 이 화면과 같은 달 요약(확정 달은 고정 숫자). 내려받기라 링크로 둔다.
+                보기 권한과 같아 슈퍼어드민이 아니어도 보인다 */}
+            <a
+              href={`/api/billing/sms-cost/export?month=${encodeURIComponent(summary.monthKey)}`}
+              download
+              className={buttonVariants({ variant: 'outline', size: 'sm' })}
+            >
+              <Download aria-hidden className="mr-1 h-3 w-3" />
+              엑셀
+            </a>
+            {canManage && <MonthActions summary={summary} reasonId={reasonId} />}
+          </div>
         </div>
       </header>
 
