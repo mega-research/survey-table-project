@@ -169,8 +169,7 @@ export function ColumnSchemeEditor({ surveyId, scheme }: ColumnSchemeEditorProps
       <p className="flex gap-2 rounded-lg border border-blue-100 bg-blue-50/60 px-4 py-3 text-sm text-blue-900">
         <Info aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
         <span>
-          「발송 표 표시」를 켠 열은 메일·문자 발송 화면의 대상 표와 회차 상세 표에 함께 보입니다. 외주·클라이언트
-          화면에는 컨택원이 빠집니다.
+          「발송 표 표시」를 켠 열은 메일·문자 발송 화면의 대상 표와 회차 상세 표에 함께 보입니다.
         </span>
       </p>
 
@@ -292,7 +291,7 @@ export function ColumnSchemeEditor({ surveyId, scheme }: ColumnSchemeEditorProps
                       <Switch
                         checked={isShownInMail(col)}
                         onCheckedChange={() => toggleShowInMail(i)}
-                        aria-label={`${col.label} 메일 표시`}
+                        aria-label={`${col.label} 발송 표 표시`}
                       />
                     ) : (
                       <span className="text-slate-300">—</span>

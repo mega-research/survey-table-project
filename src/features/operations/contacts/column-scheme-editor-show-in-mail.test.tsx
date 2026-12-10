@@ -38,10 +38,10 @@ describe('ColumnSchemeEditor 메일 표시 토글', () => {
   it('attrs·개인정보·시스템ID 에 메일 표시 스위치가 있고, 운영 컬럼에는 없다', () => {
     render(<ColumnSchemeEditor surveyId="sv-1" scheme={scheme} />);
 
-    expect(screen.getByRole('switch', { name: '리스트ID 메일 표시' })).toBeInTheDocument();
-    expect(screen.getByRole('switch', { name: '대표자명 메일 표시' })).not.toBeChecked();
-    expect(screen.getByRole('switch', { name: '시스템ID 메일 표시' })).toBeChecked();
-    expect(screen.queryByRole('switch', { name: 'web 메일 표시' })).not.toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: '리스트ID 발송 표 표시' })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: '대표자명 발송 표 표시' })).not.toBeChecked();
+    expect(screen.getByRole('switch', { name: '시스템ID 발송 표 표시' })).toBeChecked();
+    expect(screen.queryByRole('switch', { name: 'web 발송 표 표시' })).not.toBeInTheDocument();
   });
 
   it('켜고 저장하면 showInMail: true 로, 끄면 필드 없이 저장된다', async () => {
@@ -49,8 +49,8 @@ describe('ColumnSchemeEditor 메일 표시 토글', () => {
     const user = userEvent.setup();
     render(<ColumnSchemeEditor surveyId="sv-1" scheme={scheme} />);
 
-    await user.click(screen.getByRole('switch', { name: '리스트ID 메일 표시' }));
-    await user.click(screen.getByRole('switch', { name: '회사명 메일 표시' }));
+    await user.click(screen.getByRole('switch', { name: '리스트ID 발송 표 표시' }));
+    await user.click(screen.getByRole('switch', { name: '회사명 발송 표 표시' }));
     await user.click(screen.getByRole('button', { name: '저장' }));
 
     expect(updateMock).toHaveBeenCalledTimes(1);
@@ -64,8 +64,8 @@ describe('ColumnSchemeEditor 메일 표시 토글', () => {
     const user = userEvent.setup();
     render(<ColumnSchemeEditor surveyId="sv-1" scheme={scheme} />);
 
-    await user.click(screen.getByRole('switch', { name: '시스템ID 메일 표시' }));
-    await user.click(screen.getByRole('switch', { name: '대표자명 메일 표시' }));
+    await user.click(screen.getByRole('switch', { name: '시스템ID 발송 표 표시' }));
+    await user.click(screen.getByRole('switch', { name: '대표자명 발송 표 표시' }));
     await user.click(screen.getByRole('button', { name: '저장' }));
 
     const saved = updateMock.mock.calls[0]![0].scheme.columns;
