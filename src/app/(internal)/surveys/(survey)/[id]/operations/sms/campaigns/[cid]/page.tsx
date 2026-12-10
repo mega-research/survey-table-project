@@ -18,7 +18,13 @@ import {
   isSmsCampaignInFlight,
   smsCampaignCostText,
 } from '@/features/operations/sms-campaign/sms-status';
-import { resolveMailDisplayColumns, resolveMailShowsResid } from '@/lib/contacts/mail-display-columns';
+import { isExternalViewer } from '@/lib/auth/external-viewer';
+import {
+  mailPiiMaskKeys,
+  mailShowsContactOwner,
+  resolveMailDisplayColumns,
+  resolveMailShowsResid,
+} from '@/lib/contacts/mail-display-columns';
 import { FAKE_SMS_RESULT_GUIDE } from '@/lib/sms/fake-result';
 import { smsFallbackPendingNotice } from '@/lib/sms/fallback-gate';
 import { db } from '@/db';
@@ -63,11 +69,21 @@ export default async function SmsCampaignDetailPage({ params, searchParams }: Pr
   const campaign = await getSmsCampaignDetail(surveyId, cid, scope);
   if (!campaign) notFound();
 
-  const [recipients, scheme, fallbackPending] = await Promise.all([
-    listSmsCampaignRecipients({ campaignId: campaign.id, page: parsePage(sp.page), pageSize: PAGE_SIZE }),
+  // 수신자 표는 「발송 표 표시」를 켠 개인정보 열의 가린 값을 실어야 해서 스킴을 먼저 읽는다(메일 회차 상세와 같다).
+  const [scheme, isExternal, fallbackPending] = await Promise.all([
     getContactColumnScheme(surveyId, scope),
+    isExternalViewer(),
     countSmsFallbackPending(campaign.id),
   ]);
+  // 컨택원은 내부 실사 정보라 외부 주체 화면에는 켜 두어도 싣지 않는다(메일 회차 상세와 같은 판정).
+  const displayColumns = resolveMailDisplayColumns(scheme, { includeContactOwner: !isExternal });
+  const recipients = await listSmsCampaignRecipients({
+    campaignId: campaign.id,
+    page: parsePage(sp.page),
+    pageSize: PAGE_SIZE,
+    piiMaskKeys: mailPiiMaskKeys(displayColumns),
+    includeAssignment: mailShowsContactOwner(displayColumns),
+  });
   // 다음 순위 발송을 기다리는 수신자가 있으면 지금 판정(대체 발송과 같은 함수)으로 왜 기다리는지 알린다.
   const fallbackNotice =
     fallbackPending > 0
@@ -236,7 +252,7 @@ export default async function SmsCampaignDetailPage({ params, searchParams }: Pr
         total={recipients.total}
         page={recipients.page}
         pageSize={PAGE_SIZE}
-        displayColumns={resolveMailDisplayColumns(scheme).filter((c) => c.kind === 'attrs')}
+        displayColumns={displayColumns}
         showResid={resolveMailShowsResid(scheme)}
         {...(campaign.fallbackCampaign
           ? { fallbackCampaignHref: `${base}/${campaign.fallbackCampaign.id}` }

@@ -234,6 +234,13 @@ export interface SmsCandidateRow {
   attrs: Record<string, string>;
   /** 문자 발송 순서상 첫 휴대폰 열의 마스킹 힌트. 후보 열에 값이 없으면 빈 글자 */
   phoneMasked: string;
+  /**
+   * 「발송 표 표시」를 켠 개인정보 열의 가린 값(column_key → 가린 값) — 조사 대상 목록과 같은 힌트이고
+   * 평문은 싣지 않는다. 켠 열이 없거나 값이 없는 칸은 빠진다.
+   */
+  piiMasks?: Record<string, string>;
+  /** 지금 맡겨진 컨택원 이름 — 컨택원 열을 켜지 않았거나(외부 주체 화면 포함) 배정이 없으면 null */
+  assignmentName?: string | null;
   respondedAt: Date | null;
   responseStatus: string | null;
   progressPct: number | null;
@@ -293,6 +300,16 @@ export interface SmsRecipientRow {
   contactTargetId: string | null;
   resid: number | null;
   attrs: Record<string, string>;
+  /** 「발송 표 표시」를 켠 개인정보 열의 가린 값 — 대상 표(`SmsCandidateRow.piiMasks`)와 같다. 대상이 지워졌으면 빈 값 */
+  piiMasks?: Record<string, string>;
+  /** 지금 맡겨진 컨택원 이름 — 대상 표와 같다. 대상이 지워졌으면 null */
+  assignmentName?: string | null;
+  /**
+   * 응답 — 대상 표와 같은 응답 매칭(조사 대상 목록의 응답 칸과 같다). 응답이 없거나 대상이 지워졌으면 null.
+   * 지금 상태라 회차를 보낸 뒤에 시작 · 완료한 응답도 보인다.
+   */
+  responseStatus?: string | null;
+  progressPct?: number | null;
   /** 가린 표시. 보관기한이 지나 파기된 번호면 파기 표식 — 화면은 `smsPhoneDisplay` 로 푼다 */
   phoneMask: string;
   phoneColumnKey: string;

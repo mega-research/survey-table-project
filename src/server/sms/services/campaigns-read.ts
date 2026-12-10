@@ -6,8 +6,10 @@ import { alias } from 'drizzle-orm/pg-core';
 import { db } from '@/db';
 import { contactTargets } from '@/db/schema/contacts';
 import { smsCampaigns, smsRecipients } from '@/db/schema/sms';
+import { getPiiMasksForTargets } from '@/lib/crypto/contact-pii-repo';
 import {
   buildContactsFilterSql,
+  contactAssignmentNameExpr,
   latestResultCodeExpr,
   latestResultUnsubscribedSql,
   matchedResponseSubquery,
@@ -29,6 +31,10 @@ import type {
  * 번호는 어느 읽기도 평문으로 내지 않는다. 마법사는 명단의 마스킹 힌트(contact_pii.mask_hint — 번호
  * 판정 모듈 `server/read-models/sms-send-number` 가 문자 발송 순서대로 읽는다)를,
  * 수신자 표는 수신자 기록의 가린 표시(phone_mask)를 싣는다 — 복호화하는 읽기는 없다.
+ *
+ * 대상 표와 수신자 표의 「발송 표 표시」 열은 메일 표와 같은 재료다 — 개인정보 열은 가린 값
+ * (`getPiiMasksForTargets`)만, 컨택원은 지금 맡겨진 이름(`contactAssignmentNameExpr`, 켠 호출만 읽는다).
+ * 어느 열을 실을지는 페이지가 `resolveMailDisplayColumns` 로 정해 `piiMaskKeys` · `includeAssignment` 로 넘긴다.
  * 파티션은 호출부가 넘긴 스코프로 가른다(콘솔이 보는 파티션, `loadOperationsDataScope`).
  */
 
@@ -41,6 +47,14 @@ const smsCampaignScopeCondition = (scope: OperationsDataScope) =>
 // ─────────────────────────────────────────────────────────────────────────────
 // 마법사 — 대상 후보
 // ─────────────────────────────────────────────────────────────────────────────
+
+/** 「발송 표 표시」 열의 재료 — 페이지가 `mailPiiMaskKeys` · `mailShowsContactOwner` 로 정한다. */
+interface DisplayColumnArgs {
+  /** 가린 값을 실을 개인정보 column_key — 비면 읽지 않는다 */
+  piiMaskKeys?: readonly string[];
+  /** 컨택원 이름을 읽는가 — 외부 주체 화면은 끈다 */
+  includeAssignment?: boolean;
+}
 
 interface CandidateArgs {
   surveyId: string;
@@ -91,7 +105,7 @@ export interface SmsCandidatesResult {
 }
 
 export async function listSmsCandidates(
-  args: CandidateArgs & { page: number; pageSize: number },
+  args: CandidateArgs & DisplayColumnArgs & { page: number; pageSize: number },
 ): Promise<SmsCandidatesResult> {
   const { negative: negativeCodes } = await getResultCodeStatuses(args.surveyId);
   const where = candidateWhere(args, negativeCodes);
@@ -118,6 +132,7 @@ export async function listSmsCandidates(
       responseStatus: sql<string | null>`${matchedResponseSubquery(sql`status`)}`.as('response_status'),
       progressPct: sql<number | null>`${matchedResponseSubquery(sql`progress_pct`)}`.as('progress_pct'),
       latestResultCode: latestResultCodeExpr.as('latest_result_code'),
+      assignmentName: contactAssignmentNameExpr(args.includeAssignment).as('assignment_name'),
     })
     .from(contactTargets)
     .where(where)
@@ -127,17 +142,19 @@ export async function listSmsCandidates(
 
   // 휴대폰 칸은 문자 발송 순서상 첫 열의 가린 값이다 — 번호 판정 모듈이 순서를 읽는다.
   const order = await loadSmsMobileOrder(db, args.surveyId, testFlagForScope(args.scope));
-  const hints = await loadMobileMaskHints(
-    db,
-    rows.map((r) => r.id),
-    order,
-  );
+  const ids = rows.map((r) => r.id);
+  const [hints, piiMasks] = await Promise.all([
+    loadMobileMaskHints(db, ids, order),
+    getPiiMasksForTargets(ids, args.piiMaskKeys),
+  ]);
   return {
     rows: rows.map((r) => ({
       id: r.id,
       resid: r.resid,
       attrs: (r.attrs ?? {}) as Record<string, string>,
       phoneMasked: hints.get(r.id) ?? '',
+      piiMasks: piiMasks.get(r.id) ?? {},
+      assignmentName: r.assignmentName,
       respondedAt: r.respondedAt,
       responseStatus: r.responseStatus,
       progressPct: r.progressPct,
@@ -278,12 +295,15 @@ export interface SmsCampaignRecipientsResult {
 /**
  * 회차 상세의 수신자 표 — 서버 페이지. 조사 대상이 지워진 수신자도 남는다(시스템ID 없이).
  * 회차가 이 설문 것인지는 호출부가 `getSmsCampaignDetail` 로 먼저 확인한다.
+ * 응답 칸은 대상 표와 같은 응답 매칭(`matchedResponseSubquery`)의 지금 값이다.
  */
-export async function listSmsCampaignRecipients(args: {
-  campaignId: string;
-  page: number;
-  pageSize: number;
-}): Promise<SmsCampaignRecipientsResult> {
+export async function listSmsCampaignRecipients(
+  args: DisplayColumnArgs & {
+    campaignId: string;
+    page: number;
+    pageSize: number;
+  },
+): Promise<SmsCampaignRecipientsResult> {
   const where = eq(smsRecipients.campaignId, args.campaignId);
   const [countRow] = await db
     .select({ total: sql<number>`count(*)::int` })
@@ -309,6 +329,10 @@ export async function listSmsCampaignRecipients(args: {
       sentAt: smsRecipients.sentAt,
       deliveredAt: smsRecipients.deliveredAt,
       failedAt: smsRecipients.failedAt,
+      // 대상이 지워진 수신자는 LEFT JOIN 이 비어 세 칸 모두 NULL 이다(상관 식이 "contact_targets" 를 본다).
+      assignmentName: contactAssignmentNameExpr(args.includeAssignment).as('assignment_name'),
+      responseStatus: sql<string | null>`${matchedResponseSubquery(sql`status`)}`.as('response_status'),
+      progressPct: sql<number | null>`${matchedResponseSubquery(sql`progress_pct`)}`.as('progress_pct'),
       sourcePhoneMask: sourceRecipients.phoneMask,
       sourcePhoneColumnKey: sourceRecipients.phoneColumnKey,
     })
@@ -353,12 +377,21 @@ export async function listSmsCampaignRecipients(args: {
     }
   }
 
+  const piiMasks = await getPiiMasksForTargets(
+    rows.flatMap((r) => (r.contactTargetId ? [r.contactTargetId] : [])),
+    args.piiMaskKeys,
+  );
+
   return {
     rows: rows.map((r) => ({
       id: r.id,
       contactTargetId: r.contactTargetId,
       resid: r.resid,
       attrs: (r.attrs ?? {}) as Record<string, string>,
+      piiMasks: (r.contactTargetId && piiMasks.get(r.contactTargetId)) || {},
+      assignmentName: r.assignmentName,
+      responseStatus: r.responseStatus,
+      progressPct: r.progressPct,
       phoneMask: r.phoneMask,
       phoneColumnKey: r.phoneColumnKey,
       status: r.status,

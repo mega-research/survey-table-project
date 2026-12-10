@@ -10,11 +10,12 @@ import {
   PAGER_STATUS_CLASS,
 } from '@/features/operations/pager-classes';
 import { buildPageItems, pageBlockNavTargets } from '@/features/operations/table-primitives';
-import type { MailDisplayColumn } from '@/lib/contacts/mail-display-columns';
+import { type MailDisplayColumn, mailColumnValue } from '@/lib/contacts/mail-display-columns';
 import { RESID_DEFAULT_LABEL } from '@/lib/operations/contacts-format';
 import { smsPhoneDisplay } from '@/lib/sms/phone-redaction';
 import type { SmsRecipientNumberRef, SmsRecipientRow } from '@/shared/contracts/sms-io';
 
+import { SmsResponseCell } from './sms-response-cell';
 import { smsRecipientDetailText, smsRecipientStatusMeta } from './sms-status';
 
 interface Props {
@@ -24,7 +25,10 @@ interface Props {
   total: number;
   page: number;
   pageSize: number;
-  /** 수신자 표에 보일 명단 열(컬럼 설정의 표시 스위치를 켠 일반 명단 열) */
+  /**
+   * 수신자 표에 보일 열 — 컬럼 설정의 「발송 표 표시」를 켠 명단 열 · 개인정보 열(가린 값) · 컨택원.
+   * 메일 회차 상세와 같은 해석이고, 외부 주체 화면이면 컨택원이 빠져 온다.
+   */
   displayColumns: MailDisplayColumn[];
   showResid: boolean;
   /** 이 회차 아래 붙은 대체 회차의 상세 주소 — 다음 순위로 나간 줄에 링크를 단다 */
@@ -40,6 +44,8 @@ function numberRefText(ref: SmsRecipientNumberRef): string {
  * 문자 회차 상세의 수신자 표 — 서버가 페이지를 나눠 준다. 번호는 가린 표시와 열 이름만 보인다.
  * 설문의 개인정보 보관기한이 지나 번호가 파기된 줄은 번호 칸이 「파기됨」이다(나머지 칸은 그대로).
  * 좁은 폭에서는 표가 가로로 스크롤된다(메일 회차 상세와 같은 처리).
+ *
+ * 「응답」 칸은 대상 표와 같은 응답 셀이다(완료 · 진행 % · 미응답 — 지금 상태). 메일 회차 상세에는 없는 칸이다.
  *
  * 다음 순위로 보내기의 사슬은 「자세히」 칸 아래 한 줄로 잇는다 — 없는 번호라 한 통 더 나간 줄에는
  * 「다음 순위로 보냄」(+ 대체 회차 링크), 대체 회차의 줄에는 「원래 번호」. 둘 다 가린 표시와 열 이름뿐이다.
@@ -70,21 +76,27 @@ export function SmsRecipientsTable({
           <div className="px-6 py-10 text-center text-sm text-slate-500">수신자가 없습니다.</div>
         </Card>
       ) : (
-        <Card className="overflow-x-auto">
-          <table className="w-full min-w-[760px]">
+        // 표시 열이 늘면 가로로 넘친다 — 키보드로도 스크롤할 수 있게 영역에 초점을 준다.
+        <Card className="overflow-x-auto" tabIndex={0} role="region" aria-label="수신자 목록 표">
+          <table className="w-full min-w-[880px]">
             <thead>
               <tr className="border-b border-gray-100 bg-gray-50/50 text-left text-xs font-medium tracking-wide text-gray-500 uppercase">
-                {showResid ? <th className="px-3 py-2">{RESID_DEFAULT_LABEL}</th> : null}
+                {showResid ? (
+                  <th scope="col" className="px-3 py-2">
+                    {RESID_DEFAULT_LABEL}
+                  </th>
+                ) : null}
                 {displayColumns.map((c) => (
-                  <th key={c.key} className="px-3 py-2">
+                  <th key={c.key} scope="col" className="px-3 py-2">
                     {c.label}
                   </th>
                 ))}
-                <th className="px-3 py-2">번호</th>
-                <th className="px-3 py-2">번호 열</th>
-                <th className="px-3 py-2">상태</th>
-                <th className="px-3 py-2">자세히</th>
-                <th className="px-3 py-2">결과 일시</th>
+                <th scope="col" className="px-3 py-2">번호</th>
+                <th scope="col" className="px-3 py-2">번호 열</th>
+                <th scope="col" className="px-3 py-2">상태</th>
+                <th scope="col" className="px-3 py-2">응답</th>
+                <th scope="col" className="px-3 py-2">자세히</th>
+                <th scope="col" className="px-3 py-2">결과 일시</th>
               </tr>
             </thead>
             <tbody>
@@ -105,7 +117,7 @@ export function SmsRecipientsTable({
                     ) : null}
                     {displayColumns.map((c) => (
                       <td key={c.key} className="px-3 py-2 text-slate-600">
-                        {r.attrs[c.key] || '—'}
+                        {mailColumnValue(c, r.attrs, r.piiMasks ?? {}, r.assignmentName) || '—'}
                       </td>
                     ))}
                     <td className="px-3 py-2 text-slate-900 tabular-nums">
@@ -118,6 +130,17 @@ export function SmsRecipientsTable({
                       >
                         {status.label}
                       </span>
+                    </td>
+                    <td className="px-3 py-2 text-xs">
+                      {/* 대상이 지워진 수신자는 응답을 알 수 없다 — 「미응답」이라고 말하지 않는다 */}
+                      {r.contactTargetId === null ? (
+                        <span className="text-slate-400">—</span>
+                      ) : (
+                        <SmsResponseCell
+                          status={r.responseStatus ?? null}
+                          progressPct={r.progressPct ?? null}
+                        />
+                      )}
                     </td>
                     <td className="px-3 py-2 text-slate-700">
                       {detail || '—'}

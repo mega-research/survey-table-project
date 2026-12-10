@@ -11,7 +11,7 @@ import {
   mailTemplates,
 } from '@/db/schema';
 import type { MailEmailOrder } from '@/lib/contacts/mail-email-order';
-import { getMaskHintsForTargets } from '@/lib/crypto/contact-pii-repo';
+import { getPiiMasksForTargets } from '@/lib/crypto/contact-pii-repo';
 import { attrsSortKey, maskEmail } from '@/lib/operations/contacts-format';
 import {
   type BouncedAddresses,
@@ -30,6 +30,7 @@ import {
 } from '@/server/read-models/result-code-statuses';
 import {
   attrsNaturalSortExprs,
+  contactAssignmentNameExpr,
   defaultSortOrderExprs,
   latestResultCodeExpr,
   latestResultUnsubscribedSql,
@@ -308,16 +309,6 @@ export async function getCampaignDetail(
   };
 }
 
-/**
- * 대상이 지금 맡겨진 컨택원 이름(메일 표의 컨택원 열). 꺼져 있으면 읽지 않고 NULL —
- * 외부 주체 화면은 켜지 않는다. contact_targets 와 상관되므로 세 표의 FROM 이 그 테이블이어야 한다.
- */
-function assignmentNameExpr(include: boolean | undefined) {
-  return include
-    ? sql<string | null>`(SELECT name FROM contact_assignments WHERE id = "contact_targets".assignment_id)`
-    : sql<string | null>`NULL::text`;
-}
-
 export interface ListCampaignRecipientsResult {
   rows: CampaignRecipientRow[];
   total: number;
@@ -507,7 +498,7 @@ export async function listCampaignRecipients(args: {
       contactTargetId: mailRecipients.contactTargetId,
       contactResid: contactTargets.resid,
       contactAttrs: contactTargets.attrs,
-      contactAssignmentName: assignmentNameExpr(args.includeAssignment),
+      contactAssignmentName: contactAssignmentNameExpr(args.includeAssignment),
       contactLatestResultCode: sql<string | null>`${RECIPIENT_RESULT_EXPR}`,
       contactUnsubscribedAt: contactTargets.unsubscribedAt,
       email: mailRecipients.emailSnapshot,
@@ -531,7 +522,7 @@ export async function listCampaignRecipients(args: {
     .offset(offset);
 
   const [piiMasks, linkClicks] = await Promise.all([
-    fetchPiiMasks(
+    getPiiMasksForTargets(
       rows.flatMap((r) => (r.contactTargetId ? [r.contactTargetId] : [])),
       args.piiMaskKeys,
     ),
@@ -812,28 +803,6 @@ async function fetchRecipientLinkClicks(
 }
 
 /**
- * 메일 표시를 켠 개인정보 열의 마스킹 힌트 — 조사 대상 목록과 같은 값(평문 복호화 없음).
- * 켠 열이 없으면 조회하지 않는다. 결과는 contact_id → (column_key → 힌트), 힌트가 없는 칸은 뺀다.
- */
-async function fetchPiiMasks(
-  contactIds: readonly string[],
-  keys: readonly string[] | undefined,
-): Promise<Map<string, Record<string, string>>> {
-  const result = new Map<string, Record<string, string>>();
-  if (!keys || keys.length === 0 || contactIds.length === 0) return result;
-  const wanted = new Set(keys);
-  const hints = await getMaskHintsForTargets(contactIds);
-  for (const [id, byKey] of hints) {
-    const masks: Record<string, string> = {};
-    for (const [key, hint] of Object.entries(byKey)) {
-      if (wanted.has(key) && hint.maskHint) masks[key] = hint.maskHint;
-    }
-    result.set(id, masks);
-  }
-  return result;
-}
-
-/**
  * 미리보기 정렬 컬럼 매핑. id tiebreaker 는 호출부에서 추가.
  *
  * 응답여부는 미응답(respondedAt NULL) ↔ 응답완료 그룹 토글이 목적이므로 방향에 따라
@@ -940,7 +909,7 @@ export async function previewCampaignCandidates(args: {
       id: contactTargets.id,
       resid: contactTargets.resid,
       attrs: contactTargets.attrs,
-      assignmentName: assignmentNameExpr(args.includeAssignment).as('assignment_name'),
+      assignmentName: contactAssignmentNameExpr(args.includeAssignment).as('assignment_name'),
       respondedAt: contactTargets.respondedAt,
       // 표시·필터가 같은 매칭(matchedResponseSubquery)을 공유해야 한다 — 갈라지면
       // "진행 중" 으로 거른 행이 표에서는 "미응답" 으로 보인다.
@@ -966,7 +935,7 @@ export async function previewCampaignCandidates(args: {
 
   const [maskMap, piiMasks] = await Promise.all([
     fetchEmailMaskHints(rows.map((r) => r.id), emailOrder),
-    fetchPiiMasks(rows.map((r) => r.id), args.piiMaskKeys),
+    getPiiMasksForTargets(rows.map((r) => r.id), args.piiMaskKeys),
   ]);
 
   return {
@@ -1063,7 +1032,7 @@ export async function listUnsubscribedContacts(args: {
       id: contactTargets.id,
       resid: contactTargets.resid,
       attrs: contactTargets.attrs,
-      assignmentName: assignmentNameExpr(args.includeAssignment).as('assignment_name'),
+      assignmentName: contactAssignmentNameExpr(args.includeAssignment).as('assignment_name'),
       unsubscribedAt: contactTargets.unsubscribedAt,
       latestResultCode: latestResultCodeExpr.as('latest_result_code'),
       latestAttemptAt: latestAttemptAtExpr.as('latest_attempt_at'),
@@ -1084,7 +1053,7 @@ export async function listUnsubscribedContacts(args: {
       rows.map((r) => r.id),
       emailOrder,
     ),
-    fetchPiiMasks(rows.map((r) => r.id), args.piiMaskKeys),
+    getPiiMasksForTargets(rows.map((r) => r.id), args.piiMaskKeys),
   ]);
 
   return {
