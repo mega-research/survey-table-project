@@ -5,7 +5,7 @@ import { InternalFailure } from '@/server/internal-failure';
 
 import type { SendForecastBasis } from '../domain/send-forecast';
 import { computeCycleSummary, listBillingPeriods } from './billing-cycle-summary';
-import { loadSurveyTeam } from './billing-team-source';
+import { loadSurveyTeam } from '@/server/read-models/billing-team-source';
 import { cycleStartFor, toPeriodSpecs } from './billing-cycles';
 
 /**
