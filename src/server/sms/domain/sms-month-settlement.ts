@@ -2,6 +2,7 @@ import type { SmsCampaignKind, SmsCampaignStatus } from '@/shared/contracts/sms'
 import type {
   SmsMonthCampaignRow,
   SmsMonthConfirmBlock,
+  SmsMonthSettlementRef,
   SmsMonthSummary,
   SmsMonthSurveyRow,
   SmsTeamUsageRow,
@@ -20,7 +21,8 @@ import type {
  *  - **평균 단가**는 확정 묶음만으로 센다(잠정 추정이 평균을 흐리지 않게) — 참고 값이다.
  *  - **팀**은 설문의 지금 팀(`links`). 팀 없는 설문은 미배정. 활성 팀은 쓴 것이 없어도 0 줄로 서고, 해산한 팀은
  *    그 달에 쓴 것이 있을 때만 선다.
- *  - **확정 가능** = 달이 끝났고(지금 ≥ 다음 달 1일 0시 KST) 잠정 묶음이 0. 확정 자체(스냅샷)는 티켓 07.
+ *  - **확정 가능** = 달이 끝났고(지금 ≥ 다음 달 1일 0시 KST) 잠정 묶음이 0. 확정한 달은 `summarizeSettledSmsMonth` 가
+ *    확정 표의 고정 숫자로 같은 모양을 만든다(지금 팀으로 다시 세지 않는다).
  *
  * client-safe — DB · server-only 의존 없음.
  */
@@ -337,5 +339,159 @@ export function summarizeSmsMonth(input: SummarizeSmsMonthInput): SmsMonthSummar
     ),
     canConfirm: confirmBlock === null,
     confirmBlock,
+    settlement: null,
+  };
+}
+
+/** 확정 표의 팀별 줄(미배정 = teamId null). */
+export interface SmsSettledTeamInput {
+  teamId: string | null;
+  teamName: string;
+  sent: number;
+  deliveredRcs: number;
+  deliveredLms: number;
+  failed: number;
+  testSent: number;
+  costKrw: number;
+}
+
+/** 확정 표의 설문별 줄. surveyId null = 확정 뒤 지운 설문, teamId null = 미배정. */
+export interface SmsSettledSurveyInput {
+  /** 확정 표 줄 id — 지운 설문의 미배정 목록 열쇠 */
+  rowId: string;
+  surveyId: string | null;
+  surveyTitle: string;
+  teamId: string | null;
+  teamName: string | null;
+  bulkCount: number;
+  singleCount: number;
+  fallbackCount: number;
+  testCount: number;
+  failedCount: number;
+  chargedFailedCount: number;
+  costKrw: number;
+}
+
+export interface SummarizeSettledSmsMonthInput {
+  monthKey: string;
+  settlement: SmsMonthSettlementRef;
+  teams: readonly SmsSettledTeamInput[];
+  surveys: readonly SmsSettledSurveyInput[];
+  /** 지금 팀 표(순서 · 해산 표시만 본다) — `withLinkedTeams` 결과 */
+  currentTeams: readonly SmsMonthTeamInput[];
+}
+
+function settledUsage(
+  row: Omit<SmsSettledTeamInput, 'teamId' | 'teamName'>,
+  chargedFailed: number,
+): SmsUsageCounts {
+  return {
+    sent: row.sent,
+    deliveredRcs: row.deliveredRcs,
+    deliveredLms: row.deliveredLms,
+    failed: row.failed,
+    chargedFailed,
+    testSent: row.testSent,
+    resultPending: Math.max(0, row.sent - row.deliveredRcs - row.deliveredLms - row.failed),
+    costKrw: row.costKrw,
+    provisionalBatches: 0,
+    // 확정할 때 잠정 묶음이 0 이었으므로 금액 전부가 과금 확정분이다
+    averageUnitPriceKrw: row.sent > 0 ? row.costKrw / row.sent : null,
+  };
+}
+
+/**
+ * 확정한 달의 요약 — 확정 표의 고정 숫자만으로 만든다(지금의 팀 · 설문 · 발송 기록은 보지 않는다). 지금 팀 표는
+ * 줄 순서와 「해산」 표시에만 쓴다. 회차 표 대신 설문별 줄(`surveys`)을 그린다(`campaigns` 는 비어 있다).
+ */
+export function summarizeSettledSmsMonth(input: SummarizeSettledSmsMonthInput): SmsMonthSummary {
+  const { monthKey } = input;
+  const { start, end } = smsMonthRange(monthKey);
+  const { startLabel, endLabel } = smsMonthLabels(monthKey);
+
+  const orderOf = new Map(input.currentTeams.map((t, i) => [t.id, i]));
+  const archivedOf = new Map(input.currentTeams.map((t) => [t.id, t.archivedAt !== null]));
+
+  const chargedFailedByTeam = new Map<string | null, number>();
+  for (const s of input.surveys) {
+    chargedFailedByTeam.set(s.teamId, (chargedFailedByTeam.get(s.teamId) ?? 0) + s.chargedFailedCount);
+  }
+
+  const zeroRow = { sent: 0, deliveredRcs: 0, deliveredLms: 0, failed: 0, testSent: 0, costKrw: 0 };
+  const teams: SmsTeamUsageRow[] = input.teams
+    .filter((t): t is SmsSettledTeamInput & { teamId: string } => t.teamId !== null)
+    .sort(
+      (a, b) =>
+        (orderOf.get(a.teamId) ?? Number.MAX_SAFE_INTEGER) - (orderOf.get(b.teamId) ?? Number.MAX_SAFE_INTEGER) ||
+        a.teamName.localeCompare(b.teamName, 'ko'),
+    )
+    .map((t) => ({
+      teamId: t.teamId,
+      name: t.teamName,
+      archived: archivedOf.get(t.teamId) ?? false,
+      ...settledUsage(t, chargedFailedByTeam.get(t.teamId) ?? 0),
+    }));
+
+  const unassignedRow = input.teams.find((t) => t.teamId === null) ?? zeroRow;
+  const surveyRows: SmsMonthSurveyRow[] = input.surveys
+    .map((s) => ({
+      surveyId: s.surveyId,
+      surveyTitle: s.surveyTitle,
+      teamId: s.teamId,
+      teamName: s.teamId === null ? null : s.teamName,
+      bulkSent: s.bulkCount,
+      singleSent: s.singleCount,
+      fallbackSent: s.fallbackCount,
+      testSent: s.testCount,
+      failed: s.failedCount,
+      chargedFailed: s.chargedFailedCount,
+      sent: s.bulkCount + s.singleCount + s.fallbackCount,
+      costKrw: s.costKrw,
+      provisional: false,
+    }))
+    .sort((a, b) => b.sent - a.sent || a.surveyTitle.localeCompare(b.surveyTitle, 'ko'));
+
+  const unassigned: SmsUnassignedUsage = {
+    ...settledUsage(unassignedRow, chargedFailedByTeam.get(null) ?? 0),
+    surveys: input.surveys
+      .filter((s) => s.teamId === null && s.bulkCount + s.singleCount + s.fallbackCount > 0)
+      .map((s) => ({
+        surveyId: s.surveyId ?? s.rowId,
+        title: s.surveyTitle,
+        sent: s.bulkCount + s.singleCount + s.fallbackCount,
+      }))
+      .sort((a, b) => b.sent - a.sent || a.title.localeCompare(b.title, 'ko')),
+  };
+
+  const totalRow = [...input.teams].reduce(
+    (acc, t) => ({
+      sent: acc.sent + t.sent,
+      deliveredRcs: acc.deliveredRcs + t.deliveredRcs,
+      deliveredLms: acc.deliveredLms + t.deliveredLms,
+      failed: acc.failed + t.failed,
+      testSent: acc.testSent + t.testSent,
+      costKrw: acc.costKrw + t.costKrw,
+    }),
+    zeroRow,
+  );
+  const totalChargedFailed = input.surveys.reduce((sum, s) => sum + s.chargedFailedCount, 0);
+
+  return {
+    monthKey,
+    monthStart: start,
+    monthEnd: end,
+    startLabel,
+    endLabel,
+    isCurrent: false,
+    teams,
+    unassigned,
+    total: settledUsage(totalRow, totalChargedFailed),
+    pendingBatches: 0,
+    overdueBatches: 0,
+    campaigns: [],
+    surveys: surveyRows,
+    canConfirm: false,
+    confirmBlock: 'already_confirmed',
+    settlement: input.settlement,
   };
 }

@@ -19,6 +19,7 @@ import { internalOperationsPaths } from '@/utils/operations-paths';
 import { formatInt, formatKrw } from './_format';
 import { BillingNotice } from './billing-notice';
 import { CycleSelector } from './cycle-selector';
+import { SmsSettlementActions } from './sms-settlement-actions';
 
 interface Props {
   overview: SmsMonthOverview;
@@ -31,11 +32,12 @@ const TH = 'px-3 py-2.5';
 const NUM = 'px-3 py-2.5 text-right tabular-nums';
 
 /**
- * 발송 비용 정산의 「문자」 탭 — 한국 시간 달력 월 하나의 팀별 사용량(ADR-0048, 시안 장면 ⑤ · ⑥).
+ * 발송 비용 정산의 「문자」 탭 — 한국 시간 달력 월 하나의 팀별 사용량(ADR-0048, 시안 장면 ⑤ · ⑥ · ⑦).
  *
  * 금액은 솔라피가 묶음마다 차감한 금액의 합이고, 과금이 아직 정해지지 않은 묶음은 「잠정」으로 표시한다.
- * 숫자 · 가능 여부는 서버(`computeSmsMonthSummary`)가 정하고 여기서는 그리기만 한다.
- * 확정 · 취소와 엑셀은 다음 티켓이 붙인다 — 지금은 확정 버튼이 꺼진 채 이유 글자를 보인다.
+ * 숫자 · 가능 여부는 서버(`computeSmsMonthSummary`)가 정하고 여기서는 그리기만 한다. 확정할 수 없는 달은 꺼진 버튼 옆에
+ * 이유 글자를, 확정한 달(`summary.settlement`)은 확정 배지와 「확정 때 고정된 숫자」 설문별 통수 표를 보인다.
+ * 확정 · 취소는 슈퍼어드민만(`SmsSettlementActions`).
  */
 export function SmsCostTab({ overview, unitPrice, canManage }: Props) {
   const { months, summary, hasAnySms } = overview;
@@ -107,7 +109,21 @@ function monthTitle(monthKey: string): string {
   return `${year}년 ${Number(month)}월`;
 }
 
+/** 달 상태 — 진행 중 · 끝남 · 확정(확정한 사람 이메일 · 시각). 메일 주기 배지와 같은 모양. */
 function MonthStatusBadge({ summary }: { summary: SmsMonthSummary }) {
+  if (summary.settlement) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">
+        확정
+        {summary.settlement.confirmedByEmail && (
+          <span className="font-normal">· {summary.settlement.confirmedByEmail}</span>
+        )}
+        <span className="font-normal tabular-nums">
+          · <LocalDateTime value={summary.settlement.confirmedAt} format="month-day-time" />
+        </span>
+      </span>
+    );
+  }
   if (summary.isCurrent) {
     return <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-700">진행 중</span>;
   }
@@ -120,7 +136,27 @@ function confirmBlockText(summary: SmsMonthSummary): string {
   if (summary.confirmBlock === 'pending_batches') {
     return `과금이 정해지지 않은 묶음 ${formatInt(summary.pendingBatches)}건이 남아 확정할 수 없습니다`;
   }
-  return '문자 정산 확정은 아직 열리지 않았습니다';
+  return '이미 확정한 달입니다';
+}
+
+/**
+ * 머리 오른쪽 — 슈퍼어드민에게만. 확정할 수 있거나 확정한 달은 확정 · 취소 단추(`SmsSettlementActions`), 확정할 수 없는
+ * 달은 꺼진 단추와 이유 글자(툴팁이 아니라 보이는 글자).
+ */
+function MonthActions({ summary, reasonId }: { summary: SmsMonthSummary; reasonId: string }) {
+  if (summary.canConfirm || summary.settlement) {
+    return <SmsSettlementActions summary={summary} monthTitle={monthTitle(summary.monthKey)} />;
+  }
+  return (
+    <>
+      <span id={reasonId} className="text-xs text-gray-500">
+        {confirmBlockText(summary)}
+      </span>
+      <Button size="sm" disabled aria-describedby={reasonId}>
+        정산 확정
+      </Button>
+    </>
+  );
 }
 
 function SmsMonthCard({ summary, canManage }: { summary: SmsMonthSummary; canManage: boolean }) {
@@ -139,12 +175,7 @@ function SmsMonthCard({ summary, canManage }: { summary: SmsMonthSummary; canMan
           </div>
           {canManage && (
             <div data-month-actions className="flex flex-wrap items-center justify-end gap-2">
-              <span id={reasonId} className="text-xs text-gray-500">
-                {confirmBlockText(summary)}
-              </span>
-              <Button size="sm" disabled aria-describedby={reasonId}>
-                정산 확정
-              </Button>
+              <MonthActions summary={summary} reasonId={reasonId} />
             </div>
           )}
         </div>
@@ -154,7 +185,11 @@ function SmsMonthCard({ summary, canManage }: { summary: SmsMonthSummary; canMan
 
       <TeamUsageTable summary={summary} captionId={`${idBase}-teams`} />
 
-      <CampaignTable summary={summary} captionId={`${idBase}-campaigns`} />
+      {summary.settlement ? (
+        <SettledSurveyTable summary={summary} captionId={`${idBase}-surveys`} />
+      ) : (
+        <CampaignTable summary={summary} captionId={`${idBase}-campaigns`} />
+      )}
     </Card>
   );
 }
@@ -220,7 +255,10 @@ function MonthNotices({ summary }: { summary: SmsMonthSummary }) {
               {s.title} <span className="tabular-nums">{formatInt(s.sent)}통</span>
             </span>
           ))}
-          . 설문의 팀은 재배치 센터에서 정합니다.
+          .{' '}
+          {summary.settlement
+            ? '확정한 달이라 설문의 팀을 바꿔도 이 숫자는 그대로입니다 — 다시 계산하려면 확정을 취소하세요.'
+            : '설문의 팀은 재배치 센터에서 정합니다.'}
         </p>
       </BillingNotice>,
     );
@@ -273,7 +311,9 @@ function TeamUsageTable({ summary, captionId }: { summary: SmsMonthSummary; capt
           <caption id={captionId} className="px-5 pt-4 pb-2 text-left text-sm font-semibold text-gray-900">
             팀별 사용량
             <span className="ml-2 text-xs font-normal text-gray-500">
-              잠정 = 솔라피 과금이 아직 정해지지 않은 발송이 들어 있다 · 평균 단가는 과금이 정해진 발송만
+              {summary.settlement
+                ? '확정 때 고정된 숫자'
+                : '잠정 = 솔라피 과금이 아직 정해지지 않은 발송이 들어 있다 · 평균 단가는 과금이 정해진 발송만'}
             </span>
           </caption>
           <thead>
@@ -298,13 +338,16 @@ function TeamUsageTable({ summary, captionId }: { summary: SmsMonthSummary; capt
                 <UsageCells row={t} />
               </tr>
             ))}
-            <tr className="border-b border-gray-50 bg-gray-50/40">
-              <th scope="row" className={cn(TH, 'pl-5 text-left font-medium text-gray-600')}>
-                미배정
-                <span className="ml-2 text-xs font-normal text-gray-400">팀 없는 설문</span>
-              </th>
-              <UsageCells row={unassigned} />
-            </tr>
+            {/* 확정한 달은 쓴 것이 있는 줄만 고정했다 — 미배정도 보낸 것이 없으면 줄을 세우지 않는다(시안 ⑦) */}
+            {(!summary.settlement || unassigned.sent > 0) && (
+              <tr className="border-b border-gray-50 bg-gray-50/40">
+                <th scope="row" className={cn(TH, 'pl-5 text-left font-medium text-gray-600')}>
+                  미배정
+                  <span className="ml-2 text-xs font-normal text-gray-400">팀 없는 설문</span>
+                </th>
+                <UsageCells row={unassigned} />
+              </tr>
+            )}
           </tbody>
           <tfoot className="text-gray-700">
             <tr className="border-t-2 border-gray-200 bg-blue-50/40">
@@ -422,6 +465,75 @@ function CampaignTable({ summary, captionId }: { summary: SmsMonthSummary; capti
               </tr>
             );
           })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/**
+ * 확정한 달의 설문별 통수 — 회차 표 대신 그린다(시안 ⑦). 확정 때 굳힌 설문 단위 숫자라 회차 · 발송 시각은 없고,
+ * 확정 뒤 지운 설문도 그때 제목으로 남는다. 「그중 과금 실패」는 엑셀에만 둔다(Q16).
+ */
+function SettledSurveyTable({ summary, captionId }: { summary: SmsMonthSummary; captionId: string }) {
+  return (
+    <div
+      tabIndex={0}
+      role="region"
+      aria-labelledby={captionId}
+      className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-blue-500"
+    >
+      <table className="w-full min-w-[760px] text-sm">
+        <caption id={captionId} className="px-5 pt-4 pb-2 text-left text-sm font-semibold text-gray-900">
+          설문별 통수
+          <span className="ml-2 text-xs font-normal text-gray-500">확정 때 고정된 숫자</span>
+        </caption>
+        <thead>
+          <tr className="border-b border-gray-100 bg-white text-left text-xs font-medium text-gray-500">
+            <th scope="col" className={cn(TH, 'pl-5')}>설문</th>
+            <th scope="col" className={TH}>팀</th>
+            <th scope="col" className={cn(TH, 'text-right')}>단체</th>
+            <th scope="col" className={cn(TH, 'text-right')}>단건</th>
+            <th scope="col" className={cn(TH, 'text-right')}>대체</th>
+            <th scope="col" className={cn(TH, 'text-right')}>합</th>
+            <th scope="col" className={cn(TH, 'pr-5 text-right')}>실제 비용</th>
+          </tr>
+        </thead>
+        <tbody>
+          {summary.surveys.length === 0 && (
+            <tr>
+              <td colSpan={7} className="px-5 py-6 text-center text-sm text-gray-500">
+                이 달에 센 발송이 없습니다.
+              </td>
+            </tr>
+          )}
+          {summary.surveys.map((s, i) => (
+            <tr key={s.surveyId ?? `deleted-${i}`} className="border-b border-gray-50 last:border-b-0 hover:bg-gray-50/40">
+              <th scope="row" className={cn(TH, 'max-w-[280px] truncate pl-5 text-left font-normal text-gray-700')}>
+                {s.surveyId ? (
+                  <Link
+                    href={internalOperationsPaths(s.surveyId).smsCampaigns}
+                    className="hover:text-blue-600 hover:underline"
+                  >
+                    {s.surveyTitle}
+                  </Link>
+                ) : (
+                  <>
+                    {s.surveyTitle}
+                    <span className="ml-1.5 text-xs text-gray-400">지운 설문</span>
+                  </>
+                )}
+              </th>
+              <td className={cn(TH, 'whitespace-nowrap', s.teamName ? 'text-gray-700' : 'text-gray-400')}>
+                {s.teamName ?? '미배정'}
+              </td>
+              <td className={cn(NUM, 'text-gray-700')}>{formatInt(s.bulkSent)}</td>
+              <td className={cn(NUM, 'text-gray-700')}>{formatInt(s.singleSent)}</td>
+              <td className={cn(NUM, 'text-gray-700')}>{formatInt(s.fallbackSent)}</td>
+              <td className={cn(NUM, 'font-medium text-gray-900')}>{formatInt(s.sent)}</td>
+              <td className={cn(NUM, 'pr-5 whitespace-nowrap text-gray-900')}>{formatKrw(s.costKrw)}</td>
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>
