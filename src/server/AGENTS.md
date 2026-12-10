@@ -58,7 +58,7 @@ src/
 │       ├── procedures/         # oRPC procedure (authed/scoped/pub, 얇은 위임) + colocated *.test.ts
 │       └── services/           # 비즈 로직 + drizzle (server-only, requireAuth/revalidatePath 없음)
 │                               # 도메인 간 직접 import 금지(ESLint), 내부는 상대경로. 타 도메인 테이블 직접 쿼리는 허용
-│   ├── read-models/            # 여러 도메인 테이블을 **읽기만** 하는 projection (설문 구조 · 버전 스냅샷 · 응답 · 보관함 분류 · 컨택 read model · 초대 조회 · 결과코드 · 쿼터 모수 · 설문 제어 플래그 · 템플릿 변수 카탈로그 · 응답내역 컬럼 스킴 · ID 목록 토큰 조회 contact-id-lists · 조사 대상 필터 해석 contact-filter-resolution(하위 파서 contacts-filter-parse) · 조사 대상 목록 조립 contacts-list-page · 컨택원 선택지 contact-assignment-options · 발송 주소 send-address · 앵커 행→스냅샷 매퍼 anchor-row · 팀 멤버십 · 활성 팀 목록 · 설문 소유자 이메일 · 실사 홈 설문 목록 · 설문 목록 한 페이지·자동완성 survey-list-page · 목록 상태 SQL 식 survey-list-lifecycle)
+│   ├── read-models/            # 여러 도메인 테이블을 **읽기만** 하는 projection (설문 구조 · 버전 스냅샷 · 응답 · 보관함 분류 · 컨택 read model · 초대 조회 · 결과코드 · 쿼터 모수 · 설문 제어 플래그 · 템플릿 변수 카탈로그 · 응답내역 컬럼 스킴 · ID 목록 토큰 조회 contact-id-lists · 조사 대상 필터 해석 contact-filter-resolution(하위 파서 contacts-filter-parse) · 조사 대상 목록 조립 contacts-list-page · 컨택원 선택지 contact-assignment-options · 발송 주소 send-address · 앵커 행→스냅샷 매퍼 anchor-row · 팀 멤버십 · 활성 팀 목록 · 설문 소유자 이메일 · 실사 홈 설문 목록 · 설문 목록 한 페이지·자동완성 survey-list-page · 목록 상태 SQL 식 survey-list-lifecycle · 정산 팀 출처 billing-team-source(메일·문자 정산 공용))
 │   │                           # 자기완결 — 도메인을 import 하지 않는다(ESLint). 구 src/data
 │   │                           # survey-structure 의 getSurveyById 는 React cache — **사본을 만들지 말 것**(cache 가 갈리면 RSC dedupe 가 깨진다)
 │   │                           # version-snapshot 의 snapshotQuestions 는 비배열을 빈 배열로 접는다 — "구조가 깨졌다" 와 "질문이 없다" 를
@@ -161,7 +161,7 @@ src/
   `media.deleteMailAttachmentTmp` 는 셋째였는데 티켓 21 이 `scoped`→`authed` 로 옮겼다 —
   메일은 게스트에게 항상 차단이라, 관문을 달 수 없는 문(입력에 surveyId 가 없다)을 비내부
   계정에 열어 둘 이유가 사라졌다. **그래서 scoped 베이스에는 무관문 표면이 하나도 없다.**
-  billing 은 설문 스코프가 아닌 전역 정산이라 범위 밖. 옛 `assertSurveyAccess`(orpc.ts)·
+  billing(메일 `mail.billing` · 문자 `sms.billing`)은 설문 스코프가 아닌 전역 정산이라 범위 밖. 옛 `assertSurveyAccess`(orpc.ts)·
   `SurveyOwnershipError`(require-survey-ownership)는 걷었다. **REST 표면(티켓 11)**: export 3종
   (export·split-preview·contacts export)은 `server/rest-survey-access.ts` 의
   `checkScopedSurveyCapabilityRest`(not_found→404 존재 은닉·forbidden→403)로 `export.download` 를

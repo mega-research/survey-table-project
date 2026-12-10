@@ -14,7 +14,7 @@
 - **잡 넷 `server/workflows/jobs/sms-*.ts`** — 루트 「백그라운드 잡」 표. 넷 다 새 Inngest 함수라 **배포 뒤 대시보드 수동 Resync**.
 - **웹훅** `POST /api/webhooks/solapi`(`services/solapi-webhook.ts`).
 - **화면** — 설문 안은 전부 `app/(internal)/surveys/(survey)/[id]/operations/sms/**`(그 폴더의 `layout.tsx` 는 연결 전 안내만 붙인다), 전사 수신거부 목록은 `/sms-optout`(`app/(internal)/sms-optout`). 주소는 `utils/operations-paths` 의 `sms*` · `smsOptoutPath()` 로만 만든다. 컴포넌트는 `features/operations/sms-{template,campaign,optout}` 와 조사 대상 상세의 `contacts/send-single-sms-dialog` · `contact-sms-history-card`.
-- **표** — `sms_templates`(0180) · `sms_campaigns` · `sms_send_batches` · `sms_recipients`(0182) · `sms_optout_numbers`(0183) + 파기 스윕(0184). 열은 아래 「표와 열」.
+- **표** — `sms_templates`(0180) · `sms_campaigns` · `sms_send_batches` · `sms_recipients`(0182) · `sms_optout_numbers`(0183) + 파기 스윕(0184). 열은 아래 「표와 열」. 문자 달 정산 확정 표 셋은 `src/db/schema/sms-billing.ts`(0186), 옛 회차 0원 확정 채우기는 0185.
 
 - **env** — `SOLAPI_API_KEY` · `SOLAPI_API_SECRET` · `SOLAPI_SENDER_NUMBER`(전사 발신번호 한 개) · `SOLAPI_WEBHOOK_SECRET`(결과 webhook 의 secret 헤더 — 없으면 webhook 은 401, 발송도 열리지 않는다) 넷이 다 있어야 실제로 나간다. 하나라도 비면 「연결 전」(운영 실 파티션은 막힘, 그 밖은 가짜 발송). `SOLAPI_RCS_BRAND_ID`(선택)가 있으면 RCS LMS + LMS 대체, 없으면 LMS. `SMS_FAKE_*`(QUOTA_REMAINING · BALANCE · UNIT_PRICE · NIGHT)는 가짜 발송의 막힘 화면 연습 값이다.
 - **고정 IP 중계** — 솔라피는 발송 권한이 있는 키에 고정 공인 IP 를 강제하고(리전 대역 · `0.0.0.0/0` 불가) Vercel 은 나가는 IP 가 고정이 아니다. `SOLAPI_RELAY_URL` · `SOLAPI_RELAY_TOKEN`(짝, https)이 있으면 발송 키로 서명한 호출이 Cloud Run 중계(`workers/solapi-relay` — Cloud NAT 예약 고정 IP)를 거친다. `SOLAPI_READ_API_KEY` · `SOLAPI_READ_API_SECRET`(짝, 조회 전용 키 — 허용 IP 비움)이 있으면 조회는 그 키로 솔라피에 바로 간다. **발송(그룹 만들기 · 메시지 넣기 · 발송)과 조회(그 밖 전부)는 `gateway-solapi` 의 `RequestOptions.kind` 가 가른다 — 솔라피 호출을 새로 더하면 이 칸을 정할 것.** 짝 중 하나만 있으면 「연결 전」이다. 중계 없이는 솔라피로 바로(사무실 IP 를 등록한 로컬 시험). 세팅은 `workers/solapi-relay/README.md`.
@@ -92,6 +92,16 @@
 - 게이트웨이는 `tests/helpers/in-memory-sms-gateway.ts`(호출 기록), 솔라피 HTTP 계약은 MSW(`msw/node`, `onUnhandledRequest: 'error'`) + `tests/fixtures/solapi/api-fixtures.ts` — **픽스처는 문서 기준이고 실측 전이다**(`.scratch/sms-channel/issues/23-live-solapi-trial.md`). 계정이 열려도 실측 전에는 운영에 env 넷을 넣지 않는다.
 - 어휘(상태 · kind · 실패 분류 · 받은 방식 · 출처)를 늘리면 배열 · 스키마 `check()` · 새 마이그레이션 · `sms-vocabulary.test.ts` 의 `LATEST_CHECK_MIGRATION` 을 같이 고친다(루트 주의사항 1).
 - 로컬에서 `pnpm inngest` 없이 보내면 회차가 「대기」에 머문다(발송 잡이 돌지 않는다).
+
+## 최근 문자 상태 · 문자 달 정산
+
+2026-12-10, PRD `.scratch/sms-display-and-billing/PRD.md`, ADR-0048, 용어는 CONTEXT.md 「최근 문자 상태」·「문자 달 정산」.
+
+- **최근 문자 상태** 식은 `lib/operations/contacts-filter-sql.server` 의 `latestSmsStatusExpr(order)` 하나다 — 가짜 회차를 뺀 가장 최근 한 통(단건 · 대체 포함), 대상의 발송 후보 번호(그 파티션의 문자 발송 순서)가 **모두** 수신거부면 `optout`. 조사 대상 목록 「문자」 열(`system.sms_status`)과 문자 위저드 「최근 문자」 칸 · 깔때기가 같이 쓴다. 어휘 · 정렬 순서는 계약 `smsLatestStatusValues`, 글자는 `lib/operations/filter-shared` 의 `SMS_LATEST_STATUS_LABEL`. 위저드 머리글 조건은 조사 대상 필터 해석 앞에서 떼어 낸다(`lib/sms/latest-status-filter`). 감수한 한계: 후보가 「거부 번호 + 없는 번호」로만 된 대상은 발송에서는 수신거부로 빠지지만 열은 최근 상태를 보인다(없는 번호 판정이 SQL 밖).
+- **문자 두 화면의 표시 열**은 메일과 같은 `resolveMailDisplayColumns` 다 — 개인정보는 가린 값(`lib/crypto/contact-pii-repo` 의 `getPiiMasksForTargets`), 컨택원은 `contactAssignmentNameExpr`. 컬럼 설정 칸 이름은 「발송 표 표시」(저장 키 `showInMail` 그대로).
+- **잠정 판정은 `services/charge-state.ts` 한 곳** — 과금 대상 묶음(가짜 아님 · 나간 문자 있음) · 잠정(과금 합 빔) · 과금 미정(잠정 중 14일 넘음). 점검(`closeOverdueSmsBatches`)과 달 정산이 같이 부른다. 나간 문자 없이 끝난(완료 · 접수 실패) 실제 회차는 그 트랜잭션에서 0원 확정한다(`confirmSmsCampaignZeroCostIfUnsent`, 옛 회차는 0185).
+- **문자 달 정산** — 순수 `domain/sms-month-settlement.ts`(`summarizeSmsMonth` · 한국 시간 달 `smsMonthRange`), 읽기 `services/month-summary.ts`(`computeSmsMonthSummary` — 확정 달은 확정 표, 아니면 `computeLiveSmsMonth`), 쓰기 `services/settlements.ts` + procedure `sms.billing.confirm` · `cancel`(`superadmin`). 묶음은 `sent_at` 의 달, 금액은 묶음 과금 합(잠정 묶음은 나간 통수 × 회차 예상 단가 — 대체 회차는 부모 회차 단가), 팀은 메일과 공용인 `read-models/billing-team-source`. 확정: advisory `hashtext('sms-billing-settlement')` → 달 끝 · 잠정 0 · 과금 미정 0 을 **트랜잭션 안에서 다시 계산** → 세 표 INSERT(같은 달 활성 확정 하나 — 부분 유일). 취소: 같은 잠금 → 가장 최근 활성 확정만. 확정 표는 쓴 팀만 · 미배정은 한 줄. 화면은 `/billing/mail-cost?channel=sms`(`features/operations/mail-cost/sms-cost-tab.tsx`), 엑셀은 `GET /api/billing/sms-cost/export?month=YYYY-MM`(`services/month-workbook.ts` — 「그중 과금 실패」(3054)는 엑셀에만, 확정 뒤 지운 설문은 읽을 때 `deleted_at` 으로 「지운 설문」).
+- **과금 미정이 생기면**(정상 흐름에선 없다 — 솔라피 이상 · 긴 장애 · 점검 정지) 화면이 아니라 일회성 스크립트로 채운다: 그룹을 다시 조회해 `confirmSmsBatchCost(batchId)` 를 다시 부르고, 그래도 금액이 없으면 솔라피 이용 내역의 금액을 `charged_amount` 에 넣고 회차 실제 비용을 묶음 합으로 다시 맞춘다.
 
 ## 표와 열 (`src/db/schema/sms.ts`)
 

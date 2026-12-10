@@ -1,4 +1,4 @@
-// 표·열 설명과 함정: src/server/sms/AGENTS.md 「문자 달 정산」 — 이 파일의 표·열을 더하거나 바꾸기 전에 읽는다.
+// 표·열 설명과 함정: src/server/sms/AGENTS.md 「최근 문자 상태 · 문자 달 정산」 — 이 파일의 표·열을 더하거나 바꾸기 전에 읽는다.
 import { sql } from 'drizzle-orm';
 import { check, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 

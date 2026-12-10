@@ -66,7 +66,7 @@ pii 는 암호문이라 대조하려면 blind index 경로를 타야 한다.
 - **서버 adapter** — `lib/operations/contacts-filter-sql.server` 의 `CONTACT_COLUMN_SQL`(술어 · 값 목록 식). `buildClauseSql` 은 페이지 훅 → 전체 검색 → 이 표 순서다.
 - **파서** — `read-models/contacts-filter-parse` 의 `COLUMN_PARSERS`(조건 줄 · 열 머리).
 
-**열 종류를 더하면** 세 표의 빈 칸을 tsc 가 호명한다. 대조 표 테스트 셋(`read-models/contacts-filter-columns.test` · `features/operations/contacts/contacts-columns-ui-matrix.test` · `tests/integration/contacts-filter-columns.realdb.test`)에 그 열의 줄을 더할 것 — 기대는 손으로 적는다. 값 목록 셋(열 머리 · 회차 수신자 깔때기 · 컨택원 수정)은 후처리 `shapeColumnValues` 를 함께 쓰고 상한에서 접는 법만 다르다. 응답 내역 필터(`profiles-filters`)와 회차 수신자 표의 축(`recipient.*`)은 이 표 밖이다 — 응답 행·발송 스냅샷 위라 adapter 가 따로다. 열 라벨은 자리마다 기본값이 달라(스킴 「메일」· 위저드 「수신 상황」· 엑셀 「메일 상태」) 표에 넣지 않았다.
+**열 종류를 더하면** 세 표의 빈 칸을 tsc 가 호명한다. 대조 표 테스트 셋(`read-models/contacts-filter-columns.test` · `features/operations/contacts/contacts-columns-ui-matrix.test` · `tests/integration/contacts-filter-columns.realdb.test`)에 그 열의 줄을 더할 것 — 기대는 손으로 적는다. 「문자」 열(`system.sms_status`, 2026-12-10)은 메일 축이라 메일 열과 같은 권한이고 컨택원 수정 · 교체 적용 · 담당 범위 편집기는 받지 않는다. 술어가 파티션의 문자 발송 순서를 알아야 해서 조건이 `FilterCondition.smsMobileOrder` 로 싣고 다닌다(파서는 `ParseExtraHooks.smsMobileOrder` 가 없으면 그 절을 만들지 않는다). 스킴에 없으면 읽을 때 「메일」(「링크 클릭」) 뒤에 **숨긴 상태**로 끼우고(`withSmsStatusColumn`) 새 업로드 스킴에는 보이게 넣는다. 대조 표 셋 중 실DB 줄은 문자 발송 고정물이 커서 `tests/integration/contacts-sms-status.realdb.test.ts` 가 따로 맡는다. 판정은 `src/server/sms/AGENTS.md` 「최근 문자 상태 · 문자 달 정산」. 값 목록 셋(열 머리 · 회차 수신자 깔때기 · 컨택원 수정)은 후처리 `shapeColumnValues` 를 함께 쓰고 상한에서 접는 법만 다르다. 응답 내역 필터(`profiles-filters`)와 회차 수신자 표의 축(`recipient.*`)은 이 표 밖이다 — 응답 행·발송 스냅샷 위라 adapter 가 따로다. 열 라벨은 자리마다 기본값이 달라(스킴 「메일」· 위저드 「수신 상황」· 엑셀 「메일 상태」) 표에 넣지 않았다.
 
 ---
 

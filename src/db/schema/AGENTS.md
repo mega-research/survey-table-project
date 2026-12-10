@@ -21,6 +21,7 @@ CHECK 어휘 사본 · 배타 칸 · 스냅샷 밖 라이브 칸 등)은 거기�
 | `contacts.ts` | `src/db/schema/contacts.md` | 명단·개인정보·회차·컨택원·수정 기록·이월 응답 |
 | `mail.ts · mail-billing.ts` | `src/db/schema/mail.md` | 템플릿·회차·수신자·링크 클릭·웹훅·비용 정산 |
 | `sms.ts` | `src/server/sms/AGENTS.md` 「표와 열」 | 문자 표 다섯(0180·0182·0183) — 회차·수신자·수신거부 번호 등 |
+| `sms-billing.ts` | `src/server/sms/AGENTS.md` 「최근 문자 상태 · 문자 달 정산」 | 문자 달 정산 확정 · 팀별 · 설문별(0186) |
 | `r2-lifecycle.ts` | `src/db/schema/r2-lifecycle.md` | 유예 삭제 큐·발송 장부·참조 인덱스 |
 
 ### 주요 관계

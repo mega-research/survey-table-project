@@ -17,8 +17,8 @@ const INTERNAL_ROOT = path.resolve(__dirname, '../../src/app/(internal)');
 const WITHOUT_BOUNDARY: Record<string, string> = {
   login: '로그인 — 세션 밖 화면이고 화면 사이 이동이 아니다(그릴링 Q1 범위 밖)',
   'file-cleanup': '파일 정리 — 운영 도구 단독 화면, 사이드바 메뉴가 아니다(그릴링 Q1 범위 밖)',
-  'billing/mail-cost': '메일 비용 정산 — 콘솔 밖 단독 화면, 콘솔 메뉴 링크의 누른 자리 표시만 둔다(그릴링 Q1 범위 밖)',
-  'sms-optout': '문자 수신거부 번호 — 메일 비용 정산과 같은 콘솔 밖 단독 화면(문자 메뉴의 링크)',
+  'billing/mail-cost': '발송 비용 정산(메일 · 문자 탭) — 콘솔 밖 단독 화면, 콘솔 메뉴 링크의 누른 자리 표시만 둔다(그릴링 Q1 범위 밖)',
+  'sms-optout': '문자 수신거부 번호 — 발송 비용 정산과 같은 콘솔 밖 단독 화면(문자 메뉴의 링크)',
 };
 
 function pageDirs(dir: string, rel = ''): string[] {

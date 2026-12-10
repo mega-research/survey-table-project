@@ -22,7 +22,7 @@ src/
 │   │   │       ├── preview/    # 빌더 미리보기
 │   │   │       ├── analytics/  # 설문별 분석
 │   │   │       └── operations/ # 운영 콘솔 (아래 라우트 섹션 참조)
-│   │   ├── billing/mail-cost/  # 메일 비용 정산
+│   │   ├── billing/mail-cost/  # 발송 비용 정산(메일 · 문자 탭)
 │   │   ├── file-cleanup/       # R2 유예 삭제 큐 관리
 │   │   ├── sms-optout/         # 문자 수신거부 번호 — 전사 공통 목록
 │   │   ├── login/              # 로그인
@@ -90,6 +90,7 @@ GET    /api/surveys/[surveyId]/export/split-preview  # 분할 export 미리보�
 GET    /api/surveys/[surveyId]/contacts/export # 조사 대상 목록 엑셀 다운로드 (contacts.export — 외주 링크 짝은 /fw/[token]/operations/contacts/export, 본문 buildContactsExportFile 공유)
 GET    /api/surveys/[surveyId]/demand-summary  # 문항 수요 집계표 엑셀 (화면의 정렬·필터를 쿼리로 받음)
 GET    /api/billing/mail-cost/export           # 메일 비용 정산 엑셀 `?cycle=<cycleKey>` (내부 계정 — 아니면 404, 확정 주기는 스냅샷, no-store)
+GET    /api/billing/sms-cost/export            # 문자 비용 정산 엑셀 `?month=YYYY-MM` (내부 계정 — 아니면 403, 보낸 달 목록 밖은 404, 확정 달은 고정 숫자, no-store)
 POST   /api/response/segment                   # 구간 응답 저장 (sendBeacon — REST 유지)
 POST   /api/response/draft                     # 이탈 시점 임시 저장 (sendBeacon — REST 유지)
 *      /api/inngest                            # Inngest 핸들러
@@ -144,7 +145,7 @@ GET    /api/legacy-guest-link/[surveyId]/[[...rest]]  # 옛 게스트 주소 다
 /reassignment               # 재배치 센터 (슈퍼어드민 전용 — 미배치 사용자 / 배치 대기 설문 두 탭 + 일괄 배치 바)
 /reassignment/surveys/[surveyId]  # 단건 설문 재배치 (새 소유자·목적지 팀·공개 범위 원자 확정)
 /profile                    # 내 프로필 — **세 계정 유형 공통**. 내부 콘솔 트리에 있지만 내부 전용이 아니다(ACCOUNT_PAGES)
-/billing/mail-cost          # 메일 비용 정산 — 주기마다 팀별 정산 표·정산 확정·엑셀, 「팀 몫」 창. 보기는 내부 계정, 쓰기는 슈퍼어드민 (`src/server/mail/AGENTS.md` 「메일 비용 팀별 정산」)
+/billing/mail-cost          # 발송 비용 정산 — 탭 둘. 문자 탭 `?channel=sms`(달별 팀 사용량 · 확정 · 엑셀, `src/server/sms/AGENTS.md`). 메일 탭은 주기마다 팀별 정산 표·정산 확정·엑셀, 「팀 몫」 창. 보기는 내부 계정, 쓰기는 슈퍼어드민 (`src/server/mail/AGENTS.md` 「메일 비용 팀별 정산」)
 /file-cleanup               # R2 유예 삭제 큐 (대기/이력/취소)
 /sms-optout                 # 문자 수신거부 번호 — 전사 공통 목록 · 엑셀 들여오기 · 지우기 (내부 계정)
 
