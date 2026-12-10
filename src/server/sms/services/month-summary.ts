@@ -1,9 +1,14 @@
-import { and, eq, gte, inArray, lt, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import 'server-only';
 
 import { db, type DbOrTx } from '@/db';
-import { surveys } from '@/db/schema';
+import {
+  smsBillingSettlementSurveys,
+  smsBillingSettlementTeams,
+  smsBillingSettlements,
+  surveys,
+} from '@/db/schema';
 import { smsCampaigns, smsRecipients, smsSendBatches } from '@/db/schema/sms';
 import { logger } from '@/lib/logger';
 import {
@@ -11,7 +16,12 @@ import {
   loadSurveyTeamLinks,
   withLinkedTeams,
 } from '@/server/read-models/billing-team-source';
-import type { SmsMonthOption, SmsMonthOverview, SmsUnitPriceLine } from '@/shared/contracts/sms-io';
+import type {
+  SmsMonthOption,
+  SmsMonthOverview,
+  SmsMonthSummary,
+  SmsUnitPriceLine,
+} from '@/shared/contracts/sms-io';
 
 import { type SmsGateway, SmsGatewayError } from '../domain/sms-gateway';
 import {
@@ -21,6 +31,7 @@ import {
   smsMonthKeyOf,
   smsMonthLabels,
   smsMonthRange,
+  summarizeSettledSmsMonth,
   summarizeSmsMonth,
 } from '../domain/sms-month-settlement';
 import { smsBatchBillableSql, smsBatchChargeStateSql } from './charge-state';
@@ -38,7 +49,8 @@ import { getRealSmsGateway } from './gateway';
  *  - 팀은 설문의 지금 팀(`read-models/billing-team-source`). 지운 설문도 그 팀의 발송이다.
  *  - 계산은 순수 함수 `domain/sms-month-settlement` 의 `summarizeSmsMonth` 가 한다 — 여기는 재료만 읽는다.
  *
- * 확정한 달의 고정 숫자(확정 표)와 확정 · 취소는 티켓 07 이 이 위에 붙인다.
+ * 확정한 달(살아 있는 확정 줄이 있는 달)은 확정 표의 고정 숫자를 읽는다 — 지금 팀으로 다시 세지 않는다. 확정 · 취소는
+ * `services/settlements` 가 하고, 트랜잭션 안 재계산은 확정 기록과 무관하게 `computeLiveSmsMonth` 를 부른다.
  */
 
 /** 스팸 실패 — 솔라피가 환급하지 않는다(엑셀 「그중 과금 실패」). */
@@ -59,7 +71,11 @@ function toNumberOrNull(v: string | number | null): number | null {
 }
 
 /** 문자를 보낸 달 목록(최근순, 지금 달 포함) — 달마다 합계 금액 · 잠정 여부. */
-async function loadSmsMonthOptions(executor: DbOrTx, now: Date): Promise<{ months: SmsMonthOption[]; hasAnySms: boolean }> {
+async function loadSmsMonthOptions(
+  executor: DbOrTx,
+  now: Date,
+  settledTotals: ReadonlyMap<string, number>,
+): Promise<{ months: SmsMonthOption[]; hasAnySms: boolean }> {
   // 금액이 정해진 묶음은 과금 합만 읽고, 잠정 묶음만 나간 통수를 센다(CASE 가 그때만 서브쿼리를 돈다).
   const rows = await executor
     .select({
@@ -89,17 +105,19 @@ async function loadSmsMonthOptions(executor: DbOrTx, now: Date): Promise<{ month
   }
 
   const currentKey = smsMonthKeyOf(now);
-  const keys = new Set([...byMonth.keys(), currentKey]);
+  const keys = new Set([...byMonth.keys(), ...settledTotals.keys(), currentKey]);
   const months = [...keys]
     .sort((a, b) => b.localeCompare(a))
     .map((monthKey) => {
       const m = byMonth.get(monthKey);
+      // 확정한 달의 금액은 확정 때 고정된 합계다(그 뒤 늦은 과금 · 팀 변경과 무관)
+      const settled = settledTotals.get(monthKey);
       return {
         monthKey,
         ...smsMonthLabels(monthKey),
         isCurrent: monthKey === currentKey,
-        totalCostKrw: m?.cost ?? 0,
-        provisional: m?.provisional ?? false,
+        totalCostKrw: settled ?? m?.cost ?? 0,
+        provisional: settled === undefined && (m?.provisional ?? false),
       };
     });
   return { months, hasAnySms: byMonth.size > 0 };
@@ -192,24 +210,11 @@ async function loadSmsMonthBatches(
   return out;
 }
 
-export interface ComputeSmsMonthSummaryInput {
-  /** `YYYY-MM`. 없거나 모르는 값(문자를 보낸 달 목록에 없음)이면 지금 달 */
-  month?: string | null;
-  /** 판정 시각 — 안 주면 서버 시계(진행 중 · 과금 미정의 기준) */
-  now?: Date;
-  executor?: DbOrTx;
-}
-
-/** 문자 탭 한 벌 — 달 목록 + 고른 달의 요약. 화면 · 엑셀 · 확정이 같은 계산을 부른다. */
-export async function computeSmsMonthSummary(input: ComputeSmsMonthSummaryInput = {}): Promise<SmsMonthOverview> {
-  const executor = input.executor ?? db;
-  const now = input.now ?? new Date();
-
-  const { months, hasAnySms } = await loadSmsMonthOptions(executor, now);
-  const requested = parseSmsMonthKey(input.month) ? input.month : null;
-  const monthKey =
-    requested && months.some((m) => m.monthKey === requested) ? requested : smsMonthKeyOf(now);
-
+/**
+ * 한 달을 지금 계산으로 센다 — 확정 기록과 무관하다. 확정 서비스가 트랜잭션 안에서(잠금 뒤) 다시 셀 때 부른다.
+ * 과금 미정이 있으면 경고 로그 1줄(일회성 스크립트로 채워야 확정할 수 있다 — Q19).
+ */
+export async function computeLiveSmsMonth(executor: DbOrTx, monthKey: string, now: Date): Promise<SmsMonthSummary> {
   const [batches, teamRows, links] = await Promise.all([
     loadSmsMonthBatches(executor, monthKey, now),
     loadBillingTeams(executor),
@@ -225,6 +230,92 @@ export async function computeSmsMonthSummary(input: ComputeSmsMonthSummaryInput 
       '[sms-billing] 과금 미정 묶음이 있는 달을 열었다 — 과금 합을 채워야 확정할 수 있다',
     );
   }
+  return summary;
+}
+
+interface ActiveSmsSettlement {
+  id: string;
+  monthKey: string;
+  totalCostKrw: number;
+  confirmedAt: Date;
+  confirmedByEmail: string | null;
+}
+
+/** 살아 있는 확정 전부(달 순서) — 달 목록 금액 · 「가장 최근 확정」 판정의 재료. 확정은 달마다 하나라 적다. */
+async function loadActiveSmsSettlements(executor: DbOrTx): Promise<ActiveSmsSettlement[]> {
+  const rows = await executor
+    .select({
+      id: smsBillingSettlements.id,
+      monthStart: smsBillingSettlements.monthStart,
+      totalCostKrw: smsBillingSettlements.totalCostKrw,
+      confirmedAt: smsBillingSettlements.confirmedAt,
+      confirmedByEmail: smsBillingSettlements.confirmedByEmail,
+    })
+    .from(smsBillingSettlements)
+    .where(isNull(smsBillingSettlements.cancelledAt))
+    .orderBy(asc(smsBillingSettlements.monthStart));
+  return rows.map((r) => ({
+    id: r.id,
+    monthKey: smsMonthKeyOf(r.monthStart),
+    totalCostKrw: r.totalCostKrw,
+    confirmedAt: r.confirmedAt,
+    confirmedByEmail: r.confirmedByEmail,
+  }));
+}
+
+/** 확정한 달의 요약 — 확정 표의 줄만 읽는다. 지금 팀 표는 줄 순서 · 해산 표시에만 쓴다. */
+async function loadSettledSmsMonth(
+  executor: DbOrTx,
+  active: ActiveSmsSettlement,
+  isLatestConfirmed: boolean,
+): Promise<SmsMonthSummary> {
+  const [teamRows, surveyRows, currentTeams, links] = await Promise.all([
+    executor.select().from(smsBillingSettlementTeams).where(eq(smsBillingSettlementTeams.settlementId, active.id)),
+    executor.select().from(smsBillingSettlementSurveys).where(eq(smsBillingSettlementSurveys.settlementId, active.id)),
+    loadBillingTeams(executor),
+    loadSurveyTeamLinks(executor),
+  ]);
+  return summarizeSettledSmsMonth({
+    monthKey: active.monthKey,
+    settlement: {
+      id: active.id,
+      confirmedAt: active.confirmedAt,
+      confirmedByEmail: active.confirmedByEmail,
+      isLatestConfirmed,
+    },
+    teams: teamRows,
+    surveys: surveyRows.map((s) => ({ ...s, rowId: s.id })),
+    currentTeams: withLinkedTeams(currentTeams, links),
+  });
+}
+
+export interface ComputeSmsMonthSummaryInput {
+  /** `YYYY-MM`. 없거나 모르는 값(문자를 보낸 달 목록에 없음)이면 지금 달 */
+  month?: string | null;
+  /** 판정 시각 — 안 주면 서버 시계(진행 중 · 과금 미정의 기준) */
+  now?: Date;
+  executor?: DbOrTx;
+}
+
+/**
+ * 문자 탭 한 벌 — 달 목록 + 고른 달의 요약. 화면 · 엑셀이 같은 계산을 부른다. 확정한 달은 확정 표의 고정 숫자,
+ * 아니면 지금 계산(`computeLiveSmsMonth`).
+ */
+export async function computeSmsMonthSummary(input: ComputeSmsMonthSummaryInput = {}): Promise<SmsMonthOverview> {
+  const executor = input.executor ?? db;
+  const now = input.now ?? new Date();
+
+  const settlements = await loadActiveSmsSettlements(executor);
+  const settledTotals = new Map(settlements.map((s) => [s.monthKey, s.totalCostKrw]));
+  const { months, hasAnySms } = await loadSmsMonthOptions(executor, now, settledTotals);
+  const requested = parseSmsMonthKey(input.month) ? input.month : null;
+  const monthKey =
+    requested && months.some((m) => m.monthKey === requested) ? requested : smsMonthKeyOf(now);
+
+  const active = settlements.find((s) => s.monthKey === monthKey);
+  const summary = active
+    ? await loadSettledSmsMonth(executor, active, settlements[settlements.length - 1]?.id === active.id)
+    : await computeLiveSmsMonth(executor, monthKey, now);
   return { months, summary, hasAnySms };
 }
 
