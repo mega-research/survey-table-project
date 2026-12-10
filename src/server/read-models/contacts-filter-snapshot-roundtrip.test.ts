@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { clauseSnapshotValue, encodeMultiClauseValue } from '@/lib/operations/filter-shared';
+import {
+  FILTER_NONE_VALUE,
+  FILTER_NOT_NONE_VALUE,
+  clauseSnapshotValue,
+  encodeMultiClauseValue,
+} from '@/lib/operations/filter-shared';
 import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 import type { ContactColumnScheme } from '@/shared/contracts/contacts';
 
@@ -30,6 +35,7 @@ beforeEach(() => {
     headerRow: 1,
     columns: [
       { key: 'resid', label: '시스템ID', source: 'system.resid', order: 1 },
+      { key: '지역', label: '지역', source: 'attrs.지역', order: 5 },
       { key: '휴대폰', label: '휴대폰', source: 'pii.휴대폰', order: 2, piiType: 'mobile' },
       { key: 'email_count', label: '메일', source: 'system.email_count', order: 3 },
       { key: 'sms_status', label: '문자', source: 'system.sms_status', order: 4 },
@@ -84,5 +90,45 @@ describe('발송 위저드 스냅샷 — 조건 줄 값 왕복', () => {
       'read',
     );
     expect(clauseSnapshotValue(read.clauses[0]!.condition)).toBe('delivered');
+  });
+
+  // Codex 리뷰 2회차 high — 빈 값은 values 가 아니라 includeNull · excludeNull 로 담긴다.
+  async function roundtrip(source: string, picked: string[]) {
+    const c = await ctx();
+    const read = resolveContactFilterWith(
+      c,
+      { clauses: [{ source, value: encodeMultiClauseValue(picked), op: null }] },
+      new Map(),
+      'read',
+    );
+    expect(read.clauses).toHaveLength(1);
+    const condition = read.clauses[0]!.condition;
+    const write = resolveContactFilterWith(
+      c,
+      { clauses: [{ source, value: clauseSnapshotValue(condition), op: null }] },
+      new Map(),
+      'write',
+    );
+    expect(write.unresolved).toEqual([]);
+    expect(write.clauses).toHaveLength(1);
+    return { read: condition, write: write.clauses[0]!.condition };
+  }
+
+  it('「빈 값 제외」는 다시 읽어도 빈 값 제외다', async () => {
+    const { read, write } = await roundtrip('attrs.지역', [FILTER_NOT_NONE_VALUE]);
+    expect(read).toMatchObject({ mode: 'in', values: [], excludeNull: true });
+    expect(write).toMatchObject({ mode: 'in', values: [], excludeNull: true });
+  });
+
+  it('「빈 값만」은 다시 읽어도 빈 값만이다', async () => {
+    const { read, write } = await roundtrip('attrs.지역', [FILTER_NONE_VALUE]);
+    expect(read).toMatchObject({ mode: 'in', values: [], includeNull: true });
+    expect(write).toMatchObject({ mode: 'in', values: [], includeNull: true });
+  });
+
+  it('「서울 또는 빈 값」은 다시 읽어도 둘 다다', async () => {
+    const { read, write } = await roundtrip('attrs.지역', ['서울', FILTER_NONE_VALUE]);
+    expect(read).toMatchObject({ mode: 'in', values: ['서울'], includeNull: true });
+    expect(write).toMatchObject({ mode: 'in', values: ['서울'], includeNull: true });
   });
 });
