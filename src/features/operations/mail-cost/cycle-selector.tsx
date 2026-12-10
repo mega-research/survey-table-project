@@ -24,15 +24,20 @@ interface Props {
   options: CycleSelectorOption[];
   /** 현재 선택된 cycleKey. 미선택 시 가장 최신. */
   value: string;
+  /**
+   * 고른 값을 싣는 주소 칸 — 메일 결제 주기는 `cycle`(기본), 문자 탭의 달은 `month`.
+   * 다른 칸(`channel` 등)은 그대로 둔다.
+   */
+  param?: 'cycle' | 'month';
 }
 
-export function CycleSelector({ options, value }: Props) {
+export function CycleSelector({ options, value, param = 'cycle' }: Props) {
   const router = useRouter();
   const params = useSearchParams();
 
   const handleChange = (next: string) => {
     const sp = new URLSearchParams(params?.toString() ?? '');
-    sp.set('cycle', next);
+    sp.set(param, next);
     router.push(`?${sp.toString()}`);
   };
 
