@@ -38,7 +38,6 @@ import {
   PAGER_STATUS_CLASS,
 } from '@/features/operations/pager-classes';
 import { PagerJump } from '@/features/operations/pager-jump';
-import { StatusPill } from '@/features/operations/profiles/status-pill';
 import {
   useCreateSmsCampaign,
   useFetchSmsCandidateIds,
@@ -47,12 +46,11 @@ import {
 import { SendBar } from '@/features/operations/send-bar';
 import { SmsPreviewPanel } from '@/features/operations/sms-template/sms-preview-panel';
 import { buildPageItems, pageBlockNavTargets } from '@/features/operations/table-primitives';
-import type { MailDisplayColumn } from '@/lib/contacts/mail-display-columns';
+import { type MailDisplayColumn, mailColumnValue } from '@/lib/contacts/mail-display-columns';
 import { useLatestRef } from '@/hooks/use-latest-ref';
 import { getErrorMessage } from '@/lib/get-error-message';
 import { RESID_DEFAULT_LABEL } from '@/lib/operations/contacts-format';
 import type { ColumnCandidate } from '@/lib/operations/filter-shared';
-import { mapStatusPill, type StatusPillResult } from '@/lib/operations/profiles-format';
 import { FAKE_SMS_RESULT_GUIDE } from '@/lib/sms/fake-result';
 import {
   SMS_SIMULATED_CONFIRM_NOTICE,
@@ -68,6 +66,7 @@ import {
   type SmsPreflightState,
   canSendAfterPreflight,
 } from './sms-preflight-summary';
+import { SmsResponseCell } from './sms-response-cell';
 import { internalOperationsPaths } from '@/utils/operations-paths';
 
 /**
@@ -103,7 +102,10 @@ interface Props {
   assignmentOptions: ContactAssignmentOption[];
   /** 주소에 실렸지만 지금 해석되지 않아 빠진 조건 수 — 0 보다 크면 명단이 원래 조건보다 넓다 */
   unresolvedClauseCount: number;
-  /** 대상 표에 보일 명단 열(컬럼 설정의 표시 스위치를 켠 일반 명단 열) */
+  /**
+   * 대상 표에 보일 열 — 컬럼 설정의 「발송 표 표시」를 켠 명단 열 · 개인정보 열(가린 값) · 컨택원.
+   * 메일 위저드와 같은 해석(`resolveMailDisplayColumns`)이고, 외부 주체 화면이면 컨택원이 빠져 온다.
+   */
   displayColumns: MailDisplayColumn[];
   showResid: boolean;
   sendMode: SmsWizardSendMode;
@@ -481,14 +483,14 @@ export function SmsCampaignWizard({
                     ) : null}
                     {displayColumns.map((c) => (
                       <td key={c.key} className="px-3 py-2 text-slate-600">
-                        {r.attrs[c.key] || '—'}
+                        {mailColumnValue(c, r.attrs, r.piiMasks ?? {}, r.assignmentName) || '—'}
                       </td>
                     ))}
                     <td className="px-3 py-2 text-slate-900 tabular-nums">
                       {r.phoneMasked || <span className="text-slate-400">번호 없음</span>}
                     </td>
                     <td className="px-3 py-2 text-xs">
-                      <ResponseCell status={r.responseStatus} progressPct={r.progressPct} />
+                      <SmsResponseCell status={r.responseStatus} progressPct={r.progressPct} />
                     </td>
                     <td className="px-3 py-2 text-xs text-slate-600">{r.latestResultCode ?? '—'}</td>
                   </tr>
@@ -616,16 +618,4 @@ export function SmsCampaignWizard({
       </Dialog>
     </div>
   );
-}
-
-/** 「응답」 칸 — 조사 대상 목록과 같은 상태 어휘를 쓴다. */
-function ResponseCell({ status, progressPct }: { status: string | null; progressPct: number | null }) {
-  if (status == null) return <span className="text-slate-400">미응답</span>;
-  const base = mapStatusPill({ status });
-  const pill: StatusPillResult = {
-    label: base.label,
-    tone: base.tone,
-    ...(status !== 'completed' && progressPct != null ? { sub: `${progressPct}%` } : {}),
-  };
-  return <StatusPill pill={pill} />;
 }

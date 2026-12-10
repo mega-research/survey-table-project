@@ -18,7 +18,8 @@ import {
 /**
  * 컨택 필터 WHERE 빌더 — DB 의존 없는 순수 SQL 조립 모듈.
  *
- * read-models/contacts (조사대상목록) 와 mail/services/campaigns-read (단체 메일 후보) 가 공유한다.
+ * read-models/contacts (조사대상목록) 와 mail/services/campaigns-read (단체 메일 후보) · sms/services/campaigns-read
+ * (문자 대상 표 · 수신자 표) 가 공유한다.
  * `@/db` 를 import 하지 않으므로 단위 테스트에서 db mock 없이 검증 가능하고,
  * campaigns-read 가 무거운 read-models/contacts 전체를 끌어오지 않게 한다.
  */
@@ -393,6 +394,17 @@ export const matchedResponseSubquery = (selectExpr: SQL): SQL => sql`(
            created_at DESC
   LIMIT 1
 )`;
+
+/**
+ * 대상이 지금 맡겨진 컨택원 이름 — 발송 표(메일 · 문자의 대상 표 · 회차 상세 표 · 수신거부 명단)의 컨택원 열.
+ * 꺼져 있으면 읽지 않고 NULL 이다 — 외부 주체 화면은 켜지 않는다. "contact_targets" 와 상관되므로
+ * 쿼리의 FROM · JOIN 에 그 테이블이 그 이름으로 있어야 한다(대상이 지워진 수신자 행은 NULL).
+ */
+export function contactAssignmentNameExpr(include: boolean | undefined): SQL<string | null> {
+  return include
+    ? sql<string | null>`(SELECT name FROM contact_assignments WHERE id = "contact_targets".assignment_id)`
+    : sql<string | null>`NULL::text`;
+}
 
 /**
  * web 필터 값 1개 → SQL 조건. 상태 어휘(WEB_FILTER_OPTIONS)는 표시/정렬과 같은

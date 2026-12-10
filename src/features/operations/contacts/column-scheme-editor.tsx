@@ -3,6 +3,7 @@
 import { useState, useTransition } from 'react';
 
 import { useRouter } from 'next/navigation';
+import { Info } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -84,7 +85,7 @@ export function ColumnSchemeEditor({ surveyId, scheme }: ColumnSchemeEditorProps
     setColumns((prev) => prev.map((c, i) => (i === index ? { ...c, hidden: !c.hidden } : c)));
   }
 
-  /** 메일 표시 토글 — 기본값으로 돌아가면 필드를 지워 스킴 JSON 을 깨끗하게 유지한다. */
+  /** 발송 표 표시(저장 키 showInMail) 토글 — 기본값으로 돌아가면 필드를 지워 스킴 JSON 을 깨끗하게 유지한다. */
   function toggleShowInMail(index: number) {
     setColumns((prev) => prev.map((c, i) => (i === index ? toggledShowInMail(c) : c)));
   }
@@ -164,6 +165,15 @@ export function ColumnSchemeEditor({ surveyId, scheme }: ColumnSchemeEditorProps
         </div>
       )}
 
+      {/* 저장 키는 showInMail 그대로다 — 칸 이름만 메일 · 문자 공용으로 바꿨다 */}
+      <p className="flex gap-2 rounded-lg border border-blue-100 bg-blue-50/60 px-4 py-3 text-sm text-blue-900">
+        <Info aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
+        <span>
+          「발송 표 표시」를 켠 열은 메일·문자 발송 화면의 대상 표와 회차 상세 표에 함께 보입니다. 외주·클라이언트
+          화면에는 컨택원이 빠집니다.
+        </span>
+      </p>
+
       <div className="overflow-x-auto rounded border bg-white">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-xs whitespace-nowrap text-slate-600 uppercase">
@@ -174,7 +184,7 @@ export function ColumnSchemeEditor({ surveyId, scheme }: ColumnSchemeEditorProps
               <th className="px-3 py-2 text-left">개인정보 (암호화)</th>
               <th className="px-3 py-2 text-center">분류 기준</th>
               <th className="px-3 py-2 text-center">기본 정렬</th>
-              <th className="px-3 py-2 text-center">메일 표시</th>
+              <th className="px-3 py-2 text-center">발송 표 표시</th>
               {showMailOrder && <th className="px-3 py-2 text-center">발송 주소 순서</th>}
               {showSmsOrder && <th className="px-3 py-2 text-center">문자 발송 순서</th>}
               <th className="px-3 py-2 text-center">표시</th>
