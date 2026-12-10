@@ -27,8 +27,6 @@ vi.mock('../queries/use-survey-access-link', () => ({
   useRevealAccessLinkPassword: () => mutation(reveal),
   useCloseAccessLink: () => mutation(close),
   useSetClientLinkTab: () => mutation(setTab),
-  useClientResponseColumns: () => ({ data: undefined, isPending: true, isError: false }),
-  useSetClientResponseColumns: () => mutation(vi.fn()),
 }));
 
 import { AccessLinkPanel } from './access-link-panel';
@@ -268,16 +266,9 @@ describe('AccessLinkPanel', () => {
     expect(screen.getByRole('button', { name: '종료' })).toBeDisabled();
   });
 
-  it('클라이언트 링크에만 응답 내역 열 설정이 있고, 누르면 다이얼로그가 열린다', async () => {
+  it('링크별 응답 내역 열 설정은 없다 — 열은 직원 컬럼 설정 그대로다(ADR-0047)', () => {
     state.data = linkState('client');
-    const user = userEvent.setup();
-    const { unmount } = render(<AccessLinkPanel surveyId="s-1" kind="client" />);
-    await user.click(screen.getByRole('button', { name: '응답 내역 열 설정' }));
-    expect(screen.getByRole('dialog', { name: '응답 내역 열 설정' })).toBeInTheDocument();
-    unmount();
-
-    state.data = linkState('fieldwork');
-    render(<AccessLinkPanel surveyId="s-1" kind="fieldwork" />);
+    render(<AccessLinkPanel surveyId="s-1" kind="client" />);
     expect(screen.queryByRole('button', { name: '응답 내역 열 설정' })).toBeNull();
   });
 

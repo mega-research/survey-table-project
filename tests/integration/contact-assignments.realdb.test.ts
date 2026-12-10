@@ -1084,6 +1084,10 @@ run('컨택원 배정 (real local DB)', () => {
         INSERT INTO contact_pii (contact_target_id, field_type, column_key, cipher, blind_index)
         SELECT id, 'email', 'email', 'x', 'x' FROM t
       `);
+      // 통계를 만든다 — 새로 만든 DB(CI)는 이 두 표의 통계가 없어 후보 쿼리가 느린 계획을 골라 1~2초가 걸리고,
+      // 실DB 파일 여럿이 함께 도는 부하에서 5초 제한을 넘겼다(2026-12-08, 통계가 있으면 0.1초). 운영 DB 는 통계가
+      // 있으니 이것이 실제 조건이다.
+      await db.execute(sql`ANALYZE contact_targets, contact_pii`);
 
       await expect(fetchCandidateIds({ surveyId, filter: {} }, false)).rejects.toMatchObject({
         code: 'BAD_REQUEST',

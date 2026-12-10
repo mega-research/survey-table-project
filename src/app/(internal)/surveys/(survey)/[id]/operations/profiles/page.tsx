@@ -30,7 +30,7 @@ export default async function ProfilesPage({ params, searchParams }: PageProps) 
     <ProfilesScreen
       surveyId={surveyId}
       basePath={internalOperationsBase(surveyId)}
-      capabilities={capabilities}
+      viewer={{ kind: 'console', capabilities }}
       scope={scope}
       share={FIELDWORK_SHARE_ALL}
       searchParams={sp}

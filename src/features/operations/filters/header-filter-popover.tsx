@@ -44,7 +44,7 @@ import {
   upsertHeaderFilter,
   type HeaderFilterEntry,
 } from '@/features/operations/filters/header-filter-url';
-import { client } from '@/shared/lib/rpc';
+import { useAttrValuesSource } from '@/features/operations/filters/attr-values-source';
 
 interface Props {
   surveyId: string;
@@ -156,9 +156,11 @@ export function HeaderFilterPopover({
   const [tooLong, setTooLong] = useState(false);
 
   const attrsKey = kind === 'attrs' ? source.slice(FILTER_SOURCE.ATTRS_PREFIX.length) : null;
+  // 값 목록의 출처 — 기본은 RPC, 클라이언트 링크 응답 내역은 자기 경로의 Route Handler(ADR-0047).
+  const attrValuesSource = useAttrValuesSource();
   const { data, isPending, isError } = useQuery({
-    queryKey: ['contact-attr-values', surveyId, attrsKey],
-    queryFn: () => client.contacts.attrValues.list({ surveyId, attrsKey: attrsKey ?? '' }),
+    queryKey: ['contact-attr-values', attrValuesSource.id, surveyId, attrsKey],
+    queryFn: () => attrValuesSource.load({ surveyId, attrsKey: attrsKey ?? '' }),
     enabled: attrsKey != null && (open || warm),
     staleTime: 60_000,
   });

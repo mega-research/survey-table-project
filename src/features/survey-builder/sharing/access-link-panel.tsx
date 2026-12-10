@@ -31,7 +31,6 @@ import {
   useSetClientLinkTab,
   useSurveyAccessLinks,
 } from '../queries/use-survey-access-link';
-import { ClientResponseColumnsDialog } from './client-response-columns-dialog';
 
 interface AccessLinkPanelProps {
   surveyId: string;
@@ -166,7 +165,7 @@ const ERROR_TEXT = 'text-[12px] text-[#DC2626]';
  * 실사 블록의 「외주」 세그먼트와 클라이언트 블록이 **같은 패널**을 쓴다. 갈리는 것은 몇 개가
  * 서는가다 — **외주 링크는 업체 수만큼**(fieldwork-multi-company 티켓 02, ADR-0035) 카드가 서고 각
  * 카드에 연구원용 이름표가 붙으며, 링크가 있어도 「외주 링크 추가」가 남는다. 클라이언트 링크는
- * 하나라 발급하면 발급 칸이 사라지고, 탭 칩과 응답 내역 열 설정이 그 카드에만 있다.
+ * 하나라 발급하면 발급 칸이 사라지고, 탭 칩이 그 카드에만 있다.
  *
  * 화면에 **없는 것이 계약**이다.
  *  - 업체명·담당자 칸이 없다: 외주 업체도 담당자도 시스템에 등록하지 않는다. 이름표는 업체가
@@ -411,7 +410,6 @@ function AccessLinkCard({
   const [password, setPassword] = useState<string | null>(initialPassword);
   const [copied, setCopied] = useState(false);
   const [confirmingClose, setConfirmingClose] = useState(false);
-  const [columnsOpen, setColumnsOpen] = useState(false);
   /** 직접 입력칸. 비어 있으면 서버가 만든다 — 생성 규칙을 화면이 복제하지 않는다. */
   const [draft, setDraft] = useState('');
 
@@ -531,18 +529,8 @@ function AccessLinkCard({
           권한이 없어도 칩은 **보인다**: 지금 무엇이 열려 있는지는 초대한 사람도 알아야 한다. */}
       {tabs && (
         <div className="flex flex-col gap-2 pt-1">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[12px] font-semibold text-[#374151]">보여 줄 화면</span>
-            {/* 응답 내역 칩이 꺼져 있어도 열은 미리 고를 수 있다 — 켜는 순간 고른 열로 열린다. */}
-            <button
-              type="button"
-              disabled={busy || !canManage}
-              onClick={() => setColumnsOpen(true)}
-              className={TEXT_LINK}
-            >
-              응답 내역 열 설정
-            </button>
-          </div>
+          {/* 응답 내역의 열은 직원 응답 내역의 컬럼 설정 그대로다(ADR-0047) — 링크별 열 설정이 없다. */}
+          <span className="text-[12px] font-semibold text-[#374151]">보여 줄 화면</span>
           <ClientTabChips
             tabs={tabs}
             disabled={busy || !canManage}
@@ -559,12 +547,6 @@ function AccessLinkCard({
             }}
           />
           <p className={HELP_TEXT}>바꾼 내용은 클라이언트의 다음 화면부터 반영됩니다.</p>
-          {columnsOpen && (
-            <ClientResponseColumnsDialog
-              surveyId={surveyId}
-              onClose={() => setColumnsOpen(false)}
-            />
-          )}
         </div>
       )}
 

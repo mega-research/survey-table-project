@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
+import Link from 'next/link';
 
 import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from '@tanstack/react-table';
 
@@ -84,13 +85,13 @@ interface Props {
   view: ProfilesView;
   /** 설문에 컨택 타겟이 존재하는지 — false 면 시스템ID 열을 만들지 않는다 (엑셀 내보내기와 동일 규칙) */
   hasContacts: boolean;
-  /** 이 콘솔의 주소 접두 — 행의 「수정」이 여는 응답 수정 화면이 이 아래에 있다. */
-  basePath: string;
   /**
-   * 응답 삭제·초기화·복원을 그릴 것인가 (`responses.manage`). 외주 링크(ADR-0027)는 수정만
-   * 갖는다 — 그 셋은 서버가 authed 베이스와 이 칸으로 이중으로 막는다.
+   * 이 콘솔의 주소 접두 — 메뉴 모드에서는 행의 「수정」이 여는 응답 수정 화면이, 조회 모드에서는
+   * 응답 조회 화면(`<basePath>/<행 id>`)이 이 아래에 있다.
    */
-  canManageResponses: boolean;
+  basePath: string;
+  /** 행 끝 칸 — {@link ProfilesRowAction}. */
+  rowAction: ProfilesRowAction;
   /** 표시 컬럼 스킴 — visibleProfileColumns 결과 (order 순, hidden 제외). */
   columnScheme: ProfileColumnDef[];
   /** contactTargetId → columnKey → 복호화 평문. 표시 스킴의 pii.* 키만 채워진다. */
@@ -100,6 +101,20 @@ interface Props {
   /** 헤더 깔때기를 다는 응답값 열 키 — 암호화 저장 칸은 빠진다(암호문은 검색 불가). */
   filterableAnswerKeys?: string[];
 }
+
+/**
+ * 행 끝 칸의 모양 (ADR-0047).
+ *
+ * - `menu` — 내부 콘솔·외주 링크. 「수정」 + `canManage`(`responses.manage`)면 삭제·초기화·복원. 외주
+ *   링크(ADR-0027)는 수정만 갖는다 — 그 셋은 서버가 authed 베이스와 이 칸으로 이중으로 막는다.
+ * - `view` — 클라이언트 링크의 「응답 조회」 칩. 칸은 `<basePath>/<행 id>?idx=` 링크다 — 행 id 는 서버 투영이
+ *   응답 id 대신 넣은 조회 키다(응답 id 는 공개 답 저장의 쓰기 열쇠라 클라이언트에게 가지 않는다).
+ * - `none` — 칩이 꺼진 클라이언트 링크. 끝 열 자체가 없다.
+ */
+export type ProfilesRowAction =
+  | { kind: 'menu'; canManage: boolean }
+  | { kind: 'view' }
+  | { kind: 'none' };
 
 interface DisplayRow {
   id: string;
@@ -156,7 +171,7 @@ export function ProfilesTable({
   view,
   hasContacts,
   basePath,
-  canManageResponses,
+  rowAction,
   columnScheme,
   piiByTarget,
   answerValues = EMPTY_ANSWER_VALUES,
@@ -394,6 +409,27 @@ export function ProfilesTable({
     const dataColumns = columnScheme
       .map(buildColumn)
       .filter((c): c is ColumnDef<DisplayRow> => c !== null);
+    if (rowAction.kind === 'none') return dataColumns;
+    if (rowAction.kind === 'view') {
+      return [
+        ...dataColumns,
+        {
+          id: 'actions',
+          header: '조회',
+          cell: ({ row }) => (
+            <Link
+              href={`${basePath}/${encodeURIComponent(row.original.id)}?idx=${row.original.idx}`}
+              aria-label={`응답 ${row.original.idx}번 조회`}
+              className="inline-flex h-[26px] items-center rounded-[8px] border border-[#E5E5EA] px-2.5 text-[12px] font-medium text-[#374151] hover:bg-[#F5F5F7] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+            >
+              조회
+            </Link>
+          ),
+          meta: meta('center', false),
+        },
+      ];
+    }
+    const canManage = rowAction.canManage;
     return [
       ...dataColumns,
       {
@@ -406,7 +442,7 @@ export function ProfilesTable({
             idx={row.original.idx}
             view={view}
             basePath={basePath}
-            canManage={canManageResponses}
+            canManage={canManage}
             status={row.original.status}
           />
         ),
@@ -418,7 +454,7 @@ export function ProfilesTable({
     view,
     hasContacts,
     basePath,
-    canManageResponses,
+    rowAction,
     columnScheme,
     piiByTarget,
     answerValues,

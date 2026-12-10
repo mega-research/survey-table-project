@@ -291,12 +291,20 @@ run('메일 비용 팀별 정산 — 통수 세기 (mail team billing)', () => {
   describe('주기 하나만 구하기', () => {
     it('주기 하나만 센 요약은 모든 주기를 센 요약의 그 주기와 똑같다 — 경계를 넘긴 회차·늦은 알림·중계 장부 포함', async () => {
       const now = new Date('2031-07-01T00:00:00Z');
-      const { cycles } = await computeCycleBreakdown({ now });
-      const ours = cycles.filter((c) => c.startedAt.getUTCFullYear() === 2031);
-      expect(ours.length).toBeGreaterThanOrEqual(3);
-      for (const full of ours) {
-        expect(await computeCycleSummary(full.cycleKey, { now })).toEqual(full);
-      }
+      // 두 계산을 한 스냅샷에서 한다 — 팀은 전역이라 다른 실DB 파일이 그 사이 팀을 만들거나 지우면, 몫을 저장하지
+      // 않은 주기의 균등 분할이 달라져 같은 규칙인데도 결과가 갈린다(2026-12-08 staging CI 에서 실측, 재현은 팀을
+      // 만들었다 지우는 루프를 옆에 돌리면 셋 중 둘). 이 테스트가 보는 것은 「같은 데이터면 같은 결과」다.
+      await db.transaction(
+        async (tx) => {
+          const { cycles } = await computeCycleBreakdown({ now, executor: tx });
+          const ours = cycles.filter((c) => c.startedAt.getUTCFullYear() === 2031);
+          expect(ours.length).toBeGreaterThanOrEqual(3);
+          for (const full of ours) {
+            expect(await computeCycleSummary(full.cycleKey, { now, executor: tx })).toEqual(full);
+          }
+        },
+        { isolationLevel: 'repeatable read', accessMode: 'read only' },
+      );
     });
 
     it('주기 시작이 아닌 키는 null 이다', async () => {

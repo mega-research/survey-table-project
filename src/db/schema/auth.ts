@@ -1,3 +1,4 @@
+// 표·열 설명과 함정: ./auth.md — 이 파일의 표·열을 더하거나 바꾸기 전에 읽는다.
 import { boolean, index, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
 import type { FieldworkRole, UserStatus, UserType } from '@/shared/contracts/auth';
