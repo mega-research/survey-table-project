@@ -19,10 +19,12 @@ import {
   contactColumnSortKey,
   hasContactColumnHeaderFilter,
   linkClickLabel,
+  smsStatusLabel,
 } from '@/lib/operations/filter-shared';
 import { type StatusPillResult, mapStatusPill } from '@/lib/operations/profiles-format';
 import { recipientStatusMeta } from '@/lib/operations/recipient-status';
 import { LinkClickMark } from '@/features/operations/link-click-mark';
+import { SmsLatestStatusBadge } from '@/features/operations/sms-campaign/sms-latest-status-badge';
 import type {
   ContactColumnDef,
   ContactColumnScheme,
@@ -131,6 +133,15 @@ function computeCell(
         plain: linkClickLabel(row.linkClick) || undefined,
       };
     }
+    case 'system.sms_status': {
+      // 최근 문자 상태(CONTEXT.md 「최근 문자 상태」) — 필터 · 정렬과 같은 식으로 서버가 계산한 값. 받은 방식(RCS · LMS)은
+      // 붙이지 않는다 — 대상 상세의 문자 이력에서 본다(시안 ④). 보낸 적 없음 · 값이 실리지 않은 행은 「—」.
+      const label = smsStatusLabel(row.latestSmsStatus);
+      return {
+        display: <SmsLatestStatusBadge status={row.latestSmsStatus} />,
+        plain: label || undefined,
+      };
+    }
     case 'system.web': {
       if (row.responseStatus == null) {
         return {
@@ -185,6 +196,7 @@ function computeCell(
  * - system.resid/contact_result/web: 시스템 필드
  * - system.email_count: 최신 메일 수신 상태 badge (mail_recipients, 발송 이력 없으면 —)
  * - system.link_click: 메일의 설문 링크 클릭 — 있음 / 없음 (발송 이력 없으면 —)
+ * - system.sms_status: 최근 문자 상태 badge (보낸 적 없으면 —)
  * - system.contact_owner: 지금 맡은 컨택원 이름 칩 (배정 없음은 —)
  *
  * 페이지네이션은 TablePagerFooter (totalPages/onPrev/onNext) 패턴을 그대로 사용.

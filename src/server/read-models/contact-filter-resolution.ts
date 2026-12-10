@@ -3,6 +3,7 @@ import { type SQL, and } from 'drizzle-orm';
 import 'server-only';
 
 import { type DbOrTx } from '@/db';
+import { type SmsMobileOrder, resolveSmsMobileOrder } from '@/lib/contacts/sms-mobile-order';
 import { buildContactsFilterSql } from '@/lib/operations/contacts-filter-sql.server';
 import {
   withoutContactOwnerColumn,
@@ -123,6 +124,11 @@ export type ContactFilterContext = Readonly<{
   assignmentOptions: ContactAssignmentOption[];
   isExternal: boolean;
   /**
+   * 이 파티션 스킴의 문자 발송 순서 — 「문자」 열(최근 문자 상태)의 후보 번호 칸. 메일 축을 못 보는 주체면
+   * undefined 라 파서가 「문자」 절을 만들지 않는다(열 · 후보에서도 빠져 있다). 목록 표시 · 정렬도 이 값을 쓴다.
+   */
+  smsMobileOrder: SmsMobileOrder | undefined;
+  /**
    * 담당 범위(`server/fieldwork-share-scope`) — 해석 결과에 **강제 절**로 실린다. 사용자가 고른 조건과 AND 로
    * 묶이고 입력으로는 지울 수 없다(입력 모양에 이 칸이 없다). 계정 주체·안 나눈 링크는 `all`.
    */
@@ -203,7 +209,7 @@ export async function loadContactFilterContext(
   const scheme = canViewMail ? visibleScheme : withoutMailColumns(visibleScheme);
   const columnCandidates = buildColumnCandidates(scheme, {
     includeContactOwner: !isExternal,
-    // 링크 클릭은 메일 축이다 — 메일 축을 못 보는 주체와 컨택원 수정 화면(`assignments`)에는 후보로 올리지 않는다.
+    // 링크 클릭 · 문자는 메일 축이다 — 메일 축을 못 보는 주체와 컨택원 수정 화면(`assignments`)에는 후보로 올리지 않는다.
     includeLinkClick: surface !== 'assignments' && canViewMail,
   });
   // 단체 메일 미리보기 표는 고정 열이라 깔때기 후보도 스킴과 무관하게 고정 목록을 얹는다.
@@ -224,6 +230,8 @@ export async function loadContactFilterContext(
     resultCodes,
     assignmentOptions,
     isExternal,
+    // 순서는 걸러 내기 전 스킴에서 읽는다 — 발송의 번호 판정(`loadSmsMobileOrder`)이 보는 것과 같은 열들이다.
+    smsMobileOrder: canViewMail ? resolveSmsMobileOrder(loadedScheme) : undefined,
     share,
   } as ContactFilterContext;
 }
@@ -278,6 +286,8 @@ export function resolveContactFilterWith<M extends ContactFilterMode>(
     idLists,
     // 넘기지 않으면 파서가 「현재 컨택원」 절을 만들지 않는다 — 외부 주체 표면의 기본값.
     ...(ctx.isExternal ? {} : { assignmentIds: new Set(ctx.assignmentOptions.map((o) => o.id)) }),
+    // 넘기지 않으면 파서가 「문자」 절을 만들지 않는다 — 메일 축을 못 보는 주체의 기본값.
+    ...(ctx.smsMobileOrder !== undefined ? { smsMobileOrder: ctx.smsMobileOrder } : {}),
   };
   const unresolved: UnresolvedClause[] = [];
 
@@ -353,7 +363,7 @@ export function resolveContactFilterWith<M extends ContactFilterMode>(
 }
 
 /**
- * 메일 축 열(「수신 상황」·「링크 클릭」)을 뺀 스킴 — 없으면 그대로 없다.
+ * 메일 축 열(「수신 상황」·「링크 클릭」·「문자」)을 뺀 스킴 — 없으면 그대로 없다.
  *
  * 스킴은 JSONB 문서라 얕은 사본으로 충분하다(컬럼 배열만 갈아 끼운다). 원본을 건드리면
  * `getContactColumnScheme` 의 React cache 가 같은 요청 안의 다른 소비자에게 깎인 스킴을

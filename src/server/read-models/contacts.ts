@@ -49,9 +49,12 @@ import {
   effectiveMailStatusExpr,
   linkClickStateExpr,
   latestResultCodeExpr,
+  latestSmsStatusExpr,
+  latestSmsStatusRankExpr,
   mailStatusRankExpr,
   matchedResponseSubquery,
 } from '@/lib/operations/contacts-filter-sql.server';
+import type { SmsMobileOrder } from '@/lib/contacts/sms-mobile-order';
 import {
   type ColumnCandidateWithPii,
   FILTER_SOURCE,
@@ -79,6 +82,7 @@ import type {
 } from '@/shared/contracts/contacts-io';
 import type { MailRecipientStatus } from '@/shared/contracts/mail';
 import type { LinkClickState } from '@/shared/contracts/mail-io';
+import type { SmsLatestStatus } from '@/shared/contracts/sms';
 
 import {
   type FieldworkShare,
@@ -126,6 +130,12 @@ export interface ListContactsArgs {
    * (`visiblePiiColumnKeys`). 넘기지 않거나 비면 평문을 싣지 않는다 — 기본은 마스킹 힌트뿐.
    */
   plainPiiKeys?: readonly string[];
+  /**
+   * 「문자」 열(최근 문자 상태)을 싣고 그 열로 정렬할 수 있게 하는가 — 싣는다면 그 파티션 스킴의 문자 발송 순서
+   * (해석 컨텍스트의 `smsMobileOrder`, null 이면 휴대폰 열 전부)를 넘긴다. 넘기지 않으면(메일을 못 보는 주체 ·
+   * 게스트 · 실사 계정 목록) 행에 값을 싣지 않고 `smsStatus` 정렬은 시스템ID 순으로 접는다.
+   */
+  smsStatus?: { order: SmsMobileOrder };
 }
 
 export interface ListContactsResult {
@@ -204,6 +214,7 @@ export async function listContactsForSurvey(args: ListContactsArgs): Promise<Lis
     groupValue,
     includeAssignment = true,
     plainPiiKeys = [],
+    smsStatus,
   } = args;
 
   const whereParts: SQL[] = [eq(contactTargets.surveyId, surveyId), targetScopeCondition(scope)];
@@ -256,6 +267,9 @@ export async function listContactsForSurvey(args: ListContactsArgs): Promise<Lis
               orderExpr(assignmentNameExpr, dir),
               asc(contactTargets.resid),
             ]
+          : sort === 'smsStatus' && smsStatus
+            ? // 최근 문자 상태 순서(보낸 적 없음 → … → 수신거부) — 표시 · 거르기와 같은 식. 같은 상태 안은 시스템ID 순.
+              [orderExpr(latestSmsStatusRankExpr(smsStatus.order), dir), asc(contactTargets.resid)]
           : sort === 'group'
             ? // 그룹도 명단에서 온 글자 값이다 — 명단 열과 같은 자연 정렬(숫자로 된 그룹명은 숫자순).
               naturalTextSortExprs(sql`${contactTargets.groupValue}`).map((c) => orderExpr(c, dir))
@@ -284,6 +298,10 @@ export async function listContactsForSurvey(args: ListContactsArgs): Promise<Lis
       linkClick: linkClickStateExpr.as('link_click'),
       assignmentId: contactTargets.assignmentId,
       assignmentName: assignmentNameExpr.as('assignment_name'),
+      // 싣지 않는 목록은 식을 돌리지 않는다(대상마다 상관 서브쿼리 둘).
+      latestSmsStatus: smsStatus
+        ? latestSmsStatusExpr(smsStatus.order).as('latest_sms_status')
+        : sql<SmsLatestStatus | null>`NULL`.as('latest_sms_status'),
     })
     .from(contactTargets)
     .where(whereClause)
@@ -315,6 +333,7 @@ export async function listContactsForSurvey(args: ListContactsArgs): Promise<Lis
     latestMailStatus: r.latestMailStatus,
     unsubscribedAt: r.unsubscribedAt,
     linkClick: r.linkClick,
+    ...(smsStatus && r.latestSmsStatus ? { latestSmsStatus: r.latestSmsStatus } : {}),
     inviteToken: r.inviteToken,
     createdAt: r.createdAt,
     assignment:
@@ -340,6 +359,8 @@ export interface ContactExportSourceRow {
   responseStatus: string | null;
   latestMailStatus: MailRecipientStatus | null;
   linkClick: LinkClickState | null;
+  /** 최근 문자 상태 — `smsStatus` 를 넘긴 조회만 채운다(아니면 null) */
+  latestSmsStatus?: SmsLatestStatus | null;
 }
 
 /**
@@ -355,6 +376,10 @@ export async function listContactsForExport(
    * `resolveFieldworkShare(actor, surveyId)`, 내부 계정 다운로드는 `FIELDWORK_SHARE_ALL`.
    */
   share: FieldworkShare,
+  /**
+   * 「문자」 열을 내보낼 때만 넘긴다 — 그 파티션 스킴의 문자 발송 순서. 없으면 최근 문자 식을 돌리지 않는다.
+   */
+  opts: { smsStatus?: { order: SmsMobileOrder } } = {},
 ): Promise<ContactExportSourceRow[]> {
   const rows = await db
     .select({
@@ -368,6 +393,9 @@ export async function listContactsForExport(
       responseStatus: responseStatusExpr.as('response_status'),
       latestMailStatus: effectiveMailStatusExpr.as('latest_mail_status'),
       linkClick: linkClickStateExpr.as('link_click'),
+      latestSmsStatus: opts.smsStatus
+        ? latestSmsStatusExpr(opts.smsStatus.order).as('latest_sms_status')
+        : sql<SmsLatestStatus | null>`NULL`.as('latest_sms_status'),
     })
     .from(contactTargets)
     .where(

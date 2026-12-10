@@ -15,6 +15,7 @@ import type {
 } from '@/shared/contracts/contacts';
 import type { MailCampaignKind, MailRecipientStatus } from '@/shared/contracts/mail';
 import type { LinkClickState } from '@/shared/contracts/mail-io';
+import type { SmsLatestStatus } from '@/shared/contracts/sms';
 import type { ResponseEditChange } from '@/shared/contracts/survey-response';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -261,6 +262,12 @@ export interface ContactsRow {
    * 않았으면 'not_clicked', 발송 이력이 없으면 null. 필터와 같은 식(linkClickStateExpr).
    */
   linkClick: LinkClickState | null;
+  /**
+   * 최근 문자 상태(CONTEXT.md 「최근 문자 상태」) — 「문자」 열의 칸. 필터 · 정렬과 같은 식(`latestSmsStatusExpr`).
+   * 메일을 볼 수 있는 주체의 조사 대상 목록만 싣는다 — 싣지 않은 행(메일을 못 보는 주체 · 게스트 · 실사 계정 목록)은
+   * 필드가 없다. 보낸 적 없으면 'none'(칸은 「—」).
+   */
+  latestSmsStatus?: SmsLatestStatus;
   /**
    * 초대 토큰 — 그 사람의 응답 화면 주소다.
    *

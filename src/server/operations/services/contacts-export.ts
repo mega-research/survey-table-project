@@ -7,6 +7,7 @@ import { db } from '@/db';
 import { logger } from '@/lib/logger';
 import { contactPii } from '@/db/schema';
 import { decryptPii } from '@/lib/crypto/aes';
+import { resolveSmsMobileOrder } from '@/lib/contacts/sms-mobile-order';
 
 import {
   formatExportCell,
@@ -123,7 +124,15 @@ export async function buildContactsExportFile(args: {
   const columns = resolveExportColumns(requestedColumns, scheme, candidateOptions);
   if (columns.length === 0) return { kind: 'rejected', message: '선택된 컬럼이 없습니다.' };
 
-  const sourceRows = await listContactsForExport(surveyId, scope, share);
+  // 「문자」 열은 고른 경우에만 식을 돌린다 — 후보 번호 칸은 그 파티션 스킴의 문자 발송 순서다.
+  const sourceRows = await listContactsForExport(
+    surveyId,
+    scope,
+    share,
+    columns.some((c) => c.source === 'system.sms_status')
+      ? { smsStatus: { order: resolveSmsMobileOrder(scheme) } }
+      : {},
+  );
   if (sourceRows.length > MAX_CONTACT_EXPORT_ROWS) {
     return {
       kind: 'rejected',
@@ -149,6 +158,7 @@ export async function buildContactsExportFile(args: {
     latestAttemptNo: r.latestAttemptNo,
     latestMailStatus: r.latestMailStatus,
     linkClick: r.linkClick,
+    latestSmsStatus: r.latestSmsStatus ?? null,
     progressPct: r.progressPct,
     responseStatus: r.responseStatus,
     inviteCode: r.inviteCode,

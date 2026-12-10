@@ -112,11 +112,12 @@ const CHOICE_SELECT_LOOK: Record<ContactColumnChoiceSource, { placeholder: strin
   web: { placeholder: '응답 상태 선택' },
   mail: { placeholder: '메일 상태 선택' },
   linkClick: { placeholder: '링크 클릭 선택' },
+  smsStatus: { placeholder: '문자 상태 선택' },
 };
 
 /**
  * 컬럼 source 에 따라 다른 입력 위젯 렌더.
- * - 고정 선택지 열(결과코드·응답·메일·링크 클릭·컨택원) -> 선택 상자 (`contactColumnChoices`)
+ * - 고정 선택지 열(결과코드·응답·메일·링크 클릭·문자·컨택원) -> 선택 상자 (`contactColumnChoices`)
  * - system.resid / attrs.* -> ID 목록 입력 (IdListInput — 엑셀 붙여넣기·인식 개수·경고)
  * - 그 외 (pii.*) -> text input
  */

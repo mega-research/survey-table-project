@@ -1,3 +1,4 @@
+import { SMS_LATEST_STATUS_LABEL } from '@/lib/operations/filter-shared';
 import { SMS_FAILURE_CATEGORY_LABEL } from '@/lib/sms/result-classification';
 import type {
   SmsCampaignStatus,
@@ -6,7 +7,6 @@ import type {
   SmsLatestStatus,
   SmsRecipientStatus,
 } from '@/shared/contracts/sms';
-import { smsLatestStatusValues } from '@/shared/contracts/sms';
 
 /** 화면 글자와 배지 색 — 문자 회차 목록 · 상세가 같이 쓴다. 색만으로 뜻을 가르지 않는다(글자가 늘 있다). */
 export interface StatusMeta {
@@ -37,22 +37,22 @@ export function smsRecipientStatusMeta(status: SmsRecipientStatus): StatusMeta {
 }
 
 /**
- * 최근 문자 상태의 글자와 배지 색(CONTEXT.md 「최근 문자 상태」) — 대상 표의 「최근 문자」 칸 · 머리글 조건의
- * 선택지가 이 표 하나를 쓴다. 수신자 상태에서 오는 넷은 위 수신자 표의 글자 · 색 그대로다(같은 결과를 두 화면이
- * 다르게 부르지 않게). 선택지 순서는 계약 어휘 순서(보낸 적 없음 → … → 수신거부)다.
+ * 최근 문자 상태의 글자와 배지 색(CONTEXT.md 「최근 문자 상태」) — 문자 위저드의 「최근 문자」 칸과 조사 대상 목록의
+ * 「문자」 칸이 이 표 하나를 쓴다. 글자의 정본은 lib 의 `SMS_LATEST_STATUS_LABEL`(엑셀 · 선택지도 그것을 쓴다)이고,
+ * 수신자 상태에서 오는 넷의 색은 위 수신자 표의 색 그대로다 — 글자도 수신자 표와 같다(같은 결과를 두 화면이
+ * 다르게 부르지 않게, `sms-status.test`). 거르기 선택지는 lib 의 `SMS_STATUS_FILTER_OPTIONS`.
  */
 export const SMS_LATEST_STATUS_META: Record<SmsLatestStatus, StatusMeta> = {
-  none: { label: '보낸 적 없음', tone: 'bg-slate-100 text-slate-600' },
-  pending: RECIPIENT_STATUS_META.sending,
-  delivered: RECIPIENT_STATUS_META.delivered,
-  failed: RECIPIENT_STATUS_META.failed,
-  skipped: RECIPIENT_STATUS_META.skipped_unsubscribed,
-  optout: { label: '수신거부', tone: 'bg-slate-200 text-slate-700' },
+  none: { label: SMS_LATEST_STATUS_LABEL.none, tone: 'bg-slate-100 text-slate-600' },
+  pending: { label: SMS_LATEST_STATUS_LABEL.pending, tone: RECIPIENT_STATUS_META.sending.tone },
+  delivered: { label: SMS_LATEST_STATUS_LABEL.delivered, tone: RECIPIENT_STATUS_META.delivered.tone },
+  failed: { label: SMS_LATEST_STATUS_LABEL.failed, tone: RECIPIENT_STATUS_META.failed.tone },
+  skipped: {
+    label: SMS_LATEST_STATUS_LABEL.skipped,
+    tone: RECIPIENT_STATUS_META.skipped_unsubscribed.tone,
+  },
+  optout: { label: SMS_LATEST_STATUS_LABEL.optout, tone: 'bg-slate-200 text-slate-700' },
 };
-
-/** 「최근 문자」 머리글 조건의 선택지 — 값 여섯(시안 S3). */
-export const SMS_LATEST_STATUS_FILTER_OPTIONS: Array<{ value: SmsLatestStatus; label: string }> =
-  smsLatestStatusValues.map((value) => ({ value, label: SMS_LATEST_STATUS_META[value].label }));
 
 const DELIVERY_CHANNEL_SHORT: Record<SmsDeliveryChannel, string> = { rcs: 'RCS', lms: 'LMS' };
 

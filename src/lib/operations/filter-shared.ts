@@ -6,6 +6,7 @@ import {
   type ContactSystemColumnSource,
 } from '@/shared/contracts/contacts';
 import type { LinkClickState } from '@/shared/contracts/mail-io';
+import { type SmsLatestStatus, smsLatestStatusValues } from '@/shared/contracts/sms';
 import type { ContactsSortKey, ContactsSystemSortKey } from './contacts-format';
 import type { NumRange, Parity } from './range-list';
 
@@ -45,6 +46,12 @@ export interface FilterCondition {
    * 시스템ID 는 resid, attrs 는 값 전체가 숫자인 행만(앞자리 0 허용) 정수로 읽는다.
    */
   parity?: Parity;
+  /**
+   * 「문자」 열(`system.sms_status`) 전용 — 그 파티션 스킴의 문자 발송 순서(`lib/contacts/sms-mobile-order` 의
+   * `SmsMobileOrder`, null 이면 휴대폰 열 전부). 최근 문자 상태의 「수신거부」 덮기가 볼 후보 번호 칸이다.
+   * 파서가 해석 모듈이 넘긴 순서를 실어 절과 함께 다닌다 — SQL 쪽에는 스킴이 없다.
+   */
+  smsMobileOrder?: readonly string[] | null;
 }
 
 export interface FilterClause {
@@ -251,6 +258,41 @@ export const LINK_CLICK_FILTER_VALUES: ReadonlySet<string> = new Set(
   LINK_CLICK_FILTER_OPTIONS.map((o) => o.value),
 );
 
+/** 조사 대상 목록의 「문자」 열 머리 글자 — 스킴 기본 라벨(업로드 기본 스킴 · 읽을 때 끼우는 열). */
+export const SMS_STATUS_COLUMN_LABEL = '문자';
+
+/**
+ * 최근 문자 상태의 글자(CONTEXT.md 「최근 문자 상태」) — 조사 대상 목록 칸 · 조건 줄 · 열 머리 선택지 · 엑셀 ·
+ * 문자 위저드의 「최근 문자」 칸이 이 한 곳을 쓴다(문자 화면의 배지 표 `SMS_LATEST_STATUS_META` 가 여기를 가리킨다).
+ * 수신자 상태에서 오는 넷(발송 중 · 받음 · 실패 · 건너뜀)은 회차 수신자 표의 글자와 같다.
+ */
+export const SMS_LATEST_STATUS_LABEL: Record<SmsLatestStatus, string> = {
+  none: '보낸 적 없음',
+  pending: '발송 중',
+  delivered: '받음',
+  failed: '실패',
+  skipped: '건너뜀',
+  optout: '수신거부',
+};
+
+/**
+ * 「문자」 칸 · 엑셀의 글자 — 보낸 적 없으면 빈 문자열이다(화면은 「—」, 엑셀은 빈칸 — 메일 열과 같다).
+ * 선택지에서는 「보낸 적 없음」을 글자로 고른다(`SMS_STATUS_FILTER_OPTIONS`).
+ */
+export function smsStatusLabel(status: SmsLatestStatus | null | undefined): string {
+  return status && status !== 'none' ? SMS_LATEST_STATUS_LABEL[status] : '';
+}
+
+/**
+ * 「문자」 거르기 값 여섯(시안 S3) — 순서가 곧 정렬 순서다(계약 어휘 순서: 보낸 적 없음 → 발송 중 → 받음 → 실패 →
+ * 건너뜀 → 수신거부). 조건 줄 선택 상자 · 열 머리 체크박스 · 문자 위저드 「최근 문자」 깔때기가 쓴다.
+ */
+export const SMS_STATUS_FILTER_OPTIONS: Array<{ value: SmsLatestStatus; label: string }> =
+  smsLatestStatusValues.map((value) => ({ value, label: SMS_LATEST_STATUS_LABEL[value] }));
+
+/** 「문자」 거르기로 받는 값 전부 — 이 밖의 값이 섞인 조건은 통째로 읽지 않는다(파서). */
+export const SMS_STATUS_FILTER_VALUES: ReadonlySet<string> = new Set(smsLatestStatusValues);
+
 /**
  * 검색 조건 줄에서 열을 고른 직후의 값 — 조건 줄(`ClauseRow`)이 열을 고를 때 값으로 넣는다. 조사 대상 검색바 ·
  * 컨택원 수정 화면 · 외주 담당 범위 편집기가 이 한 곳을 넘긴다. 글자로 적는 열은 빈 문자열이다.
@@ -415,7 +457,13 @@ export function contactColumnKindOf(source: string): ContactColumnKind | null {
 export type ContactColumnFilterMode = 'idlist' | 'choices' | 'values' | 'exact';
 
 /** 고정 선택지의 출처 — `contactColumnChoices` 가 이것으로 선택지를 만든다. */
-export type ContactColumnChoiceSource = 'resultCodes' | 'web' | 'mail' | 'linkClick' | 'assignments';
+export type ContactColumnChoiceSource =
+  | 'resultCodes'
+  | 'web'
+  | 'mail'
+  | 'linkClick'
+  | 'smsStatus'
+  | 'assignments';
 
 export interface ContactColumnDefinition {
   filterMode: ContactColumnFilterMode;
@@ -514,6 +562,25 @@ export const CONTACT_COLUMN_DEFINITIONS: Record<ContactColumnKind, ContactColumn
     hiddenInGuestConsole: true,
     hiddenInFieldworkAccountConsole: true,
   },
+  'system.sms_status': {
+    filterMode: 'choices',
+    headerFilter: true,
+    choices: 'smsStatus',
+    // 'none'(보낸 적 없음)은 어휘 안의 값이다 — 상태 식이 NULL 을 내지 않는다.
+    emptyChoiceValue: 'none',
+    // 쓰임이 「못 받은 대상」 고르기라 실패가 기본이다.
+    defaultValue: 'failed',
+    // 상태 순서(보낸 적 없음 → 발송 중 → 받음 → 실패 → 건너뜀 → 수신거부).
+    sortKey: 'smsStatus',
+    ...ALWAYS_ON,
+    // 메일 열과 같은 권한(PRD Q11) — `mail.view` 가 없으면 열 · 후보 · 거르기 · 정렬이 닫힌다.
+    mailAxis: true,
+    // 컨택원 수정 화면 · 교체 적용 · 외주 담당 범위 편집기는 받지 않는다 — 이 티켓 범위 밖이고, 그 화면의 값 목록
+    // 식(`facetValueExpr`)은 파티션의 문자 발송 순서를 모른다.
+    inAssignmentEditor: false,
+    hiddenInGuestConsole: true,
+    hiddenInFieldworkAccountConsole: true,
+  },
   'system.contact_owner': {
     filterMode: 'choices',
     headerFilter: true,
@@ -564,7 +631,7 @@ export function contactColumnSortKey(source: string): ContactsSortKey | null {
   return sortKey;
 }
 
-/** 메일 축 열인가 — 수신 상황 · 링크 클릭. */
+/** 메일 축 열인가 — 수신 상황 · 링크 클릭 · 문자(메일 열과 같은 권한). */
 export function isMailAxisColumn(source: string): boolean {
   return contactColumnDefinitionOf(source)?.mailAxis === true;
 }
@@ -597,6 +664,8 @@ export function contactColumnChoices(
       return MAIL_FILTER_OPTIONS.map((o) => ({ value: o.value, label: o.label }));
     case 'linkClick':
       return LINK_CLICK_FILTER_OPTIONS.map((o) => ({ value: o.value, label: o.label }));
+    case 'smsStatus':
+      return SMS_STATUS_FILTER_OPTIONS.map((o) => ({ value: o.value, label: o.label }));
     case 'assignments':
       return withNoneOption((ctx.assignmentOptions ?? []).map((o) => ({ value: o.id, label: o.name })));
   }

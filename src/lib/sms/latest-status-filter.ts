@@ -2,6 +2,7 @@ import {
   HEADER_FILTER_VALUE_SEPARATOR,
   type HeaderFilterMode,
 } from '@/lib/operations/filter-shared';
+import { CONTACT_SYSTEM_COLUMN } from '@/shared/contracts/contacts';
 import { type SmsLatestStatus, isSmsLatestStatus } from '@/shared/contracts/sms';
 
 /**
@@ -17,10 +18,10 @@ import { type SmsLatestStatus, isSmsLatestStatus } from '@/shared/contracts/sms'
  */
 
 /**
- * 「최근 문자」 열 이름 — 조사 대상 목록의 「문자」 시스템 열(PRD `system.sms_status`)과 같은 이름이라
- * 지금 저장되는 회차 스냅샷이 그 열이 생긴 뒤에도 같은 뜻으로 읽힌다.
+ * 「최근 문자」 열 이름 — 조사 대상 목록의 「문자」 시스템 열(계약 `CONTACT_SYSTEM_COLUMN.SMS_STATUS`)과 같은 이름이라
+ * 회차 스냅샷의 머리글 조건이 두 표면에서 같은 뜻으로 읽힌다. 값의 정본은 계약이다.
  */
-export const SMS_LATEST_STATUS_SOURCE = 'system.sms_status';
+export const SMS_LATEST_STATUS_SOURCE = CONTACT_SYSTEM_COLUMN.SMS_STATUS;
 
 /** 머리글 조건 한 줄 — 주소의 hcol/hm/hv 한 벌 · 스냅샷 headerClauses 한 줄과 같은 모양. */
 export interface SmsHeaderClause {

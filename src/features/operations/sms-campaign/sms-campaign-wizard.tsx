@@ -54,6 +54,7 @@ import { RESID_DEFAULT_LABEL } from '@/lib/operations/contacts-format';
 import {
   type ColumnCandidate,
   HEADER_FILTER_VALUE_MAX_LENGTH,
+  SMS_STATUS_FILTER_OPTIONS,
 } from '@/lib/operations/filter-shared';
 import { FAKE_SMS_RESULT_GUIDE } from '@/lib/sms/fake-result';
 import { SMS_LATEST_STATUS_SOURCE } from '@/lib/sms/latest-status-filter';
@@ -76,11 +77,8 @@ import {
   canSendAfterPreflight,
 } from './sms-preflight-summary';
 import { SmsResponseCell } from './sms-response-cell';
-import {
-  SMS_LATEST_STATUS_FILTER_OPTIONS,
-  SMS_LATEST_STATUS_META,
-  smsDeliveryChannelShort,
-} from './sms-status';
+import { SmsLatestStatusBadge } from './sms-latest-status-badge';
+import { smsDeliveryChannelShort } from './sms-status';
 import { internalOperationsPaths } from '@/utils/operations-paths';
 
 /**
@@ -141,11 +139,9 @@ function LatestSmsCell({
   status: SmsLatestStatus | undefined;
   channel: SmsDeliveryChannel | null;
 }) {
-  if (!status || status === 'none') return <span className="text-slate-400">—</span>;
-  const meta = SMS_LATEST_STATUS_META[status];
   return (
     <span className="inline-flex items-center gap-1.5">
-      <span className={`rounded-full px-2 py-0.5 font-medium ${meta.tone}`}>{meta.label}</span>
+      <SmsLatestStatusBadge status={status} />
       {status === 'delivered' && channel ? (
         <span className="text-slate-500">{smsDeliveryChannelShort(channel)}</span>
       ) : null}
@@ -524,7 +520,7 @@ export function SmsCampaignWizard({
                       label="최근 문자"
                       // 조건은 회차 스냅샷 · 전체 선택으로 다시 나간다 — 스냅샷이 받는 길이까지만.
                       maxValueLength={HEADER_FILTER_VALUE_MAX_LENGTH}
-                      fixedOptions={SMS_LATEST_STATUS_FILTER_OPTIONS}
+                      fixedOptions={SMS_STATUS_FILTER_OPTIONS}
                     />
                   </span>
                 </th>

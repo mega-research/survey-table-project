@@ -26,6 +26,11 @@ export const CONTACT_SYSTEM_COLUMN = {
   /** 링크 클릭 — 어느 발송 회차에서든 메일의 설문 링크를 눌렀는가(CONTEXT.md 「링크 클릭」). */
   LINK_CLICK: 'system.link_click',
   /**
+   * 문자 — 최근 문자 상태(CONTEXT.md 「최근 문자 상태」, 값 어휘는 `shared/contracts/sms` 의 `smsLatestStatusValues`).
+   * 메일 열과 같은 권한(`mail.view`)으로 열린다. 문자 위저드의 「최근 문자」 머리글 조건도 같은 이름을 쓴다.
+   */
+  SMS_STATUS: 'system.sms_status',
+  /**
    * 현재 컨택원 — 값은 컨택원 id, 배정 없음은 FILTER_NONE_VALUE. 파서가 이 설문·파티션의
    * 컨택원 id 로 검증한다(ParseExtraHooks.assignmentIds). 외부 주체 표면 후보에는 넣지 않는다.
    */

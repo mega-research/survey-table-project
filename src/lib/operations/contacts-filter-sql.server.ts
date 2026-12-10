@@ -5,6 +5,8 @@ import type { MailRecipientStatus } from '@/shared/contracts/mail';
 import type { LinkClickState } from '@/shared/contracts/mail-io';
 import {
   SMS_RECIPIENT_TO_LATEST_STATUS,
+  isSmsLatestStatus,
+  smsLatestStatusValues,
   type SmsDeliveryChannel,
   type SmsLatestStatus,
 } from '@/shared/contracts/sms';
@@ -220,6 +222,30 @@ export function latestSmsStatusInSql(
 ): SQL {
   if (values.length === 0) return sql`FALSE`;
   return inListSql(latestSmsStatusExpr(order), values);
+}
+
+/**
+ * 최근 문자 상태의 정렬 순위 — 계약 어휘 배열 순서(보낸 적 없음 1 → 발송 중 → 받음 → 실패 → 건너뜀 → 수신거부 6).
+ * 상태 식이 NULL 을 내지 않으므로 모든 대상이 순위를 갖는다. 표시 · 거르기와 같은 식(`latestSmsStatusExpr`)을 쓴다.
+ */
+export function latestSmsStatusRankExpr(order: SmsMobileOrder): SQL<number> {
+  return sql<number>`(CASE ${latestSmsStatusExpr(order)} ${sql.join(
+    // 계약의 상수 어휘라 리터럴로 박는다(latestSmsRecipientStatusSql 과 같은 이유).
+    smsLatestStatusValues.map((value, i) => sql.raw(`WHEN '${value}' THEN ${i + 1}`)),
+    sql` `,
+  )} END)`;
+}
+
+/**
+ * 조사 대상 목록 「문자」 열(`system.sms_status`)의 술어 — 조건 줄 값 하나(boolean) · 여러 값(in).
+ * 후보 번호 칸은 절에 실려 온 그 파티션의 문자 발송 순서다(`FilterCondition.smsMobileOrder` — 해석 모듈이 싣는다).
+ * 순서가 실려 있지 않은 절은 만들어질 수 없지만(파서가 버린다) 들어오면 FALSE 다 — 넓어지지 않는다.
+ */
+function smsStatusPredicate(cond: FilterCondition): SQL | null {
+  if (cond.smsMobileOrder === undefined) return null;
+  const raw = cond.mode === 'boolean' ? [cond.value] : cond.mode === 'in' ? (cond.values ?? []) : null;
+  if (raw === null) return null;
+  return latestSmsStatusInSql(cond.smsMobileOrder, raw.filter(isSmsLatestStatus));
 }
 
 /** 링크 클릭 필터 값 1개 → SQL 조건. 'none' 은 발송 이력 없음(IS NULL). 값 검증은 파서 책임. */
@@ -641,6 +667,12 @@ export const CONTACT_COLUMN_SQL: Record<ContactColumnKind, ContactColumnSqlAdapt
   'system.link_click': {
     predicate: vocabularyPredicate(linkClickCondSql),
     facetValueExpr: () => linkClickStateExpr,
+  },
+  'system.sms_status': {
+    predicate: smsStatusPredicate,
+    // 컨택원 수정 화면이 받지 않는 열이다(열 정의 표 `inAssignmentEditor: false`) — 값 목록 식은 문자 발송 순서를
+    // 모른다.
+    facetValueExpr: null,
   },
   'system.contact_owner': {
     predicate: contactOwnerPredicate,

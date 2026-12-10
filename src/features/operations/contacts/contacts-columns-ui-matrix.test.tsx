@@ -60,8 +60,11 @@ const SCHEME: ContactColumnScheme = {
     { key: 'link_click', label: '링크 클릭', source: 'system.link_click', order: 7 },
     { key: 'web', label: 'web', source: 'system.web', order: 8 },
     { key: 'contact_owner', label: '컨택원', source: 'system.contact_owner', order: 9 },
+    { key: 'sms_status', label: '문자', source: 'system.sms_status', order: 10 },
   ],
 };
+
+const SMS_LABELS = ['보낸 적 없음', '발송 중', '받음', '실패', '건너뜀', '수신거부'];
 
 const MAIL_LABELS = ['열람', '전달 완료', '발송됨', '전송중', '대기', '수신거부', '반송', '신고', '실패', '— (없음)'];
 
@@ -80,6 +83,7 @@ const HEADER_FILTERS: Record<string, HeaderFilter> = {
     checkboxes: ['응답 완료', '진행 중', '이탈', '자격 미달', '쿼터마감', '불량', '미응답'],
   },
   컨택원: { checkboxes: ['10차', '— (없음)'] },
+  문자: { checkboxes: SMS_LABELS },
 };
 
 /** 정렬 버튼이 서는 열과 그 정렬 키(주소의 sort). */
@@ -90,6 +94,7 @@ const SORT_KEYS: Record<string, string> = {
   메일: 'mailStatus',
   web: 'webActivity',
   컨택원: 'owner',
+  문자: 'smsStatus',
 };
 
 function renderTable() {
@@ -181,6 +186,7 @@ const VALUE_WIDGETS: Record<string, { value: string; select: string } | { input:
   'system.link_click': { value: 'not_clicked', select: '없음' },
   'system.web': { value: 'completed', select: '응답 완료' },
   'system.contact_owner': { value: '', select: '컨택원 선택' },
+  'system.sms_status': { value: 'failed', select: '실패' },
 };
 
 /**
@@ -193,6 +199,7 @@ const EMPTY_SELECT_PLACEHOLDERS: Record<string, string> = {
   'system.link_click': '링크 클릭 선택',
   'system.web': '응답 상태 선택',
   'system.contact_owner': '컨택원 선택',
+  'system.sms_status': '문자 상태 선택',
 };
 
 /** 값 위젯의 선택 상자를 열면 나오는 선택지(순서까지). */
@@ -202,6 +209,7 @@ const VALUE_WIDGET_OPTIONS: Record<string, string[]> = {
   'system.link_click': ['있음', '없음', '— (발송 이력 없음)'],
   'system.web': ['응답 완료', '진행 중', '이탈', '자격 미달', '쿼터마감', '불량', '미응답'],
   'system.contact_owner': ['10차', '— (없음)'],
+  'system.sms_status': SMS_LABELS,
 };
 
 function renderWidget(source: string, value = '') {

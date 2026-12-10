@@ -35,7 +35,7 @@ import {
 import type { PiiFieldType } from '@/lib/crypto/pii-fields';
 import { logger } from '@/lib/logger';
 import { RESID_DEFAULT_LABEL } from '@/lib/operations/contacts-format';
-import { LINK_CLICK_COLUMN_LABEL } from '@/lib/operations/filter-shared';
+import { LINK_CLICK_COLUMN_LABEL, SMS_STATUS_COLUMN_LABEL } from '@/lib/operations/filter-shared';
 import {
   loadOperationsDataScope,
   readBrowserTestView,
@@ -733,6 +733,14 @@ function autoGenerateColumnScheme(
     key: 'link_click',
     label: LINK_CLICK_COLUMN_LABEL,
     source: 'system.link_click',
+    order: order++,
+  });
+  // 「문자」(최근 문자 상태) — 새로 만드는 기본 스킴에는 보이는 상태로 넣는다. 기존 설문의 스킴은 읽을 때 숨긴
+  // 상태로 끼운다(`withSmsStatusColumn`, PRD 「이 PRD 가 정한 것」 8).
+  columns.push({
+    key: 'sms_status',
+    label: SMS_STATUS_COLUMN_LABEL,
+    source: 'system.sms_status',
     order: order++,
   });
   columns.push({ key: 'web', label: 'web', source: 'system.web', order: order++ });
