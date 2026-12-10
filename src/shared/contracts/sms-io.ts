@@ -561,7 +561,8 @@ export interface SmsMonthCampaignRow {
 
 /** 설문별 줄 — 확정 스냅샷 · 엑셀 「설문별 통수」 시트의 재료. 통수는 실제로 나간 문자. */
 export interface SmsMonthSurveyRow {
-  surveyId: string;
+  /** 확정한 달에서 확정 뒤 설문을 지웠으면 null(제목은 확정 때 사본) */
+  surveyId: string | null;
   surveyTitle: string;
   teamId: string | null;
   teamName: string | null;
@@ -576,8 +577,32 @@ export interface SmsMonthSurveyRow {
   provisional: boolean;
 }
 
-/** 확정 버튼이 꺼진 이유 — 진행 중인 달 · 잠정(과금 미정 포함) 묶음이 남음. */
-export type SmsMonthConfirmBlock = 'month_not_ended' | 'pending_batches';
+/**
+ * 확정할 수 없는 이유 — 진행 중인 달 · 잠정(과금 미정 포함) 묶음이 남음 · 이미 확정한 달. 확정 procedure 의
+ * 거부 사유(`ORPCError` 의 `data.reason`)도 같은 말이다.
+ */
+export type SmsMonthConfirmBlock = 'month_not_ended' | 'pending_batches' | 'already_confirmed';
+
+/** 확정한 달의 확정 기록 — 이 칸이 있으면 요약의 숫자는 확정 때 고정된 숫자다. */
+export interface SmsMonthSettlementRef {
+  id: string;
+  confirmedAt: Date;
+  confirmedByEmail: string | null;
+  /** 달 순서로 가장 늦은 살아 있는 확정인가 — 이것만 취소할 수 있다 */
+  isLatestConfirmed: boolean;
+}
+
+/** 문자 달 정산 확정 입력 — 화면이 보던 달. 숫자는 서버가 트랜잭션 안에서 다시 센다. */
+export const ConfirmSmsSettlementInput = z.object({
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+});
+export type ConfirmSmsSettlementInput = z.infer<typeof ConfirmSmsSettlementInput>;
+
+/** 문자 달 정산 확정 취소 입력. */
+export const CancelSmsSettlementInput = z.object({
+  settlementId: z.string().uuid(),
+});
+export type CancelSmsSettlementInput = z.infer<typeof CancelSmsSettlementInput>;
 
 /** 한 달(한국 시간 1일 0시 ~ 다음 달 1일 0시)의 문자 사용량 요약. */
 export interface SmsMonthSummary {
@@ -601,9 +626,14 @@ export interface SmsMonthSummary {
   overdueBatches: number;
   campaigns: SmsMonthCampaignRow[];
   surveys: SmsMonthSurveyRow[];
-  /** 확정할 수 있는가(달이 끝났고 잠정 0). 확정 · 취소 자체는 티켓 07 */
+  /** 확정할 수 있는가(달이 끝났고 잠정 0 · 아직 확정 안 함) */
   canConfirm: boolean;
   confirmBlock: SmsMonthConfirmBlock | null;
+  /**
+   * 확정한 달이면 그 확정 기록 — 그때 teams · unassigned · total · surveys 는 확정 표의 고정 숫자이고 campaigns 는
+   * 비어 있다(회차 표 대신 설문별 표). 없거나 null 이면 지금 계산이다.
+   */
+  settlement?: SmsMonthSettlementRef | null;
 }
 
 /** 달 고르기의 한 칸. */

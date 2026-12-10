@@ -39,7 +39,8 @@ export const CONFIRM_EARLY_HINT = '발송 결과가 늦게 들어올 수 있어 
  */
 export function SettlementActions({ cycle, confirmEarly }: Props) {
   const [message, setMessage] = useAutoFadeMessage(3000);
-  const canCancel = cycle.settlement?.isLatestConfirmed === true;
+  const cancellableId = cycle.settlement?.isLatestConfirmed === true ? cycle.settlement.id : null;
+  const canCancel = cancellableId !== null;
 
   if (!cycle.canConfirm && !canCancel && !message) return null;
 
@@ -51,8 +52,13 @@ export function SettlementActions({ cycle, confirmEarly }: Props) {
           <ConfirmDialog cycle={cycle} confirmEarly={confirmEarly} onDone={setMessage} />
         </>
       )}
-      {canCancel && cycle.settlement && (
-        <CancelDialog settlementId={cycle.settlement.id} cycleLabel={`${cycle.startLabel} ~ ${cycle.endLabel}`} onDone={setMessage} />
+      {cancellableId !== null && (
+        <CancelSettlementDialog
+          title={`정산 확정 취소 — ${cycle.startLabel} ~ ${cycle.endLabel}`}
+          description="취소하면 이 주기는 지금 설정(설문의 팀 · 몫 · 발송 기록)으로 다시 계산됩니다. 확정 기록은 지워지지 않고 취소 기록과 함께 남습니다."
+          cancel={() => client.mail.billing.settlements.cancel({ settlementId: cancellableId })}
+          onDone={setMessage}
+        />
       )}
       {message && (
         <span role="status" className="text-xs text-emerald-700">
@@ -199,13 +205,18 @@ function ConfirmWarning({ children }: { children: ReactNode }) {
   );
 }
 
-function CancelDialog({
-  settlementId,
-  cycleLabel,
+/**
+ * 정산 확정 취소 확인 창 — 메일 주기 · 문자 달이 같이 쓴다(부르는 RPC 와 문구만 다르다). 성공하면 닫고 화면을 새로 그린다.
+ */
+export function CancelSettlementDialog({
+  title,
+  description,
+  cancel,
   onDone,
 }: {
-  settlementId: string;
-  cycleLabel: string;
+  title: string;
+  description: string;
+  cancel: () => Promise<unknown>;
   onDone: (message: string) => void;
 }) {
   const router = useRouter();
@@ -217,7 +228,7 @@ function CancelDialog({
     setError(null);
     startTransition(async () => {
       try {
-        await client.mail.billing.settlements.cancel({ settlementId });
+        await cancel();
       } catch (e) {
         setError(getErrorMessage(e, '확정 취소에 실패했습니다.'));
         return;
@@ -239,11 +250,8 @@ function CancelDialog({
       <DialogTrigger render={<Button size="sm" variant="outline" />}>확정 취소</DialogTrigger>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>정산 확정 취소 — {cycleLabel}</DialogTitle>
-          <DialogDescription>
-            취소하면 이 주기는 지금 설정(설문의 팀 · 몫 · 발송 기록)으로 다시 계산됩니다. 확정 기록은 지워지지 않고
-            취소 기록과 함께 남습니다.
-          </DialogDescription>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         {error && (
           <p role="alert" className="text-sm text-red-600">
