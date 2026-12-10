@@ -189,6 +189,11 @@ describe('withLinkClickColumn — 「링크 클릭」 열 읽기 보정', () => 
   it('스킴을 읽는 정규화가 이 보정을 거친다', () => {
     const out = normalizeContactColumnScheme(scheme([col('email_count', 'system.email_count', 1)]));
 
-    expect(out?.columns.map((c) => c.source)).toEqual(['system.email_count', 'system.link_click']);
+    expect(out?.columns.map((c) => c.source)).toEqual([
+      'system.email_count',
+      'system.link_click',
+      // 「문자」 열 보정도 같은 정규화를 거친다(숨긴 상태 — contacts-format-sms-status.test).
+      'system.sms_status',
+    ]);
   });
 });

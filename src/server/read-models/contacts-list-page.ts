@@ -30,7 +30,8 @@ export interface ContactsListPageArgs {
   /**
    * 메일 축을 볼 수 있는가 — `mail.view` (ADR-0026, 티켓 06).
    *
-   * 「수신 상황」 열은 초대 메일의 전달·열람·반송 상태라 **연구원의 채널**이다. 외주 실사
+   * 「수신 상황」 열은 초대 메일의 전달·열람·반송 상태라 **연구원의 채널**이다. 「문자」 열(최근 문자 상태)도
+   * 같은 권한으로 열린다(PRD Q11) — 거짓이면 그 값도 행에 싣지 않는다. 외주 실사
    * 링크에는 메일 capability 가 하나도 없고, 그 사실이 목록에도 그대로 서야 한다.
    *
    * 화면이 아니라 여기서 걸러 내는 것이 요점이다 — 열을 숨기는 것만으로는 URL 의
@@ -88,13 +89,13 @@ export async function loadContactsListPage({
     canViewMail,
     share,
   });
-  const { scheme, resultCodes, assignmentOptions, columnCandidates } = filterCtx;
+  const { scheme, resultCodes, assignmentOptions, columnCandidates, smsMobileOrder } = filterCtx;
 
   // sort key — 주소에 정렬이 없으면 컬럼 설정의 기본 정렬 열(없으면 시스템ID),
   // 있으면 그 값(hidden 컬럼이면 'resid' 폴백 — URL 직접 조작 가드).
   const requestedSort = resolveContactListSort(sp.sort, scheme);
   const sort =
-    (!canViewMail && requestedSort === 'mailStatus') ||
+    (!canViewMail && (requestedSort === 'mailStatus' || requestedSort === 'smsStatus')) ||
     (!includeContactOwner && requestedSort === 'owner')
       ? 'resid'
       : requestedSort;
@@ -118,6 +119,8 @@ export async function loadContactsListPage({
     // 행을 눌러 상세에서 이미 평문을 본다(2026-11-11 결정). 게스트·클라이언트 링크는 이 조립을 쓰지
     // 않는다(게스트는 마스킹 투영 `guest-contacts`).
     plainPiiKeys: visiblePiiColumnKeys(scheme),
+    // 「문자」 열 — 메일을 볼 수 있을 때만 싣고 그 열로 정렬한다(컨텍스트가 못 보는 주체에게는 순서를 주지 않는다).
+    ...(canViewMail && smsMobileOrder !== undefined ? { smsStatus: { order: smsMobileOrder } } : {}),
   });
 
   return {

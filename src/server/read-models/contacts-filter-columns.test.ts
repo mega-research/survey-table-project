@@ -66,6 +66,7 @@ const SCHEME: ContactColumnScheme = {
     { key: 'link_click', label: '링크 클릭', source: 'system.link_click', order: 6 },
     { key: 'web', label: 'web', source: 'system.web', order: 7 },
     { key: 'contact_owner', label: '컨택원', source: 'system.contact_owner', order: 8 },
+    { key: 'sms_status', label: '문자', source: 'system.sms_status', order: 9 },
   ],
 };
 
@@ -142,6 +143,16 @@ const COLUMNS: Record<string, ColumnExpectation> = {
     headerAccepts: [{ mode: 'in', hv: `${OWNER_ID}${SEP}${FILTER_NONE_VALUE}` }],
     defaultValue: '',
   },
+  'system.sms_status': {
+    clauseAccepts: [
+      { value: 'failed', mode: 'boolean' },
+      { value: 'none', mode: 'boolean' },
+      { value: `${SEP}failed${SEP}optout${SEP}`, mode: 'in' },
+    ],
+    clauseRejects: ['실패', `${SEP}failed${SEP}bogus${SEP}`],
+    headerAccepts: [{ mode: 'in', hv: `pending${SEP}optout` }],
+    defaultValue: 'failed',
+  },
   'attrs.지역': {
     clauseAccepts: [
       { value: '서울', mode: 'text' },
@@ -173,7 +184,7 @@ const CANDIDATES: ColumnCandidate[] = buildColumnCandidates(SCHEME, {
   includeContactOwner: true,
   includeLinkClick: true,
 });
-const HOOKS = { assignmentIds: new Set([OWNER_ID]) };
+const HOOKS = { assignmentIds: new Set([OWNER_ID]), smsMobileOrder: null };
 const dialect = new PgDialect();
 
 function parseClause(source: string, value: string) {
@@ -255,9 +266,12 @@ describe('조사 대상 열 대조 표 — 후보에 서는 조건', () => {
     expect(r.assignmentOptions).toBe(1);
   });
 
-  it('컨택원 수정 화면은 링크 클릭만 후보에서 뺀다(열은 남는다)', async () => {
+  it('컨택원 수정 화면은 링크 클릭 · 문자만 후보에서 뺀다(열은 남는다)', async () => {
     const r = await candidates({ isExternal: false, surface: 'assignments' });
-    expect(r.column).toEqual(['system.all', ...ALL_SOURCES.filter((s) => s !== 'system.link_click')]);
+    expect(r.column).toEqual([
+      'system.all',
+      ...ALL_SOURCES.filter((s) => s !== 'system.link_click' && s !== 'system.sms_status'),
+    ]);
     expect(r.scheme).toEqual(ALL_SOURCES);
   });
 
@@ -269,10 +283,16 @@ describe('조사 대상 열 대조 표 — 후보에 서는 조건', () => {
     expect(r.assignmentOptions).toBe(0);
   });
 
-  it('메일 축을 못 보면 메일 · 링크 클릭 열이 빠진다', async () => {
+  it('메일 축을 못 보면 메일 · 링크 클릭 · 문자 열이 빠진다', async () => {
     const r = await candidates({ isExternal: true, surface: 'contacts', canViewMail: false });
     const without = ALL_SOURCES.filter(
-      (s) => !['system.contact_owner', 'system.email_count', 'system.link_click'].includes(s),
+      (s) =>
+        ![
+          'system.contact_owner',
+          'system.email_count',
+          'system.link_click',
+          'system.sms_status',
+        ].includes(s),
     );
     expect(r.scheme).toEqual(without);
     expect(r.column).toEqual(['system.all', ...without]);
@@ -366,6 +386,19 @@ describe('조사 대상 열 정의 표', () => {
       hiddenInGuestConsole: true,
       hiddenInFieldworkAccountConsole: true,
     },
+    'system.sms_status': {
+      filterMode: 'choices',
+      headerFilter: true,
+      choices: 'smsStatus',
+      emptyChoiceValue: 'none',
+      defaultValue: 'failed',
+      sortKey: 'smsStatus',
+      ...ON,
+      mailAxis: true,
+      inAssignmentEditor: false,
+      hiddenInGuestConsole: true,
+      hiddenInFieldworkAccountConsole: true,
+    },
     'system.contact_owner': {
       filterMode: 'choices',
       headerFilter: true,
@@ -414,6 +447,7 @@ describe('조사 대상 열 정의 표', () => {
       'system.link_click',
       'system.web',
       'system.contact_owner',
+      'system.sms_status',
     ]);
     expect(contactColumnKindOf('system.all')).toBeNull();
     expect(contactColumnKindOf('answer.q1')).toBeNull();

@@ -10,6 +10,7 @@ import {
   HEADER_FILTER_VALUE_SEPARATOR,
   LINK_CLICK_FILTER_VALUES,
   MAIL_FILTER_VALUES,
+  SMS_STATUS_FILTER_VALUES,
   WEB_FILTER_VALUES,
   contactColumnKindOf,
   parseIdListToken,
@@ -68,6 +69,12 @@ export interface ParseExtraHooks {
    * 주소 조작으로 이 조건을 받지 않게 하는 기본값이다.
    */
   assignmentIds?: ReadonlySet<string>;
+  /**
+   * 이 파티션 스킴의 문자 발송 순서(`SmsMobileOrder` — null 이면 휴대폰 열 전부) — 「문자」 절에 실려 최근 문자
+   * 상태의 후보 번호 칸이 된다. 넘기지 않으면(undefined) 「문자」 절을 만들지 않는다 — 메일을 못 보는 주체의 표면과
+   * 순서를 모르는 표면이 주소 조작으로 이 조건을 받지 않게 하는 기본값이다(`assignmentIds` 와 같은 결).
+   */
+  smsMobileOrder?: readonly string[] | null;
 }
 
 /** `짝수`/`홀수` 한 단어면 홀짝 idlist 절. 아니면 null (섞인 토큰은 종전 규칙). */
@@ -221,6 +228,31 @@ function vocabularyParser(vocabulary: ReadonlySet<string>): ColumnParser {
 }
 
 /**
+ * 「문자」 열 — 어휘 열과 같은 모양(조건 줄 값 하나 · 여러 값, 열 머리 in)이되 둘이 다르다.
+ * ① 모르는 값이 하나라도 섞이면 절 전체를 버린다 — 해석 모듈이 그것을 「해석 안 되는 조건」으로 세어 읽기는 알리고
+ *    쓰기는 거부한다(PRD 동작 표 「모르는 값 → 400」). 모르는 값만 떼고 나머지로 걸면 화면이 보인 조건과 다른 집합이다.
+ * ② 절에 그 파티션의 문자 발송 순서를 싣는다 — 순서를 받지 못한 표면에서는 절을 만들지 않는다.
+ */
+function smsStatusCondition(col: string, values: string[], extra?: ParseExtraHooks): FilterCondition | null {
+  const order = extra?.smsMobileOrder;
+  if (order === undefined) return null;
+  if (values.length === 0 || values.some((v) => !SMS_STATUS_FILTER_VALUES.has(v))) return null;
+  const unique = [...new Set(values)];
+  return { source: col, mode: 'in', value: '', values: unique, smsMobileOrder: order };
+}
+
+const smsStatusParser: ColumnParser = {
+  clause: (col, trimmed, { extra }) => {
+    const condition = smsStatusCondition(col, [trimmed], extra);
+    if (!condition) return null;
+    // 값 하나는 어휘 열의 조건 줄과 같은 boolean 모양 — 주소 · 스냅샷 왕복은 value 로 한다.
+    return { source: col, mode: 'boolean', value: trimmed, smsMobileOrder: condition.smsMobileOrder ?? null };
+  },
+  header: (col, mode, hv, { extra }) =>
+    mode === 'in' ? smsStatusCondition(col, splitHeaderValues(hv), extra) : null,
+};
+
+/**
  * 열 종류별 파서 — 열 정의 표(`CONTACT_COLUMN_DEFINITIONS`)·서버 adapter(`CONTACT_COLUMN_SQL`)와 같은 키의
  * `Record` 라 열 종류를 더하면 빈 칸을 tsc 가 호명한다. 갈래마다의 규칙은 아래 주석 그대로다.
  */
@@ -268,6 +300,7 @@ const COLUMN_PARSERS: Record<ContactColumnKind, ColumnParser> = {
   'system.web': vocabularyParser(WEB_FILTER_VALUES),
   'system.email_count': vocabularyParser(MAIL_FILTER_VALUES),
   'system.link_click': vocabularyParser(LINK_CLICK_FILTER_VALUES),
+  'system.sms_status': smsStatusParser,
   'system.contact_owner': {
     clause: (col, trimmed, { extra }) => {
       if (!extra?.assignmentIds) return null;

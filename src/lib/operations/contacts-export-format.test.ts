@@ -40,6 +40,7 @@ describe('buildDownloadCandidates', () => {
       'pii.이메일',
       // 스킴에 없는 「링크 클릭」은 폴백 후보로 뒤에 붙는다(읽기 보정을 거친 스킴이면 「메일」 뒤에 선다).
       'system.link_click',
+      'system.sms_status',
       INVITE_URL_SOURCE,
     ]);
   });
@@ -64,6 +65,7 @@ describe('buildDownloadCandidates', () => {
       'system.contact_result',
       'system.email_count',
       'system.link_click',
+      'system.sms_status',
       'system.web',
       INVITE_URL_SOURCE,
     ]);

@@ -9,7 +9,11 @@
 
 import type { ContactColumnDef, ContactColumnScheme } from '@/shared/contracts/contacts';
 
-import { LINK_CLICK_COLUMN_LABEL, contactColumnDefinitionOf } from './filter-shared';
+import {
+  LINK_CLICK_COLUMN_LABEL,
+  SMS_STATUS_COLUMN_LABEL,
+  contactColumnDefinitionOf,
+} from './filter-shared';
 
 /**
  * system.resid 컬럼의 기본 표시 라벨.
@@ -65,7 +69,7 @@ export function normalizeContactColumnScheme(
   const scheme = raw as ContactColumnScheme;
   // 브랜드는 런타임에 존재하지 않는 표식이므로 이 한 곳에서만 단언한다.
   if (Array.isArray(scheme.columns)) {
-    return withLinkClickColumn(scheme) as NormalizedContactColumnScheme;
+    return withSmsStatusColumn(withLinkClickColumn(scheme)) as NormalizedContactColumnScheme;
   }
   return { ...scheme, columns: [] } as unknown as NormalizedContactColumnScheme;
 }
@@ -88,6 +92,35 @@ export function withLinkClickColumn<T extends ContactColumnScheme>(scheme: T): T
     order: 0,
   };
   const columns = [...sorted.slice(0, at + 1), linkClick, ...sorted.slice(at + 1)].map((c, i) => ({
+    ...c,
+    order: i + 1,
+  }));
+  return { ...scheme, columns };
+}
+
+/**
+ * 「문자」 열(system.sms_status)이 없는 스킴에 그 열을 **숨긴 상태로** 끼운다 — 「메일」 열 바로 뒤, 「링크 클릭」 열이
+ * 있으면 그 뒤(PRD 「이 PRD 가 정한 것」 8). 목록에는 안 보이고 컬럼 설정에 줄이 생겨 「표시」를 켜면 보인다.
+ * 「메일」 열이 없는 스킴은 그대로다(링크 클릭 보정과 같은 자리 규칙). DB 는 고치지 않고 열 설정을 저장하면 그때
+ * 함께 저장된다. 새로 만드는 기본 스킴(명단 업로드)은 보이는 상태로 넣는다 — 다른 점은 숨김 하나다.
+ * 끼울 때는 order 순으로 세운 뒤 1부터 다시 매긴다(`withLinkClickColumn` 과 같다).
+ */
+export function withSmsStatusColumn<T extends ContactColumnScheme>(scheme: T): T {
+  if (scheme.columns.some((c) => c.source === 'system.sms_status')) return scheme;
+  if (!scheme.columns.some((c) => c.source === 'system.email_count')) return scheme;
+  const sorted = [...scheme.columns].sort((a, b) => a.order - b.order);
+  const anchor = sorted.some((c) => c.source === 'system.link_click')
+    ? 'system.link_click'
+    : 'system.email_count';
+  const at = sorted.findIndex((c) => c.source === anchor);
+  const smsStatus: ContactColumnDef = {
+    key: 'sms_status',
+    label: SMS_STATUS_COLUMN_LABEL,
+    source: 'system.sms_status',
+    order: 0,
+    hidden: true,
+  };
+  const columns = [...sorted.slice(0, at + 1), smsStatus, ...sorted.slice(at + 1)].map((c, i) => ({
     ...c,
     order: i + 1,
   }));
@@ -127,6 +160,8 @@ export const CONTACTS_SORT_KEYS = [
   'mailStatus',
   // 컨택원 컬럼 헤더 정렬 — 컨택원 순서 → 이름, 배정 없음은 항상 마지막.
   'owner',
+  // 문자 컬럼 헤더 정렬 — 최근 문자 상태 순서(보낸 적 없음 → 발송 중 → 받음 → 실패 → 건너뜀 → 수신거부).
+  'smsStatus',
 ] as const;
 export type ContactsSystemSortKey = (typeof CONTACTS_SORT_KEYS)[number];
 

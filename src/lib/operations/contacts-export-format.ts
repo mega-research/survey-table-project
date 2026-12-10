@@ -1,11 +1,13 @@
 import type { ContactColumnScheme } from '@/shared/contracts/contacts';
 import type { MailRecipientStatus } from '@/shared/contracts/mail';
 import type { LinkClickState } from '@/shared/contracts/mail-io';
+import type { SmsLatestStatus } from '@/shared/contracts/sms';
 import type { SurveyCapability } from '@/shared/contracts/workspace';
 import {
   LINK_CLICK_COLUMN_LABEL,
   isMailAxisColumn,
   linkClickLabel,
+  smsStatusLabel,
 } from '@/lib/operations/filter-shared';
 import { recipientStatusMeta } from '@/lib/operations/recipient-status';
 import { formatExportStatusLabel } from '@/lib/operations/profiles-format';
@@ -24,6 +26,7 @@ const EXTRA_SOURCE_LABELS: Record<string, string> = {
   'system.contact_result': '컨택결과',
   'system.email_count': '메일 상태',
   'system.link_click': LINK_CLICK_COLUMN_LABEL,
+  'system.sms_status': '문자 상태',
   'system.web': '응답 상태',
   [INVITE_URL_SOURCE]: '초대링크',
 };
@@ -46,7 +49,7 @@ export interface ExportColumn {
  * 누가 받는가에 따라 줄어드는 후보 — 다이얼로그(화면)와 라우트(서버)가 **같은 값**을 넘겨야 화면에 없는
  * 열을 주소로 받아 가지 못한다.
  *
- * - `canViewMail` — `mail.view`. 거짓이면 「메일 상태」·「링크 클릭」을 뺀다(목록에서도 빠진 열이다).
+ * - `canViewMail` — `mail.view`. 거짓이면 「메일 상태」·「링크 클릭」·「문자 상태」를 뺀다(목록에서도 빠진 열이다).
  * - `visibleOnly` — 컬럼 설정에서 숨긴 열을 뺀다. 외주 링크는 목록에 보이는 열만 받는다(2026-12-03).
  */
 export interface DownloadCandidateOptions {
@@ -130,6 +133,8 @@ export interface ContactExportRowData {
   latestAttemptNo: number | null;
   latestMailStatus: MailRecipientStatus | null;
   linkClick: LinkClickState | null;
+  /** 최근 문자 상태 — 「문자」 열을 고르지 않은 다운로드는 비어 있다 */
+  latestSmsStatus?: SmsLatestStatus | null;
   progressPct: number | null;
   /** 매칭 응답 status (completed/in_progress/drop 등). 응답 없으면 null */
   responseStatus: string | null;
@@ -152,6 +157,8 @@ export function formatExportCell(
     return row.latestMailStatus ? recipientStatusMeta(row.latestMailStatus).label : '';
   }
   if (source === 'system.link_click') return linkClickLabel(row.linkClick);
+  // 화면 칸과 같은 글자 — 보낸 적 없으면 빈칸(메일 상태와 같다).
+  if (source === 'system.sms_status') return smsStatusLabel(row.latestSmsStatus);
   if (source === 'system.web') {
     // 엑셀 공용 상태 어휘(formatExportStatusLabel) — 완료는 라벨만, 미완료(진행중·이탈 등)는
     // 진행율 % 부속 표기. 응답 없으면 빈 문자열.
