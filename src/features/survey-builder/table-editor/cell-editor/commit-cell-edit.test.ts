@@ -357,3 +357,74 @@ describe('commitCellEdit — 중복 불가 묶음 이름의 열 단위 일괄 �
     ]);
   });
 });
+
+describe('commitCellEdit — 행 반복 복제 벌로 전파', () => {
+  // 셀 편집 창은 표 편집기의 행을 그대로 저장한다. 편집기는 모달을 연 때의 펼친 행을 들고 있어
+  // 복제 벌이 옛 모양이다 — 펼치기를 거치지 않으면 1벌만 바뀐 채 DB 에 남는다(2026-12-10 유가공업
+  // 문1: 톤 칸 소수 자릿수를 3으로 바꿨는데 2~30벌은 1자리로 배포됐다).
+  const TEMPLATE_CELL: TableCell = {
+    id: 't-cell',
+    type: 'input',
+    content: '',
+    inputType: 'number',
+    numberFormat: { decimalPlaces: 1 },
+  };
+  const REPEAT_CONFIG = { enabled: true, templateRowIds: ['t-row'], maxRepeats: 3 };
+
+  async function repeatRows(): Promise<TableRow[]> {
+    const { expandRepeatRows } = await import('@/lib/question/row-repeat');
+    let n = 0;
+    return expandRepeatRows(
+      [{ id: 't-row', label: '제품', cells: [TEMPLATE_CELL] }],
+      REPEAT_CONFIG,
+      () => `clone-${++n}`,
+    );
+  }
+
+  function repeatArgs(rows: TableRow[], question: Question) {
+    return args({
+      question,
+      cell: TEMPLATE_CELL,
+      form: cellToFormState({ ...TEMPLATE_CELL, numberFormat: { decimalPlaces: 3 } }),
+      latest: { rows: () => rows },
+    });
+  }
+
+  it('1벌 칸을 고치면 복제 벌의 같은 칸도 함께 바뀌어 저장된다 — 행·칸 id 는 그대로', async () => {
+    const rows = await repeatRows();
+    const question = tableQuestion({ tableRowsData: rows, rowRepeatConfig: REPEAT_CONFIG });
+    seedStore(question);
+    await commitCellEdit(repeatArgs(rows, question) as never);
+
+    const sent = updateQuestionMock.mock.calls[0]![0].data.tableRowsData as TableRow[];
+    expect(sent.map((r) => r.id)).toEqual(rows.map((r) => r.id));
+    expect(sent.map((r) => r.cells[0]!.id)).toEqual(rows.map((r) => r.cells[0]!.id));
+    expect(sent.map((r) => r.cells[0]!.numberFormat?.decimalPlaces)).toEqual([3, 3, 3]);
+    // 빌더 스토어도 같은 구조로 맞춘다 — 다음 문항 저장이 옛 복제 벌로 되덮지 않게
+    const stored = useSurveyBuilderStore.getState().currentSurvey.questions[0]!.tableRowsData!;
+    expect(stored.map((r) => r.cells[0]!.numberFormat?.decimalPlaces)).toEqual([3, 3, 3]);
+  });
+
+  it('행 반복이 꺼진 표는 행을 그대로 저장한다', async () => {
+    const rows = await repeatRows();
+    const question = tableQuestion({ tableRowsData: rows, rowRepeatConfig: null });
+    seedStore(question);
+    await commitCellEdit(repeatArgs(rows, question) as never);
+
+    const sent = updateQuestionMock.mock.calls[0]![0].data.tableRowsData as TableRow[];
+    expect(sent.map((r) => r.cells[0]!.numberFormat?.decimalPlaces)).toEqual([3, 1, 1]);
+  });
+
+  it('구조가 설정과 어긋났으면(틀 행이 없으면) 펼치지 않고 그대로 저장한다 — 복제 벌을 걷어내지 않는다', async () => {
+    const rows = await repeatRows();
+    const question = tableQuestion({
+      tableRowsData: rows,
+      rowRepeatConfig: { ...REPEAT_CONFIG, templateRowIds: ['없는-행'] },
+    });
+    seedStore(question);
+    await commitCellEdit(repeatArgs(rows, question) as never);
+
+    const sent = updateQuestionMock.mock.calls[0]![0].data.tableRowsData as TableRow[];
+    expect(sent).toHaveLength(3);
+  });
+});

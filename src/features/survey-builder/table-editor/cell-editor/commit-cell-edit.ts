@@ -18,6 +18,7 @@ import {
   type SurveyBuilderState,
   useSurveyBuilderStore,
 } from '@/features/survey-builder/stores/survey-store';
+import { expandRepeatRows, isRowRepeatIntact } from '@/lib/question/row-repeat';
 import { client } from '@/shared/lib/rpc';
 import { collectChoiceOptCells } from '@/utils/choice-source';
 import { collectRankingOptCells } from '@/utils/ranking-source';
@@ -188,9 +189,17 @@ export async function commitCellEdit({
               saveOptions.columnDistinctGroup.value,
             )
           : rowsWithMobileDisplay;
-        const updatedRowsData = saveOptions?.columnImpliedSelection
+        const rowsWithImpliedSelection = saveOptions?.columnImpliedSelection
           ? applyImpliedSelectionPlan(rowsWithDistinctGroup, saveOptions.columnImpliedSelection.plan)
           : rowsWithDistinctGroup;
+        // 행 반복 복제 벌로 전파한다. 에디터 최신 행은 모달을 연 때 펼친 그대로라 복제 벌이 옛
+        // 모양이다 — 펼치지 않고 저장하면 1벌 칸만 바뀐 채 DB 에 남고, 문항 모달을 저장하지 않고
+        // 닫으면 그대로 배포된다(2026-12-10 소수 자릿수 사고). 설정은 DB 에 있는 것(스토어 질문)을
+        // 쓴다 — 저장하는 것이 행뿐이라 폼의 미저장 설정으로 펼치면 행과 설정이 갈린다. 구조가
+        // 설정과 어긋났으면 펼치기가 복제 벌을 걷어내므로 그때는 종전대로 둔다(문항 모달이 정리한다).
+        const updatedRowsData = isRowRepeatIntact(rowsWithImpliedSelection, question.rowRepeatConfig)
+          ? expandRepeatRows(rowsWithImpliedSelection, question.rowRepeatConfig)
+          : rowsWithImpliedSelection;
 
         // choice_opt 저장 시 choiceGroups 도 함께 저장한다.
         // prune 은 updatedRowsData 기준으로 계산해 빈 그룹이 DB 에 남지 않도록 한다.
