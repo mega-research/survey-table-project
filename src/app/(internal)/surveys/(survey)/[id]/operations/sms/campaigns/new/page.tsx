@@ -10,7 +10,7 @@ import {
   resolveMailDisplayColumns,
   resolveMailShowsResid,
 } from '@/lib/contacts/mail-display-columns';
-import { HEADER_FILTER_MODES, type HeaderFilterMode } from '@/lib/operations/filter-shared';
+import { HEADER_FILTER_MODES, type HeaderFilterMode, clauseSnapshotValue } from '@/lib/operations/filter-shared';
 import {
   smsLatestStatusHeaderEntry,
   splitSmsLatestStatusHeader,
@@ -158,9 +158,10 @@ export default async function NewSmsCampaignPage({ params, searchParams }: Props
     ...(latestSms.statuses ? [smsLatestStatusHeaderEntry(latestSms.statuses)] : []),
   ];
   const currentFilter: SmsCampaignFilterSnapshot = {
+    // 여러 값 조건은 values 에만 담겨 있다 — value 를 옮기면 전체 선택 · 발송이 조건 없이 넓어진다.
     clauses: filter.builderClauses.map((c) => ({
       source: c.condition.source,
-      value: c.condition.value,
+      value: clauseSnapshotValue(c.condition),
       op: c.op,
     })),
     ...(headerClauses.length > 0 ? { headerClauses } : {}),
@@ -205,7 +206,7 @@ export default async function NewSmsCampaignPage({ params, searchParams }: Props
         initialClauses={filter.builderClauses.map((c) => ({
           op: c.op,
           source: c.condition.source,
-          value: c.condition.value,
+          value: clauseSnapshotValue(c.condition),
         }))}
         columnCandidates={filterCtx.columnCandidates}
         resultCodeOptions={filterCtx.resultCodes}

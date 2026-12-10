@@ -354,6 +354,18 @@ export function encodeMultiClauseValue(values: readonly string[]): string {
   return `${HEADER_FILTER_VALUE_SEPARATOR}${values.join(HEADER_FILTER_VALUE_SEPARATOR)}${HEADER_FILTER_VALUE_SEPARATOR}`;
 }
 
+/**
+ * 해석한 조건 줄을 다시 보낼 값(발송 위저드 스냅샷 `clauses[].value` · 「필터 결과 전체 선택」)으로 되돌린다.
+ * 조건 줄에서 값을 여럿 고르면 해석 결과는 in 절이라 `values` 에만 담기고 `value` 는 비어 있다 —
+ * `value` 를 그대로 옮기면 다시 읽을 때 조건이 통째로 빠져 화면보다 넓은 대상을 고른다.
+ */
+export function clauseSnapshotValue(condition: FilterCondition): string {
+  if (condition.mode === 'in' && condition.values && condition.values.length > 0) {
+    return encodeMultiClauseValue(condition.values);
+  }
+  return condition.value;
+}
+
 /** encodeMultiClauseValue 의 역 — 여러 값 형식이 아니면 null. 공백뿐인 토큰만 버린다. */
 export function decodeMultiClauseValue(value: string): string[] | null {
   if (!value.includes(HEADER_FILTER_VALUE_SEPARATOR)) return null;

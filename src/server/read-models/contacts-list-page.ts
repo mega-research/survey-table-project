@@ -2,6 +2,7 @@ import 'server-only';
 
 import { resolveContactListSort } from '@/lib/contacts/default-sort';
 import { CONTACTS_PAGE_SIZE, visiblePiiColumnKeys } from '@/lib/operations/contacts-format';
+import { clauseSnapshotValue } from '@/lib/operations/filter-shared';
 import type { ContactsListPageData } from '@/shared/contracts/contacts-io';
 
 import type { OperationsDataScope } from '../data-scope';
@@ -131,7 +132,7 @@ export async function loadContactsListPage({
     initialClauses: builderClauses.map((c) => ({
       op: c.op,
       source: c.condition.source,
-      value: c.condition.value,
+      value: clauseSnapshotValue(c.condition),
     })),
     rows,
     total,

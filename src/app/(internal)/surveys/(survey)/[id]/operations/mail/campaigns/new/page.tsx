@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 
 import { CampaignWizard } from '@/features/operations/mail-campaign/campaign-wizard';
 import type { CampaignFilterSnapshot } from '@/shared/contracts/mail';
+import { clauseSnapshotValue } from '@/lib/operations/filter-shared';
 import { FIELDWORK_SHARE_ALL } from '@/server/fieldwork-share-scope';
 import { getMailTemplatesBySurvey } from '@/server/mail/services/templates';
 import {
@@ -163,9 +164,10 @@ export default async function NewCampaignPage({ params, searchParams }: Props) {
     validHeaderSources.has(e.source),
   );
   const currentFilter: CampaignFilterSnapshot = {
+    // 여러 값 조건은 values 에만 담겨 있다 — value 를 옮기면 전체 선택 · 발송이 조건 없이 넓어진다.
     clauses: builderClauses.map((c) => ({
       source: c.condition.source,
-      value: c.condition.value,
+      value: clauseSnapshotValue(c.condition),
       op: c.op,
     })),
     ...(headerSnapshot.length > 0 ? { headerClauses: headerSnapshot } : {}),
@@ -174,7 +176,7 @@ export default async function NewCampaignPage({ params, searchParams }: Props) {
   const initialClauses = builderClauses.map((c) => ({
     op: c.op,
     source: c.condition.source,
-    value: c.condition.value,
+    value: clauseSnapshotValue(c.condition),
   }));
 
   return (
