@@ -8,6 +8,7 @@ import type {
   SmsCampaignStatus,
   SmsDeliveryChannel,
   SmsFailureCategory,
+  SmsLatestStatus,
   SmsRecipientStatus,
 } from './sms';
 import { smsOptoutSourceValues } from './sms';
@@ -245,6 +246,13 @@ export interface SmsCandidateRow {
   responseStatus: string | null;
   progressPct: number | null;
   latestResultCode: string | null;
+  /**
+   * 최근 문자 상태(CONTEXT.md 「최근 문자 상태」) — 서버는 늘 채운다. 선택으로 둔 것은 필드 없이 만든 기존 화면
+   * 테스트의 행을 고치지 않기 위해서다(02 의 표시 열 필드와 같은 이유).
+   */
+  latestSmsStatus?: SmsLatestStatus;
+  /** 최근 한 통을 받은 방식 — 최근 한 통이 받음일 때만, 그 밖은 null */
+  latestSmsChannel?: SmsDeliveryChannel | null;
 }
 
 /** 문자 회차 목록의 한 줄. */

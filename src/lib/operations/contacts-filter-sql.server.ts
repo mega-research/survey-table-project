@@ -1,7 +1,13 @@
 import { sql, type SQL } from 'drizzle-orm';
 
+import type { SmsMobileOrder } from '@/lib/contacts/sms-mobile-order';
 import type { MailRecipientStatus } from '@/shared/contracts/mail';
 import type { LinkClickState } from '@/shared/contracts/mail-io';
+import {
+  SMS_RECIPIENT_TO_LATEST_STATUS,
+  type SmsDeliveryChannel,
+  type SmsLatestStatus,
+} from '@/shared/contracts/sms';
 import { attrsSortKey } from './contacts-format';
 import type { NumRange, Parity } from './range-list';
 import {
@@ -120,6 +126,101 @@ export const linkClickStateExpr = sql<LinkClickState | null>`(CASE
   WHEN ${latestMailStatusExpr} IS NOT NULL THEN 'not_clicked'
   ELSE NULL
 END)`;
+
+// ─────────── 최근 문자 상태 (CONTEXT.md 「최근 문자 상태」) ───────────
+
+/**
+ * 이 대상에게 간 가장 최근 문자 수신자 한 줄에서 값 하나 — 가짜 회차는 빼고(실제로 나가지 않았다), 단건 · 대체
+ * 회차는 넣는다. 대상은 한 설문 · 한 파티션에 속하므로 그 대상의 수신자가 곧 이 설문 · 이 파티션의 기록이다
+ * (파티션은 메일 조각과 같이 한 번 더 맞춘다). 인덱스: sms_recipients_contact_created_idx.
+ * outer correlation 은 명시적 qualifier 필수 (latestResultCodeExpr 주석 참고).
+ */
+const latestSmsRecipientSql = (selectExpr: SQL): SQL => sql`(
+  SELECT ${selectExpr} FROM sms_recipients
+  INNER JOIN sms_campaigns ON sms_campaigns.id = sms_recipients.campaign_id
+  WHERE sms_recipients.contact_target_id = "contact_targets"."id"
+    AND sms_campaigns.simulated = FALSE
+    AND sms_campaigns.is_test = "contact_targets"."is_test"
+  ORDER BY sms_recipients.created_at DESC, sms_recipients.id DESC
+  LIMIT 1
+)`;
+
+/** 수신자 상태 → 최근 문자 상태 CASE — 대응은 계약의 표 하나(`SMS_RECIPIENT_TO_LATEST_STATUS`)에서 만든다. */
+const latestSmsRecipientStatusSql = latestSmsRecipientSql(
+  sql`CASE sms_recipients.status ${sql.join(
+    Object.entries(SMS_RECIPIENT_TO_LATEST_STATUS).map(
+      // 계약의 상수 어휘라 리터럴로 박는다 — 바인딩하면 CASE 결과의 타입을 정하지 못한다.
+      ([recipient, latest]) => sql.raw(`WHEN '${recipient}' THEN '${latest}'`),
+    ),
+    sql` `,
+  )} END`,
+);
+
+/**
+ * 대상의 문자 발송 후보 번호 칸 — 번호 판정(`server/read-models/sms-send-number` 의 후보 조건)과 같은 집합:
+ * 휴대폰으로 암호화된 명단 칸, 순서(`resolveSmsMobileOrder`)가 있으면 순위에 든 열만. 칸 별칭은 `sms_pp`.
+ */
+function smsCandidateCellsSql(order: SmsMobileOrder): SQL {
+  const ranked =
+    order && order.length > 0
+      ? sql` AND sms_pp.column_key IN (${sql.join(
+          order.map((key) => sql`${key}`),
+          sql`, `,
+        )})`
+      : sql``;
+  return sql`FROM contact_pii sms_pp
+    WHERE sms_pp.contact_target_id = "contact_targets"."id"
+      AND sms_pp.field_type = 'mobile'${ranked}`;
+}
+
+/**
+ * 후보 번호가 하나 이상 있고 그 전부가 문자 수신거부 번호인가(PRD 「이 PRD 가 정한 것」 1). 대조는 blind index
+ * 끼리다(`sms_optout_numbers` 머리 주석 — 평문 비교 없음). 후보가 없으면(휴대폰 번호가 없다) 거짓이다.
+ */
+function allSmsCandidatesOptedOutSql(order: SmsMobileOrder): SQL {
+  const cells = smsCandidateCellsSql(order);
+  return sql`(EXISTS (SELECT 1 ${cells})
+    AND NOT EXISTS (
+      SELECT 1 ${cells}
+        AND NOT EXISTS (
+          SELECT 1 FROM sms_optout_numbers
+          WHERE sms_optout_numbers.phone_blind_index = sms_pp.blind_index
+        )
+    ))`;
+}
+
+/**
+ * 최근 문자 상태 — 조사 대상 행(`contact_targets`)에 상관된 식. 값은 늘 어휘 안이다(NULL 없음 — 보낸 적 없으면 'none').
+ * 문자 위저드의 「최근 문자」 칸 · 머리글 조건과 조사 대상 목록의 「문자」 열(표시 · 거르기 · 정렬)이 이 식 하나를
+ * 쓴다 — 갈라지면 칸에 수신거부로 보이는 행이 다른 상태로 걸러진다.
+ *
+ * `order` 는 그 파티션 스킴의 문자 발송 순서(`loadSmsMobileOrder` · `resolveSmsMobileOrder`)다 — 파티션마다 스킴이
+ * 따로라 조회하는 파티션의 것을 넘긴다. 정렬 순위는 계약 어휘 배열(`smsLatestStatusValues`)의 순서다.
+ *
+ * 수신거부 덮기는 「후보 번호 전부」다. 번호 판정(`resolveSendNumber`)은 보낼 칸이 없을 때 거부 번호가 하나라도
+ * 있으면 「수신거부 번호」로 답하므로, 후보 칸이 거부 번호와 「없는 번호」 · 휴대폰 모양이 아닌 값으로만 섞인 대상은
+ * 발송에서는 수신거부로 빠지는데 여기서는 최근 상태로 보인다(평문 · 없는 번호 판정을 SQL 에서 하지 않는다).
+ */
+export function latestSmsStatusExpr(order: SmsMobileOrder): SQL<SmsLatestStatus> {
+  return sql<SmsLatestStatus>`(CASE
+  WHEN ${allSmsCandidatesOptedOutSql(order)} THEN 'optout'
+  ELSE COALESCE(${latestSmsRecipientStatusSql}, 'none')
+END)`;
+}
+
+/** 최근 한 통을 받은 방식(rcs · lms) — 받음일 때만, 그 밖은 NULL. 수신거부 덮기와 무관한 표시 재료다. */
+export const latestSmsDeliveryChannelExpr = latestSmsRecipientSql(
+  sql`CASE WHEN sms_recipients.status = 'delivered' THEN sms_recipients.delivery_channel END`,
+) as SQL<SmsDeliveryChannel | null>;
+
+/** 「최근 문자」 조건 — 값 목록 중 하나인 대상. 값 검증(어휘)은 호출부 책임. 빈 목록은 FALSE. */
+export function latestSmsStatusInSql(
+  order: SmsMobileOrder,
+  values: readonly SmsLatestStatus[],
+): SQL {
+  if (values.length === 0) return sql`FALSE`;
+  return inListSql(latestSmsStatusExpr(order), values);
+}
 
 /** 링크 클릭 필터 값 1개 → SQL 조건. 'none' 은 발송 이력 없음(IS NULL). 값 검증은 파서 책임. */
 function linkClickCondSql(value: string): SQL {

@@ -12,12 +12,17 @@ import {
   contactAssignmentNameExpr,
   latestResultCodeExpr,
   latestResultUnsubscribedSql,
+  latestSmsDeliveryChannelExpr,
+  latestSmsStatusExpr,
+  latestSmsStatusInSql,
   matchedResponseSubquery,
 } from '@/lib/operations/contacts-filter-sql.server';
+import type { SmsMobileOrder } from '@/lib/contacts/sms-mobile-order';
 import { type OperationsDataScope, targetScopeCondition, testFlagForScope } from '@/server/data-scope';
 import type { ResolvedContactFilter } from '@/server/read-models/contact-filter-resolution';
 import { buildNegativeCodeExists, getResultCodeStatuses } from '@/server/read-models/result-code-statuses';
 import { loadMobileMaskHints, loadSmsMobileOrder } from '@/server/read-models/sms-send-number';
+import type { SmsLatestStatus } from '@/shared/contracts/sms';
 import type {
   SmsCampaignDetail,
   SmsCampaignListRow,
@@ -35,6 +40,10 @@ import type {
  * 대상 표와 수신자 표의 「발송 표 표시」 열은 메일 표와 같은 재료다 — 개인정보 열은 가린 값
  * (`getPiiMasksForTargets`)만, 컨택원은 지금 맡겨진 이름(`contactAssignmentNameExpr`, 켠 호출만 읽는다).
  * 어느 열을 실을지는 페이지가 `resolveMailDisplayColumns` 로 정해 `piiMaskKeys` · `includeAssignment` 로 넘긴다.
+ *
+ * 대상 표의 「최근 문자」 칸과 머리글 조건은 최근 문자 상태 식(`latestSmsStatusExpr`) 하나다 — 표시 · 거르기 ·
+ * 「필터 결과 전체 선택」이 같은 식 · 같은 파티션의 문자 발송 순서를 본다. 그 조건은 조사 대상 필터 해석이 아는
+ * 열이 아니라서 `latestSmsStatuses` 로 따로 받는다(주소 · 스냅샷에서 떼는 일은 `lib/sms/latest-status-filter`).
  * 파티션은 호출부가 넘긴 스코프로 가른다(콘솔이 보는 파티션, `loadOperationsDataScope`).
  */
 
@@ -62,16 +71,22 @@ interface CandidateArgs {
   /** 조사 대상 필터 해석 결과 — 해석을 거친 조건만 받는다 */
   filter: ResolvedContactFilter;
   unrespondedOnly: boolean;
+  /** 「최근 문자」 머리글 조건 — 이 값 중 하나인 대상만. 없거나 null 이면 거르지 않는다 */
+  latestSmsStatuses?: readonly SmsLatestStatus[] | null;
 }
 
-/** 필터 base — 조사 대상 목록과 같은 조건 해석 + 「미응답자만」. 자동 제외는 아직 걸지 않는다. */
-function candidateBaseParts(args: CandidateArgs): SQL[] {
+/**
+ * 필터 base — 조사 대상 목록과 같은 조건 해석 + 「미응답자만」 + 「최근 문자」. 자동 제외는 아직 걸지 않는다.
+ * `order` 는 그 파티션의 문자 발송 순서 — 「최근 문자」의 수신거부 덮기가 후보 번호를 이것으로 정한다.
+ */
+function candidateBaseParts(args: CandidateArgs, order: SmsMobileOrder): SQL[] {
   const parts: SQL[] = [
     eq(contactTargets.surveyId, args.surveyId),
     targetScopeCondition(args.scope),
     buildContactsFilterSql(args.filter.clauses),
   ];
   if (args.unrespondedOnly) parts.push(isNull(contactTargets.respondedAt));
+  if (args.latestSmsStatuses) parts.push(latestSmsStatusInSql(order, args.latestSmsStatuses));
   return parts;
 }
 
@@ -92,8 +107,11 @@ function excludedByContactResultSql(negativeCodes: string[]): SQL {
  * 번호가 없는 대상은 목록에 남긴다(휴대폰 칸이 「번호 없음」으로 보인다) — 번호 사정으로 빠지는
  * 대상은 발송 확인 창의 사전 점검이 이유별로 센다.
  */
-function candidateWhere(args: CandidateArgs, negativeCodes: string[]): SQL {
-  return and(...candidateBaseParts(args), sql`NOT ${excludedByContactResultSql(negativeCodes)}`)!;
+function candidateWhere(args: CandidateArgs, order: SmsMobileOrder, negativeCodes: string[]): SQL {
+  return and(
+    ...candidateBaseParts(args, order),
+    sql`NOT ${excludedByContactResultSql(negativeCodes)}`,
+  )!;
 }
 
 export interface SmsCandidatesResult {
@@ -108,7 +126,9 @@ export async function listSmsCandidates(
   args: CandidateArgs & DisplayColumnArgs & { page: number; pageSize: number },
 ): Promise<SmsCandidatesResult> {
   const { negative: negativeCodes } = await getResultCodeStatuses(args.surveyId);
-  const where = candidateWhere(args, negativeCodes);
+  // 문자 발송 순서 — 「최근 문자」의 후보 번호와 휴대폰 칸이 같은 순서를 본다(번호 판정 모듈이 읽는다).
+  const order = await loadSmsMobileOrder(db, args.surveyId, testFlagForScope(args.scope));
+  const where = candidateWhere(args, order, negativeCodes);
   const excludedCond = excludedByContactResultSql(negativeCodes);
   // 한 번에 센다 — 목록에 남는 인원과 컨택 결과로 빠진 인원.
   const [countRow] = await db
@@ -117,7 +137,7 @@ export async function listSmsCandidates(
       excluded: sql<number>`count(*) FILTER (WHERE ${excludedCond})::int`,
     })
     .from(contactTargets)
-    .where(and(...candidateBaseParts(args))!);
+    .where(and(...candidateBaseParts(args, order))!);
   const total = countRow?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / args.pageSize));
   const page = Math.min(Math.max(1, args.page), totalPages);
@@ -133,6 +153,8 @@ export async function listSmsCandidates(
       progressPct: sql<number | null>`${matchedResponseSubquery(sql`progress_pct`)}`.as('progress_pct'),
       latestResultCode: latestResultCodeExpr.as('latest_result_code'),
       assignmentName: contactAssignmentNameExpr(args.includeAssignment).as('assignment_name'),
+      latestSmsStatus: latestSmsStatusExpr(order).as('latest_sms_status'),
+      latestSmsChannel: latestSmsDeliveryChannelExpr.as('latest_sms_channel'),
     })
     .from(contactTargets)
     .where(where)
@@ -140,8 +162,7 @@ export async function listSmsCandidates(
     .limit(args.pageSize)
     .offset((page - 1) * args.pageSize);
 
-  // 휴대폰 칸은 문자 발송 순서상 첫 열의 가린 값이다 — 번호 판정 모듈이 순서를 읽는다.
-  const order = await loadSmsMobileOrder(db, args.surveyId, testFlagForScope(args.scope));
+  // 휴대폰 칸은 문자 발송 순서상 첫 열의 가린 값이다.
   const ids = rows.map((r) => r.id);
   const [hints, piiMasks] = await Promise.all([
     loadMobileMaskHints(db, ids, order),
@@ -159,6 +180,9 @@ export async function listSmsCandidates(
       responseStatus: r.responseStatus,
       progressPct: r.progressPct,
       latestResultCode: r.latestResultCode,
+      latestSmsStatus: r.latestSmsStatus,
+      // 받은 방식은 상태가 받음일 때만 — 수신거부가 덮은 대상에 지난 한 통의 방식을 붙이지 않는다.
+      latestSmsChannel: r.latestSmsStatus === 'delivered' ? r.latestSmsChannel : null,
     })),
     total,
     page,
@@ -167,17 +191,18 @@ export async function listSmsCandidates(
 }
 
 /**
- * 조건에 해당하는 조사 대상 id — 「필터 결과 전체 선택」. 목록과 같은 자동 제외를 건다.
+ * 조건에 해당하는 조사 대상 id — 「필터 결과 전체 선택」. 목록과 같은 조건 · 같은 자동 제외를 건다.
  * limit 보다 많으면 limit 건까지만 준다.
  */
 export async function listSmsCandidateIds(
   args: CandidateArgs & { limit: number },
 ): Promise<string[]> {
   const { negative: negativeCodes } = await getResultCodeStatuses(args.surveyId);
+  const order = await loadSmsMobileOrder(db, args.surveyId, testFlagForScope(args.scope));
   const rows = await db
     .select({ id: contactTargets.id })
     .from(contactTargets)
-    .where(candidateWhere(args, negativeCodes))
+    .where(candidateWhere(args, order, negativeCodes))
     .orderBy(asc(contactTargets.resid), asc(contactTargets.id))
     .limit(args.limit);
   return rows.map((r) => r.id);

@@ -3,8 +3,10 @@ import type {
   SmsCampaignStatus,
   SmsDeliveryChannel,
   SmsFailureCategory,
+  SmsLatestStatus,
   SmsRecipientStatus,
 } from '@/shared/contracts/sms';
+import { smsLatestStatusValues } from '@/shared/contracts/sms';
 
 /** 화면 글자와 배지 색 — 문자 회차 목록 · 상세가 같이 쓴다. 색만으로 뜻을 가르지 않는다(글자가 늘 있다). */
 export interface StatusMeta {
@@ -32,6 +34,31 @@ const RECIPIENT_STATUS_META: Record<SmsRecipientStatus, StatusMeta> = {
 
 export function smsRecipientStatusMeta(status: SmsRecipientStatus): StatusMeta {
   return RECIPIENT_STATUS_META[status];
+}
+
+/**
+ * 최근 문자 상태의 글자와 배지 색(CONTEXT.md 「최근 문자 상태」) — 대상 표의 「최근 문자」 칸 · 머리글 조건의
+ * 선택지가 이 표 하나를 쓴다. 수신자 상태에서 오는 넷은 위 수신자 표의 글자 · 색 그대로다(같은 결과를 두 화면이
+ * 다르게 부르지 않게). 선택지 순서는 계약 어휘 순서(보낸 적 없음 → … → 수신거부)다.
+ */
+export const SMS_LATEST_STATUS_META: Record<SmsLatestStatus, StatusMeta> = {
+  none: { label: '보낸 적 없음', tone: 'bg-slate-100 text-slate-600' },
+  pending: RECIPIENT_STATUS_META.sending,
+  delivered: RECIPIENT_STATUS_META.delivered,
+  failed: RECIPIENT_STATUS_META.failed,
+  skipped: RECIPIENT_STATUS_META.skipped_unsubscribed,
+  optout: { label: '수신거부', tone: 'bg-slate-200 text-slate-700' },
+};
+
+/** 「최근 문자」 머리글 조건의 선택지 — 값 여섯(시안 S3). */
+export const SMS_LATEST_STATUS_FILTER_OPTIONS: Array<{ value: SmsLatestStatus; label: string }> =
+  smsLatestStatusValues.map((value) => ({ value, label: SMS_LATEST_STATUS_META[value].label }));
+
+const DELIVERY_CHANNEL_SHORT: Record<SmsDeliveryChannel, string> = { rcs: 'RCS', lms: 'LMS' };
+
+/** 받은 방식 짧은 글자 — 「최근 문자」 칸의 배지 옆(받음일 때만). */
+export function smsDeliveryChannelShort(channel: SmsDeliveryChannel): string {
+  return DELIVERY_CHANNEL_SHORT[channel];
 }
 
 const DELIVERY_CHANNEL_LABEL: Record<SmsDeliveryChannel, string> = {
