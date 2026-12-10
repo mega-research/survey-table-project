@@ -15,13 +15,14 @@ import {
   type SmsSendBlockReason,
   smsSendBlockMessage,
 } from '@/lib/sms/send-availability';
+import { splitSmsLatestStatusHeader } from '@/lib/sms/latest-status-filter';
 import { maskPhoneNumber } from '@/lib/sms/send-number';
 import { loadOperationsDataScope, lockWriteScope, testFlagForScope } from '@/server/data-scope';
 import {
   loadContactFilterContext,
   resolveContactFilter,
 } from '@/server/read-models/contact-filter-resolution';
-import type { SmsCampaignFilterSnapshot } from '@/shared/contracts/sms';
+import type { SmsCampaignFilterSnapshot, SmsLatestStatus } from '@/shared/contracts/sms';
 import { SMS_CAMPAIGN_MAX_TARGETS } from '@/shared/contracts/sms-io';
 
 import {
@@ -148,6 +149,27 @@ function toFilterSnapshot(
 }
 
 /**
+ * 조건에서 「최근 문자」 머리글 조건을 떼어 읽는다(`lib/sms/latest-status-filter`) — 조사 대상 필터 해석이 아는
+ * 열이 아니라 해석 앞에서 뗀다. 읽지 못한 값이 있으면 거부한다: 쓰기(전체 선택 · 발송)에서 버리면 화면이
+ * 보여 준 명단보다 넓은 대상을 고른 셈이 된다(write 해석과 같은 규칙).
+ */
+function splitLatestSmsStatusFilter(filter: SmsCampaignFilterSnapshot): {
+  contactFilter: SmsCampaignFilterSnapshot;
+  latestSmsStatuses: SmsLatestStatus[] | null;
+} {
+  const split = splitSmsLatestStatusHeader(filter.headerClauses);
+  if (split.unknownCount > 0) {
+    throw new ORPCError('BAD_REQUEST', {
+      message: '「최근 문자」 조건에 알 수 없는 값이 있습니다. 조건을 다시 걸어 주세요.',
+    });
+  }
+  return {
+    contactFilter: { ...filter, headerClauses: split.contactHeaderClauses },
+    latestSmsStatuses: split.statuses,
+  };
+}
+
+/**
  * 고른 조건이 지금도 해석되는지 확인한다 — 해석되지 않는 조건(지워진 컨택원 등)을 버리면 화면이
  * 보여 준 명단보다 넓은 대상을 고른 셈이 된다. write 해석은 그런 조건을 거부한다.
  */
@@ -155,8 +177,9 @@ async function assertFilterResolves(
   surveyId: string,
   filterSnapshot: SmsCampaignFilterSnapshot,
 ): Promise<void> {
+  const { contactFilter } = splitLatestSmsStatusFilter(filterSnapshot);
   const hasClauses =
-    (filterSnapshot.clauses?.length ?? 0) > 0 || (filterSnapshot.headerClauses?.length ?? 0) > 0;
+    (contactFilter.clauses?.length ?? 0) > 0 || (contactFilter.headerClauses?.length ?? 0) > 0;
   if (!hasClauses) return;
   const scope = await loadOperationsDataScope(surveyId);
   const ctx = await loadContactFilterContext(surveyId, scope, {
@@ -165,7 +188,7 @@ async function assertFilterResolves(
     // 문자는 내부 계정 전용이라 담당 범위가 없다(설문 전체).
     share: FIELDWORK_SHARE_ALL,
   });
-  await resolveContactFilter(ctx, filterSnapshot, { mode: 'write' });
+  await resolveContactFilter(ctx, contactFilter, { mode: 'write' });
 }
 
 const SCOPE_CHANGED_MESSAGE = '운영 모드가 변경되었습니다. 화면을 새로고침한 뒤 다시 시도하세요.';
@@ -567,18 +590,20 @@ export async function fetchSmsCandidateIds(
   input: FetchSmsCandidateIdsInput,
 ): Promise<FetchSmsCandidateIdsResult> {
   const { listSmsCandidateIds } = await import('./campaigns-read');
+  const { contactFilter, latestSmsStatuses } = splitLatestSmsStatusFilter(toFilterSnapshot(input.filter));
   const scope = await loadOperationsDataScope(input.surveyId);
   const ctx = await loadContactFilterContext(input.surveyId, scope, {
     isExternal: false,
     surface: 'contacts',
     share: FIELDWORK_SHARE_ALL,
   });
-  const filter = await resolveContactFilter(ctx, input.filter, { mode: 'write' });
+  const filter = await resolveContactFilter(ctx, contactFilter, { mode: 'write' });
   const ids = await listSmsCandidateIds({
     surveyId: input.surveyId,
     scope,
     filter,
     unrespondedOnly: input.filter.unrespondedOnly ?? false,
+    latestSmsStatuses,
     limit: SMS_CAMPAIGN_MAX_TARGETS + 1,
   });
   if (ids.length > SMS_CAMPAIGN_MAX_TARGETS) {
