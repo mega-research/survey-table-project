@@ -65,6 +65,42 @@ export type SmsDeliveryChannel = (typeof smsDeliveryChannelValues)[number];
 export const smsOptoutSourceValues = ['import', 'solapi_080', 'send_result'] as const;
 export type SmsOptoutSource = (typeof smsOptoutSourceValues)[number];
 
+// 최근 문자 상태 (CONTEXT.md 「최근 문자 상태」) — 이 설문에서 그 조사 대상에게 간 가장 최근 문자 한 통
+// (가짜 회차 제외, 단건 · 대체 포함)의 결과. 대상의 발송 후보 번호가 모두 문자 수신거부 번호면 보낸 적이
+// 있든 없든 optout 이 덮는다. 저장하는 값이 아니라 읽을 때 계산한다(DB CHECK 없음 — 사본은 이 배열 하나).
+// 배열 순서가 곧 정렬 순서다: 보낸 적 없음 → 발송 중 → 받음 → 실패 → 건너뜀 → 수신거부.
+// 식은 `lib/operations/contacts-filter-sql.server` 의 `latestSmsStatusExpr`, 글자 · 색은
+// `features/operations/sms-campaign/sms-status` 의 `SMS_LATEST_STATUS_META`.
+export const smsLatestStatusValues = [
+  'none',
+  'pending',
+  'delivered',
+  'failed',
+  'skipped',
+  'optout',
+] as const;
+export type SmsLatestStatus = (typeof smsLatestStatusValues)[number];
+
+export function isSmsLatestStatus(value: string): value is SmsLatestStatus {
+  return (smsLatestStatusValues as readonly string[]).includes(value);
+}
+
+/**
+ * 수신자 상태 → 최근 문자 상태. 접수됐으나 결과가 없는 것(queued · sending · sent)은 「발송 중」이다 —
+ * 회차 상세의 수신자 글자와 같은 묶음. optout 과 none 은 수신자 상태에서 오지 않는다.
+ */
+export const SMS_RECIPIENT_TO_LATEST_STATUS: Record<
+  SmsRecipientStatus,
+  Exclude<SmsLatestStatus, 'none' | 'optout'>
+> = {
+  queued: 'pending',
+  sending: 'pending',
+  sent: 'pending',
+  delivered: 'delivered',
+  failed: 'failed',
+  skipped_unsubscribed: 'skipped',
+};
+
 /** 끝난 수신자 상태 — 더 기다릴 결과가 없다. */
 export function isSettledSmsRecipientStatus(status: SmsRecipientStatus): boolean {
   return status === 'delivered' || status === 'failed' || status === 'skipped_unsubscribed';

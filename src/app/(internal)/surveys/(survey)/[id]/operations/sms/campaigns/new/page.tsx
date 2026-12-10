@@ -10,6 +10,11 @@ import {
   resolveMailDisplayColumns,
   resolveMailShowsResid,
 } from '@/lib/contacts/mail-display-columns';
+import { HEADER_FILTER_MODES, type HeaderFilterMode } from '@/lib/operations/filter-shared';
+import {
+  smsLatestStatusHeaderEntry,
+  splitSmsLatestStatusHeader,
+} from '@/lib/sms/latest-status-filter';
 import { isStandingSmsSendBlock, smsSendBlockMessage } from '@/lib/sms/send-availability';
 import { db } from '@/db';
 import { getOperationsDataScope } from '@/server/data-scope';
@@ -41,9 +46,17 @@ interface Props {
     col?: string | string[];
     q?: string | string[];
     op?: string | string[];
+    /** 머리글 조건 — 컨택원(조사 대상 필터 해석) · 「최근 문자」(`lib/sms/latest-status-filter`) */
+    hcol?: string | string[];
+    hm?: string | string[];
+    hv?: string | string[];
     unresponded?: string;
     page?: string;
   }>;
+}
+
+function isHeaderFilterMode(mode: string): mode is HeaderFilterMode {
+  return (HEADER_FILTER_MODES as readonly string[]).includes(mode);
 }
 
 function parsePage(value: string | undefined): number {
@@ -102,9 +115,15 @@ export default async function NewSmsCampaignPage({ params, searchParams }: Props
     surface: 'contacts',
     share: FIELDWORK_SHARE_ALL,
   });
-  const filter = await resolveContactFilter(filterCtx, contactFilterInputFromUrl(sp), {
-    mode: 'read',
-  });
+  // 「최근 문자」 머리글 조건은 조사 대상 필터 해석이 아는 열이 아니다 — 먼저 떼어 따로 건다.
+  // 읽지 못한 값은 버리되(읽기) 아래 「적용할 수 없는 조건」 경고 수에 센다.
+  const urlInput = contactFilterInputFromUrl(sp);
+  const latestSms = splitSmsLatestStatusHeader(urlInput.headerClauses);
+  const filter = await resolveContactFilter(
+    filterCtx,
+    { ...urlInput, headerClauses: latestSms.contactHeaderClauses },
+    { mode: 'read' },
+  );
   const unrespondedOnly = sp.unresponded === '1';
 
   // 대상 표의 열은 메일 위저드와 같은 「발송 표 표시」 설정이다 — 개인정보 열은 가린 값만 싣는다(평문 0).
@@ -118,6 +137,7 @@ export default async function NewSmsCampaignPage({ params, searchParams }: Props
       scope,
       filter,
       unrespondedOnly,
+      latestSmsStatuses: latestSms.statuses,
       page: parsePage(sp.page),
       pageSize: PAGE_SIZE,
       piiMaskKeys: mailPiiMaskKeys(displayColumns),
@@ -126,12 +146,24 @@ export default async function NewSmsCampaignPage({ params, searchParams }: Props
     getSmsPreviewSample(surveyId),
   ]);
 
+  // 화면이 실제로 건 조건만 스냅샷 · 「필터 결과 전체 선택」으로 다시 보낸다 — 해석을 통과한 머리글 조건(컨택원 등)과
+  // 읽은 「최근 문자」 값. 둘이 다르면 전체 선택이 화면에 보인 것과 다른 대상을 고른다.
+  const validHeaderSources = new Set(filter.headerClauses.map((c) => c.condition.source));
+  const headerClauses = [
+    ...latestSms.contactHeaderClauses.flatMap((h) =>
+      validHeaderSources.has(h.source) && isHeaderFilterMode(h.mode)
+        ? [{ source: h.source, mode: h.mode, hv: h.hv }]
+        : [],
+    ),
+    ...(latestSms.statuses ? [smsLatestStatusHeaderEntry(latestSms.statuses)] : []),
+  ];
   const currentFilter: SmsCampaignFilterSnapshot = {
     clauses: filter.builderClauses.map((c) => ({
       source: c.condition.source,
       value: c.condition.value,
       op: c.op,
     })),
+    ...(headerClauses.length > 0 ? { headerClauses } : {}),
     unrespondedOnly,
   };
   // 화면째 막는 것은 기다려도 풀리지 않는 이유(연결 전 · 보관기한)뿐이다. 야간 · 한도 · 잔액은
@@ -178,7 +210,7 @@ export default async function NewSmsCampaignPage({ params, searchParams }: Props
         columnCandidates={filterCtx.columnCandidates}
         resultCodeOptions={filterCtx.resultCodes}
         assignmentOptions={filterCtx.assignmentOptions}
-        unresolvedClauseCount={filter.unresolved.length}
+        unresolvedClauseCount={filter.unresolved.length + (latestSms.unknownCount > 0 ? 1 : 0)}
         displayColumns={displayColumns}
         showResid={resolveMailShowsResid(filterCtx.scheme)}
         sendMode={

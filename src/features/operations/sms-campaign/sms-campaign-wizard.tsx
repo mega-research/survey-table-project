@@ -31,6 +31,7 @@ import {
   SMS_FALLBACK_DESCRIPTION,
 } from '@/features/operations/fallback-enabled-checkbox';
 import { FilterResetButton } from '@/features/operations/filters/filter-reset-button';
+import { HeaderFilterPopover } from '@/features/operations/filters/header-filter-popover';
 import {
   PAGER_ELLIPSIS_CLASS,
   PAGER_ITEM_CLASS,
@@ -50,15 +51,23 @@ import { type MailDisplayColumn, mailColumnValue } from '@/lib/contacts/mail-dis
 import { useLatestRef } from '@/hooks/use-latest-ref';
 import { getErrorMessage } from '@/lib/get-error-message';
 import { RESID_DEFAULT_LABEL } from '@/lib/operations/contacts-format';
-import type { ColumnCandidate } from '@/lib/operations/filter-shared';
+import {
+  type ColumnCandidate,
+  HEADER_FILTER_VALUE_MAX_LENGTH,
+} from '@/lib/operations/filter-shared';
 import { FAKE_SMS_RESULT_GUIDE } from '@/lib/sms/fake-result';
+import { SMS_LATEST_STATUS_SOURCE } from '@/lib/sms/latest-status-filter';
 import {
   SMS_SIMULATED_CONFIRM_NOTICE,
   SMS_TEST_REAL_SEND_NOTICE,
 } from '@/lib/sms/send-availability';
 import type { ContactResultCode } from '@/shared/contracts/contacts';
 import type { ContactAssignmentOption } from '@/shared/contracts/contacts-io';
-import type { SmsCampaignFilterSnapshot } from '@/shared/contracts/sms';
+import type {
+  SmsCampaignFilterSnapshot,
+  SmsDeliveryChannel,
+  SmsLatestStatus,
+} from '@/shared/contracts/sms';
 import type { SmsCandidateRow, SmsPreviewSample, SmsTemplateRow } from '@/shared/contracts/sms-io';
 
 import {
@@ -67,6 +76,11 @@ import {
   canSendAfterPreflight,
 } from './sms-preflight-summary';
 import { SmsResponseCell } from './sms-response-cell';
+import {
+  SMS_LATEST_STATUS_FILTER_OPTIONS,
+  SMS_LATEST_STATUS_META,
+  smsDeliveryChannelShort,
+} from './sms-status';
 import { internalOperationsPaths } from '@/utils/operations-paths';
 
 /**
@@ -115,6 +129,29 @@ interface Props {
 }
 
 const fmt = (n: number) => n.toLocaleString('ko-KR');
+
+/**
+ * 대상 표의 「최근 문자」 칸 — 최근 문자 상태 배지(글자가 늘 있다 — 색만으로 뜻을 가르지 않는다), 받음이면 받은
+ * 방식. 보낸 적 없으면 대시(조사 대상 목록 · 메일 표의 빈 칸과 같은 그림). 상태가 없는 행(옛 응답 모양)도 대시.
+ */
+function LatestSmsCell({
+  status,
+  channel,
+}: {
+  status: SmsLatestStatus | undefined;
+  channel: SmsDeliveryChannel | null;
+}) {
+  if (!status || status === 'none') return <span className="text-slate-400">—</span>;
+  const meta = SMS_LATEST_STATUS_META[status];
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className={`rounded-full px-2 py-0.5 font-medium ${meta.tone}`}>{meta.label}</span>
+      {status === 'delivered' && channel ? (
+        <span className="text-slate-500">{smsDeliveryChannelShort(channel)}</span>
+      ) : null}
+    </span>
+  );
+}
 
 /** 빈 필드를 걷은 조건 — 회차 스냅샷과 「전체 선택」이 같은 모양을 보낸다. */
 function compactFilter(current: SmsCampaignFilterSnapshot): SmsCampaignFilterSnapshot {
@@ -178,7 +215,7 @@ export function SmsCampaignWizard({
   // 테스트 회차가 실제로 나가는가 — 솔라피에는 무료 테스트가 없어 요금이 든다.
   const testRealSend =
     preflight?.status === 'done' && preflight.result.isTest && preflight.result.send.kind === 'real';
-  const columnCount = 4 + (showResid ? 1 : 0) + displayColumns.length;
+  const columnCount = 5 + (showResid ? 1 : 0) + displayColumns.length;
 
   function pushParams(mutate: (next: URLSearchParams) => void) {
     const next = new URLSearchParams(searchParams?.toString() ?? '');
@@ -436,26 +473,64 @@ export function SmsCampaignWizard({
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* 표시 열이 늘면 가로로 넘친다 — 키보드로도 스크롤할 수 있게 초점을 받는 이름 붙은 영역으로 둔다. */}
+        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="대상 목록 표">
           <table className="w-full min-w-[640px]">
             <thead>
               <tr className="border-b border-gray-100 bg-gray-50/50 text-left text-xs font-medium tracking-wide text-gray-500 uppercase">
-                <th className="w-10 px-3 py-2">
+                <th scope="col" className="w-10 px-3 py-2">
                   <Checkbox
                     checked={allVisibleSelected}
                     onCheckedChange={togglePage}
                     aria-label="현재 페이지 전체 선택"
                   />
                 </th>
-                {showResid ? <th className="px-3 py-2">{RESID_DEFAULT_LABEL}</th> : null}
+                {showResid ? (
+                  <th scope="col" className="px-3 py-2">
+                    {RESID_DEFAULT_LABEL}
+                  </th>
+                ) : null}
                 {displayColumns.map((c) => (
-                  <th key={c.key} className="px-3 py-2">
-                    {c.label}
+                  <th key={c.key} scope="col" className="px-3 py-2">
+                    {c.kind === 'owner' ? (
+                      // 컨택원은 메일 위저드처럼 머리글 깔때기로 거른다(시안 S1).
+                      <span className="inline-flex items-center gap-1">
+                        {c.label}
+                        <HeaderFilterPopover
+                          surveyId={surveyId}
+                          source={c.source}
+                          label={c.label}
+                          maxValueLength={HEADER_FILTER_VALUE_MAX_LENGTH}
+                          assignmentOptions={assignmentOptions}
+                        />
+                      </span>
+                    ) : (
+                      c.label
+                    )}
                   </th>
                 ))}
-                <th className="px-3 py-2">받는 번호</th>
-                <th className="px-3 py-2">응답 상태</th>
-                <th className="px-3 py-2">최근 결과코드</th>
+                <th scope="col" className="px-3 py-2">
+                  받는 번호
+                </th>
+                <th scope="col" className="px-3 py-2">
+                  응답 상태
+                </th>
+                <th scope="col" className="px-3 py-2">
+                  <span className="inline-flex items-center gap-1">
+                    최근 문자
+                    <HeaderFilterPopover
+                      surveyId={surveyId}
+                      source={SMS_LATEST_STATUS_SOURCE}
+                      label="최근 문자"
+                      // 조건은 회차 스냅샷 · 전체 선택으로 다시 나간다 — 스냅샷이 받는 길이까지만.
+                      maxValueLength={HEADER_FILTER_VALUE_MAX_LENGTH}
+                      fixedOptions={SMS_LATEST_STATUS_FILTER_OPTIONS}
+                    />
+                  </span>
+                </th>
+                <th scope="col" className="px-3 py-2">
+                  최근 결과코드
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -491,6 +566,9 @@ export function SmsCampaignWizard({
                     </td>
                     <td className="px-3 py-2 text-xs">
                       <SmsResponseCell status={r.responseStatus} progressPct={r.progressPct} />
+                    </td>
+                    <td className="px-3 py-2 text-xs">
+                      <LatestSmsCell status={r.latestSmsStatus} channel={r.latestSmsChannel ?? null} />
                     </td>
                     <td className="px-3 py-2 text-xs text-slate-600">{r.latestResultCode ?? '—'}</td>
                   </tr>
