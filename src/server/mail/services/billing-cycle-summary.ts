@@ -30,7 +30,7 @@ import {
   REPLY_RELAY_DELIVERY_ID_MARKER,
 } from '../domain/reply-forward';
 import { resolveCycleShares, settleCycle, type SettlementTeamInput } from '../domain/team-settlement';
-import { type BillingTeam, loadBillingTeams, loadSurveyTeamLinks, withLinkedTeams } from './billing-team-source';
+import { type BillingTeam, loadBillingTeams, loadSurveyTeamLinks, withLinkedTeams } from '@/server/read-models/billing-team-source';
 import {
   cycleStartFor,
   findPeriodFor,

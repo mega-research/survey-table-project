@@ -10,12 +10,12 @@ import type { TeamShareEntry, TeamShareOverview, TeamSharePeriodRow } from '@/sh
 import type { SaveTeamSharesInput } from '../domain/billing-shares';
 import { equalShares } from '../domain/team-settlement';
 import { findPeriodFor, toPeriodSpecs } from './billing-cycles';
-import { loadBillingTeams } from './billing-team-source';
+import { loadBillingTeams } from '@/server/read-models/billing-team-source';
 
 /**
  * 메일 비용 화면 「팀 몫」 창 (ADR 0045, PRD §5 — CONTEXT.md 「팀 몫」·「팀별 정산」).
  *
- * 팀은 역할 v2 팀(`teams`)이고 설문의 팀은 `surveys.team_id` 다(`billing-team-source`) — 이 화면은 몫만 쓴다.
+ * 팀은 역할 v2 팀(`teams`)이고 설문의 팀은 `surveys.team_id` 다(`read-models/billing-team-source`) — 이 화면은 몫만 쓴다.
  * 몫은 요금제 기간마다 팀별로 정하고 합은 그 기간의 포함 통수와 같다. DB 는 여러 행의 합을 막지 못하므로
  * 쓰기 경로를 몫 저장 하나로 두고, 그 안에서 기간 행을 `FOR UPDATE` 로 잠근 채 검사한다. 요금제 행의
  * 포함 통수는 고칠 수 없어(UPDATE 는 메모만) 저장 뒤 합이 깨지는 길은 없다.
