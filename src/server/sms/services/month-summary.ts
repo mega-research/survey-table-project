@@ -49,7 +49,8 @@ import { getRealSmsGateway } from './gateway';
  *  - 팀은 설문의 지금 팀(`read-models/billing-team-source`). 지운 설문도 그 팀의 발송이다.
  *  - 계산은 순수 함수 `domain/sms-month-settlement` 의 `summarizeSmsMonth` 가 한다 — 여기는 재료만 읽는다.
  *
- * 확정한 달(살아 있는 확정 줄이 있는 달)은 확정 표의 고정 숫자를 읽는다 — 지금 팀으로 다시 세지 않는다. 확정 · 취소는
+ * 확정한 달(살아 있는 확정 줄이 있는 달)은 확정 표의 고정 숫자를 읽는다 — 지금 팀으로 다시 세지 않는다. 숫자 밖에서
+ * 지금을 보는 것은 설문의 소프트 삭제 하나다(지운 설문은 설문별 줄의 id 를 비운다 — 링크 없음). 확정 · 취소는
  * `services/settlements` 가 하고, 트랜잭션 안 재계산은 확정 기록과 무관하게 `computeLiveSmsMonth` 를 부른다.
  */
 
@@ -271,7 +272,16 @@ async function loadSettledSmsMonth(
 ): Promise<SmsMonthSummary> {
   const [teamRows, surveyRows, currentTeams, links] = await Promise.all([
     executor.select().from(smsBillingSettlementTeams).where(eq(smsBillingSettlementTeams.settlementId, active.id)),
-    executor.select().from(smsBillingSettlementSurveys).where(eq(smsBillingSettlementSurveys.settlementId, active.id)),
+    // 확정 표의 survey_id 는 설문 행이 실제로 지워질 때만 NULL 이다 — 소프트 삭제(deleted_at)는 여기서 본다.
+    // 지운 설문은 id 를 비워 돌려준다(화면은 링크 없이 「지운 설문」, 엑셀은 「(지운 설문)」). 되살리면 다시 링크가 선다.
+    executor
+      .select({
+        row: smsBillingSettlementSurveys,
+        surveyDeletedAt: surveys.deletedAt,
+      })
+      .from(smsBillingSettlementSurveys)
+      .leftJoin(surveys, eq(surveys.id, smsBillingSettlementSurveys.surveyId))
+      .where(eq(smsBillingSettlementSurveys.settlementId, active.id)),
     loadBillingTeams(executor),
     loadSurveyTeamLinks(executor),
   ]);
@@ -284,7 +294,11 @@ async function loadSettledSmsMonth(
       isLatestConfirmed,
     },
     teams: teamRows,
-    surveys: surveyRows.map((s) => ({ ...s, rowId: s.id })),
+    surveys: surveyRows.map(({ row, surveyDeletedAt }) => ({
+      ...row,
+      rowId: row.id,
+      surveyId: surveyDeletedAt === null ? row.surveyId : null,
+    })),
     currentTeams: withLinkedTeams(currentTeams, links),
   });
 }

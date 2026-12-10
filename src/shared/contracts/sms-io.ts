@@ -561,7 +561,10 @@ export interface SmsMonthCampaignRow {
 
 /** 설문별 줄 — 확정 스냅샷 · 엑셀 「설문별 통수」 시트의 재료. 통수는 실제로 나간 문자. */
 export interface SmsMonthSurveyRow {
-  /** 확정한 달에서 확정 뒤 설문을 지웠으면 null(제목은 확정 때 사본) */
+  /**
+   * 확정한 달에서 확정 뒤 설문을 지웠으면 null(제목은 확정 때 사본) — 행 삭제와 소프트 삭제 둘 다(읽을 때 `deleted_at` 을
+   * 본다). 링크를 걸지 않는다. 지금 계산 달의 지운 설문은 회차 줄의 `surveyDeleted` 가 알린다.
+   */
   surveyId: string | null;
   surveyTitle: string;
   teamId: string | null;
