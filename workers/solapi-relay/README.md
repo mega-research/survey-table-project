@@ -52,22 +52,32 @@ gcloud compute routers nats create solapi-relay-nat \
   --nat-custom-subnet-ip-ranges=solapi-relay-subnet \
   --nat-external-ip-pool=solapi-relay-ip
 
-# 4) 중계 배포 — 나가는 요청을 전부 VPC 로(all-traffic) 보내야 NAT 를 탄다
+# 4) 소스 빌드 권한 — 2024 년 뒤 만든 조직은 기본 서비스 계정에 권한을 자동으로 주지 않아
+#    --source 배포가 storage.objects.get 403 으로 멈춘다. Cloud Run 빌더 역할 하나만 붙인다.
+PROJECT_NUMBER=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')
+gcloud projects add-iam-policy-binding "$PROJECT_ID" --condition=None \
+  --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" --role=roles/run.builder
+
+# 5) 중계 배포 — 나가는 요청을 전부 VPC 로(all-traffic) 보내야 NAT 를 탄다
 RELAY_TOKEN=$(openssl rand -hex 32)   # Vercel 에도 같은 값을 넣는다 — 안전한 곳에 적어 둘 것
 gcloud run deploy solapi-relay \
   --source=workers/solapi-relay --region="$REGION" \
   --network=solapi-relay-net --subnet=solapi-relay-subnet --vpc-egress=all-traffic \
-  --allow-unauthenticated \
+  --no-invoker-iam-check \
   --set-env-vars="RELAY_TOKEN=$RELAY_TOKEN" \
   --min-instances=0 --max-instances=3 --memory=256Mi --cpu=1 --concurrency=20 --timeout=30
 
-# 5) 확인 — 나가는 IP 가 2) 의 고정 IP 와 같아야 한다
+# 6) 확인 — 나가는 IP 가 2) 의 고정 IP 와 같아야 한다
 RELAY_URL=$(gcloud run services describe solapi-relay --region="$REGION" --format='value(status.url)')
 curl -s -H "x-solapi-relay-token: $RELAY_TOKEN" "$RELAY_URL/__relay/egress-ip"
 ```
 
-`--allow-unauthenticated` 은 Cloud Run 의 구글 계정 인증을 끄는 것이다 — 대신 중계 토큰이 막는다
-(Vercel 에 구글 서비스 계정 키를 두지 않기 위해서). 조직 정책이 이를 막으면 정책 예외가 필요하다.
+`--no-invoker-iam-check` 는 Cloud Run 의 구글 계정 인증을 끄는 것이다 — 대신 중계 토큰이 막는다
+(Vercel 에 구글 서비스 계정 키를 두지 않기 위해서). `--allow-unauthenticated`(allUsers 권한)는 새 조직의
+도메인 제한 정책에 막혀 쓰지 않는다(2026-12-10 실제 세팅에서 확인).
+
+Cloud Run 은 `z` 로 끝나는 경로(`/healthz` 등)를 자기 몫으로 잡아 404 를 돌려준다 — 중계의 `GET /healthz` 는
+배포된 주소에서는 닿지 않는다. 앱은 이 경로를 부르지 않으니 동작에는 영향이 없고, 살아 있는지는 6) 으로 본다.
 
 ## 솔라피 · Vercel
 
@@ -79,8 +89,8 @@ curl -s -H "x-solapi-relay-token: $RELAY_TOKEN" "$RELAY_URL/__relay/egress-ip"
 
 | 이름 | 값 |
 |---|---|
-| `SOLAPI_RELAY_URL` | 5) 의 `RELAY_URL` (https) |
-| `SOLAPI_RELAY_TOKEN` | 4) 의 `RELAY_TOKEN` |
+| `SOLAPI_RELAY_URL` | 6) 의 `RELAY_URL` (https) |
+| `SOLAPI_RELAY_TOKEN` | 5) 의 `RELAY_TOKEN` |
 | `SOLAPI_READ_API_KEY` · `SOLAPI_READ_API_SECRET` | 조회 전용 키(선택 — 둘 다 넣거나 둘 다 비운다) |
 
 짝(중계 주소 · 토큰, 조회 키 · 시크릿) 중 하나만 있으면 앱은 「연결 전」으로 본다.
