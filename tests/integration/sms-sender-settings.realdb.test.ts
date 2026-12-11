@@ -1,8 +1,9 @@
 /**
  * 발신번호 등록 · 수정 — 대표 발신번호 · 팀 발신번호를 저장할 때 솔라피 목록과 대조한다 (real local DB).
  *
- * 티켓 02 · PRD `.scratch/sms-team-sender/PRD.md` 5. 대표 발신번호는 전사 공통 한 줄이라 바꾼 뒤 실DB 전역 준비의
- * 값(`IN_MEMORY_DEFAULT_SENDER`)으로 되돌린다 — 다른 문자 스위트가 그 값에 기댄다.
+ * 티켓 02 · PRD `.scratch/sms-team-sender/PRD.md` 5. 대표 발신번호는 전사 공통 한 줄이고 다른 문자 스위트가
+ * **병렬로** 그 값(`IN_MEMORY_DEFAULT_SENDER`)에 기댄다 — 그래서 저장 사례는 늘 같은 값을 저장한다(하이픈 입력 →
+ * 숫자 저장을 본다). 다른 값을 잠깐이라도 넣으면 그 사이 다른 스위트의 회차가 「쓸 번호 없음」으로 막힌다.
  *
  * 실행 조건: RUN_REALDB=1 + 로컬 DATABASE_URL. 일반 pnpm test 에서는 스킵.
  */
@@ -43,10 +44,6 @@ run('발신번호 등록 · 수정 (real local DB)', () => {
   const createdTeamIds: string[] = [];
 
   afterAll(async () => {
-    await db
-      .update(smsSettings)
-      .set({ defaultSenderNumber: IN_MEMORY_DEFAULT_SENDER })
-      .where(eq(smsSettings.id, true));
     for (const id of createdTeamIds) await db.delete(teams).where(eq(teams.id, id));
   });
 
@@ -66,13 +63,14 @@ run('발신번호 등록 · 수정 (real local DB)', () => {
   }
 
   it('솔라피에 ACTIVE 로 등록된 번호면 대표 발신번호를 숫자만으로 저장하고, 현황에 상태 · 만료일이 보인다', async () => {
-    const gateway = gatewayWith([{ number: NEW_DEFAULT, status: 'active' }]);
-    await setDefaultSmsSender({ number: '02-0000-1287' }, ADMIN_ID, { gateway });
-    expect(await defaultNumber()).toBe(NEW_DEFAULT);
+    const gateway = gatewayWith([{ number: IN_MEMORY_DEFAULT_SENDER, status: 'active' }]);
+    await setDefaultSmsSender({ number: '02-0000-0000' }, ADMIN_ID, { gateway });
+    const [row] = await db.select().from(smsSettings).where(eq(smsSettings.id, true));
+    expect(row).toMatchObject({ defaultSenderNumber: IN_MEMORY_DEFAULT_SENDER, updatedBy: ADMIN_ID });
 
     const overview = await getSmsSendersOverview({ gateway });
     expect(overview.defaultSender).toEqual({
-      number: NEW_DEFAULT,
+      number: IN_MEMORY_DEFAULT_SENDER,
       status: 'active',
       expiresAt: EXPIRES.toISOString(),
     });
