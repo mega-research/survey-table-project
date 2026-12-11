@@ -123,13 +123,13 @@ describe('expandRepeatRows — 펼치기', () => {
     );
   });
 
-  it('maxRepeats 는 1~30 으로 죈다', () => {
-    expect(ROW_REPEAT_MAX).toBe(30);
+  it('maxRepeats 는 1~50 으로 죈다', () => {
+    expect(ROW_REPEAT_MAX).toBe(50);
     const over = expandRepeatRows(baseRows(), config({ maxRepeats: 99 }), makeIdFactory('n'));
     expect(over.filter((r) => r.repeatIndex).length).toBe(ROW_REPEAT_MAX);
 
-    const thirty = expandRepeatRows(baseRows(), config({ maxRepeats: 30 }), makeIdFactory('n'));
-    expect(thirty.filter((r) => r.repeatIndex).length).toBe(30);
+    const fifty = expandRepeatRows(baseRows(), config({ maxRepeats: 50 }), makeIdFactory('n'));
+    expect(fifty.filter((r) => r.repeatIndex).length).toBe(50);
 
     const under = expandRepeatRows(baseRows(), config({ maxRepeats: 0 }), makeIdFactory('n'));
     expect(under.filter((r) => r.repeatIndex).length).toBe(1);
@@ -376,6 +376,13 @@ describe('expandRepeatRows — 줄 번호 변수명(flatRowCodes)', () => {
     expect(out.map((r) => r.rowCode)).toEqual(['r01', 'r02', 'r03']);
     const cols = q(out).tableColumns!;
     expect(buildTableCellVarName(q(out), out[1]!, 1, cols, out)).toBe('Q2_r02_c2');
+  });
+
+  it('상한 50벌까지 줄 번호가 두 자리로 이어진다', () => {
+    const out = expandRepeatRows(single(), config({ flatRowCodes: true, maxRepeats: 50 }), makeIdFactory('n'));
+    expect(out.map((r) => r.rowCode)).toEqual(Array.from({ length: 50 }, (_, i) => `r${String(i + 1).padStart(2, '0')}`));
+    const again = expandRepeatRows(out, config({ flatRowCodes: true, maxRepeats: 50 }), makeIdFactory('k'));
+    expect(again.map((r) => r.id)).toEqual(out.map((r) => r.id));
   });
 
   it('끄면(기본) 종전대로 r01_01 …', () => {
