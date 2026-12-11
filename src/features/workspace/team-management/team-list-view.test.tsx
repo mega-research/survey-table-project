@@ -13,12 +13,9 @@ import { TeamListView } from './team-list-view';
 
 const { useTeams, setTeamKind } = vi.hoisted(() => ({ useTeams: vi.fn(), setTeamKind: vi.fn() }));
 
+const { useSmsSendersOverview } = vi.hoisted(() => ({ useSmsSendersOverview: vi.fn() }));
 vi.mock('./queries/use-sms-senders', () => ({
-  useSmsSendersOverview: () => ({
-    data: { defaultSender: null, teams: [], lookupFailed: false },
-    isLoading: false,
-    error: null,
-  }),
+  useSmsSendersOverview,
   useSetDefaultSmsSender: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
@@ -38,6 +35,11 @@ const TEAM = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useSmsSendersOverview.mockReturnValue({
+    data: { defaultSender: { number: '0234471087', status: 'active', expiresAt: null }, teams: [], lookupFailed: false },
+    isLoading: false,
+    error: null,
+  });
   useTeams.mockReturnValue({
     data: { teams: [TEAM], systemSummary: { teamCount: 1, surveyCount: 8 } },
     isLoading: false,
@@ -146,5 +148,30 @@ describe('TeamListView — 첫 로딩 (화면 사이 이동 로딩 티켓 04)', 
     expect(container.querySelector('.animate-spin')).toBeNull();
     // 이동 중 뼈대를 이어받으므로 0.15초 지연을 다시 걸지 않는다 — 걸면 뼈대 사이에 빈 화면이 낀다(Codex 리뷰).
     expect(container.querySelector('[data-loading-frame]')).not.toHaveClass('loading-appear');
+  });
+});
+
+describe('TeamListView — 팀 카드의 「발신」 줄', () => {
+  it('팀 번호가 없으면 「대표 발신번호로 보냄」', () => {
+    render(<TeamListView />);
+    const card = screen.getByText(TEAM.name).closest('[data-team-card]') as HTMLElement;
+    expect(within(card).getByText('대표 발신번호로 보냄')).toBeInTheDocument();
+  });
+
+  it('팀 번호가 있으면 하이픈 넣은 번호와 솔라피 상태 — 쓸 수 없으면 「솔라피에서 만료」', () => {
+    useSmsSendersOverview.mockReturnValue({
+      data: {
+        defaultSender: { number: '0234471087', status: 'active', expiresAt: null },
+        teams: [{ teamId: TEAM.id, number: '0234472260', status: 'inactive', expiresAt: null }],
+        lookupFailed: false,
+      },
+      isLoading: false,
+      error: null,
+    });
+    render(<TeamListView />);
+    const card = screen.getByText(TEAM.name).closest('[data-team-card]') as HTMLElement;
+    expect(within(card).getByText('02-3447-2260')).toBeInTheDocument();
+    expect(within(card).getByText('솔라피에서 만료')).toBeInTheDocument();
+    expect(within(card).queryByText('대표 발신번호로 보냄')).not.toBeInTheDocument();
   });
 });

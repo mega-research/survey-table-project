@@ -27,6 +27,7 @@ import { inngest } from '@/lib/inngest/client';
 import { maskHint } from '@/lib/crypto/mask-hint';
 import { SmsGatewayError } from '@/server/sms/domain/sms-gateway';
 import { SmsCampaignInputError, createSmsCampaign } from '@/server/sms/services/campaigns';
+import { setTeamSmsSender } from '@/server/sms/services/sender-settings';
 import { sendSingleSms } from '@/server/sms/services/single-send';
 
 import { IN_MEMORY_DEFAULT_SENDER, createInMemorySmsGateway } from '../helpers/in-memory-sms-gateway';
@@ -186,6 +187,22 @@ run('문자 회차의 발신번호 (real local DB)', () => {
     );
     expect(created.simulated).toBe(true);
     expect(await senderOf(created.campaignId)).toBe('');
+  });
+
+  it('팀 설정에서 번호를 등록하면 그 팀 설문의 다음 회차가 그 번호로, 지우면 대표 발신번호로', async () => {
+    const teamId = await newTeam(null);
+    const setup = await newSurvey(teamId);
+    const gateway = createInMemorySmsGateway();
+    gateway.setSenderNumbers([
+      { number: TEAM_NUMBER, status: 'active', expiresAt: null },
+      { number: IN_MEMORY_DEFAULT_SENDER, status: 'active', expiresAt: null },
+    ]);
+
+    await setTeamSmsSender({ teamId, number: '02-0000-1187' }, USER_ID, { gateway });
+    expect(await senderOf((await bulk(setup, gateway)).campaignId)).toBe(TEAM_NUMBER);
+
+    await setTeamSmsSender({ teamId, number: null }, USER_ID, { gateway });
+    expect(await senderOf((await bulk(setup, gateway)).campaignId)).toBe(IN_MEMORY_DEFAULT_SENDER);
   });
 
   it('단건 문자도 같은 판정 — 팀 번호, 쓸 번호가 없으면 거부', async () => {

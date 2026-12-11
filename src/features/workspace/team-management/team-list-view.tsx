@@ -15,12 +15,15 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { formatSenderNumber } from '@/lib/sms/sender-number';
+import type { SmsSenderNumberView } from '@/shared/contracts/sms-io';
 import { SYSTEM_SCOPE, TEAM_KIND_LABEL } from '@/shared/contracts/workspace';
 import type { TeamListItem } from '@/shared/contracts/workspace-io';
 import { useWorkScopeOptional } from '@/shared/lib/work-scope-context';
 
 import { PRIMARY_BUTTON } from '../field-styles';
-import { DefaultSenderRow } from './default-sender-row';
+import { DefaultSenderRow, SenderStatusBadge } from './default-sender-row';
+import { useSmsSendersOverview } from './queries/use-sms-senders';
 import { useSetTeamKind, useTeams } from './queries/use-teams';
 import { TeamDissolveModal } from './team-dissolve-modal';
 import { TeamFormModal } from './team-form-modal';
@@ -40,7 +43,37 @@ function CardStats({ items }: { items: { value: number; label: string }[] }) {
   );
 }
 
-function TeamCard({ team, onDissolve }: { team: TeamListItem; onDissolve: () => void }) {
+/**
+ * 팀 카드의 「발신」 줄 — 이 팀 설문의 문자가 어느 번호로 나가는가(시안 ①). 팀 번호가 없으면 대표 발신번호로
+ * 나간다. 번호를 바꾸는 곳은 팀 상세 「설정」이다 — 여기는 보여 주기만 한다.
+ */
+function TeamSenderLine({ sender, now }: { sender: SmsSenderNumberView | null; now: Date }) {
+  return (
+    <div className="mt-1 flex items-center gap-2 rounded-md bg-[#F5F7FF] px-2 py-[5px] text-[12px]">
+      <span className="font-semibold text-[#6E6E73]">발신</span>
+      {sender ? (
+        <>
+          <span className="font-semibold tabular-nums text-[#1C1C1E]">{formatSenderNumber(sender.number)}</span>
+          <SenderStatusBadge sender={sender} now={now} />
+        </>
+      ) : (
+        <span className="text-[#6E6E73]">대표 발신번호로 보냄</span>
+      )}
+    </div>
+  );
+}
+
+function TeamCard({
+  team,
+  sender,
+  now,
+  onDissolve,
+}: {
+  team: TeamListItem;
+  sender: SmsSenderNumberView | null;
+  now: Date;
+  onDissolve: () => void;
+}) {
   const { mutate: setTeamKind, isPending: kindPending } = useSetTeamKind();
   const isFieldwork = team.kind === 'fieldwork';
 
@@ -61,7 +94,7 @@ function TeamCard({ team, onDissolve }: { team: TeamListItem; onDissolve: () => 
   }
 
   return (
-    <div className="flex flex-col gap-[5px] rounded-xl border border-[#E5E5EA] bg-white p-[14px]">
+    <div data-team-card className="flex flex-col gap-[5px] rounded-xl border border-[#E5E5EA] bg-white p-[14px]">
       <div className="flex items-center justify-between">
         <span className="flex min-w-0 items-center gap-2">
           <span className="truncate text-[15.5px] font-semibold text-[#1C1C1E]">{team.name}</span>
@@ -109,6 +142,7 @@ function TeamCard({ team, onDissolve }: { team: TeamListItem; onDissolve: () => 
           { value: team.surveyCount, label: '설문' },
         ]}
       />
+      <TeamSenderLine sender={sender} now={now} />
     </div>
   );
 }
@@ -129,6 +163,10 @@ export function TeamListView() {
   // 영향 요약의 숫자가 낡는 문제도 같은 수정으로 닫힌다.
   const [dissolveTargetId, setDissolveTargetId] = useState<string | null>(null);
   const { data, isLoading, error } = useTeams();
+  // 팀 카드의 「발신」 줄 — 대표 발신번호 줄과 같은 캐시다.
+  const senders = useSmsSendersOverview();
+  const senderByTeam = new Map((senders.data?.teams ?? []).map((t) => [t.teamId, t]));
+  const now = new Date();
   // 셸 밖(테스트 렌더)에서도 이 화면이 서므로 optional 로 받는다.
   const workScope = useWorkScopeOptional();
 
@@ -196,7 +234,13 @@ export function TeamListView() {
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
             {teams.map((team) => (
-              <TeamCard key={team.id} team={team} onDissolve={() => setDissolveTargetId(team.id)} />
+              <TeamCard
+                key={team.id}
+                team={team}
+                sender={senderByTeam.get(team.id) ?? null}
+                now={now}
+                onDissolve={() => setDissolveTargetId(team.id)}
+              />
             ))}
           </div>
 
