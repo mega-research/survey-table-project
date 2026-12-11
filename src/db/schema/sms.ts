@@ -104,7 +104,10 @@ export const smsCampaigns = pgTable(
     titleSnapshot: text('title_snapshot').notNull(),
     bodySnapshot: text('body_snapshot').notNull(),
     buttonLabelSnapshot: text('button_label_snapshot').notNull(),
-    /** 발신번호 — 전사 한 개(env). 가짜 발송 회차는 빈 글자 */
+    /**
+     * 발신번호(숫자만) — 회차를 만들 때 설문의 지금 팀의 번호 → 대표 발신번호로 정해 고정한다(아래
+     * `sms_settings` · `sms_team_sender_numbers`). 대체 회차는 부모 번호. 가짜 발송 회차는 빈 글자
+     */
     senderNumberSnapshot: text('sender_number_snapshot').notNull().default(''),
     filterSnapshot: jsonb('filter_snapshot')
       .notNull()

@@ -31,10 +31,9 @@ export default defineConfig({
       ...(process.env as Record<string, string>),
       DATABASE_URL: E2E_DATABASE_URL,
       // e2e 는 실제 문자를 보내지 않는다 — 빈 값을 먼저 심으면 next dev 가 .env.local 의 키로 덮지 않는다
-      // (@next/env 는 이미 있는 키를 그대로 둔다). 키 넷 중 하나라도 비면 「연결 전」이라 가짜 발송이다.
+      // (@next/env 는 이미 있는 키를 그대로 둔다). 키 셋 중 하나라도 비면 「연결 전」이라 가짜 발송이다.
       SOLAPI_API_KEY: '',
       SOLAPI_API_SECRET: '',
-      SOLAPI_SENDER_NUMBER: '',
       SOLAPI_WEBHOOK_SECRET: '',
     },
   },

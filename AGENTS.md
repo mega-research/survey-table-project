@@ -252,8 +252,8 @@ RESEND_FROM_DOMAIN=
 RESEND_WEBHOOK_SECRET=          # svix 서명 검증
 EMAIL_SEND_MODE=
 
-# 문자 (솔라피) — 넷이 다 있어야 실제 발송, 비면 「연결 전」(가짜 발송). `src/server/sms/AGENTS.md`
-SOLAPI_API_KEY=  SOLAPI_API_SECRET=  SOLAPI_SENDER_NUMBER=  SOLAPI_WEBHOOK_SECRET=
+# 문자 (솔라피) — 셋이 다 있어야 실제 발송, 비면 「연결 전」. 발신번호는 DB. `src/server/sms/AGENTS.md`
+SOLAPI_API_KEY=  SOLAPI_API_SECRET=  SOLAPI_WEBHOOK_SECRET=
 SOLAPI_RCS_BRAND_ID=            # 선택 — 브랜드 심사 전에는 비운다(LMS)
 SMS_FAKE_*=                     # 가짜 발송 연습 값 — 연결된 서버·운영에서는 무시
 

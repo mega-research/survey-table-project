@@ -9,14 +9,14 @@
 ## 자리
 
 - **`server/sms`** — domain(계약 재수출 · 게이트웨이 계약 `sms-gateway.ts`) · procedures · services. **메일 도메인(`server/mail`)을 import 하지 않는다**(ADR-0037). 두 채널이 같이 쓰는 것은 순수 계산뿐이고 그 집은 `src/lib`, 모양은 `src/shared/contracts`(`sms.ts` 어휘 · `sms-io.ts` 경계 모양)다. 메일 쪽 코드는 본보기로 읽기만 한다.
-- **순수 규칙 `src/lib/sms/`** — `euc-kr`(바이트 수 · 못 보내는 글자) · `message`(한 통의 모양 · 치환) · `template-validation` · `send-number`(번호 판정) · `send-exclusion`(제외 이유 일곱) · `send-availability`(발송 가능 판정) · `result-classification`(상태코드 → 분류) · `fallback-number`(다음 번호) · `fallback-gate`(막힘 이유별 보류 / 하지 않음) · `single-send` · `optout-number` · `phone-redaction` · `fake-result`. 문자 발송 순서 해석은 `src/lib/contacts/sms-mobile-order.ts` 의 `resolveSmsMobileOrder`.
+- **순수 규칙 `src/lib/sms/`** — `euc-kr`(바이트 수 · 못 보내는 글자) · `message`(한 통의 모양 · 치환) · `template-validation` · `send-number`(번호 판정) · `send-exclusion`(제외 이유 일곱) · `send-availability`(발송 가능 판정) · `result-classification`(상태코드 → 분류) · `fallback-number`(다음 번호) · `fallback-gate`(막힘 이유별 보류 / 하지 않음) · `single-send` · `optout-number` · `phone-redaction` · `fake-result` · `sender-number`(발신번호 판정 · 입력 정리 · 서식 · 만료). 문자 발송 순서 해석은 `src/lib/contacts/sms-mobile-order.ts` 의 `resolveSmsMobileOrder`.
 - **번호 재료 `server/read-models/sms-send-number.ts`** — 순서 · 수신거부 번호 · 없는 번호를 읽는 유일한 얼굴(`loadSendNumberMaterials`).
 - **잡 넷 `server/workflows/jobs/sms-*.ts`** — 루트 「백그라운드 잡」 표. 넷 다 새 Inngest 함수라 **배포 뒤 대시보드 수동 Resync**.
 - **웹훅** `POST /api/webhooks/solapi`(`services/solapi-webhook.ts`).
 - **화면** — 설문 안은 전부 `app/(internal)/surveys/(survey)/[id]/operations/sms/**`(그 폴더의 `layout.tsx` 는 연결 전 안내만 붙인다), 전사 수신거부 목록은 `/sms-optout`(`app/(internal)/sms-optout`). 주소는 `utils/operations-paths` 의 `sms*` · `smsOptoutPath()` 로만 만든다. 컴포넌트는 `features/operations/sms-{template,campaign,optout}` 와 조사 대상 상세의 `contacts/send-single-sms-dialog` · `contact-sms-history-card`.
-- **표** — `sms_templates`(0180) · `sms_campaigns` · `sms_send_batches` · `sms_recipients`(0182) · `sms_optout_numbers`(0183) + 파기 스윕(0184). 열은 아래 「표와 열」. 문자 달 정산 확정 표 셋은 `src/db/schema/sms-billing.ts`(0186), 옛 회차 0원 확정 채우기는 0185.
+- **표** — `sms_templates`(0180) · `sms_campaigns` · `sms_send_batches` · `sms_recipients`(0182) · `sms_optout_numbers`(0183) + 파기 스윕(0184) · `sms_settings` · `sms_team_sender_numbers`(0187, 아래 「발신번호」). 열은 아래 「표와 열」. 문자 달 정산 확정 표 셋은 `src/db/schema/sms-billing.ts`(0186), 옛 회차 0원 확정 채우기는 0185.
 
-- **env** — `SOLAPI_API_KEY` · `SOLAPI_API_SECRET` · `SOLAPI_SENDER_NUMBER`(전사 발신번호 한 개) · `SOLAPI_WEBHOOK_SECRET`(결과 webhook 의 secret 헤더 — 없으면 webhook 은 401, 발송도 열리지 않는다) 넷이 다 있어야 실제로 나간다. 하나라도 비면 「연결 전」(운영 실 파티션은 막힘, 그 밖은 가짜 발송). `SOLAPI_RCS_BRAND_ID`(선택)가 있으면 RCS LMS + LMS 대체, 없으면 LMS. `SMS_FAKE_*`(QUOTA_REMAINING · BALANCE · UNIT_PRICE · NIGHT)는 가짜 발송의 막힘 화면 연습 값이다.
+- **env** — `SOLAPI_API_KEY` · `SOLAPI_API_SECRET` · `SOLAPI_WEBHOOK_SECRET`(결과 webhook 의 secret 헤더 — 없으면 webhook 은 401, 발송도 열리지 않는다) 셋이 다 있어야 실제로 나간다. 발신번호는 env 가 아니라 DB 다(아래 「발신번호」 — 옛 `SOLAPI_SENDER_NUMBER` 는 읽지 않는다). 하나라도 비면 「연결 전」(운영 실 파티션은 막힘, 그 밖은 가짜 발송). `SOLAPI_RCS_BRAND_ID`(선택)가 있으면 RCS LMS + LMS 대체, 없으면 LMS. `SMS_FAKE_*`(QUOTA_REMAINING · BALANCE · UNIT_PRICE · NIGHT)는 가짜 발송의 막힘 화면 연습 값이다.
 - **고정 IP 중계** — 솔라피는 발송 권한이 있는 키에 고정 공인 IP 를 강제하고(리전 대역 · `0.0.0.0/0` 불가) Vercel 은 나가는 IP 가 고정이 아니다. `SOLAPI_RELAY_URL` · `SOLAPI_RELAY_TOKEN`(짝, https)이 있으면 발송 키로 서명한 호출이 Cloud Run 중계(`workers/solapi-relay` — Cloud NAT 예약 고정 IP)를 거친다. `SOLAPI_READ_API_KEY` · `SOLAPI_READ_API_SECRET`(짝, 조회 전용 키 — 허용 IP 비움)이 있으면 조회는 그 키로 솔라피에 바로 간다. **발송(그룹 만들기 · 메시지 넣기 · 발송)과 조회(그 밖 전부)는 `gateway-solapi` 의 `RequestOptions.kind` 가 가른다 — 솔라피 호출을 새로 더하면 이 칸을 정할 것.** 짝 중 하나만 있으면 「연결 전」이다. 중계 없이는 솔라피로 바로(사무실 IP 를 등록한 로컬 시험). 세팅은 `workers/solapi-relay/README.md`.
 
 ## 권한
@@ -56,6 +56,16 @@
 - **「메시지 넣음」에 멈춘 묶음** — 발송 요청의 타임아웃 · 5xx 나 발송 뒤 우리 쪽 기록 실패가 재시도를 다 쓰면 남는다. 스위퍼는 10분 넘게 머문 묶음을 **다시 큐에 올리기만 한다**(`listStalledSendingSmsBatches`, 14일까지 — 웹훅이 결과를 먼저 다 적어 회차가 이미 완료된 묶음도). 그룹이 이미 발송됐으면 기록을 맞추고 재조정 이벤트를 내고 · 아직이면 문지기를 다시 거쳐 이어 보내고 · 그룹이 서비스에서 사라졌거나 만든 지 24시간이 넘었으면 「접수 실패」로 닫는 일은 전부 발송 단계가 한다. **묶음의 상태를 바꾸는 손은 발송 잡 하나다** — 스위퍼나 화면에서 묶음을 직접 닫거나 발송하면 「발송은 됐는데 접수 실패로 닫힘 → 다시 보내기 → 두 번 나감」이 생긴다.
 - **접수 실패** — 서비스가 묶음을 통째로 받지 않았거나(잔액 · 하루 한도 · 그룹 실패) · 발송 전에 그룹이 서비스에서 사라졌거나(`not_found`) · 하루 넘게 멈춘 묶음이면 묶음 · 회차를 `rejected` 로 닫고 수신자 전원을 「우리 쪽 문제」 실패로 적는다(대체 회차는 묶음만 닫는다). 다음 순위로 넘기지 않는다. 단체 회차는 「같은 대상으로 다시 보내기」(`sms.campaigns.resend`)로 새 회차를 만든다.
 
+## 발신번호
+
+2026-12-11, PRD `.scratch/sms-team-sender/PRD.md`, 용어는 CONTEXT.md 「문자 발신번호」.
+
+- **판정은 `lib/sms/sender-number` 의 `resolveSmsSender` 하나다** — 설문의 지금 팀(`loadSurveyTeam`, 비용 정산과 같은 축)의 번호 → 대표 발신번호 → 막힘. 솔라피에서 ACTIVE 가 아닌 번호는 건너뛰고, 솔라피 목록을 받지 못했으면(`null`) 저장된 번호를 확인 없이 쓴다. 재료 읽기는 `services/sender-numbers.ts`(`resolveSurveySmsSender`), 솔라피 ACTIVE 목록 미리 읽기는 `send-availability` 의 `preloadSmsActiveSenders`(쓰기 트랜잭션 **전** · 연결 전과 야간에는 묻지 않음). 단체 만들기 · 재발송 · 단건 발송 · 사전 점검 · 단건 창이 같이 부르고, **문자를 만드는 길을 새로 만들면 이것을 거칠 것.** 막힘은 `SmsSendBlockReason` 이 아니다(대체 회차는 부모 번호를 물려받아 판정하지 않는다) — 회차 만들기는 입력 오류, 화면은 `sender` 칸으로 그린다.
+- **회차에는 번호만 적는다**(`sender_number_snapshot` — 가짜 발송은 빈 글자). 팀 번호였는지 · 대표였는지 · 팀 이름은 적지도 보이지도 않는다(D19). 발송 잡은 회차 번호를 `from` 으로 싣고, 게이트웨이는 빈 `from` 을 다른 번호로 메우지 않고 오류를 낸다.
+- **쓰는 길은 `services/sender-settings.ts` 둘뿐**(`setDefaultSmsSender` · `setTeamSmsSender`, procedure `sms.senders.*` 슈퍼어드민) — 입력을 숫자로 정리(`normalizeSenderNumberInput`)한 뒤 솔라피 목록(`listSenderNumbers`, `kind: 'read'`)과 대조해 미등록 · 만료 · 조회 실패를 거부한다(`data.reason`). 연결 전에는 대조 없이 받는다. 팀 번호는 빈 칸이면 행을 지운다. 변경 이력 없음.
+- 화면: 팀 관리 「메가리서치」 카드의 대표 발신번호 줄 · 팀 카드 「발신」 줄 · 팀 설정 창 입력칸(`features/workspace/team-management`), 발송 확인 창 · 단건 창의 「발신: 번호」(`features/operations/sms-sender-line`), 회차 목록 「보낸 번호」 · 상세 「보낸 문구」 카드. 만료 경고는 30일 전부터(`senderExpiryDaysLeft`).
+- 감수한 한계: 사전 점검 뒤 「발송 시작」 전에 번호가 바뀌면 바뀐 번호로 나간다 · 발송 중 만료 · 팀 설정 창의 이름과 번호는 두 요청(번호 먼저) · RCS 대화방은 번호마다 따로라 RCS 를 켤 때 모든 발신번호에 대화방을 만들어 둘 것.
+
 ## 결과
 
 - **결과를 적는 자리는 `services/recipient-transition.ts` 의 `applySmsRecipientResult` 하나다**(안쪽 `settle`). 웹훅과 재조정이 같이 쓴다. 잠금 순서 **회차(`FOR UPDATE`) → 수신자 → 수신거부 목록 삽입**. 대체 발송은 부모 회차 → 출처 수신자(id 순) → 대체 회차로 같은 방향이다 — 자식 회차를 쥔 채 부모 회차를 잡는 길을 만들지 말 것.
@@ -75,6 +85,7 @@
 ## 문자 수신거부 번호
 
 - 넣는 길은 `services/optout-numbers.ts` 의 `addSmsOptoutNumbers` 하나(엑셀 들여오기 · 솔라피 080 가져오기 `optout-sync.ts`) + 전이 안의 `addSmsOptoutFromRecipient`(발송 결과의 수신거부). 대조는 `contact_pii` 와 같은 blind index(숫자만 남긴 휴대폰 번호)로 한다 — 평문 비교 없음.
+- **080 가져오기는 발신번호마다 돈다** — 솔라피가 거부를 번호마다 따로 적는다. 번호는 솔라피 발신번호 목록(만료 포함) ∪ 대표 · 팀 번호, 하나가 실패해도 나머지는 계속한다(`failedSenderCount`).
 - 가져오기는 넣기만 한다(솔라피에서 빠진 번호를 지우지 않는다). 거두는 것은 관리자 페이지의 지우기뿐이다.
 - **기한 없이 보관한다** — 파기 스윕이 건드리지 않는다(거부 의사는 설문이 끝나도 지킨다).
 
@@ -92,6 +103,7 @@
 - 게이트웨이는 `tests/helpers/in-memory-sms-gateway.ts`(호출 기록), 솔라피 HTTP 계약은 MSW(`msw/node`, `onUnhandledRequest: 'error'`) + `tests/fixtures/solapi/api-fixtures.ts` — **픽스처는 문서 기준이고 실측 전이다**(`.scratch/sms-channel/issues/23-live-solapi-trial.md`). 계정이 열려도 실측 전에는 운영에 env 넷을 넣지 않는다.
 - 어휘(상태 · kind · 실패 분류 · 받은 방식 · 출처)를 늘리면 배열 · 스키마 `check()` · 새 마이그레이션 · `sms-vocabulary.test.ts` 의 `LATEST_CHECK_MIGRATION` 을 같이 고친다(루트 주의사항 1).
 - 로컬에서 `pnpm inngest` 없이 보내면 회차가 「대기」에 머문다(발송 잡이 돌지 않는다).
+- **실DB 전역 준비(`tests/realdb-global-setup.ts`)가 대표 발신번호 `0200000000` 을 넣는다** = in-memory 게이트웨이의 기본 ACTIVE 번호(`IN_MEMORY_DEFAULT_SENDER`). 없으면 모든 회차가 「쓸 번호 없음」으로 막힌다. 전사 한 줄이고 스위트는 병렬이라 **다른 값으로 바꾸지 말 것** — 「쓸 번호 없음」은 게이트웨이 목록에서 빼서 만든다. 로컬 개발 DB 에도 이 한 줄이 있어야 문자 화면을 눌러 볼 수 있다(팀 관리 화면에서 등록).
 
 ## 최근 문자 상태 · 문자 달 정산
 
@@ -150,6 +162,12 @@ sms_optout_numbers         # 문자 수신거부 번호 — 전사 공통, 설�
 ├── id, phoneBlindIndex (UNIQUE), phoneCipher, phoneMask
 ├── source                 # import(엑셀) | solapi_080(080 목록 가져오기) | send_result(발송 결과) — 처음 넣은 쪽이 남는다
 └── registeredAt, registeredBy, createdAt
+
+sms_settings               # 문자 설정 한 줄 (0187) — id 는 늘 true(CHECK). 행이 없으면 대표 발신번호 없음(실제 발송이 막힌다)
+└── defaultSenderNumber (숫자 8~12, CHECK), updatedBy, updatedAt
+
+sms_team_sender_numbers    # 팀 발신번호 (0187) — 팀마다 하나(teamId PK → teams CASCADE), 팀끼리 같은 번호 허용, 지우면 대표로
+└── teamId, senderNumber (숫자 8~12, CHECK), updatedBy, updatedAt
 ```
 
 ## 용어별 배선
