@@ -4,6 +4,7 @@
  * 티켓 02 · PRD `.scratch/sms-team-sender/PRD.md` 5. 대표 발신번호는 전사 공통 한 줄이고 다른 문자 스위트가
  * **병렬로** 그 값(`IN_MEMORY_DEFAULT_SENDER`)에 기댄다 — 그래서 저장 사례는 늘 같은 값을 저장한다(하이픈 입력 →
  * 숫자 저장을 본다). 다른 값을 잠깐이라도 넣으면 그 사이 다른 스위트의 회차가 「쓸 번호 없음」으로 막힌다.
+ * 저장한 뒤에는 원래 행을 그대로 되돌린다 — 공유 개발 DB 에서 돌아도 관리자가 등록한 번호를 남기지 않게.
  *
  * 실행 조건: RUN_REALDB=1 + 로컬 DATABASE_URL. 일반 pnpm test 에서는 스킵.
  */
@@ -11,7 +12,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { eq } from 'drizzle-orm';
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { db } from '@/db';
 import { teams } from '@/db/schema';
@@ -65,6 +66,22 @@ run('발신번호 등록 · 수정 (real local DB)', () => {
   }
 
   it('솔라피에 ACTIVE 로 등록된 번호면 대표 발신번호를 숫자만으로 저장하고, 현황에 상태 · 만료일이 보인다', async () => {
+    // 공유 개발 DB 에서 돌아도 흔적을 남기지 않는다 — 원래 행(번호 · 수정자 · 시각)을 그대로 되돌리거나, 없었으면 지운다.
+    const [original] = await db.select().from(smsSettings).where(eq(smsSettings.id, true));
+    onTestFinished(async () => {
+      if (original) {
+        await db
+          .update(smsSettings)
+          .set({
+            defaultSenderNumber: original.defaultSenderNumber,
+            updatedBy: original.updatedBy,
+            updatedAt: original.updatedAt,
+          })
+          .where(eq(smsSettings.id, true));
+      } else {
+        await db.delete(smsSettings).where(eq(smsSettings.id, true));
+      }
+    });
     const gateway = gatewayWith([{ number: IN_MEMORY_DEFAULT_SENDER, status: 'active' }]);
     await setDefaultSmsSender({ number: '02-0000-0000' }, ADMIN_ID, { gateway });
     const [row] = await db.select().from(smsSettings).where(eq(smsSettings.id, true));

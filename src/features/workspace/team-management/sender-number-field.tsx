@@ -17,6 +17,8 @@ interface Props {
   error: string | null;
   inputRef?: React.Ref<HTMLInputElement>;
   autoFocus?: boolean;
+  /** 지금 값을 아직 모를 때(현황 조회 중 · 실패) — 빈 칸을 「번호 없음」으로 읽고 저장하지 않게 잠근다 */
+  disabled?: boolean;
 }
 
 /**
@@ -26,7 +28,17 @@ interface Props {
  * 오류 문구를 넣는다 — 숨은 글자를 잇으면 오류가 없을 때도 읽힌다. 거부되면 부르는 쪽이 칸으로 초점을 돌려
  * 오류가 함께 읽히게 한다. 회사 전화번호라 브라우저 자동 완성(내 번호)을 끈다.
  */
-export function SenderNumberField({ label, value, onChange, placeholder, hint, error, inputRef, autoFocus }: Props) {
+export function SenderNumberField({
+  label,
+  value,
+  onChange,
+  placeholder,
+  hint,
+  error,
+  inputRef,
+  autoFocus,
+  disabled,
+}: Props) {
   const id = useId();
   const hintId = `${id}-hint`;
   const errorId = `${id}-error`;
@@ -51,6 +63,7 @@ export function SenderNumberField({ label, value, onChange, placeholder, hint, e
         aria-describedby={describedBy}
         className={`${FIELD_INPUT} ${error ? 'border-red-400 focus-visible:ring-red-400' : ''}`}
         autoFocus={autoFocus}
+        disabled={disabled}
       />
       {error && (
         <p id={errorId} className="text-[12.5px] text-red-600">

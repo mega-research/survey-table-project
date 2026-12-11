@@ -118,6 +118,30 @@ describe('팀 설정 창 — 문자 발신번호', () => {
     expect(screen.getByText(/2026\. 12\. 30\. 만료 — 19일 남았습니다/)).toBeInTheDocument();
   });
 
+  it('발신번호 현황을 받기 전에는 칸이 잠겨 있다 — 빈 칸을 「번호 없음」으로 읽지 않게', () => {
+    useSmsSendersOverview.mockReturnValue({ data: undefined, isLoading: true, isError: false });
+    render(<TeamFormModal team={TEAM} onClose={vi.fn()} now={NOW} />);
+    expect(screen.getByLabelText('문자 발신번호')).toBeDisabled();
+  });
+
+  it('현황을 불러오지 못하면 칸을 잠그고 「다시 불러오기」 — 이름만 바꾸는 저장은 된다', async () => {
+    const refetch = vi.fn();
+    useSmsSendersOverview.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch });
+    const user = userEvent.setup();
+    render(<TeamFormModal team={TEAM} onClose={vi.fn()} now={NOW} />);
+    expect(screen.getByLabelText('문자 발신번호')).toBeDisabled();
+    expect(screen.getByText('발신번호 현황을 불러오지 못했습니다.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '다시 불러오기' }));
+    expect(refetch).toHaveBeenCalled();
+
+    const name = screen.getByLabelText('팀 이름');
+    await user.clear(name);
+    await user.type(name, '연구1본부 - 2팀');
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    expect(rename).toHaveBeenCalledWith({ teamId: TEAM.id, name: '연구1본부 - 2팀' });
+    expect(setTeam).not.toHaveBeenCalled();
+  });
+
   it('새 팀 만들기 창에는 발신번호 칸이 없다', () => {
     render(<TeamFormModal onClose={vi.fn()} now={NOW} />);
     expect(screen.queryByLabelText('문자 발신번호')).not.toBeInTheDocument();

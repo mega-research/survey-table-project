@@ -80,7 +80,7 @@ describe('DefaultSenderRow — 대표 발신번호 줄', () => {
 
   it('현황을 불러오지 못하면 「등록되지 않았습니다」가 아니라 실패와 「다시 불러오기」 — 등록 · 수정 창은 열 수 없다', async () => {
     const refetch = vi.fn();
-    useSmsSendersOverview.mockReturnValue({ data: undefined, isLoading: false, error: new Error('x'), refetch });
+    useSmsSendersOverview.mockReturnValue({ data: undefined, isLoading: false, isError: true, error: new Error('x'), refetch });
     const user = userEvent.setup();
     render(<DefaultSenderRow now={NOW} />);
     expect(screen.getByText('발신번호 현황을 불러오지 못했습니다')).toBeInTheDocument();
@@ -89,6 +89,14 @@ describe('DefaultSenderRow — 대표 발신번호 줄', () => {
     expect(screen.queryByRole('button', { name: '수정' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '다시 불러오기' }));
     expect(refetch).toHaveBeenCalled();
+  });
+
+  it('저장 뒤 다시 읽기가 실패하면(캐시에 옛 값이 남아도) 옛 번호를 현재 값으로 보이지 않고 실패를 보인다', () => {
+    useSmsSendersOverview.mockReturnValue({ data: overview(), isLoading: false, isError: true, error: new Error('x'), refetch: vi.fn() });
+    render(<DefaultSenderRow now={NOW} />);
+    expect(screen.getByText('발신번호 현황을 불러오지 못했습니다')).toBeInTheDocument();
+    expect(screen.queryByText('02-3447-1087')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '수정' })).not.toBeInTheDocument();
   });
 
   it('대표 발신번호가 없으면 그 사실과 「등록」 버튼', () => {

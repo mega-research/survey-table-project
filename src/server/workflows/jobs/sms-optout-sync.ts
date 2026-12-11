@@ -34,6 +34,7 @@ export async function runSmsOptoutSync(
       skipped: result.skipped,
       senderCount: result.senderCount,
       failedSenderCount: result.failedSenderCount,
+      noActiveSender: result.noActiveSender,
       gatewayKind: result.gatewayKind,
     },
     '문자 수신거부 번호 가져오기 완료',

@@ -240,7 +240,7 @@ export function TeamListView() {
               <TeamCard
                 key={team.id}
                 team={team}
-                sender={senders.data ? (senderByTeam.get(team.id) ?? null) : undefined}
+                sender={senders.data && !senders.isError ? (senderByTeam.get(team.id) ?? null) : undefined}
                 now={now}
                 onDissolve={() => setDissolveTargetId(team.id)}
               />

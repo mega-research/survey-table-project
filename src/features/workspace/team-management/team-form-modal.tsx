@@ -52,7 +52,9 @@ export function TeamFormModal({ team, onClose, now: nowProp }: Props) {
   const isPending = createTeam.isPending || renameTeam.isPending || setTeamSender.isPending;
   const now = nowProp ?? new Date();
 
-  const teamSender = team ? (overview.data?.teams.find((t) => t.teamId === team.id) ?? null) : null;
+  // 지금 번호를 확인하기 전(조회 중 · 실패)에는 칸을 잠근다 — 빈 칸을 「번호 없음」으로 읽고 저장하지 않게.
+  const overviewReady = Boolean(overview.data) && !overview.isError;
+  const teamSender = team && overviewReady ? (overview.data?.teams.find((t) => t.teamId === team.id) ?? null) : null;
   const currentSender = teamSender ? formatSenderNumber(teamSender.number) : '';
   const defaultSender = overview.data?.defaultSender
     ? formatSenderNumber(overview.data.defaultSender.number)
@@ -73,7 +75,7 @@ export function TeamFormModal({ team, onClose, now: nowProp }: Props) {
           return;
         }
         const nextSender = senderValue.trim();
-        if (senderInput !== null && nextSender !== currentSender) {
+        if (overviewReady && senderInput !== null && nextSender !== currentSender) {
           try {
             await setTeamSender.mutateAsync({ teamId: team.id, number: nextSender === '' ? null : nextSender });
           } catch (err) {
@@ -131,12 +133,29 @@ export function TeamFormModal({ team, onClose, now: nowProp }: Props) {
                 value={senderValue}
                 onChange={(value) => setSenderInput(value)}
                 placeholder={
-                  defaultSender ? `비우면 대표 발신번호(${defaultSender})로 보냅니다` : '비우면 대표 발신번호로 보냅니다'
+                  !overviewReady
+                    ? '발신번호 현황을 확인하는 중…'
+                    : defaultSender
+                      ? `비우면 대표 발신번호(${defaultSender})로 보냅니다`
+                      : '비우면 대표 발신번호로 보냅니다'
                 }
+                disabled={!overviewReady}
                 hint="이 팀 설문의 다음 문자 회차부터 적용됩니다. 솔라피에 등록된 번호만 저장됩니다."
                 error={senderError}
                 inputRef={senderRef}
               />
+              {overview.isError && (
+                <p role="alert" className="flex items-center gap-2 text-[12px] text-red-700">
+                  발신번호 현황을 불러오지 못했습니다.
+                  <button
+                    type="button"
+                    onClick={() => void overview.refetch()}
+                    className="rounded-md border border-[#E5E5EA] bg-white px-2 py-[3px] text-[12px] font-semibold text-[#1C1C1E] hover:bg-[#F5F5F7]"
+                  >
+                    다시 불러오기
+                  </button>
+                </p>
+              )}
               {teamSender && senderInput === null && <SenderExpiryNotice sender={teamSender} now={now} />}
             </div>
           )}

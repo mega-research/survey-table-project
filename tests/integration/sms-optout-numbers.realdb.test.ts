@@ -745,6 +745,15 @@ run('문자 수신거부 번호 (real local DB)', () => {
     await expect(syncSmsOptoutNumbers({ gateway })).rejects.toThrow('db write failed');
   });
 
+  it('솔라피에 쓸 수 있는(ACTIVE) 발신번호가 하나도 없으면 「가져오기를 확인할 수 없음」을 결과에 남긴다 — 0건과 구별', async () => {
+    const gateway = createInMemorySmsGateway();
+    gateway.setSenderNumbers([{ number: IN_MEMORY_DEFAULT_SENDER, status: 'inactive', expiresAt: new Date('2026-11-01T00:00:00Z') }]);
+    expect(await syncSmsOptoutNumbers({ gateway })).toMatchObject({ noActiveSender: true });
+
+    const healthy = createInMemorySmsGateway();
+    expect(await syncSmsOptoutNumbers({ gateway: healthy })).toMatchObject({ noActiveSender: false });
+  });
+
   it('솔라피 발신번호 목록을 읽지 못하면 DB 의 대표 · 팀 번호만으로 가져온다', async () => {
     const gateway = createInMemorySmsGateway();
     gateway.failNext('listSenderNumbers', new SmsGatewayError('unavailable', '솔라피에 연결하지 못했습니다'));

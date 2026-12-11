@@ -178,9 +178,28 @@ describe('TeamListView — 팀 카드의 「발신」 줄', () => {
 
 describe('TeamListView — 발신번호 현황을 불러오지 못했을 때', () => {
   it('팀 카드가 「대표 발신번호로 보냄」이라고 단정하지 않는다', () => {
-    useSmsSendersOverview.mockReturnValue({ data: undefined, isLoading: false, error: new Error('x'), refetch: vi.fn() });
+    useSmsSendersOverview.mockReturnValue({ data: undefined, isLoading: false, isError: true, error: new Error('x'), refetch: vi.fn() });
     render(<TeamListView />);
     const card = screen.getByText(TEAM.name).closest('[data-team-card]') as HTMLElement;
     expect(within(card).queryByText('대표 발신번호로 보냄')).not.toBeInTheDocument();
+  });
+});
+
+describe('TeamListView — 다시 읽기 실패(옛 값이 캐시에 남음)', () => {
+  it('팀 카드가 옛 번호를 지금 번호처럼 보이지 않는다', () => {
+    useSmsSendersOverview.mockReturnValue({
+      data: {
+        defaultSender: null,
+        teams: [{ teamId: TEAM.id, number: '0234472260', status: 'active', expiresAt: null }],
+        lookupFailed: false,
+      },
+      isLoading: false,
+      isError: true,
+      error: new Error('x'),
+      refetch: vi.fn(),
+    });
+    render(<TeamListView />);
+    const card = screen.getByText(TEAM.name).closest('[data-team-card]') as HTMLElement;
+    expect(within(card).queryByText('02-3447-2260')).not.toBeInTheDocument();
   });
 });

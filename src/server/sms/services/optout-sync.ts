@@ -37,6 +37,11 @@ export interface SmsOptoutSyncResult {
   senderCount: number;
   /** 080 목록을 읽지 못한 발신번호 수 — 다음 날 다시 돈다 */
   failedSenderCount: number;
+  /**
+   * 솔라피에 쓸 수 있는(ACTIVE) 발신번호가 하나도 없었다 — 그날은 080 목록이 비어 와도 「거부 없음」인지 알 수
+   * 없다(솔라피는 활성 번호가 없는 계정에 빈 목록을 준다). 0건과 구별하려고 남긴다. 연결 전(가짜)은 false.
+   */
+  noActiveSender: boolean;
   /** 어느 구현에서 가져왔는가 — 연결 전에는 가짜(`fake`)라 늘 빈 목록이다 */
   gatewayKind: SmsGatewayKind;
 }
@@ -46,10 +51,16 @@ export interface SmsOptoutSyncResult {
  * 문자를 보고 뒤늦게 080 에 거는 사람이 있다) ∪ DB 의 대표 · 팀 발신번호. 솔라피 목록을 읽지 못하면 DB 번호만.
  * 숫자 순으로 돈다(로그 · 시험이 같은 순서를 본다).
  */
-async function loadOptoutSenderNumbers(gateway: SmsGateway): Promise<string[]> {
+async function loadOptoutSenderNumbers(
+  gateway: SmsGateway,
+): Promise<{ numbers: string[]; noActiveSender: boolean }> {
   const numbers = new Set<string>();
+  let noActiveSender = false;
   try {
-    for (const entry of await gateway.listSenderNumbers()) numbers.add(entry.number);
+    const list = await gateway.listSenderNumbers();
+    for (const entry of list) numbers.add(entry.number);
+    // 연결 전의 가짜 발송기는 늘 빈 목록이라 판단하지 않는다.
+    noActiveSender = gateway !== fakeSmsGateway && !list.some((entry) => entry.status === 'active');
   } catch (error) {
     logger.warn(
       { gatewayKind: gateway.kind, errorKind: error instanceof SmsGatewayError ? error.kind : 'unexpected' },
@@ -61,14 +72,20 @@ async function loadOptoutSenderNumbers(gateway: SmsGateway): Promise<string[]> {
     db.select({ number: smsTeamSenderNumbers.senderNumber }).from(smsTeamSenderNumbers),
   ]);
   for (const row of [...settings, ...teamRows]) numbers.add(row.number);
-  return [...numbers].sort();
+  return { numbers: [...numbers].sort(), noActiveSender };
 }
 
 export async function syncSmsOptoutNumbers(
   deps: { gateway?: SmsGateway } = {},
 ): Promise<SmsOptoutSyncResult> {
   const gateway = deps.gateway ?? getRealSmsGateway() ?? fakeSmsGateway;
-  const senders = await loadOptoutSenderNumbers(gateway);
+  const { numbers: senders, noActiveSender } = await loadOptoutSenderNumbers(gateway);
+  if (noActiveSender) {
+    logger.warn(
+      { gatewayKind: gateway.kind, senderCount: senders.length },
+      '[sms-optout-sync] 솔라피에 쓸 수 있는 발신번호가 없다 — 오늘 080 가져오기는 빈 목록이어도 확인할 수 없다',
+    );
+  }
 
   // 쪽마다 커밋하므로 누계도 쪽마다 더한다 — 뒤 쪽에서 실패해도 앞 쪽에서 넣은 건수가 남는다.
   const totals = { fetched: 0, added: 0, skipped: 0 };
@@ -93,7 +110,7 @@ export async function syncSmsOptoutNumbers(
     }
   }
 
-  return { ...totals, senderCount: senders.length, failedSenderCount, gatewayKind: gateway.kind };
+  return { ...totals, senderCount: senders.length, failedSenderCount, noActiveSender, gatewayKind: gateway.kind };
 }
 
 /** 발신번호 하나의 080 목록을 쪽마다 끝까지 읽어 넣는다 — 누계(`totals`)는 쪽마다 더한다. */
