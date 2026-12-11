@@ -39,12 +39,13 @@ vi.mock('@/lib/sms/result-classification', async (importOriginal) => {
 });
 
 import { db } from '@/db';
-import { contactPii, contactTargets, surveys as surveysTable } from '@/db/schema';
+import { contactPii, contactTargets, surveys as surveysTable, teams } from '@/db/schema';
 import {
   smsCampaigns,
   smsOptoutNumbers,
   smsRecipients,
   smsSendBatches,
+  smsTeamSenderNumbers,
   smsTemplates,
 } from '@/db/schema/sms';
 import { decryptPii, encryptPii } from '@/lib/crypto/aes';
@@ -78,7 +79,9 @@ import { syncSmsOptoutNumbers } from '@/server/sms/services/optout-sync';
 import { applySmsRecipientResult } from '@/server/sms/services/recipient-transition';
 import { runSmsOptoutSync } from '@/server/workflows/jobs/sms-optout-sync';
 
-import { createInMemorySmsGateway } from '../helpers/in-memory-sms-gateway';
+import { SmsGatewayError } from '@/server/sms/domain/sms-gateway';
+
+import { IN_MEMORY_DEFAULT_SENDER, createInMemorySmsGateway } from '../helpers/in-memory-sms-gateway';
 
 const dbUrl = process.env['DATABASE_URL'] ?? '';
 const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
@@ -692,11 +695,63 @@ run('문자 수신거부 번호 (real local DB)', () => {
     expect(after!.registeredAt.toISOString()).toBe(before!.registeredAt.toISOString());
   });
 
+  it('080 목록은 발신번호마다 따로 — 솔라피에 등록된 번호(만료 포함)와 팀 발신번호 모두에서 가져온다', async () => {
+    const EXPIRED_SENDER = '0200001401';
+    const TEAM_ONLY_SENDER = '0200001402';
+    const [team] = await db
+      .insert(teams)
+      .values({ name: `080-가져오기-팀-${randomUUID().slice(0, 8)}` })
+      .returning({ id: teams.id });
+    await db.insert(smsTeamSenderNumbers).values({ teamId: team!.id, senderNumber: TEAM_ONLY_SENDER });
+    try {
+      const gateway = createInMemorySmsGateway();
+      gateway.setSenderNumbers([
+        { number: IN_MEMORY_DEFAULT_SENDER, status: 'active', expiresAt: null },
+        { number: EXPIRED_SENDER, status: 'inactive', expiresAt: new Date('2026-11-01T00:00:00Z') },
+      ]);
+      const registeredAt = new Date('2026-11-02T00:00:00Z');
+      gateway.setOptoutEntries([{ number: digits(num(144)), registeredAt }], IN_MEMORY_DEFAULT_SENDER);
+      gateway.setOptoutEntries([{ number: digits(num(145)), registeredAt }], EXPIRED_SENDER);
+      gateway.setOptoutEntries([{ number: digits(num(146)), registeredAt }], TEAM_ONLY_SENDER);
+
+      const result = await syncSmsOptoutNumbers({ gateway });
+      expect(result).toMatchObject({ added: 3, failedSenderCount: 0 });
+      expect(await optoutRowsOf(num(144), num(145), num(146))).toHaveLength(3);
+      const asked = gateway.calls.flatMap((c) => (c.method === 'listOptoutNumbers' ? [c.senderNumber] : []));
+      expect(asked).toEqual(expect.arrayContaining([IN_MEMORY_DEFAULT_SENDER, EXPIRED_SENDER, TEAM_ONLY_SENDER]));
+    } finally {
+      await db.delete(teams).where(eq(teams.id, team!.id));
+    }
+  });
+
+  it('번호 하나의 080 목록을 읽지 못해도 다른 번호는 가져오고, 실패한 번호 수를 남긴다', async () => {
+    const OTHER_SENDER = '0200001403';
+    const gateway = createInMemorySmsGateway();
+    gateway.setSenderNumbers([
+      { number: IN_MEMORY_DEFAULT_SENDER, status: 'active', expiresAt: null },
+      { number: OTHER_SENDER, status: 'active', expiresAt: null },
+    ]);
+    gateway.setOptoutEntries([{ number: digits(num(147)), registeredAt: new Date() }], OTHER_SENDER);
+    // 번호는 숫자 순으로 돈다 — 첫 번호(대표)의 조회가 실패한다.
+    gateway.failNext('listOptoutNumbers', new SmsGatewayError('unavailable', '솔라피에 연결하지 못했습니다'));
+    const result = await syncSmsOptoutNumbers({ gateway });
+    expect(result).toMatchObject({ added: 1, failedSenderCount: 1 });
+    expect(await optoutRowsOf(num(147))).toHaveLength(1);
+  });
+
+  it('솔라피 발신번호 목록을 읽지 못하면 DB 의 대표 · 팀 번호만으로 가져온다', async () => {
+    const gateway = createInMemorySmsGateway();
+    gateway.failNext('listSenderNumbers', new SmsGatewayError('unavailable', '솔라피에 연결하지 못했습니다'));
+    gateway.setOptoutEntries([{ number: digits(num(148)), registeredAt: new Date() }], IN_MEMORY_DEFAULT_SENDER);
+    expect(await syncSmsOptoutNumbers({ gateway })).toMatchObject({ added: 1, failedSenderCount: 0 });
+  });
+
   it('연결 전에는 가짜 발송기의 빈 목록이라 잡이 아무것도 넣지 않는다', async () => {
-    expect(await syncSmsOptoutNumbers({ gateway: fakeSmsGateway })).toEqual({
+    expect(await syncSmsOptoutNumbers({ gateway: fakeSmsGateway })).toMatchObject({
       fetched: 0,
       added: 0,
       skipped: 0,
+      failedSenderCount: 0,
       gatewayKind: 'fake',
     });
     // 잡 본문 — 게이트웨이를 주지 않으면 연결 여부로 고른다(지금은 연결 전)

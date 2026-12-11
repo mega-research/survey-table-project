@@ -34,7 +34,7 @@ export type InMemorySmsGatewayCall =
   | { method: 'getDailyQuota' }
   | { method: 'getBalance' }
   | { method: 'getUnitPrice' }
-  | { method: 'listOptoutNumbers' }
+  | { method: 'listOptoutNumbers'; senderNumber: string }
   | { method: 'listSenderNumbers' };
 
 interface StoredMessage {
@@ -71,7 +71,8 @@ export interface InMemorySmsGateway extends SmsGateway {
   setDailyQuota(remaining: number, limit?: number): void;
   setBalance(balance: number): void;
   setUnitPrice(lms: number, rcsLms?: number | null): void;
-  setOptoutEntries(entries: SmsGatewayOptoutEntry[]): void;
+  /** 발신번호 하나의 080 거부 목록 — 기본은 `IN_MEMORY_DEFAULT_SENDER` 의 것 */
+  setOptoutEntries(entries: SmsGatewayOptoutEntry[], senderNumber?: string): void;
   /** 솔라피에 등록된 발신번호 — 기본은 `IN_MEMORY_DEFAULT_SENDER` 하나(ACTIVE) */
   setSenderNumbers(entries: SmsSenderNumberInfo[]): void;
 }
@@ -95,7 +96,7 @@ export function createInMemorySmsGateway(): InMemorySmsGateway {
   let quota = { remaining: 1000, limit: 1000 };
   let balance = 1_000_000;
   let price: { lms: number; rcsLms: number | null } = { lms: 45, rcsLms: null };
-  let optout: SmsGatewayOptoutEntry[] = [];
+  const optoutBySender = new Map<string, SmsGatewayOptoutEntry[]>();
   let senderNumbers: SmsSenderNumberInfo[] = [
     { number: IN_MEMORY_DEFAULT_SENDER, status: 'active', expiresAt: null },
   ];
@@ -210,10 +211,11 @@ export function createInMemorySmsGateway(): InMemorySmsGateway {
       return price;
     },
 
-    async listOptoutNumbers() {
-      calls.push({ method: 'listOptoutNumbers' });
+    async listOptoutNumbers(opts) {
+      const senderNumber = opts.senderNumber.replace(/[^0-9]/g, '');
+      calls.push({ method: 'listOptoutNumbers', senderNumber });
       takeFailure('listOptoutNumbers');
-      return { entries: optout, nextKey: null };
+      return { entries: optoutBySender.get(senderNumber) ?? [], nextKey: null };
     },
 
     async listSenderNumbers() {
@@ -278,8 +280,8 @@ export function createInMemorySmsGateway(): InMemorySmsGateway {
       price = { lms, rcsLms };
     },
 
-    setOptoutEntries(entries) {
-      optout = entries;
+    setOptoutEntries(entries, senderNumber = IN_MEMORY_DEFAULT_SENDER) {
+      optoutBySender.set(senderNumber.replace(/[^0-9]/g, ''), entries);
     },
 
     setSenderNumbers(entries) {

@@ -50,7 +50,6 @@ const WEBHOOK_SECRET = 'test-webhook-secret';
 const CONFIG: SolapiConfig = {
   apiKey: API_KEY,
   apiSecret: API_SECRET,
-  senderNumber: SENDER,
   rcsBrandId: null,
   relay: null,
   readKey: null,
@@ -464,9 +463,9 @@ describe('조회', () => {
     expect(requests[0]?.authorization).toContain('READKEY000000001');
   });
 
-  it('080 목록 — 우리 발신번호의 DENIAL 항목만, 수신번호를 숫자만 남겨 돌려준다', async () => {
+  it('080 목록 — 물은 발신번호의 DENIAL 항목만, 수신번호를 숫자만 남겨 돌려준다', async () => {
     server.use(on('get', '/iam/v1/black', fixtures.blackListFirstPage));
-    const first = await gateway().listOptoutNumbers();
+    const first = await gateway().listOptoutNumbers({ senderNumber: SENDER });
     expect(requests[0]?.query).toEqual({ type: 'DENIAL', senderNumber: SENDER, limit: '500' });
     // 다른 발신번호 · 스팸 신고(SPAM) 항목은 서버가 섞어 줘도 넣지 않는다.
     expect(first.entries).toEqual([
@@ -477,7 +476,7 @@ describe('조회', () => {
 
     server.resetHandlers();
     server.use(on('get', '/iam/v1/black', fixtures.blackListLastPage));
-    const last = await gateway().listOptoutNumbers({ startKey: first.nextKey ?? '' });
+    const last = await gateway().listOptoutNumbers({ senderNumber: SENDER, startKey: first.nextKey ?? '' });
     expect(requests[1]?.query).toEqual({
       type: 'DENIAL',
       senderNumber: SENDER,
@@ -490,9 +489,9 @@ describe('조회', () => {
     });
   });
 
-  it('발신번호 설정에 하이픈이 있어도 숫자만으로 조회한다', async () => {
+  it('발신번호에 하이픈이 있어도 숫자만으로 조회한다', async () => {
     server.use(on('get', '/iam/v1/black', fixtures.blackListLastPage));
-    const page = await gateway({ senderNumber: '02-0000-0000' }).listOptoutNumbers();
+    const page = await gateway().listOptoutNumbers({ senderNumber: '02-0000-0000' });
     expect(requests[0]?.query['senderNumber']).toBe(SENDER);
     expect(page.entries).toHaveLength(1);
   });
@@ -895,16 +894,14 @@ describe('설정 읽기', () => {
     expect(readSolapiConfig(FULL)).toEqual({
       apiKey: API_KEY,
       apiSecret: API_SECRET,
-      senderNumber: null,
       rcsBrandId: null,
       relay: null,
       readKey: null,
     });
   });
 
-  it('옛 발신번호 env 는 080 가져오기에만 남는다 — 있으면 숫자만, 숫자가 없으면 null 이고 연결은 그대로', () => {
-    expect(readSolapiConfig({ ...FULL, SOLAPI_SENDER_NUMBER: '02-0000-0000' })?.senderNumber).toBe(SENDER);
-    expect(readSolapiConfig({ ...FULL, SOLAPI_SENDER_NUMBER: '미정' })).toMatchObject({ senderNumber: null });
+  it('옛 발신번호 env 는 읽지 않는다 — 남아 있어도 설정에 실리지 않는다', () => {
+    expect(readSolapiConfig({ ...FULL, SOLAPI_SENDER_NUMBER: '02-0000-0000' })).toEqual(readSolapiConfig(FULL));
   });
 
   it('고정 IP 중계는 주소 · 토큰 짝으로 켠다 — 주소 끝의 / 는 떼고 https 만 받는다', () => {

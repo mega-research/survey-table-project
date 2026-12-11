@@ -1,10 +1,12 @@
 import 'server-only';
 
 import { db } from '@/db';
+import { smsSettings, smsTeamSenderNumbers } from '@/db/schema/sms';
+import { logger } from '@/lib/logger';
 import { retryOnTxConflict } from '@/lib/pg-error';
 import { normalizeOptoutNumber } from '@/lib/sms/optout-number';
 
-import type { SmsGateway, SmsGatewayKind } from '../domain/sms-gateway';
+import { type SmsGateway, SmsGatewayError, type SmsGatewayKind } from '../domain/sms-gateway';
 import { getRealSmsGateway } from './gateway';
 import { fakeSmsGateway } from './gateway-fake';
 import { type SmsOptoutEntry, addSmsOptoutNumbers } from './optout-numbers';
@@ -12,12 +14,13 @@ import { type SmsOptoutEntry, addSmsOptoutNumbers } from './optout-numbers';
 /**
  * 솔라피 080 수신거부 목록을 우리 목록으로 가져온다 — 하루 한 번 잡(`smsOptoutSync`)이 부른다.
  *
- * 목록 전체를 쪽마다 읽어 넣는다. 이미 있는 번호는 유일 제약이 건너뛰므로 몇 번을 돌려도 같다.
+ * 발신번호마다(솔라피는 080 거부를 번호마다 따로 적는다) 목록 전체를 쪽마다 읽어 넣는다. 이미 있는 번호는
+ * 유일 제약이 건너뛰므로 몇 번을 돌려도 같다.
  * 가져오기만 한다 — 솔라피 목록에서 빠진 번호를 우리 목록에서 지우지 않는다(엑셀로 들여온 번호 ·
  * 발송 결과로 들어온 번호가 같은 표에 있고, 해제는 관리자가 목록에서 지울 때만이다).
  *
  * 문자 발송 서비스가 연결되기 전에는 가짜 발송기가 빈 목록을 준다 — 아무것도 하지 않는다.
- * 로그에 남길 것은 건수뿐이다.
+ * 로그에 남길 것은 건수와 발신번호 끝 네 자리뿐이다(받은 휴대폰 번호는 싣지 않는다).
  */
 
 /** 쪽을 끝없이 도는 것을 막는 상한 — 같은 열쇠가 되풀이되거나 응답이 이상할 때 멈춘다. */
@@ -30,15 +33,76 @@ export interface SmsOptoutSyncResult {
   added: number;
   /** 휴대폰 번호 모양이 아니라 넣지 않은 항목 */
   skipped: number;
+  /** 080 목록을 물은 발신번호 수 */
+  senderCount: number;
+  /** 080 목록을 읽지 못한 발신번호 수 — 다음 날 다시 돈다 */
+  failedSenderCount: number;
   /** 어느 구현에서 가져왔는가 — 연결 전에는 가짜(`fake`)라 늘 빈 목록이다 */
   gatewayKind: SmsGatewayKind;
+}
+
+/**
+ * 080 목록을 물을 발신번호 — 솔라피에 등록된 번호 전부(삭제한 번호 말고는 만료 · 심사 중도 — 예전 번호로 받은
+ * 문자를 보고 뒤늦게 080 에 거는 사람이 있다) ∪ DB 의 대표 · 팀 발신번호. 솔라피 목록을 읽지 못하면 DB 번호만.
+ * 숫자 순으로 돈다(로그 · 시험이 같은 순서를 본다).
+ */
+async function loadOptoutSenderNumbers(gateway: SmsGateway): Promise<string[]> {
+  const numbers = new Set<string>();
+  try {
+    for (const entry of await gateway.listSenderNumbers()) numbers.add(entry.number);
+  } catch (error) {
+    logger.warn(
+      { gatewayKind: gateway.kind, errorKind: error instanceof SmsGatewayError ? error.kind : 'unexpected' },
+      '[sms-optout-sync] 솔라피 발신번호 목록 조회 실패 — DB 의 대표 · 팀 번호로만 가져온다',
+    );
+  }
+  const [settings, teamRows] = await Promise.all([
+    db.select({ number: smsSettings.defaultSenderNumber }).from(smsSettings),
+    db.select({ number: smsTeamSenderNumbers.senderNumber }).from(smsTeamSenderNumbers),
+  ]);
+  for (const row of [...settings, ...teamRows]) numbers.add(row.number);
+  return [...numbers].sort();
 }
 
 export async function syncSmsOptoutNumbers(
   deps: { gateway?: SmsGateway } = {},
 ): Promise<SmsOptoutSyncResult> {
   const gateway = deps.gateway ?? getRealSmsGateway() ?? fakeSmsGateway;
+  const senders = await loadOptoutSenderNumbers(gateway);
 
+  let fetched = 0;
+  let added = 0;
+  let skipped = 0;
+  let failedSenderCount = 0;
+
+  for (const senderNumber of senders) {
+    try {
+      const counts = await syncOneSender(gateway, senderNumber);
+      fetched += counts.fetched;
+      added += counts.added;
+      skipped += counts.skipped;
+    } catch (error) {
+      // 번호 하나가 실패해도 다른 번호는 계속한다 — 이미 넣은 쪽은 그대로(넣기만 하므로 다시 돌아도 같다).
+      failedSenderCount++;
+      logger.warn(
+        {
+          gatewayKind: gateway.kind,
+          senderTail: senderNumber.slice(-4),
+          errorKind: error instanceof SmsGatewayError ? error.kind : 'unexpected',
+        },
+        '[sms-optout-sync] 발신번호 하나의 080 목록을 읽지 못했다 — 다음 번호로',
+      );
+    }
+  }
+
+  return { fetched, added, skipped, senderCount: senders.length, failedSenderCount, gatewayKind: gateway.kind };
+}
+
+/** 발신번호 하나의 080 목록을 쪽마다 끝까지 읽어 넣는다. */
+async function syncOneSender(
+  gateway: SmsGateway,
+  senderNumber: string,
+): Promise<{ fetched: number; added: number; skipped: number }> {
   let fetched = 0;
   let added = 0;
   let skipped = 0;
@@ -46,7 +110,7 @@ export async function syncSmsOptoutNumbers(
   const seenKeys = new Set<string>();
 
   for (let pageNo = 0; pageNo < MAX_PAGES; pageNo++) {
-    const page = await gateway.listOptoutNumbers(startKey ? { startKey } : undefined);
+    const page = await gateway.listOptoutNumbers({ senderNumber, ...(startKey ? { startKey } : {}) });
     fetched += page.entries.length;
 
     const entries: SmsOptoutEntry[] = [];
@@ -70,5 +134,5 @@ export async function syncSmsOptoutNumbers(
     startKey = page.nextKey;
   }
 
-  return { fetched, added, skipped, gatewayKind: gateway.kind };
+  return { fetched, added, skipped };
 }

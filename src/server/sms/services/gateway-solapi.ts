@@ -66,12 +66,6 @@ export interface SolapiConfig {
   apiKey: string;
   apiSecret: string;
   /**
-   * 옛 발신번호 env(`SOLAPI_SENDER_NUMBER`) — 숫자만, 없으면 null. **080 가져오기만 읽는다**(티켓 06 이
-   * 모든 발신번호를 돌게 되면 걷는다). 회차의 발신번호는 DB(팀 발신번호 · 대표 발신번호)가 정하고
-   * 메시지마다 `from` 으로 실려 온다 — 이 값으로 메우지 않는다.
-   */
-  senderNumber: string | null;
-  /**
    * RCS 브랜드 id. **이 값 하나가 메시지 타입을 정한다** — 없으면 LMS(기본), 있으면 RCS LMS 로 넣고
    * RCS 를 못 받는 번호에는 솔라피가 LMS 로 대체 발송한다.
    */
@@ -130,7 +124,6 @@ export function readSolapiConfig(
   for (const key of SOLAPI_REQUIRED_ENV) {
     if (envValue(env, key) === '') return null;
   }
-  const senderNumber = digitsOf(envValue(env, 'SOLAPI_SENDER_NUMBER')) || null;
 
   // 짝 설정은 반쪽이면 「연결 전」 — 조용히 솔라피로 바로 가서 403 을 받는 대신 화면 머리에 드러난다.
   const relayUrl = envValue(env, 'SOLAPI_RELAY_URL').replace(/\/+$/, '');
@@ -144,7 +137,6 @@ export function readSolapiConfig(
   return {
     apiKey: envValue(env, 'SOLAPI_API_KEY'),
     apiSecret: envValue(env, 'SOLAPI_API_SECRET'),
-    senderNumber,
     rcsBrandId: envValue(env, SOLAPI_RCS_BRAND_ENV) || null,
     relay: relayUrl === '' ? null : { url: relayUrl, token: relayToken },
     readKey: readApiKey === '' ? null : { apiKey: readApiKey, apiSecret: readApiSecret },
@@ -369,7 +361,6 @@ export function createSolapiSmsGateway(config: SolapiConfig, deps: SolapiGateway
   const now = deps.now ?? (() => new Date());
   const salt = deps.salt ?? (() => randomBytes(16).toString('hex'));
   const timeoutMs = deps.timeoutMs ?? SOLAPI_TIMEOUT_MS;
-  const sender = digitsOf(config.senderNumber);
   const rcsOn = config.rcsBrandId !== null && config.rcsBrandId !== '';
 
   function fail(
@@ -687,6 +678,8 @@ export function createSolapiSmsGateway(config: SolapiConfig, deps: SolapiGateway
     },
 
     async listOptoutNumbers(opts): Promise<SmsGatewayOptoutPage> {
+      const sender = digitsOf(opts.senderNumber);
+      if (sender === '') return { entries: [], nextKey: null };
       const page = await request(
         {
           op: 'listOptoutNumbers',
@@ -697,12 +690,12 @@ export function createSolapiSmsGateway(config: SolapiConfig, deps: SolapiGateway
             type: 'DENIAL',
             senderNumber: sender,
             limit: String(SMS_GATEWAY_LIST_PAGE),
-            startKey: opts?.startKey || undefined,
+            startKey: opts.startKey || undefined,
           },
         },
         blackListSchema,
       );
-      // 우리 발신번호의 080(DENIAL) 항목만 — 서버가 조건을 무시하고 다른 항목을 섞어 줘도 넣지 않는다.
+      // 물은 발신번호의 080(DENIAL) 항목만 — 서버가 조건을 무시하고 다른 항목을 섞어 줘도 넣지 않는다.
       const entries: SmsGatewayOptoutEntry[] = [];
       for (const item of page.blackList) {
         if ((item.type ?? '').toUpperCase() !== 'DENIAL') continue;
@@ -715,7 +708,7 @@ export function createSolapiSmsGateway(config: SolapiConfig, deps: SolapiGateway
           registeredAt: Number.isNaN(registeredAt.getTime()) ? now() : registeredAt,
         });
       }
-      const nextKey = page.nextKey && page.nextKey !== opts?.startKey ? page.nextKey : null;
+      const nextKey = page.nextKey && page.nextKey !== opts.startKey ? page.nextKey : null;
       return { entries, nextKey };
     },
   };

@@ -105,8 +105,11 @@ export interface SmsGateway {
   /** 한 통의 단가(원). RCS 를 켜지 않았으면 rcsLms 는 null */
   getUnitPrice(): Promise<{ lms: number; rcsLms: number | null }>;
 
-  /** 080 수신거부 목록. */
-  listOptoutNumbers(opts?: { startKey?: string }): Promise<SmsGatewayOptoutPage>;
+  /**
+   * 080 수신거부 목록 — 발신번호 하나의 것. 솔라피는 080 거부를 발신번호마다 따로 적으므로 가져오기는
+   * 계정의 발신번호마다 부른다(`optout-sync`).
+   */
+  listOptoutNumbers(opts: { senderNumber: string; startKey?: string }): Promise<SmsGatewayOptoutPage>;
 
   /**
    * 계정에 등록된 발신번호(삭제한 번호 제외) — 번호를 저장할 때의 확인 · 회차를 만들 때 「쓸 수 있는가」
