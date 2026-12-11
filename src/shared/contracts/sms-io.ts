@@ -293,6 +293,8 @@ export interface SmsCampaignListRow {
   costConfirmedAt: Date | null;
   createdAt: Date;
   completedAt: Date | null;
+  /** 회차에 적힌 발신번호(숫자만) — 가짜 발송 회차는 빈 글자. 출처(팀 / 대표)는 싣지 않는다(D19) */
+  senderNumber: string;
 }
 
 /** 문자 회차 상세 머리. */

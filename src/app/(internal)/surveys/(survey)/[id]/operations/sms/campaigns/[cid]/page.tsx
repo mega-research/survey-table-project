@@ -11,6 +11,7 @@ import {
   SmsFallbackChainNotice,
   smsCampaignHeading,
 } from '@/features/operations/sms-campaign/sms-fallback-chain-notice';
+import { SmsSentTextCard } from '@/features/operations/sms-campaign/sms-sent-text-card';
 import { SmsRecipientsTable } from '@/features/operations/sms-campaign/sms-recipients-table';
 import { SmsSimulatedBanner } from '@/features/operations/sms-campaign/sms-simulated-banner';
 import {
@@ -222,29 +223,12 @@ export default async function SmsCampaignDetailPage({ params, searchParams }: Pr
         ) : null}
       </Card>
 
-      <Card className="p-6">
-        <h2 className="text-base font-semibold text-slate-900">보낸 문구</h2>
-        <p className="mt-1 text-xs text-slate-500">
-          발송 시점의 템플릿 글자입니다. 명단 값 치환 · 개인 링크 줄 · 수신거부 문구는 수신자마다
-          붙어 나갔습니다.
-        </p>
-        <dl className="mt-4 space-y-3 text-sm">
-          <div>
-            <dt className="text-xs text-slate-500">제목</dt>
-            <dd className="mt-0.5 text-slate-900">{campaign.titleSnapshot || '—'}</dd>
-          </div>
-          <div>
-            <dt className="text-xs text-slate-500">본문</dt>
-            <dd className="mt-0.5 break-words whitespace-pre-wrap text-slate-900">
-              {campaign.bodySnapshot || '—'}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-slate-500">버튼 이름</dt>
-            <dd className="mt-0.5 text-slate-900">{campaign.buttonLabelSnapshot}</dd>
-          </div>
-        </dl>
-      </Card>
+      <SmsSentTextCard
+        senderNumber={campaign.senderNumber}
+        title={campaign.titleSnapshot}
+        body={campaign.bodySnapshot}
+        buttonLabel={campaign.buttonLabelSnapshot}
+      />
 
       <SmsRecipientsTable
         basePath={`${base}/${campaign.id}`}

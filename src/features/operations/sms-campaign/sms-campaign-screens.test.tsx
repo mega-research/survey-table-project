@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { SmsCampaignListRow, SmsRecipientRow } from '@/shared/contracts/sms-io';
 
 import { SmsCampaignsList } from './sms-campaigns-list';
+import { SmsSentTextCard } from './sms-sent-text-card';
 import { SmsRecipientsTable } from './sms-recipients-table';
 import { SmsSimulatedBanner } from './sms-simulated-banner';
 
@@ -25,6 +26,7 @@ function campaign(overrides: Partial<SmsCampaignListRow>): SmsCampaignListRow {
     costConfirmedAt: null,
     createdAt: new Date('2026-11-10T01:00:00Z'),
     completedAt: null,
+    senderNumber: '0234471087',
     ...overrides,
   };
 }
@@ -107,6 +109,19 @@ describe('문자 회차 목록', () => {
     expect(costOf(provisional!)).toBe('1,350원잠정');
     expect(costOf(confirmed!)).toBe('1,215원');
     expect(costOf(simulated!)).toBe('—');
+  });
+
+  it('「보낸 번호」 열 — 회차에 적힌 번호를 하이픈으로, 가짜 회차처럼 번호가 없으면 대시', () => {
+    render(
+      <SmsCampaignsList
+        surveyId="sv-1"
+        rows={[campaign({ id: 'c-1' }), campaign({ id: 'c-2', runNumber: 2, simulated: true, senderNumber: '' })]}
+      />,
+    );
+    expect(screen.getByRole('columnheader', { name: '보낸 번호' })).toBeInTheDocument();
+    const [first, second] = screen.getAllByRole('row').slice(1);
+    expect(within(first!).getByText('02-3447-1087')).toBeInTheDocument();
+    expect(within(second!).queryByText('02-3447-1087')).toBeNull();
   });
 
   it('회차가 없으면 첫 발송으로 잇는다', () => {
@@ -230,5 +245,23 @@ describe('가짜 발송 배너', () => {
   it('「가짜 발송 — 실제로 나가지 않았습니다」를 글자로 알린다', () => {
     render(<SmsSimulatedBanner />);
     expect(screen.getByRole('status').textContent).toContain('가짜 발송 — 실제로 나가지 않았습니다');
+  });
+});
+
+describe('문자 회차 상세 — 보낸 문구 카드', () => {
+  it('맨 위에 보낸 번호, 그 아래 제목 · 본문 · 버튼 이름 — 출처는 적지 않는다', () => {
+    render(
+      <SmsSentTextCard senderNumber="0234471087" title="설문 안내" body="본문입니다" buttonLabel="참여하기" />,
+    );
+    const terms = screen.getAllByRole('term').map((t) => t.textContent);
+    expect(terms).toEqual(['보낸 번호', '제목', '본문', '버튼 이름']);
+    expect(screen.getByText('02-3447-1087')).toBeInTheDocument();
+    expect(screen.queryByText(/대표 발신번호/)).toBeNull();
+  });
+
+  it('가짜 발송 회차처럼 번호가 없으면 대시', () => {
+    render(<SmsSentTextCard senderNumber="" title="설문 안내" body="본문" buttonLabel="참여하기" />);
+    const numberTerm = screen.getByText('보낸 번호');
+    expect(numberTerm.nextElementSibling?.textContent).toBe('—');
   });
 });

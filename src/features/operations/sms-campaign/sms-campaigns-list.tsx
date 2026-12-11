@@ -4,6 +4,7 @@ import { MessageSquareText } from 'lucide-react';
 
 import { Card } from '@/components/ui/card';
 import { LocalDateTime } from '@/components/ui/local-date-time';
+import { formatSenderNumber } from '@/lib/sms/sender-number';
 import type { SmsCampaignListRow } from '@/shared/contracts/sms-io';
 
 import { SmsSimulatedBadge } from './sms-simulated-banner';
@@ -66,6 +67,9 @@ export function SmsCampaignsList({ surveyId, rows }: Props) {
               비용
             </th>
             <th className="px-3 py-3">상태</th>
+            <th className="px-3 py-3" title="회차에 적힌 발신번호 — 가짜 발송 회차는 번호가 없다">
+              보낸 번호
+            </th>
             <th className="px-3 py-3">보낸 일시</th>
           </tr>
         </thead>
@@ -141,6 +145,11 @@ export function SmsCampaignsList({ surveyId, rows }: Props) {
                     >
                       {status.label}
                     </span>
+                  </Link>
+                </td>
+                <td className="text-sm text-slate-700">
+                  <Link href={href} className="block px-3 py-3 whitespace-nowrap tabular-nums">
+                    {r.senderNumber ? formatSenderNumber(r.senderNumber) : '—'}
                   </Link>
                 </td>
                 <td className="text-xs text-slate-500">

@@ -229,6 +229,7 @@ const listColumns = {
   costConfirmedAt: smsCampaigns.costConfirmedAt,
   createdAt: smsCampaigns.createdAt,
   completedAt: smsCampaigns.completedAt,
+  senderNumber: smsCampaigns.senderNumberSnapshot,
 };
 
 /** 단체 문자 회차 목록 — 최신순. 단건 · 대체 회차는 이 목록에 나오지 않는다. */
