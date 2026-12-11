@@ -18,7 +18,7 @@ import {
 } from '@/shared/contracts/sms-io';
 
 import { type SmsGateway, SmsGatewayError, type SmsSenderNumberInfo } from '../domain/sms-gateway';
-import { getRealSmsGateway } from './gateway';
+import { getRealSmsGateway, isSmsProductionDeploy } from './gateway';
 
 /**
  * 발신번호 등록 · 수정 — 대표 발신번호(`sms_settings`)와 팀 발신번호(`sms_team_sender_numbers`)를 쓰는 길은
@@ -27,7 +27,8 @@ import { getRealSmsGateway } from './gateway';
  *
  * 저장하기 전에 솔라피 발신번호 목록과 대조한다 — DB 는 「솔라피에 등록된 번호」를 막지 못한다. 목록을 받지
  * 못하면 저장하지 않는다(D10 — 확인 못 한 번호를 들이지 않는다). 연결 전(가짜 발송)에는 물을 곳이 없어
- * 대조 없이 받는다 — 로컬 · staging 에서 화면을 눌러 볼 수 있게(PRD 정한 것 5).
+ * 대조 없이 받는다 — 로컬 · staging 에서 화면을 눌러 볼 수 있게(PRD 정한 것 5). 단 운영에서 연결 전이면
+ * 설정 누락이라 저장하지 않는다(Codex 1회차).
  *
  * 변경 이력은 남기지 않는다(D6) — 실제로 나간 번호는 회차마다 적혀 있다. 같은 팀을 동시에 저장하면 나중 것이
  * 이긴다(행 하나 upsert — 교착 없음).
@@ -67,7 +68,12 @@ async function verifySenderNumber(raw: string, deps: SmsSenderSettingsDeps): Pro
   const number = normalizeSenderNumberInput(raw);
   if (number === null) throw reject('invalid_format');
   const gateway = gatewayOf(deps);
-  if (!gateway) return number;
+  if (!gateway) {
+    // 연결 전 — 연습 환경(로컬 · staging)은 대조 없이 받는다. 운영에서 연결이 안 된 것은 설정 누락(웹훅 비밀 ·
+    // 중계 짝)이라 확인하지 못한 번호를 들이지 않는다 — 연결이 돌아온 뒤 그 번호가 모든 회차를 막을 수 있다.
+    if (isSmsProductionDeploy()) throw reject('lookup_failed');
+    return number;
+  }
   const list = await listSenderNumbersOrNull(gateway);
   if (list === null) throw reject('lookup_failed');
   const found = list.find((entry) => entry.number === number);

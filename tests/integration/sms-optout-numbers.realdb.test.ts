@@ -739,6 +739,12 @@ run('문자 수신거부 번호 (real local DB)', () => {
     expect(await optoutRowsOf(num(147))).toHaveLength(1);
   });
 
+  it('솔라피 조회 오류가 아닌 실패(우리 쪽 — DB 쓰기 등)는 삼키지 않고 잡으로 올린다 — 잡이 다시 돈다', async () => {
+    const gateway = createInMemorySmsGateway();
+    gateway.failNext('listOptoutNumbers', new Error('db write failed'));
+    await expect(syncSmsOptoutNumbers({ gateway })).rejects.toThrow('db write failed');
+  });
+
   it('솔라피 발신번호 목록을 읽지 못하면 DB 의 대표 · 팀 번호만으로 가져온다', async () => {
     const gateway = createInMemorySmsGateway();
     gateway.failNext('listSenderNumbers', new SmsGatewayError('unavailable', '솔라피에 연결하지 못했습니다'));

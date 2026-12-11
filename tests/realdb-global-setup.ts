@@ -65,18 +65,30 @@ export default async function realDbGlobalSetup(): Promise<void> {
  * 문자 대표 발신번호 한 줄(0187 `sms_settings`) — 운영 · staging 은 배포 때 손으로 넣는 행이라 재생된 DB 에는
  * 없다. 없으면 회차 만들기가 「발신번호가 정해지지 않았습니다」로 막혀 문자 스위트 전부가 빨개진다.
  * in-memory 게이트웨이가 기본으로 「등록됨」으로 답하는 번호(`IN_MEMORY_DEFAULT_SENDER`)와 같은 값이다.
- * 전사 공통 한 줄이라 스위트가 바꾸면 안 된다 — 바꾼 스위트는 되돌린다. 실행마다 이 값으로 되맞춘다.
+ * 전사 공통 한 줄이라 스위트가 바꾸면 안 된다. 전용 테스트 DB(`pnpm db:isolated`)는 실행마다 이 값으로 되맞추고,
+ * 워크트리가 함께 쓰는 개발 DB(이름 `postgres`)는 이미 있는 행을 건드리지 않는다 — 관리자가 등록한 번호를
+ * 테스트가 바꾸면 안 된다(Codex 1회차). 그 DB 에 다른 번호가 있으면 문자 스위트가 「쓸 번호 없음」으로 깨질 수
+ * 있다 — 실DB 는 전용 DB 에서 돌린다(루트 「개발 스크립트」).
  */
 const REALDB_DEFAULT_SMS_SENDER = '0200000000';
 
 async function seedDefaultSmsSender(url: string): Promise<void> {
   const sql = postgres(url, { prepare: false, max: 1, connect_timeout: 5 });
   try {
-    await sql`
-      insert into public.sms_settings (id, default_sender_number)
-      values (true, ${REALDB_DEFAULT_SMS_SENDER})
-      on conflict (id) do update set default_sender_number = excluded.default_sender_number
-    `;
+    const shared = new URL(url).pathname.replace(/^\//, '') === 'postgres';
+    if (shared) {
+      await sql`
+        insert into public.sms_settings (id, default_sender_number)
+        values (true, ${REALDB_DEFAULT_SMS_SENDER})
+        on conflict (id) do nothing
+      `;
+    } else {
+      await sql`
+        insert into public.sms_settings (id, default_sender_number)
+        values (true, ${REALDB_DEFAULT_SMS_SENDER})
+        on conflict (id) do update set default_sender_number = excluded.default_sender_number
+      `;
+    }
   } finally {
     await sql.end({ timeout: 5 }).catch(() => undefined);
   }

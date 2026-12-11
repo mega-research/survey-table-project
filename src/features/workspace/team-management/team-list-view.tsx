@@ -47,7 +47,9 @@ function CardStats({ items }: { items: { value: number; label: string }[] }) {
  * 팀 카드의 「발신」 줄 — 이 팀 설문의 문자가 어느 번호로 나가는가(시안 ①). 팀 번호가 없으면 대표 발신번호로
  * 나간다. 번호를 바꾸는 곳은 팀 상세 「설정」이다 — 여기는 보여 주기만 한다.
  */
-function TeamSenderLine({ sender, now }: { sender: SmsSenderNumberView | null; now: Date }) {
+function TeamSenderLine({ sender, now }: { sender: SmsSenderNumberView | null | undefined; now: Date }) {
+  // undefined = 현황을 아직 못 받음(조회 중 · 실패) — 「대표로 보냄」이라고 단정하지 않는다.
+  if (sender === undefined) return null;
   return (
     <div className="mt-1 flex items-center gap-2 rounded-md bg-[#F5F7FF] px-2 py-[5px] text-[12px]">
       <span className="font-semibold text-[#6E6E73]">발신</span>
@@ -70,7 +72,8 @@ function TeamCard({
   onDissolve,
 }: {
   team: TeamListItem;
-  sender: SmsSenderNumberView | null;
+  /** null = 팀 번호 없음(대표로) · undefined = 현황을 아직 모름 */
+  sender: SmsSenderNumberView | null | undefined;
   now: Date;
   onDissolve: () => void;
 }) {
@@ -237,7 +240,7 @@ export function TeamListView() {
               <TeamCard
                 key={team.id}
                 team={team}
-                sender={senderByTeam.get(team.id) ?? null}
+                sender={senders.data ? (senderByTeam.get(team.id) ?? null) : undefined}
                 now={now}
                 onDissolve={() => setDissolveTargetId(team.id)}
               />

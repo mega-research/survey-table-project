@@ -175,3 +175,12 @@ describe('TeamListView — 팀 카드의 「발신」 줄', () => {
     expect(within(card).queryByText('대표 발신번호로 보냄')).not.toBeInTheDocument();
   });
 });
+
+describe('TeamListView — 발신번호 현황을 불러오지 못했을 때', () => {
+  it('팀 카드가 「대표 발신번호로 보냄」이라고 단정하지 않는다', () => {
+    useSmsSendersOverview.mockReturnValue({ data: undefined, isLoading: false, error: new Error('x'), refetch: vi.fn() });
+    render(<TeamListView />);
+    const card = screen.getByText(TEAM.name).closest('[data-team-card]') as HTMLElement;
+    expect(within(card).queryByText('대표 발신번호로 보냄')).not.toBeInTheDocument();
+  });
+});

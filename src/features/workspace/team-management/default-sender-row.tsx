@@ -39,10 +39,30 @@ export function SenderStatusBadge({ sender, now }: { sender: SmsSenderNumberView
  * 팀 번호가 없거나 쓸 수 없을 때 나가는 번호라 회사 단위 카드에 둔다. 「수정」이 입력칸 하나짜리 창을 연다.
  */
 export function DefaultSenderRow({ now: nowProp }: { now?: Date } = {}) {
-  const { data, isLoading } = useSmsSendersOverview();
+  const { data, isLoading, refetch } = useSmsSendersOverview();
   const [editing, setEditing] = useState(false);
   const now = nowProp ?? new Date();
   const sender = data?.defaultSender ?? null;
+
+  // 현황을 못 받은 것은 「등록되지 않음」이 아니다 — 그렇게 보이면 빈 칸으로 등록해 지금 번호를 덮게 된다.
+  if (!data && !isLoading) {
+    return (
+      <div
+        role="alert"
+        className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-[#FECACA] bg-white px-3 py-[9px]"
+      >
+        <span className="text-[12.5px] font-semibold text-[#374151]">대표 발신번호</span>
+        <span className="text-[12.5px] text-[#B91C1C]">발신번호 현황을 불러오지 못했습니다</span>
+        <button
+          type="button"
+          onClick={() => void refetch()}
+          className="ml-auto rounded-lg border border-[#E5E5EA] bg-white px-3 py-[5px] text-[12.5px] font-semibold text-[#1C1C1E] hover:bg-[#F5F5F7]"
+        >
+          다시 불러오기
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-[#C7D2FE] bg-white px-3 py-[9px]">

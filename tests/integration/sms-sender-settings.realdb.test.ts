@@ -11,7 +11,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { eq } from 'drizzle-orm';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import { db } from '@/db';
 import { teams } from '@/db/schema';
@@ -46,6 +46,8 @@ run('발신번호 등록 · 수정 (real local DB)', () => {
   afterAll(async () => {
     for (const id of createdTeamIds) await db.delete(teams).where(eq(teams.id, id));
   });
+
+  afterEach(() => vi.unstubAllEnvs());
 
   async function newTeam(status: 'active' | 'archived' = 'active'): Promise<string> {
     const [team] = await db
@@ -97,6 +99,28 @@ run('발신번호 등록 · 수정 (real local DB)', () => {
       data: { reason: 'lookup_failed' },
     });
     expect(await defaultNumber()).toBe(before);
+  });
+
+  it('운영에서 솔라피에 연결되지 않았으면(설정 누락) 확인하지 못한 번호를 저장하지 않는다 — 지금 번호는 그대로', async () => {
+    vi.stubEnv('VERCEL_ENV', 'production');
+    const before = await defaultNumber();
+    await expect(setDefaultSmsSender({ number: '0200009997' }, ADMIN_ID, { gateway: null })).rejects.toMatchObject({
+      code: 'SERVICE_UNAVAILABLE',
+      data: { reason: 'lookup_failed' },
+    });
+    const teamId = await newTeam();
+    await expect(
+      setTeamSmsSender({ teamId, number: '0200009997' }, ADMIN_ID, { gateway: null }),
+    ).rejects.toMatchObject({ data: { reason: 'lookup_failed' } });
+    expect(await defaultNumber()).toBe(before);
+  });
+
+  it('연결 전 연습 환경(운영 아님)에서는 대조 없이 받는다 — 로컬 · staging 에서 화면을 눌러 볼 수 있게', async () => {
+    vi.stubEnv('VERCEL_ENV', 'preview');
+    const teamId = await newTeam();
+    await setTeamSmsSender({ teamId, number: '0200009996' }, ADMIN_ID, { gateway: null });
+    const [row] = await db.select().from(smsTeamSenderNumbers).where(eq(smsTeamSenderNumbers.teamId, teamId));
+    expect(row?.senderNumber).toBe('0200009996');
   });
 
   it('대표 발신번호는 비울 수 없다', async () => {

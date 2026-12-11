@@ -78,6 +78,19 @@ describe('DefaultSenderRow — 대표 발신번호 줄', () => {
     expect(screen.queryByText('솔라피에서 만료')).not.toBeInTheDocument();
   });
 
+  it('현황을 불러오지 못하면 「등록되지 않았습니다」가 아니라 실패와 「다시 불러오기」 — 등록 · 수정 창은 열 수 없다', async () => {
+    const refetch = vi.fn();
+    useSmsSendersOverview.mockReturnValue({ data: undefined, isLoading: false, error: new Error('x'), refetch });
+    const user = userEvent.setup();
+    render(<DefaultSenderRow now={NOW} />);
+    expect(screen.getByText('발신번호 현황을 불러오지 못했습니다')).toBeInTheDocument();
+    expect(screen.queryByText(/등록되지 않았습니다/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '등록' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '수정' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '다시 불러오기' }));
+    expect(refetch).toHaveBeenCalled();
+  });
+
   it('대표 발신번호가 없으면 그 사실과 「등록」 버튼', () => {
     useSmsSendersOverview.mockReturnValue({ data: overview({ defaultSender: null }), isLoading: false, error: null });
     render(<DefaultSenderRow now={NOW} />);

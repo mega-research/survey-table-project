@@ -70,19 +70,17 @@ export async function syncSmsOptoutNumbers(
   const gateway = deps.gateway ?? getRealSmsGateway() ?? fakeSmsGateway;
   const senders = await loadOptoutSenderNumbers(gateway);
 
-  let fetched = 0;
-  let added = 0;
-  let skipped = 0;
+  // 쪽마다 커밋하므로 누계도 쪽마다 더한다 — 뒤 쪽에서 실패해도 앞 쪽에서 넣은 건수가 남는다.
+  const totals = { fetched: 0, added: 0, skipped: 0 };
   let failedSenderCount = 0;
 
   for (const senderNumber of senders) {
     try {
-      const counts = await syncOneSender(gateway, senderNumber);
-      fetched += counts.fetched;
-      added += counts.added;
-      skipped += counts.skipped;
+      await syncOneSender(gateway, senderNumber, totals);
     } catch (error) {
-      // 번호 하나가 실패해도 다른 번호는 계속한다 — 이미 넣은 쪽은 그대로(넣기만 하므로 다시 돌아도 같다).
+      // 솔라피 조회 오류만 번호 하나의 실패로 보고 다음 번호로 간다. 우리 쪽 실패(DB 쓰기 등)는 삼키지 않고
+      // 잡으로 올린다 — 잡이 다시 돈다(넣기만 하므로 다시 돌아도 같다).
+      if (!(error instanceof SmsGatewayError)) throw error;
       failedSenderCount++;
       logger.warn(
         {
@@ -95,29 +93,27 @@ export async function syncSmsOptoutNumbers(
     }
   }
 
-  return { fetched, added, skipped, senderCount: senders.length, failedSenderCount, gatewayKind: gateway.kind };
+  return { ...totals, senderCount: senders.length, failedSenderCount, gatewayKind: gateway.kind };
 }
 
-/** 발신번호 하나의 080 목록을 쪽마다 끝까지 읽어 넣는다. */
+/** 발신번호 하나의 080 목록을 쪽마다 끝까지 읽어 넣는다 — 누계(`totals`)는 쪽마다 더한다. */
 async function syncOneSender(
   gateway: SmsGateway,
   senderNumber: string,
-): Promise<{ fetched: number; added: number; skipped: number }> {
-  let fetched = 0;
-  let added = 0;
-  let skipped = 0;
+  totals: { fetched: number; added: number; skipped: number },
+): Promise<void> {
   let startKey: string | undefined;
   const seenKeys = new Set<string>();
 
   for (let pageNo = 0; pageNo < MAX_PAGES; pageNo++) {
     const page = await gateway.listOptoutNumbers({ senderNumber, ...(startKey ? { startKey } : {}) });
-    fetched += page.entries.length;
+    totals.fetched += page.entries.length;
 
     const entries: SmsOptoutEntry[] = [];
     for (const entry of page.entries) {
       const number = normalizeOptoutNumber(entry.number);
       if (number === null) {
-        skipped++;
+        totals.skipped++;
         continue;
       }
       entries.push({ number, registeredAt: entry.registeredAt });
@@ -126,13 +122,11 @@ async function syncOneSender(
       const result = await retryOnTxConflict(() =>
         db.transaction((tx) => addSmsOptoutNumbers(tx, entries, { source: 'solapi_080' })),
       );
-      added += result.added;
+      totals.added += result.added;
     }
 
     if (!page.nextKey || seenKeys.has(page.nextKey)) break;
     seenKeys.add(page.nextKey);
     startKey = page.nextKey;
   }
-
-  return { fetched, added, skipped };
 }
