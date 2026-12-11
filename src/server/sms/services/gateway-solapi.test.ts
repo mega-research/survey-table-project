@@ -257,14 +257,12 @@ describe('그룹 만들기 · 메시지 넣기 · 발송', () => {
     });
   });
 
-  it('회차에 발신번호가 비어 있으면 설정의 발신번호로 보낸다', async () => {
+  it('메시지에 발신번호가 비어 있으면 다른 번호로 메우지 않고 서비스를 부르기 전에 오류를 낸다', async () => {
     server.use(on('put', `/messages/v4/groups/${GROUP_ID}/messages`, fixtures.messagesAddedWithoutCustomFields));
-    await gateway().addMessages(GROUP_ID, [
-      { ...MESSAGES[0]!, from: '' },
-      { ...MESSAGES[1]!, from: '' },
-    ]);
-    const body = requests[0]?.body as { messages: { from: string }[] };
-    expect(body.messages.map((m) => m.from)).toEqual([SENDER, SENDER]);
+    await expect(
+      gateway().addMessages(GROUP_ID, [{ ...MESSAGES[0]!, from: '' }, MESSAGES[1]!]),
+    ).rejects.toThrow(SmsGatewayError);
+    expect(requests).toHaveLength(0);
   });
 
   it('응답에 customFields 가 없으면 넣은 순서로 수신자와 맞춘다', async () => {
@@ -442,6 +440,28 @@ describe('조회', () => {
     server.resetHandlers();
     server.use(on('get', '/pricing/v1/messaging', fixtures.pricing));
     expect(await gateway({ rcsBrandId: 'BRFIXTURE' }).getUnitPrice()).toEqual({ lms: 50, rcsLms: null });
+  });
+
+  it('발신번호 목록 — 숫자만 남기고 ACTIVE 만 active, 그 밖 · 모르는 상태는 inactive · 만료일은 없으면 null', async () => {
+    server.use(on('get', '/senderid/v1/numbers', fixtures.senderIdList));
+    expect(await gateway().listSenderNumbers()).toEqual([
+      { number: SENDER, status: 'active', expiresAt: new Date('2028-12-07T00:00:00.000Z') },
+      { number: '0200002260', status: 'inactive', expiresAt: new Date('2026-12-01T00:00:00.000Z') },
+      { number: '0200002270', status: 'inactive', expiresAt: new Date('2027-06-01T00:00:00.000Z') },
+      { number: '01000002280', status: 'active', expiresAt: null },
+    ]);
+    expect(requests[0]?.method).toBe('GET');
+  });
+
+  it('발신번호 목록은 조회다 — 조회 전용 키가 있으면 그 키로 솔라피에 바로', async () => {
+    server.use(on('get', '/senderid/v1/numbers', fixtures.senderIdList));
+    await gateway({
+      relay: { url: 'https://relay.example.test', token: 'relay-token' },
+      readKey: { apiKey: 'READKEY000000001', apiSecret: 'read-secret' },
+    }).listSenderNumbers();
+    expect(requests[0]?.origin).toBe(SOLAPI_API_BASE_URL);
+    expect(requests[0]?.relayToken).toBeNull();
+    expect(requests[0]?.authorization).toContain('READKEY000000001');
   });
 
   it('080 목록 — 우리 발신번호의 DENIAL 항목만, 수신번호를 숫자만 남겨 돌려준다', async () => {
@@ -868,19 +888,23 @@ describe('설정 읽기', () => {
   const FULL = {
     SOLAPI_API_KEY: API_KEY,
     SOLAPI_API_SECRET: API_SECRET,
-    SOLAPI_SENDER_NUMBER: '02-0000-0000',
     SOLAPI_WEBHOOK_SECRET: WEBHOOK_SECRET,
   };
 
-  it('env 넷이 다 있으면 설정이 나온다 — 발신번호는 숫자만, 기본은 LMS', () => {
+  it('env 셋(키 · 비밀 · 웹훅)이 다 있으면 설정이 나온다 — 발신번호 env 없이, 기본은 LMS', () => {
     expect(readSolapiConfig(FULL)).toEqual({
       apiKey: API_KEY,
       apiSecret: API_SECRET,
-      senderNumber: SENDER,
+      senderNumber: null,
       rcsBrandId: null,
       relay: null,
       readKey: null,
     });
+  });
+
+  it('옛 발신번호 env 는 080 가져오기에만 남는다 — 있으면 숫자만, 숫자가 없으면 null 이고 연결은 그대로', () => {
+    expect(readSolapiConfig({ ...FULL, SOLAPI_SENDER_NUMBER: '02-0000-0000' })?.senderNumber).toBe(SENDER);
+    expect(readSolapiConfig({ ...FULL, SOLAPI_SENDER_NUMBER: '미정' })).toMatchObject({ senderNumber: null });
   });
 
   it('고정 IP 중계는 주소 · 토큰 짝으로 켠다 — 주소 끝의 / 는 떼고 https 만 받는다', () => {
@@ -909,9 +933,6 @@ describe('설정 읽기', () => {
     expect(readSolapiConfig({ ...FULL, [key]: '   ' })).toBeNull();
   });
 
-  it('발신번호에 숫자가 없으면 설정이 없다', () => {
-    expect(readSolapiConfig({ ...FULL, SOLAPI_SENDER_NUMBER: '미정' })).toBeNull();
-  });
 
   it('SOLAPI_RCS_BRAND_ID 하나로 RCS LMS 를 켠다 — 비었으면 LMS', () => {
     expect(readSolapiConfig({ ...FULL, SOLAPI_RCS_BRAND_ID: ' BRFIXTURE ' })?.rcsBrandId).toBe('BRFIXTURE');

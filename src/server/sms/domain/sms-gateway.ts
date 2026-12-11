@@ -107,6 +107,21 @@ export interface SmsGateway {
 
   /** 080 수신거부 목록. */
   listOptoutNumbers(opts?: { startKey?: string }): Promise<SmsGatewayOptoutPage>;
+
+  /**
+   * 계정에 등록된 발신번호(삭제한 번호 제외) — 번호를 저장할 때의 확인 · 회차를 만들 때 「쓸 수 있는가」
+   * · 팀 화면의 만료 표시가 읽는다. 쓸 수 있는 것은 `active` 뿐이다.
+   */
+  listSenderNumbers(): Promise<SmsSenderNumberInfo[]>;
+}
+
+/** 서비스에 등록된 발신번호 하나 — 번호는 숫자만. */
+export interface SmsSenderNumberInfo {
+  number: string;
+  /** 솔라피 ACTIVE 면 active, 그 밖(심사 중 · 만료 · 차단 · 모르는 상태)은 inactive */
+  status: 'active' | 'inactive';
+  /** 만료 시각 — 서비스가 주지 않으면 null */
+  expiresAt: Date | null;
 }
 
 /**

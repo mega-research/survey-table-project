@@ -20,6 +20,7 @@ import {
   type SmsGatewayMessageState,
   type SmsGatewayOptoutEntry,
   type SmsGatewayOptoutPage,
+  type SmsSenderNumberInfo,
 } from '../domain/sms-gateway';
 
 /**
@@ -64,8 +65,12 @@ const SOLAPI_TIMEOUT_MS = 15_000;
 export interface SolapiConfig {
   apiKey: string;
   apiSecret: string;
-  /** 발신번호 — 숫자만 */
-  senderNumber: string;
+  /**
+   * 옛 발신번호 env(`SOLAPI_SENDER_NUMBER`) — 숫자만, 없으면 null. **080 가져오기만 읽는다**(티켓 06 이
+   * 모든 발신번호를 돌게 되면 걷는다). 회차의 발신번호는 DB(팀 발신번호 · 대표 발신번호)가 정하고
+   * 메시지마다 `from` 으로 실려 온다 — 이 값으로 메우지 않는다.
+   */
+  senderNumber: string | null;
   /**
    * RCS 브랜드 id. **이 값 하나가 메시지 타입을 정한다** — 없으면 LMS(기본), 있으면 RCS LMS 로 넣고
    * RCS 를 못 받는 번호에는 솔라피가 LMS 로 대체 발송한다.
@@ -84,13 +89,11 @@ export interface SolapiConfig {
   readKey: { apiKey: string; apiSecret: string } | null;
 }
 
-/** 실제 발송에 필요한 env 넷. 하나라도 빠지면 솔라피 구현은 선택되지 않는다. */
-export const SOLAPI_REQUIRED_ENV = [
-  'SOLAPI_API_KEY',
-  'SOLAPI_API_SECRET',
-  'SOLAPI_SENDER_NUMBER',
-  'SOLAPI_WEBHOOK_SECRET',
-] as const;
+/**
+ * 실제 발송에 필요한 env 셋. 하나라도 빠지면 솔라피 구현은 선택되지 않는다. 발신번호는 env 가 아니라
+ * DB 다(CONTEXT.md 「문자 발신번호」) — 번호가 없으면 회차를 만들 때 막힌다.
+ */
+export const SOLAPI_REQUIRED_ENV = ['SOLAPI_API_KEY', 'SOLAPI_API_SECRET', 'SOLAPI_WEBHOOK_SECRET'] as const;
 
 /** 메시지 타입을 바꾸는 설정 하나(선택) */
 export const SOLAPI_RCS_BRAND_ENV = 'SOLAPI_RCS_BRAND_ID';
@@ -118,7 +121,7 @@ function envValue(env: Record<string, string | undefined>, key: string): string 
 }
 
 /**
- * env 에서 설정을 읽는다. 넷이 다 있어야 한다 — 웹훅 secret 은 이 구현이 쓰지 않지만, 결과를 받을 길
+ * env 에서 설정을 읽는다. 셋이 다 있어야 한다 — 웹훅 secret 은 이 구현이 쓰지 않지만, 결과를 받을 길
  * 없이 발송만 열리면 안 되므로 같이 본다. 하나라도 비었으면 null(가짜 발송 또는 막음).
  */
 export function readSolapiConfig(
@@ -127,8 +130,7 @@ export function readSolapiConfig(
   for (const key of SOLAPI_REQUIRED_ENV) {
     if (envValue(env, key) === '') return null;
   }
-  const senderNumber = digitsOf(envValue(env, 'SOLAPI_SENDER_NUMBER'));
-  if (senderNumber === '') return null;
+  const senderNumber = digitsOf(envValue(env, 'SOLAPI_SENDER_NUMBER')) || null;
 
   // 짝 설정은 반쪽이면 「연결 전」 — 조용히 솔라피로 바로 가서 403 을 받는 대신 화면 머리에 드러난다.
   const relayUrl = envValue(env, 'SOLAPI_RELAY_URL').replace(/\/+$/, '');
@@ -221,6 +223,16 @@ const messageListSchema = z.object({
 const quotaSchema = z.object({ quota: z.number() });
 const balanceSchema = z.object({ balance: z.number(), point: z.number().nullish() });
 const pricingSchema = z.object({ lms: z.number(), rcs_lms: z.number().nullish() });
+
+const senderIdListSchema = z.object({
+  senderIds: z.array(
+    z.object({
+      phoneNumber: z.string(),
+      status: z.string().nullish(),
+      expireAt: z.string().nullish(),
+    }),
+  ),
+});
 
 const blackListSchema = z.object({
   nextKey: z.string().nullish(),
@@ -481,7 +493,7 @@ export function createSolapiSmsGateway(config: SolapiConfig, deps: SolapiGateway
   function toPayload(message: SmsGatewayMessage) {
     return {
       to: digitsOf(message.to),
-      from: digitsOf(message.from) || sender,
+      from: digitsOf(message.from),
       type: rcsOn ? 'RCS_LMS' : 'LMS',
       subject: message.subject,
       text: message.text,
@@ -518,6 +530,12 @@ export function createSolapiSmsGateway(config: SolapiConfig, deps: SolapiGateway
 
     async addMessages(groupId, messages): Promise<SmsGatewayAddResult> {
       if (messages.length === 0) return { accepted: [], rejected: [] };
+      // 발신번호는 회차가 정한다 — 비어 있으면 다른 번호로 메우지 않는다(조용히 엉뚱한 번호로 나가지 않게).
+      // 실제 회차는 번호 없이 만들어지지 않으므로 여기 닿으면 우리 쪽 결함이다.
+      if (messages.some((m) => digitsOf(m.from) === '')) {
+        logger.warn({ op: 'addMessages', messageCount: messages.length }, 'sms gateway: message without sender number');
+        throw gatewayError('invalid_request', 'MissingSenderNumber');
+      }
       const options: RequestOptions = {
         op: 'addMessages',
         kind: 'send',
@@ -646,6 +664,26 @@ export function createSolapiSmsGateway(config: SolapiConfig, deps: SolapiGateway
         pricingSchema,
       );
       return { lms: price.lms, rcsLms: rcsOn ? (price.rcs_lms ?? null) : null };
+    },
+
+    async listSenderNumbers(): Promise<SmsSenderNumberInfo[]> {
+      const { senderIds } = await request(
+        { op: 'listSenderNumbers', kind: 'read', method: 'GET', path: '/senderid/v1/numbers' },
+        senderIdListSchema,
+      );
+      const result: SmsSenderNumberInfo[] = [];
+      for (const item of senderIds) {
+        const number = digitsOf(item.phoneNumber);
+        if (number === '') continue;
+        const expiresAt = item.expireAt ? new Date(item.expireAt) : null;
+        result.push({
+          number,
+          // ACTIVE 만 쓸 수 있다 — 모르는 상태도 넓히지 않고 쓸 수 없는 쪽으로.
+          status: (item.status ?? '').toUpperCase() === 'ACTIVE' ? 'active' : 'inactive',
+          expiresAt: expiresAt && !Number.isNaN(expiresAt.getTime()) ? expiresAt : null,
+        });
+      }
+      return result;
     },
 
     async listOptoutNumbers(opts): Promise<SmsGatewayOptoutPage> {

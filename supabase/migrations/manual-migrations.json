@@ -157,6 +157,7 @@
     "0184_sweep_expired_pii_sms_recipients",
     "0183_sms_optout_numbers",
     "0185_sms_campaign_zero_cost_backfill",
-    "0186_sms_billing_settlements"
+    "0186_sms_billing_settlements",
+    "0187_sms_sender_numbers"
   ]
 }

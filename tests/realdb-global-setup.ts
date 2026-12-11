@@ -40,7 +40,10 @@ export default async function realDbGlobalSetup(): Promise<void> {
     await sql.end({ timeout: 5 }).catch(() => undefined);
   }
 
-  if (actual === expected) return;
+  if (actual === expected) {
+    await seedDefaultSmsSender(url);
+    return;
+  }
 
   const dbName = new URL(url).pathname.replace(/^\//, '');
   // 던지지 않고 찍고 끝낸다 — 던지면 vitest 가 내부 스택 열 줄을 붙여 정작 할 일이 묻힌다.
@@ -56,4 +59,25 @@ export default async function realDbGlobalSetup(): Promise<void> {
     ].join('\n'),
   );
   process.exit(1);
+}
+
+/**
+ * 문자 대표 발신번호 한 줄(0187 `sms_settings`) — 운영 · staging 은 배포 때 손으로 넣는 행이라 재생된 DB 에는
+ * 없다. 없으면 회차 만들기가 「발신번호가 정해지지 않았습니다」로 막혀 문자 스위트 전부가 빨개진다.
+ * in-memory 게이트웨이가 기본으로 「등록됨」으로 답하는 번호(`IN_MEMORY_DEFAULT_SENDER`)와 같은 값이다.
+ * 전사 공통 한 줄이라 스위트가 바꾸면 안 된다 — 바꾼 스위트는 되돌린다. 실행마다 이 값으로 되맞춘다.
+ */
+const REALDB_DEFAULT_SMS_SENDER = '0200000000';
+
+async function seedDefaultSmsSender(url: string): Promise<void> {
+  const sql = postgres(url, { prepare: false, max: 1, connect_timeout: 5 });
+  try {
+    await sql`
+      insert into public.sms_settings (id, default_sender_number)
+      values (true, ${REALDB_DEFAULT_SMS_SENDER})
+      on conflict (id) do update set default_sender_number = excluded.default_sender_number
+    `;
+  } finally {
+    await sql.end({ timeout: 5 }).catch(() => undefined);
+  }
 }

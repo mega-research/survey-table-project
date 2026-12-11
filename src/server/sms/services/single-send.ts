@@ -46,9 +46,11 @@ import {
 } from './campaigns';
 import { requireSmsLinkBaseUrl } from './link-base';
 import { buildSmsRecipientMessage } from './recipient-message';
+import { SMS_NO_SENDER_MESSAGE, resolveSurveySmsSender } from './sender-numbers';
 import {
   type SmsSendAvailabilityDeps,
   type SmsSendFundsLookup,
+  preloadSmsActiveSenders,
   preloadSmsSendFunds,
   resolveSmsSendAvailability,
 } from './send-availability';
@@ -223,6 +225,7 @@ async function insertSingleCampaign(
   input: SendSingleSmsInput,
   userId: string,
   funds: SmsSendFundsLookup,
+  activeSenders: ReadonlySet<string> | null,
   deps: SmsSendAvailabilityDeps,
 ): Promise<CreatedCampaign> {
   const linkBaseUrl = requireSmsLinkBaseUrl();
@@ -279,6 +282,11 @@ async function insertSingleCampaign(
     });
     if (isSmsMessageTooLong(message)) throw new SmsCampaignInputError(TOO_LONG_MESSAGE);
 
+    // g2. 발신번호 — 단체와 같은 판정(설문의 지금 팀의 번호 → 대표 발신번호). 창을 연 뒤 바뀌었을 수 있어
+    //     창에 보인 번호가 아니라 지금 판정을 적는다(D14 와 같은 결).
+    const sender = await resolveSurveySmsSender(tx, input.surveyId, activeSenders);
+    if (sender.kind === 'blocked') throw new SmsCampaignInputError(SMS_NO_SENDER_MESSAGE);
+
     // h. 회차 · 묶음 · 수신자 — 한 트랜잭션. 스냅샷은 필드를 하나씩 적는다(spread 금지).
     const [campaign] = await tx
       .insert(smsCampaigns)
@@ -292,7 +300,7 @@ async function insertSingleCampaign(
         titleSnapshot: template.title,
         bodySnapshot: template.body,
         buttonLabelSnapshot: template.buttonLabel,
-        senderNumberSnapshot: simulated ? '' : (process.env['SOLAPI_SENDER_NUMBER'] ?? ''),
+        senderNumberSnapshot: simulated ? '' : sender.number,
         createdBy: userId,
         fallbackEnabled: input.fallbackEnabled ?? true,
         simulated,
@@ -350,9 +358,10 @@ export async function sendSingleSms(
   const at: SmsSendAvailabilityDeps = { ...deps, now: deps.now ?? new Date() };
   // 한도 · 잔액 · 단가는 트랜잭션 밖에서 읽는다 — 외부 호출을 잠금 아래에 두지 않는다.
   const funds = await preloadSmsSendFunds(at);
+  const activeSenders = await preloadSmsActiveSenders(at);
   let created: CreatedCampaign;
   try {
-    created = await insertSingleCampaign(input, userId, funds, at);
+    created = await insertSingleCampaign(input, userId, funds, activeSenders, at);
   } catch (err) {
     // 동시에 들어온 같은 요청 — 유일 제약이 진 쪽을 막았다. 이긴 쪽 회차를 돌려준다.
     if (!isUniqueViolation(err)) throw err;

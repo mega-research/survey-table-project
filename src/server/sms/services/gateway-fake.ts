@@ -201,4 +201,10 @@ export const fakeSmsGateway: SmsGateway = {
   async listOptoutNumbers() {
     return { entries: [], nextKey: null };
   },
+
+  // 연결 전에는 솔라피에 물을 곳이 없다 — 빈 목록이다. 회차를 만들 때는 실제 게이트웨이가 없으면 솔라피
+  // 확인을 하지 않고 저장된 번호를 그대로 쓰므로(`preloadSmsActiveSenders`) 이 목록을 읽지 않는다.
+  async listSenderNumbers() {
+    return [];
+  },
 };

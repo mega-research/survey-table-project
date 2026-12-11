@@ -28,6 +28,7 @@ import type {
 
 import { contactTargets } from './contacts';
 import { surveys } from './surveys';
+import { teams } from './workspace';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 문자 발송 — 메일 표를 같이 쓰지 않는 전용 표(ADR-0037). 채널과 무관한 열은 메일 표와 이름 · 뜻이 같다.
@@ -327,6 +328,53 @@ export const smsOptoutNumbers = pgTable(
     sourceCheck: check(
       'sms_optout_numbers_source_check',
       sql`${table.source} IN ('import', 'solapi_080', 'send_result')`,
+    ),
+  }),
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// sms_settings · sms_team_sender_numbers — 문자 발신번호(0187). CONTEXT.md 「문자 발신번호」.
+// 회차를 만들 때 설문의 지금 팀의 번호 → 대표 발신번호 순으로 골라 sms_campaigns.sender_number_snapshot 에
+// 적는다(판정은 lib/sms/sender-number). 번호는 숫자만. 쓰는 길은 sms.senders.setDefault · setTeam 둘뿐 —
+// 둘 다 저장 전에 솔라피 목록과 대조한다(DB 는 「솔라피에 등록된 번호」를 막지 못한다).
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** 문자 설정 한 줄 — `id` 는 늘 true 라 행이 둘이 될 수 없다. 행이 없으면 대표 발신번호가 없다. */
+export const smsSettings = pgTable(
+  'sms_settings',
+  {
+    id: boolean('id').primaryKey().default(true),
+    /** 대표 발신번호 — 숫자만 */
+    defaultSenderNumber: text('default_sender_number').notNull(),
+    /** 마지막으로 바꾼 슈퍼어드민(기록용, FK 없음) */
+    updatedBy: uuid('updated_by'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    singleRow: check('sms_settings_single_row', sql`${table.id}`),
+    numberCheck: check(
+      'sms_settings_default_sender_number_check',
+      sql`${table.defaultSenderNumber} ~ '^[0-9]{8,12}$'`,
+    ),
+  }),
+);
+
+/** 팀 발신번호 — 팀마다 하나(팀 id 가 기본 키). 지우면 그 팀은 대표 발신번호로. 팀끼리 같은 번호 허용. */
+export const smsTeamSenderNumbers = pgTable(
+  'sms_team_sender_numbers',
+  {
+    teamId: uuid('team_id')
+      .primaryKey()
+      .references(() => teams.id, { onDelete: 'cascade' }),
+    /** 숫자만 */
+    senderNumber: text('sender_number').notNull(),
+    updatedBy: uuid('updated_by'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    numberCheck: check(
+      'sms_team_sender_numbers_sender_number_check',
+      sql`${table.senderNumber} ~ '^[0-9]{8,12}$'`,
     ),
   }),
 );

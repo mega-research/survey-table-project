@@ -84,14 +84,9 @@ describe('문자 게이트웨이 고르기', () => {
     expect(getSmsGatewayFor({ simulated: true }).kind).toBe('fake');
   });
 
-  it('.env.example 에 솔라피 env 넷이 올라 있다', () => {
+  it('.env.example 에 솔라피 env 셋이 올라 있다 — 발신번호는 env 가 아니라 DB', () => {
     const example = readFileSync(join(process.cwd(), '.env.example'), 'utf8');
-    expect(SOLAPI_REQUIRED_ENV).toEqual([
-      'SOLAPI_API_KEY',
-      'SOLAPI_API_SECRET',
-      'SOLAPI_SENDER_NUMBER',
-      'SOLAPI_WEBHOOK_SECRET',
-    ]);
+    expect(SOLAPI_REQUIRED_ENV).toEqual(['SOLAPI_API_KEY', 'SOLAPI_API_SECRET', 'SOLAPI_WEBHOOK_SECRET']);
     for (const key of SOLAPI_REQUIRED_ENV) {
       // 값은 비워 둔다 — 키를 예시 파일에 적지 않는다.
       expect(example).toMatch(new RegExp(`^${key}=\\s*$`, 'm'));

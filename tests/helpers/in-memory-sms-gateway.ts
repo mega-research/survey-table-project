@@ -21,6 +21,7 @@ import {
   type SmsGatewayMessage,
   type SmsGatewayMessageState,
   type SmsGatewayOptoutEntry,
+  type SmsSenderNumberInfo,
 } from '@/server/sms/domain/sms-gateway';
 import type { SmsDeliveryChannel } from '@/shared/contracts/sms';
 
@@ -33,7 +34,8 @@ export type InMemorySmsGatewayCall =
   | { method: 'getDailyQuota' }
   | { method: 'getBalance' }
   | { method: 'getUnitPrice' }
-  | { method: 'listOptoutNumbers' };
+  | { method: 'listOptoutNumbers' }
+  | { method: 'listSenderNumbers' };
 
 interface StoredMessage {
   messageId: string;
@@ -70,7 +72,15 @@ export interface InMemorySmsGateway extends SmsGateway {
   setBalance(balance: number): void;
   setUnitPrice(lms: number, rcsLms?: number | null): void;
   setOptoutEntries(entries: SmsGatewayOptoutEntry[]): void;
+  /** 솔라피에 등록된 발신번호 — 기본은 `IN_MEMORY_DEFAULT_SENDER` 하나(ACTIVE) */
+  setSenderNumbers(entries: SmsSenderNumberInfo[]): void;
 }
+
+/**
+ * in-memory 게이트웨이가 기본으로 「등록됨(ACTIVE)」으로 답하는 발신번호 — 실DB 전역 준비
+ * (`tests/realdb-global-setup.ts`)가 같은 번호를 대표 발신번호로 넣어 둔다.
+ */
+export const IN_MEMORY_DEFAULT_SENDER = '0200000000';
 
 export function createInMemorySmsGateway(): InMemorySmsGateway {
   const calls: InMemorySmsGatewayCall[] = [];
@@ -86,6 +96,9 @@ export function createInMemorySmsGateway(): InMemorySmsGateway {
   let balance = 1_000_000;
   let price: { lms: number; rcsLms: number | null } = { lms: 45, rcsLms: null };
   let optout: SmsGatewayOptoutEntry[] = [];
+  let senderNumbers: SmsSenderNumberInfo[] = [
+    { number: IN_MEMORY_DEFAULT_SENDER, status: 'active', expiresAt: null },
+  ];
 
   function takeFailure(method: InMemorySmsGatewayCall['method']): void {
     const queue = failures.get(method);
@@ -203,6 +216,12 @@ export function createInMemorySmsGateway(): InMemorySmsGateway {
       return { entries: optout, nextKey: null };
     },
 
+    async listSenderNumbers() {
+      calls.push({ method: 'listSenderNumbers' });
+      takeFailure('listSenderNumbers');
+      return senderNumbers.map((entry) => ({ ...entry }));
+    },
+
     messagesIn(groupId) {
       return (groups.get(groupId)?.messages ?? []).map((m) => m.message);
     },
@@ -261,6 +280,10 @@ export function createInMemorySmsGateway(): InMemorySmsGateway {
 
     setOptoutEntries(entries) {
       optout = entries;
+    },
+
+    setSenderNumbers(entries) {
+      senderNumbers = entries.map((entry) => ({ ...entry }));
     },
   };
 }

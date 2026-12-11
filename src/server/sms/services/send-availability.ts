@@ -115,6 +115,32 @@ export async function preloadSmsSendFunds(
   return ctx.practice ? readFunds(fakeSmsGateway) : null;
 }
 
+/**
+ * 솔라피에서 쓸 수 있는(ACTIVE) 발신번호들을 미리 읽는다 — 쓰기 트랜잭션을 열기 **전에** 부른다
+ * (판정은 `lib/sms/sender-number`, 재료는 `sender-numbers.ts`). null 이면 확인하지 않고 저장된 번호를
+ * 그대로 쓴다: 연결 전(물을 곳이 없다) · 야간(어차피 막힌다 — 한도 · 잔액처럼 묻지 않는다) · 조회 실패(D10).
+ */
+export async function preloadSmsActiveSenders(
+  deps: SmsSendAvailabilityDeps = {},
+): Promise<ReadonlySet<string> | null> {
+  const ctx = sendContext(deps);
+  if (!ctx.realGateway) return null;
+  if (ctx.forceNight || isSmsNightTime(ctx.now)) return null;
+  try {
+    const numbers = await ctx.realGateway.listSenderNumbers();
+    return new Set(numbers.filter((n) => n.status === 'active').map((n) => n.number));
+  } catch (error) {
+    logger.warn(
+      {
+        gatewayKind: ctx.realGateway.kind,
+        errorKind: error instanceof SmsGatewayError ? error.kind : 'unexpected',
+      },
+      '[sms-sender] 솔라피 발신번호 목록 조회 실패 — 저장된 번호를 확인 없이 쓴다',
+    );
+    return null;
+  }
+}
+
 export interface ResolveSmsSendAvailabilityInput {
   surveyId: string;
   /** 회차의 파티션 */

@@ -467,6 +467,67 @@ export const blackListLastPage = doc(BLACK_DOC, 200, {
   ],
 });
 
+const SENDERID_DOC = 'https://solapi.com/developers/api/managementSenderid-getSenderids';
+
+/**
+ * `GET /senderid/v1/numbers` — 계정에 등록된 발신번호 전부(삭제한 번호 제외). ACTIVE 하나 · 만료 하나 ·
+ * 문서에 없는 상태 하나 · 만료일이 없는(null) ACTIVE 하나. `limit` 의 「기본값 5」는 2026-11 한도 개편 전
+ * 문서가 남은 것으로 보인다 — 읽지 않는다.
+ */
+export const senderIdList = doc(SENDERID_DOC, 200, {
+  accountId: '24010100001234',
+  limit: 5,
+  senderIds: [
+    {
+      handleKey: 'SI01FIXTURE0000000000000000001',
+      phoneNumber: FIXTURE_SENDER_NUMBER,
+      status: 'ACTIVE',
+      method: 'DOCUMENT',
+      expireAt: '2028-12-07T00:00:00.000Z',
+      necessaryMeasures: [],
+      consignment: false,
+      dateCreated: '2026-12-07T00:00:00.000Z',
+      dateUpdated: '2026-12-07T00:00:00.000Z',
+    },
+    {
+      handleKey: 'SI01FIXTURE0000000000000000002',
+      phoneNumber: '02-0000-2260',
+      status: 'EXPIRED',
+      method: 'DOCUMENT',
+      expireAt: '2026-12-01T00:00:00.000Z',
+      necessaryMeasures: [],
+      consignment: false,
+      dateCreated: '2024-12-01T00:00:00.000Z',
+      dateUpdated: '2026-12-01T00:00:00.000Z',
+    },
+    {
+      handleKey: 'SI01FIXTURE0000000000000000003',
+      phoneNumber: '0200002270',
+      status: 'SOMETHING_NEW',
+      method: 'SELF-CERT',
+      expireAt: '2027-06-01T00:00:00.000Z',
+      necessaryMeasures: [],
+      consignment: false,
+      dateCreated: '2026-06-01T00:00:00.000Z',
+      dateUpdated: '2026-06-01T00:00:00.000Z',
+    },
+    {
+      handleKey: 'SI01FIXTURE0000000000000000004',
+      phoneNumber: '01000002280',
+      status: 'ACTIVE',
+      method: 'ADMIN',
+      expireAt: null,
+      necessaryMeasures: [],
+      consignment: false,
+      dateCreated: '2026-06-01T00:00:00.000Z',
+      dateUpdated: '2026-06-01T00:00:00.000Z',
+    },
+  ],
+  limitationDocuments: [],
+  dateCreated: '2026-01-01T00:00:00.000Z',
+  dateUpdated: '2026-12-07T00:00:00.000Z',
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // 오류 응답 — 본문은 `{ errorCode, errorMessage }`(SDK `ErrorResponse`). HTTP 상태는 인증 · 429 만
 // 문서에 있고 나머지는 문서에 없어 짐작이다.
@@ -574,6 +635,7 @@ export const ALL_SOLAPI_FIXTURES: Record<string, SolapiFixture> = {
   pricingWithRcs,
   blackListFirstPage,
   blackListLastPage,
+  senderIdList,
   errorInvalidApiKey,
   errorSignatureDoesNotMatch,
   errorRequestTimeTooSkewed,

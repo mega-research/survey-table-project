@@ -9,8 +9,9 @@ import { createSolapiSmsGateway, readSolapiConfig } from './gateway-solapi';
 /**
  * 문자 게이트웨이 고르기 — 어느 구현으로 보내는가를 한 곳이 정한다.
  *
- * 실제 구현(솔라피 — `gateway-solapi`)은 env 넷(SOLAPI_API_KEY · SOLAPI_API_SECRET ·
- * SOLAPI_SENDER_NUMBER · SOLAPI_WEBHOOK_SECRET)이 다 있을 때만 선택된다. 하나라도 빠지면 null 이고
+ * 실제 구현(솔라피 — `gateway-solapi`)은 env 셋(SOLAPI_API_KEY · SOLAPI_API_SECRET ·
+ * SOLAPI_WEBHOOK_SECRET)이 다 있을 때만 선택된다(발신번호는 env 가 아니라 DB — CONTEXT.md 「문자 발신번호」).
+ * 하나라도 빠지면 null 이고
  * 「연결 전」이다 — 발송 가능 판정(`services/send-availability` → `lib/sms/send-availability`)이 가짜
  * 발송 또는 막음으로 가른다.
  * 메시지 타입(LMS ↔ RCS LMS)은 선택 env SOLAPI_RCS_BRAND_ID 하나가 정한다(없으면 LMS).
