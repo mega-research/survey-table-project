@@ -179,6 +179,23 @@ export const smsSendQuoteSchema = z.object({
 export type SmsSendQuote = z.infer<typeof smsSendQuoteSchema>;
 
 /**
+ * 이번 문자가 어느 번호로 나가는가 — 회차를 만들 때와 같은 판정(`lib/sms/sender-number`의 `resolveSmsSender`):
+ * 설문의 지금 팀의 번호 → 대표 발신번호. `teamNumberUnusable` 은 있던 팀 번호를 솔라피에서 쓸 수 없어 대표로
+ * 넘어갔을 때만(노란 안내 재료). 쓸 번호가 없으면 막힘 — 발송 버튼이 꺼진다. 출처(팀 / 대표)는 화면에
+ * 보이지 않는다(D19) — 번호 한 줄과 예외 안내뿐이다.
+ */
+export const smsSenderCheckSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('ok'),
+    /** 숫자만 */
+    number: z.string(),
+    teamNumberUnusable: z.object({ teamName: z.string(), teamNumber: z.string() }).nullable(),
+  }),
+  z.object({ kind: z.literal('blocked'), reason: z.literal('no_sender') }),
+]);
+export type SmsSenderCheck = z.infer<typeof smsSenderCheckSchema>;
+
+/**
  * 지금 보내면 어떻게 되는가 — 발송 확인 창이 그대로 그린다.
  * real 실제로 나감 · simulated 가짜 발송 · blocked 막힘(이유와 문구가 같이 온다).
  * `quote` 는 한도 · 잔액을 읽었을 때만 있다(가짜 발송 · 야간에는 없다).
@@ -202,6 +219,8 @@ export const preflightSmsCampaignResultSchema = z.object({
   isTest: z.boolean(),
   /** 발송 가능 판정 — 야간 · 한도 · 잔액과 예상 비용 */
   send: smsSendCheckSchema,
+  /** 어느 번호로 나가는가 */
+  sender: smsSenderCheckSchema,
 });
 export type PreflightSmsCampaignResult = z.infer<typeof preflightSmsCampaignResultSchema>;
 
@@ -391,6 +410,8 @@ export const singleSmsOptionsResultSchema = z.object({
     z.object({ kind: z.literal('simulated') }),
     z.object({ kind: z.literal('blocked'), message: z.string() }),
   ]),
+  /** 어느 번호로 나가는가 — 단체와 같은 판정 */
+  sender: smsSenderCheckSchema,
 });
 export type SingleSmsOptionsResult = z.infer<typeof singleSmsOptionsResultSchema>;
 

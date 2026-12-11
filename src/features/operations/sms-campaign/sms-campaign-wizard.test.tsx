@@ -3,7 +3,12 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { SmsCandidateRow, SmsSendCheck, SmsTemplateRow } from '@/shared/contracts/sms-io';
+import type {
+  PreflightSmsCampaignResult,
+  SmsCandidateRow,
+  SmsSendCheck,
+  SmsTemplateRow,
+} from '@/shared/contracts/sms-io';
 
 const { fetchIdsMock, createMock, preflightMock, pushMock } = vi.hoisted(() => ({
   fetchIdsMock: vi.fn(),
@@ -85,6 +90,7 @@ const preflightResult = (
     excluded: counts,
     isTest: false,
     send: simulatedSend as SmsSendCheck,
+    sender: { kind: 'ok' as const, number: '0234471087', teamNumberUnusable: null },
   };
 };
 
@@ -489,9 +495,17 @@ describe('SmsCampaignWizard', () => {
   // 발송 확인 창의 네 경우 — 정상 · 한도 초과 · 잔액 부족 · 야간
   // ───────────────────────────────────────────────────────────────────────────
 
-  async function openConfirmWith(send: SmsSendCheck, over: { isTest?: boolean } = {}) {
+  async function openConfirmWith(
+    send: SmsSendCheck,
+    over: { isTest?: boolean; sender?: PreflightSmsCampaignResult['sender'] } = {},
+  ) {
     const user = userEvent.setup();
-    preflightMock.mockResolvedValue({ ...preflightResult(3), send, isTest: over.isTest ?? false });
+    preflightMock.mockResolvedValue({
+      ...preflightResult(3),
+      send,
+      isTest: over.isTest ?? false,
+      ...(over.sender ? { sender: over.sender } : {}),
+    });
     renderWizard({ kind: send.kind === 'simulated' ? 'simulated' : 'real' });
     await selectFirst(user);
     await user.click(sendButton());
@@ -510,6 +524,38 @@ describe('SmsCampaignWizard', () => {
     expect(funds.textContent).toContain('오늘 남은 한도700건');
     expect(within(dialog).queryByRole('alert')).toBeNull();
     expect((confirm as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('발신 — 사전 점검 맨 위에 「발신: 번호」 한 줄, 출처(팀 / 대표)는 적지 않는다', async () => {
+    const { dialog } = await openConfirmWith(realSend());
+    expect(within(dialog).getByText('발신: 02-3447-1087')).toBeInTheDocument();
+    expect(within(dialog).queryByText(/대표 발신번호/)).toBeNull();
+  });
+
+  it('발신 — 팀 번호를 솔라피에서 쓸 수 없어 대표로 넘어가면 노란 안내, 발송은 막지 않는다', async () => {
+    const { dialog, confirm } = await openConfirmWith(realSend(), {
+      sender: {
+        kind: 'ok',
+        number: '0234471087',
+        teamNumberUnusable: { teamName: '연구3본부 - 6팀', teamNumber: '0234472260' },
+      },
+    });
+    expect(
+      within(dialog).getByText(
+        '연구3본부 - 6팀 번호(02-3447-2260)를 솔라피에서 쓸 수 없어 대표 발신번호로 보냅니다. 슈퍼어드민에게 알려 주세요.',
+      ),
+    ).toBeInTheDocument();
+    expect((confirm as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('발신 — 쓸 번호가 없으면 막힘 상자와 힌트, 발송을 시작할 수 없다', async () => {
+    const { dialog, confirm } = await openConfirmWith(realSend(), {
+      sender: { kind: 'blocked', reason: 'no_sender' },
+    });
+    const alert = within(dialog).getByRole('alert');
+    expect(alert.textContent).toContain('발신번호가 정해지지 않았습니다');
+    expect(alert.textContent).toContain('슈퍼어드민에게 팀 발신번호나 대표 발신번호를 등록해 달라고 하세요.');
+    expect((confirm as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('한도 초과 — 「오늘은 N건까지」를 보이고 발송을 시작할 수 없다', async () => {

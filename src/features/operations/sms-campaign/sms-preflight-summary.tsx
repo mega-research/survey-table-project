@@ -9,6 +9,8 @@ import {
 } from '@/lib/sms/send-exclusion';
 import type { PreflightSmsCampaignResult } from '@/shared/contracts/sms-io';
 
+import { SMS_NO_SENDER_HINT, SMS_NO_SENDER_REASON, SmsSenderLine } from '../sms-sender-line';
+
 /** 발송 확인 창의 사전 점검 상태 — 창을 열 때마다 새로 받는다. */
 export type SmsPreflightState =
   | { status: 'loading' }
@@ -23,7 +25,10 @@ const fmt = (n: number) => n.toLocaleString('ko-KR');
  */
 export function canSendAfterPreflight(state: SmsPreflightState | null): boolean {
   return (
-    state?.status === 'done' && state.result.sendCount > 0 && state.result.send.kind !== 'blocked'
+    state?.status === 'done' &&
+    state.result.sendCount > 0 &&
+    state.result.send.kind !== 'blocked' &&
+    state.result.sender.kind === 'ok'
   );
 }
 
@@ -70,6 +75,22 @@ export function SmsPreflightSummary({
 
   return (
     <div className="space-y-2 text-sm text-slate-700">
+      {/* 어느 번호로 나가는가 — 회차를 만들 때와 같은 판정(설문의 지금 팀의 번호 → 대표 발신번호). */}
+      <SmsSenderLine sender={result.sender} />
+      {result.sender.kind === 'blocked' ? (
+        <div
+          role="alert"
+          className="flex items-start justify-between gap-3 rounded-md border border-rose-300 bg-rose-50 px-3 py-2 text-rose-800"
+        >
+          <div>
+            <p className="font-medium">{SMS_NO_SENDER_REASON}</p>
+            <p className="mt-0.5 text-xs">{SMS_NO_SENDER_HINT}</p>
+          </div>
+          <Button variant="outline" size="sm" onClick={onRetry}>
+            다시 확인
+          </Button>
+        </div>
+      ) : null}
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
         <dt className="text-slate-500">실제 발송</dt>
         <dd className="font-semibold text-emerald-700">{fmt(result.sendCount)}명</dd>

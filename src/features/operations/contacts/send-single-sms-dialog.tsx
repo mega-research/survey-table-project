@@ -32,6 +32,8 @@ import {
 import type { SingleSmsOptionsResult } from '@/shared/contracts/sms-io';
 import { client } from '@/shared/lib/rpc';
 
+import { SMS_NO_SENDER_HINT, SMS_NO_SENDER_REASON, SmsSenderLine } from '../sms-sender-line';
+
 export interface SmsTemplateOption {
   id: string;
   name: string;
@@ -128,7 +130,7 @@ export function SendSingleSmsDialog({ surveyId, contactTargetId, templates, disa
   const selectedTemplate = templates.find((t) => t.id === templateId) ?? null;
   const selectedNumber = options?.numbers.find((n) => n.columnKey === columnKey) ?? null;
   const hasSelectableNumber = options?.numbers.some((n) => n.selectable) ?? false;
-  const blocked = options?.sendMode.kind === 'blocked';
+  const blocked = options?.sendMode.kind === 'blocked' || options?.sender.kind === 'blocked';
   const canSend =
     selectedTemplate !== null &&
     options !== null &&
@@ -219,6 +221,9 @@ export function SendSingleSmsDialog({ surveyId, contactTargetId, templates, disa
               ))}
             </select>
           </div>
+
+          {/* 어느 번호로 나가는가 — 메일 단건 창의 「수신:」 자리. 발송할 때 서버가 다시 판정한다. */}
+          {options ? <SmsSenderLine sender={options.sender} /> : null}
 
           {fetchState.status === 'loading' && (
             <div
@@ -342,6 +347,14 @@ export function SendSingleSmsDialog({ surveyId, contactTargetId, templates, disa
               className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
             >
               {options.sendMode.message} — 지금은 보낼 수 없습니다.
+            </div>
+          )}
+          {options?.sendMode.kind !== 'blocked' && options?.sender.kind === 'blocked' && (
+            <div
+              role="alert"
+              className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+            >
+              {SMS_NO_SENDER_REASON} — 지금은 보낼 수 없습니다. {SMS_NO_SENDER_HINT}
             </div>
           )}
           {options?.sendMode.kind === 'simulated' && (

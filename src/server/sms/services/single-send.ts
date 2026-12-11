@@ -196,6 +196,8 @@ export async function getSingleSmsOptions(
     { surveyId: input.surveyId, isTest, recipientCount: 1 },
     deps,
   );
+  // 어느 번호로 나가는가 — 단체와 같은 판정. 발송할 때 다시 판정한다(창을 연 뒤 바뀔 수 있다).
+  const sender = await resolveSurveySmsSender(db, input.surveyId, await preloadSmsActiveSenders(deps));
 
   return {
     // 필드를 하나씩 적는다 — 번호 평문이 든 칸(cells)에서 새지 않게.
@@ -218,6 +220,7 @@ export async function getSingleSmsOptions(
       availability.kind === 'blocked'
         ? { kind: 'blocked', message: smsSendBlockMessage(availability) }
         : { kind: availability.kind },
+    sender,
   };
 }
 

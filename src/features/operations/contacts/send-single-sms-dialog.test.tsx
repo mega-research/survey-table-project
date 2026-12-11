@@ -47,6 +47,7 @@ function optionsResult(overrides: Partial<SingleSmsOptionsResult> = {}): SingleS
     contactResult: null,
     isTest: false,
     sendMode: { kind: 'simulated' },
+    sender: { kind: 'ok', number: '0234471087', teamNumberUnusable: null },
     ...overrides,
   };
 }
@@ -287,6 +288,39 @@ describe('SendSingleSmsDialog — 단건 문자 발송 창', () => {
     await openWithTemplate(user);
 
     expect(screen.getByRole('alert')).toHaveTextContent('문자 발송이 설정되지 않았습니다');
+    expect(sendButton()).toBeDisabled();
+  });
+
+  it('템플릿 아래 「발신: 번호」 한 줄 — 출처는 적지 않는다', async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await openDialog(user);
+    expect(screen.getByText('발신: 02-3447-1087')).toBeInTheDocument();
+  });
+
+  it('팀 번호를 못 써 대표로 넘어가면 노란 안내, 보낼 수는 있다', async () => {
+    optionsMock.mockResolvedValue(
+      optionsResult({
+        sender: {
+          kind: 'ok',
+          number: '0234471087',
+          teamNumberUnusable: { teamName: '연구3본부 - 6팀', teamNumber: '0234472260' },
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    renderDialog();
+    await openWithTemplate(user);
+    expect(screen.getByText(/연구3본부 - 6팀 번호\(02-3447-2260\)를 솔라피에서 쓸 수 없어/)).toBeInTheDocument();
+    expect(sendButton()).toBeEnabled();
+  });
+
+  it('쓸 발신번호가 없으면 이유를 글자로 보이고 보낼 수 없다', async () => {
+    optionsMock.mockResolvedValue(optionsResult({ sender: { kind: 'blocked', reason: 'no_sender' } }));
+    const user = userEvent.setup();
+    renderDialog();
+    await openWithTemplate(user);
+    expect(screen.getByRole('alert')).toHaveTextContent('발신번호가 정해지지 않았습니다 — 지금은 보낼 수 없습니다.');
     expect(sendButton()).toBeDisabled();
   });
 

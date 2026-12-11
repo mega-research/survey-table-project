@@ -65,6 +65,7 @@ const optionsResult = {
   sample: { attrs: { 업체명: '가나상사' }, inviteUrl: 'https://survey.example.kr/i/abc', resid: 1 },
   isTest: false,
   sendMode: { kind: 'simulated' as const },
+  sender: { kind: 'ok' as const, number: '0234471087', teamNumberUnusable: null },
 };
 
 describe('sms.single procedures', () => {

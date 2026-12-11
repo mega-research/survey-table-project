@@ -583,12 +583,15 @@ export async function preflightSmsCampaign(
     { surveyId: input.surveyId, isTest, recipientCount: plan.recipients.length },
     deps,
   );
+  // 어느 번호로 나가는가 — 회차 만들기와 같은 판정. 막혀도 점검은 실패하지 않는다(창이 막힘을 보인다).
+  const sender = await resolveSurveySmsSender(db, input.surveyId, await preloadSmsActiveSenders(deps));
   return {
     selectedCount: uniqueTargetIds.length,
     sendCount: plan.recipients.length,
     excluded: plan.excluded,
     isTest,
     send: toSmsSendCheck(availability),
+    sender,
   };
 }
 

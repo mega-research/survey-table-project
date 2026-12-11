@@ -26,9 +26,13 @@ import { blindIndex } from '@/lib/crypto/blind';
 import { inngest } from '@/lib/inngest/client';
 import { maskHint } from '@/lib/crypto/mask-hint';
 import { SmsGatewayError } from '@/server/sms/domain/sms-gateway';
-import { SmsCampaignInputError, createSmsCampaign } from '@/server/sms/services/campaigns';
+import {
+  SmsCampaignInputError,
+  createSmsCampaign,
+  preflightSmsCampaign,
+} from '@/server/sms/services/campaigns';
 import { setTeamSmsSender } from '@/server/sms/services/sender-settings';
-import { sendSingleSms } from '@/server/sms/services/single-send';
+import { getSingleSmsOptions, sendSingleSms } from '@/server/sms/services/single-send';
 
 import { IN_MEMORY_DEFAULT_SENDER, createInMemorySmsGateway } from '../helpers/in-memory-sms-gateway';
 
@@ -203,6 +207,38 @@ run('문자 회차의 발신번호 (real local DB)', () => {
 
     await setTeamSmsSender({ teamId, number: null }, USER_ID, { gateway });
     expect(await senderOf((await bulk(setup, gateway)).campaignId)).toBe(IN_MEMORY_DEFAULT_SENDER);
+  });
+
+  it('사전 점검 · 단건 창이 회차와 같은 판정의 발신번호를 싣는다 — 팀 번호를 못 쓰면 그 사실, 쓸 번호가 없으면 막힘', async () => {
+    const teamId = await newTeam(TEAM_NUMBER);
+    const setup = await newSurvey(teamId);
+    const [team] = await db.select({ name: teams.name }).from(teams).where(eq(teams.id, teamId));
+    const gateway = createInMemorySmsGateway();
+    const preflight = () =>
+      preflightSmsCampaign(
+        { surveyId: setup.surveyId, smsTemplateId: setup.templateId, contactTargetIds: [setup.targetId] },
+        { gateway, now: NOON },
+      );
+    const options = () =>
+      getSingleSmsOptions({ surveyId: setup.surveyId, contactTargetId: setup.targetId }, { gateway, now: NOON });
+
+    gateway.setSenderNumbers([{ number: TEAM_NUMBER, status: 'active', expiresAt: null }]);
+    expect((await preflight()).sender).toEqual({ kind: 'ok', number: TEAM_NUMBER, teamNumberUnusable: null });
+    expect((await options()).sender).toEqual({ kind: 'ok', number: TEAM_NUMBER, teamNumberUnusable: null });
+
+    gateway.setSenderNumbers([
+      { number: TEAM_NUMBER, status: 'inactive', expiresAt: null },
+      { number: IN_MEMORY_DEFAULT_SENDER, status: 'active', expiresAt: null },
+    ]);
+    expect((await preflight()).sender).toEqual({
+      kind: 'ok',
+      number: IN_MEMORY_DEFAULT_SENDER,
+      teamNumberUnusable: { teamName: team!.name, teamNumber: TEAM_NUMBER },
+    });
+
+    gateway.setSenderNumbers([]);
+    expect((await preflight()).sender).toEqual({ kind: 'blocked', reason: 'no_sender' });
+    expect((await options()).sender).toEqual({ kind: 'blocked', reason: 'no_sender' });
   });
 
   it('단건 문자도 같은 판정 — 팀 번호, 쓸 번호가 없으면 거부', async () => {

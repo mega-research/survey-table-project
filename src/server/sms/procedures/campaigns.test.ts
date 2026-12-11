@@ -99,6 +99,7 @@ describe('sms.campaigns procedures', () => {
       },
       isTest: false,
       send: { kind: 'simulated' as const, blockReason: null, blockMessage: null, quote: null },
+      sender: { kind: 'ok' as const, number: '0234471087', teamNumberUnusable: null },
     };
     vi.mocked(svc.preflightSmsCampaign).mockResolvedValue(result);
     const client = createRouterClient({ campaigns }, { context: ctx('admin-1') });
