@@ -13,6 +13,15 @@ import { TeamListView } from './team-list-view';
 
 const { useTeams, setTeamKind } = vi.hoisted(() => ({ useTeams: vi.fn(), setTeamKind: vi.fn() }));
 
+vi.mock('./queries/use-sms-senders', () => ({
+  useSmsSendersOverview: () => ({
+    data: { defaultSender: null, teams: [], lookupFailed: false },
+    isLoading: false,
+    error: null,
+  }),
+  useSetDefaultSmsSender: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}));
+
 vi.mock('./queries/use-teams', () => ({
   useTeams,
   useDissolveTeam: () => ({ mutateAsync: vi.fn(), isPending: false }),

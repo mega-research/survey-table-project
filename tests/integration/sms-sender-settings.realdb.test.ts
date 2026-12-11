@@ -1,0 +1,163 @@
+/**
+ * 발신번호 등록 · 수정 — 대표 발신번호 · 팀 발신번호를 저장할 때 솔라피 목록과 대조한다 (real local DB).
+ *
+ * 티켓 02 · PRD `.scratch/sms-team-sender/PRD.md` 5. 대표 발신번호는 전사 공통 한 줄이라 바꾼 뒤 실DB 전역 준비의
+ * 값(`IN_MEMORY_DEFAULT_SENDER`)으로 되돌린다 — 다른 문자 스위트가 그 값에 기댄다.
+ *
+ * 실행 조건: RUN_REALDB=1 + 로컬 DATABASE_URL. 일반 pnpm test 에서는 스킵.
+ */
+
+import { randomUUID } from 'node:crypto';
+
+import { eq } from 'drizzle-orm';
+import { afterAll, describe, expect, it } from 'vitest';
+
+import { db } from '@/db';
+import { teams } from '@/db/schema';
+import { smsSettings, smsTeamSenderNumbers } from '@/db/schema/sms';
+import { SmsGatewayError } from '@/server/sms/domain/sms-gateway';
+import {
+  getSmsSendersOverview,
+  setDefaultSmsSender,
+  setTeamSmsSender,
+} from '@/server/sms/services/sender-settings';
+
+import { IN_MEMORY_DEFAULT_SENDER, createInMemorySmsGateway } from '../helpers/in-memory-sms-gateway';
+
+const dbUrl = process.env['DATABASE_URL'] ?? '';
+const isLocalDb = dbUrl.includes('127.0.0.1') || dbUrl.includes('localhost');
+const run = process.env['RUN_REALDB'] === '1' && isLocalDb ? describe : describe.skip;
+
+const ADMIN_ID = '00000000-0000-4000-8000-0000000000ab';
+const NEW_DEFAULT = '0200001287';
+const TEAM_NUMBER = '0200001288';
+const EXPIRES = new Date('2027-03-02T00:00:00.000Z');
+
+function gatewayWith(entries: { number: string; status: 'active' | 'inactive' }[]) {
+  const gateway = createInMemorySmsGateway();
+  gateway.setSenderNumbers(entries.map((e) => ({ ...e, expiresAt: EXPIRES })));
+  return gateway;
+}
+
+run('발신번호 등록 · 수정 (real local DB)', () => {
+  const createdTeamIds: string[] = [];
+
+  afterAll(async () => {
+    await db
+      .update(smsSettings)
+      .set({ defaultSenderNumber: IN_MEMORY_DEFAULT_SENDER })
+      .where(eq(smsSettings.id, true));
+    for (const id of createdTeamIds) await db.delete(teams).where(eq(teams.id, id));
+  });
+
+  async function newTeam(status: 'active' | 'archived' = 'active'): Promise<string> {
+    const [team] = await db
+      .insert(teams)
+      .values({ name: `발신번호-저장-팀-${randomUUID().slice(0, 8)}`, status })
+      .returning({ id: teams.id });
+    if (!team) throw new Error('team 삽입 실패');
+    createdTeamIds.push(team.id);
+    return team.id;
+  }
+
+  async function defaultNumber(): Promise<string | undefined> {
+    const [row] = await db.select().from(smsSettings).where(eq(smsSettings.id, true));
+    return row?.defaultSenderNumber;
+  }
+
+  it('솔라피에 ACTIVE 로 등록된 번호면 대표 발신번호를 숫자만으로 저장하고, 현황에 상태 · 만료일이 보인다', async () => {
+    const gateway = gatewayWith([{ number: NEW_DEFAULT, status: 'active' }]);
+    await setDefaultSmsSender({ number: '02-0000-1287' }, ADMIN_ID, { gateway });
+    expect(await defaultNumber()).toBe(NEW_DEFAULT);
+
+    const overview = await getSmsSendersOverview({ gateway });
+    expect(overview.defaultSender).toEqual({
+      number: NEW_DEFAULT,
+      status: 'active',
+      expiresAt: EXPIRES.toISOString(),
+    });
+    expect(overview.lookupFailed).toBe(false);
+  });
+
+  it('저장을 거부하는 넷 — 모양 · 미등록 · 쓸 수 없음 · 조회 실패. 지금 번호는 그대로', async () => {
+    const before = await defaultNumber();
+    const cases: [string, ReturnType<typeof gatewayWith>, string, string][] = [
+      ['내선 1287', gatewayWith([]), 'BAD_REQUEST', 'invalid_format'],
+      ['0200009999', gatewayWith([{ number: NEW_DEFAULT, status: 'active' }]), 'BAD_REQUEST', 'not_registered'],
+      ['0200001289', gatewayWith([{ number: '0200001289', status: 'inactive' }]), 'BAD_REQUEST', 'not_active'],
+    ];
+    for (const [number, gateway, code, reason] of cases) {
+      await expect(setDefaultSmsSender({ number }, ADMIN_ID, { gateway })).rejects.toMatchObject({
+        code,
+        data: { reason },
+      });
+    }
+    const failing = gatewayWith([{ number: '0200001290', status: 'active' }]);
+    failing.failNext('listSenderNumbers', new SmsGatewayError('unavailable', '솔라피에 연결하지 못했습니다'));
+    await expect(setDefaultSmsSender({ number: '0200001290' }, ADMIN_ID, { gateway: failing })).rejects.toMatchObject({
+      code: 'SERVICE_UNAVAILABLE',
+      data: { reason: 'lookup_failed' },
+    });
+    expect(await defaultNumber()).toBe(before);
+  });
+
+  it('대표 발신번호는 비울 수 없다', async () => {
+    await expect(
+      setDefaultSmsSender({ number: '   ' }, ADMIN_ID, { gateway: gatewayWith([]) }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST', data: { reason: 'invalid_format' } });
+  });
+
+  it('팀 번호 — 등록하면 현황의 팀 목록에, 빈 칸으로 저장하면 행이 지워져 대표로 돌아간다', async () => {
+    const teamId = await newTeam();
+    const gateway = gatewayWith([{ number: TEAM_NUMBER, status: 'active' }]);
+
+    await setTeamSmsSender({ teamId, number: '02-0000-1288' }, ADMIN_ID, { gateway });
+    const [row] = await db.select().from(smsTeamSenderNumbers).where(eq(smsTeamSenderNumbers.teamId, teamId));
+    expect(row).toMatchObject({ senderNumber: TEAM_NUMBER, updatedBy: ADMIN_ID });
+    expect((await getSmsSendersOverview({ gateway })).teams).toContainEqual({
+      teamId,
+      number: TEAM_NUMBER,
+      status: 'active',
+      expiresAt: EXPIRES.toISOString(),
+    });
+
+    // 같은 팀을 다시 저장하면 한 행이 바뀐다(upsert)
+    const other = gatewayWith([{ number: NEW_DEFAULT, status: 'active' }]);
+    await setTeamSmsSender({ teamId, number: NEW_DEFAULT }, ADMIN_ID, { gateway: other });
+    expect(
+      await db.select().from(smsTeamSenderNumbers).where(eq(smsTeamSenderNumbers.teamId, teamId)),
+    ).toHaveLength(1);
+
+    await setTeamSmsSender({ teamId, number: null }, ADMIN_ID, { gateway });
+    expect(
+      await db.select().from(smsTeamSenderNumbers).where(eq(smsTeamSenderNumbers.teamId, teamId)),
+    ).toEqual([]);
+  });
+
+  it('팀 번호도 솔라피 대조를 거친다 — 미등록이면 저장하지 않는다', async () => {
+    const teamId = await newTeam();
+    await expect(
+      setTeamSmsSender({ teamId, number: '0200009998' }, ADMIN_ID, { gateway: gatewayWith([]) }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST', data: { reason: 'not_registered' } });
+    expect(
+      await db.select().from(smsTeamSenderNumbers).where(eq(smsTeamSenderNumbers.teamId, teamId)),
+    ).toEqual([]);
+  });
+
+  it('없는 팀 · 해산한 팀에는 번호를 줄 수 없다', async () => {
+    const gateway = gatewayWith([{ number: TEAM_NUMBER, status: 'active' }]);
+    for (const teamId of [randomUUID(), await newTeam('archived')]) {
+      await expect(setTeamSmsSender({ teamId, number: TEAM_NUMBER }, ADMIN_ID, { gateway })).rejects.toMatchObject({
+        code: 'NOT_FOUND',
+      });
+    }
+  });
+
+  it('솔라피 목록을 받지 못하면 현황은 번호만 — 상태는 unknown, lookupFailed', async () => {
+    const gateway = createInMemorySmsGateway();
+    gateway.failNext('listSenderNumbers', new SmsGatewayError('unavailable', '솔라피에 연결하지 못했습니다'));
+    const overview = await getSmsSendersOverview({ gateway });
+    expect(overview.lookupFailed).toBe(true);
+    expect(overview.defaultSender).toMatchObject({ status: 'unknown', expiresAt: null });
+  });
+});

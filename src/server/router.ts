@@ -43,6 +43,7 @@ import { progress } from '@/server/operations/procedures/progress';
 import { scaleMean } from '@/server/operations/procedures/scale-mean';
 import { quota } from '@/server/quota/procedures/quota';
 import { billing as smsBilling } from '@/server/sms/procedures/billing';
+import { senders as smsSenders } from '@/server/sms/procedures/senders';
 import { campaigns as smsCampaigns } from '@/server/sms/procedures/campaigns';
 import { optout as smsOptout } from '@/server/sms/procedures/optout';
 import { single as smsSingle } from '@/server/sms/procedures/single';
@@ -131,6 +132,7 @@ export const router = {
     optout: smsOptout,
     single: smsSingle,
     billing: smsBilling,
+    senders: smsSenders,
   },
   surveyResponse: {
     response,

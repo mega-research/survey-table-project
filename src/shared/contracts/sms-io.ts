@@ -659,3 +659,56 @@ export interface SmsMonthOverview {
   /** 문자를 실제로 보낸 적이 한 번도 없다(빈 상태 문구) */
   hasAnySms: boolean;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 문자 발신번호 — 대표 발신번호 · 팀 발신번호(CONTEXT.md 「문자 발신번호」, `sms.senders.*` 슈퍼어드민 전용)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** 솔라피에서의 상태 — 쓸 수 있음 · 쓸 수 없음(만료 · 심사 중 · 목록에 없음) · 모름(연결 전 · 조회 실패) */
+export const smsSenderStatusValues = ['active', 'inactive', 'unknown'] as const;
+export type SmsSenderStatus = (typeof smsSenderStatusValues)[number];
+
+const smsSenderNumberViewSchema = z.object({
+  /** 숫자만 — 화면은 `formatSenderNumber` 로 하이픈을 넣는다 */
+  number: z.string(),
+  status: z.enum(smsSenderStatusValues),
+  /** 솔라피가 준 만료 시각(ISO) — 모르면 null */
+  expiresAt: z.string().nullable(),
+});
+export type SmsSenderNumberView = z.infer<typeof smsSenderNumberViewSchema>;
+
+export const smsSendersOverviewSchema = z.object({
+  /** 대표 발신번호 — 등록돼 있지 않으면 null */
+  defaultSender: smsSenderNumberViewSchema.nullable(),
+  /** 번호를 등록한 팀만(해산한 팀 제외) */
+  teams: z.array(smsSenderNumberViewSchema.extend({ teamId: z.string() })),
+  /** 솔라피 목록을 받지 못했다 — 상태 · 만료 표시를 생략한다 */
+  lookupFailed: z.boolean(),
+});
+export type SmsSendersOverview = z.infer<typeof smsSendersOverviewSchema>;
+
+export const SetDefaultSmsSenderInput = z.object({ number: z.string().max(40) });
+export type SetDefaultSmsSenderInput = z.infer<typeof SetDefaultSmsSenderInput>;
+
+/** `number` 가 null(빈 칸)이면 팀 번호를 지운다 — 그 팀은 대표 발신번호로 */
+export const SetTeamSmsSenderInput = z.object({
+  teamId: z.string().uuid(),
+  number: z.string().max(40).nullable(),
+});
+export type SetTeamSmsSenderInput = z.infer<typeof SetTeamSmsSenderInput>;
+
+/** 번호 저장을 거부한 이유 — `ORPCError` 의 `data.reason` 으로 실린다 */
+export const smsSenderSaveRejectReasons = [
+  'invalid_format',
+  'not_registered',
+  'not_active',
+  'lookup_failed',
+] as const;
+export type SmsSenderSaveRejectReason = (typeof smsSenderSaveRejectReasons)[number];
+
+export const SMS_SENDER_SAVE_REJECT_MESSAGE: Record<SmsSenderSaveRejectReason, string> = {
+  invalid_format: '전화번호 모양이 아닙니다.',
+  not_registered: '솔라피에 등록되지 않은 번호입니다. 솔라피 콘솔에서 먼저 등록하세요.',
+  not_active: '솔라피에서 쓸 수 없는 번호입니다(만료).',
+  lookup_failed: '솔라피에 확인하지 못했습니다. 잠시 뒤 다시 저장하세요.',
+};

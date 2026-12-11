@@ -55,3 +55,48 @@ export function resolveSmsSender(input: ResolveSmsSenderInput): SmsSenderResolut
 
   return { kind: 'blocked', reason: 'no_sender' };
 }
+
+/**
+ * 입력칸 글자 → 저장할 발신번호(숫자만). 하이픈 · 공백 · 괄호 · 점만 떼고, 그 밖의 글자가 섞였거나
+ * 전화번호 자릿수가 아니면 null — 「전화번호 모양이 아닙니다」. 0 으로 시작하는 8~12자리(지역 · 이동 · 0505)
+ * 또는 1 로 시작하는 8자리(15XX 대표번호). DB CHECK(`^[0-9]{8,12}$`)보다 좁다.
+ */
+export function normalizeSenderNumberInput(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed === '' || /[^0-9\-\s().]/.test(trimmed)) return null;
+  const digits = trimmed.replace(/[^0-9]/g, '');
+  return /^(0[0-9]{8,11}|1[0-9]{7})$/.test(digits) ? digits : null;
+}
+
+/** 숫자만인 발신번호 → 화면 글자(하이픈). 모르는 모양은 그대로 둔다. */
+export function formatSenderNumber(digits: string): string {
+  if (/^1[0-9]{7}$/.test(digits)) return `${digits.slice(0, 4)}-${digits.slice(4)}`;
+  if (digits.startsWith('02')) {
+    if (digits.length === 9) return `02-${digits.slice(2, 5)}-${digits.slice(5)}`;
+    if (digits.length === 10) return `02-${digits.slice(2, 6)}-${digits.slice(6)}`;
+    return digits;
+  }
+  if (/^0[0-9]+$/.test(digits)) {
+    if (digits.length === 10) return `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6)}`;
+    if (digits.length === 11) return `${digits.slice(0, 3)}-${digits.slice(3, 7)}-${digits.slice(7)}`;
+    if (digits.length === 12) return `${digits.slice(0, 4)}-${digits.slice(4, 8)}-${digits.slice(8)}`;
+  }
+  return digits;
+}
+
+/** 만료 경고를 띄우는 날 수 — 만료 30일 전부터(D8). */
+export const SENDER_EXPIRY_WARNING_DAYS = 30;
+
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * 만료까지 남은 날 수(한국 날짜 기준) — 경고할 때만. 30일보다 멀거나, 이미 지났거나, 만료일이 없으면 null.
+ * 이미 지난 번호는 솔라피 상태가 ACTIVE 가 아니므로 「솔라피에서 만료」 표시가 맡는다.
+ */
+export function senderExpiryDaysLeft(expiresAt: Date | null, now: Date): number | null {
+  if (expiresAt === null || expiresAt.getTime() <= now.getTime()) return null;
+  const kstDay = (d: Date) => Math.floor((d.getTime() + KST_OFFSET_MS) / DAY_MS);
+  const days = kstDay(expiresAt) - kstDay(now);
+  return days <= SENDER_EXPIRY_WARNING_DAYS ? days : null;
+}

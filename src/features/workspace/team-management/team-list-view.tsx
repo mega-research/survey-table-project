@@ -20,6 +20,7 @@ import type { TeamListItem } from '@/shared/contracts/workspace-io';
 import { useWorkScopeOptional } from '@/shared/lib/work-scope-context';
 
 import { PRIMARY_BUTTON } from '../field-styles';
+import { DefaultSenderRow } from './default-sender-row';
 import { useSetTeamKind, useTeams } from './queries/use-teams';
 import { TeamDissolveModal } from './team-dissolve-modal';
 import { TeamFormModal } from './team-form-modal';
@@ -182,6 +183,7 @@ export function TeamListView() {
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
+          <DefaultSenderRow />
         </section>
 
         <section className="space-y-3">
